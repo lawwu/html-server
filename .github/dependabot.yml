@@ -1,12 +1,13 @@
-# Dependabot opens a pull request each week for newer versions of the npm dependencies,
-# of the GitHub Actions the workflows use, and of the Docker image's Node base image, one
-# per ecosystem: each group puts that week's updates into a single PR. npm and Actions
-# patch and minor updates merge themselves once CI passes
-# (.github/workflows/dependabot-auto-merge.yml); majors and base images wait for a
-# person, who sees the image's own check (docker.yml) first. A version is only proposed
-# once it's 7 days old: a hijacked release is usually pulled before then, and otherwise
-# it would reach `main`, which the README's install command installs, without anyone
-# looking. Security fixes don't wait. The actions' updates also update
+# Dependabot opens weekly pull requests for newer versions of the npm dependencies, of
+# the GitHub Actions the workflows use, and of the Docker image's Node base image.
+# Patch updates get their own group, so they arrive apart from minor and major ones.
+# .github/workflows/dependabot-merge.yml merges a pull request once its other checks
+# pass if it fixes a security alert or changes only patch versions; minor and major
+# updates wait for a person.
+# A base-image patch also waits for the image's own check (docker.yml). A version is only
+# proposed once it's 7 days old: a hijacked release is usually pulled before then, and
+# otherwise it would reach `main`, which the README's install command installs, without
+# anyone looking. Security fixes don't wait. The actions' updates also update
 # .github/workflows/actions.lock, which records the commit each version is.
 version: 2
 updates:
@@ -17,8 +18,12 @@ updates:
     cooldown:
       default-days: 7
     groups:
+      npm-patch:
+        patterns: ['*']
+        update-types: [patch]
       npm:
         patterns: ['*']
+        update-types: [major, minor]
   - package-ecosystem: github-actions
     directory: /
     schedule:
@@ -26,8 +31,12 @@ updates:
     cooldown:
       default-days: 7
     groups:
+      github-actions-patch:
+        patterns: ['*']
+        update-types: [patch]
       github-actions:
         patterns: ['*']
+        update-types: [major, minor]
   # The Dockerfile's two FROM lines (one image, pinned by tag and digest). Node 24 only:
   # a new Node major is a decision, not an update.
   - package-ecosystem: docker
@@ -40,5 +49,9 @@ updates:
       - dependency-name: node
         update-types: ['version-update:semver-major']
     groups:
+      docker-patch:
+        patterns: ['*']
+        update-types: [patch]
       docker:
         patterns: ['*']
+        update-types: [major, minor]
