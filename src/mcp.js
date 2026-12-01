@@ -180,10 +180,7 @@ export const TOOLS = [
     },
     annotations: { destructiveHint: false, idempotentHint: false },
     async run({ type, name, content, note = '', public: isPublic = false }) {
-      let exists = false;
-      try { exists = (await api('GET', `/api/artifacts/${enc(name)}`, { auth: 'required' })).slug === name; } catch { /* new page */ }
-      if (exists) throw new Error(`'${name}' already exists; change it with update_page_content, or pick another name`);
-      const a = await putContent(name, { type, content, note, visibility: isPublic ? 'public' : 'private' });
+      const a = await putContent(name, { type, content, note, create: true, visibility: isPublic ? 'public' : 'private' });
       return { published: `v${a.latest_version} of ${a.slug}`, type: a.type, visibility: a.visibility, url: `${SERVER}${a.url}`,
         ...(a.visibility === 'private' ? { share_url: `${SERVER}${a.share_url}` } : {}) };
     },

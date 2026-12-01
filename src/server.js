@@ -46,6 +46,7 @@ export const ROUTES = [
   ['GET', '/api/types', 'types', 'anyone',
     'Page types: ready-made pages (slides, dashboard) that draw a small JSON document, their content. Each with its `schema` and an `example`'],
   ['GET', `/api/artifacts/${SLUG}/content`, 'content', 'anyone*', 'The content of a page made from a type, as JSON: `{type, version, content}`. `?v=n` for an old version'],
+  ['POST', `/api/artifacts/${SLUG}/content`, 'putContent', 'token', 'Create a typed page at a new name. Accepts the same content as PUT and returns 409 if the name is taken'],
   ['PUT', `/api/artifacts/${SLUG}/content`, 'putContent', 'token',
     'Make a page from a type, or give it new content as its next version: body `{"type": "slides", "content": {...}}` (`type` only for a new page).'
     + ' The server writes the page from the type\'s template. Accepts `?note=`, `?visibility=` and `?base=n` as a page upload does'],
@@ -859,6 +860,7 @@ const handlers = {
       type = now.type;
     } else if (typeof type !== 'string') throw new ApiError(400, `say which type the new page is: {"type": "${types()[0]?.name}", "content": {...}} (GET /api/types lists them)`);
     const res = c.store.putVersion(u.id, slug, renderTyped(type, body.content), {
+      create: c.req.method === 'POST',
       note: c.query.get('note') || c.req.headers['x-note'] || '',
       visibility: c.query.get('visibility') || c.req.headers['x-visibility'],
       base: c.int('base'),

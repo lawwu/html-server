@@ -158,7 +158,8 @@ test('the page bar: a guest reads, the owner features, comments, duplicates and 
   page.once('dialog', (d) => d.accept('copies/barred-mine.html'));
   await button.click();
   await menu.getByRole('menuitem', { name: 'Duplicate…' }).click();
-  await page.waitForURL(base + '/pages/copies/barred-mine.html?bar=1');
+  await page.waitForURL(base + '/v/**');
+  await page.getByRole('heading', { name: 'Barred two' }).waitFor();
   assert.equal(store.find('copies/barred-mine.html').visibility, 'private');
 
   // Trash, from the page it's on.
@@ -183,6 +184,10 @@ test('page types: a deck moves by keys and buttons under the page bar; a dashboa
   const { renderTyped, types } = await import('../src/types.js');
   const owner = store.userForToken(token).id;
   for (const t of types()) store.putVersion(owner, `typed-${t.name}.html`, renderTyped(t.name, t.example));
+  await page.goto(base + '/pages/typed-slides.html?region=west&region=east#3');
+  const slide = page.frameLocator('.page-frame');
+  await slide.locator('#count', { hasText: '3 / 8' }).waitFor();
+  assert.deepEqual(await slide.locator('body').evaluate(() => new URLSearchParams(location.search).getAll('region')), ['west', 'east']);
   await page.goto(base + '/pages/typed-slides.html');
   assert.equal(await page.locator('#page-menu-btn').textContent(), 'Churn model v3'); // the content's title is the page's
   const deck = page.frameLocator('.page-frame');
@@ -277,6 +282,10 @@ window.probe = () => D.get('seen', { scope: 'mine', slug: 'private.md' });
   assert.deepEqual(calls, []);
   assert.deepEqual(store.pageData('poll.html', null, 'each').map((i) => i.value).sort(), ['pizza', 'sushi']);
 
+  await page.evaluate((t) => localStorage.setItem('artifact_token', t), token);
+  await assert.rejects(frame.evaluate(() => window.htmlServer.data.delete(undefined, { scope: 'each' })), /give a key/);
+  assert.equal(store.pageData('poll.html', owner, 'each').length, 2);
+
   // Alone, or by its share link, there is nobody to ask: the page says so.
   await page.goto(base + '/pages/poll.html?raw=1');
   await page.locator('#state', { hasText: 'unavailable' }).waitFor();
@@ -310,6 +319,12 @@ test('editing a note: type, see the preview, save a version; a second tab is tol
   await page.locator('#save').click();
   await page.locator('#problem', { hasText: 'is at v2 now, but you started from v1' }).waitFor();
   assert.match(await source.inputValue(), /Second text/); // never dropped
+  page.once('dialog', (d) => d.accept());
+  await page.reload();
+  await page.locator('#problem', { hasText: 'Your draft started from v1' }).waitFor();
+  assert.match(await source.inputValue(), /Second text/);
+  await page.locator('#save').click();
+  await page.locator('#problem', { hasText: 'is at v2 now, but you started from v1' }).waitFor();
   assert.equal(store.find('editable.md').latest_version, 2); // never overwritten
   page.once('dialog', (d) => d.accept());
   await page.getByRole('button', { name: 'Load the current version' }).click();
@@ -320,6 +335,13 @@ test('editing a note: type, see the preview, save a version; a second tab is tol
   await page.waitForURL(base + '/pages/editable.md');
   const saved = store.describe('editable.md', owner);
   assert.deepEqual([saved.latest_version, saved.versions.at(-1).note, saved.versions.at(-1).author], [3, 'merge', 'browser-owner']);
+
+  store.putVersion(owner, 'private-edit.md', Buffer.from('# Private edit'), { visibility: 'private' });
+  await page.goto(base + '/review/private-edit.md?edit=1');
+  await source.fill('# Private edit saved');
+  await page.locator('#save').click();
+  await page.waitForURL(base + '/v/**');
+  await page.getByRole('heading', { name: 'Private edit saved' }).first().waitFor();
 
   // Someone who may not edit is told so, and can't type.
   const guest = await context.browser().newContext();
@@ -570,6 +592,34 @@ const deferReads = (prefixes) => page.addInitScript((prefixes) => {
     }));
   };
 }, prefixes);
+
+test('typing invalidates the pending preview before the next debounced request', async () => {
+  await deferReads(['/api/artifacts/versions.md/preview']);
+  await page.goto(base + '/docs');
+  await page.evaluate((t) => localStorage.setItem('artifact_token', t), token);
+  await page.goto(base + '/review/versions.md?edit=1');
+  await page.waitForFunction(() => testReads.length === 1);
+  await page.locator('#source').fill('# Changed');
+  await page.evaluate(() => testReads[0].respond('<p>Obsolete</p>'));
+  await page.waitForFunction(() => testReads.length === 2);
+  assert.doesNotMatch(await page.locator('#preview').getAttribute('srcdoc') ?? '', /Obsolete/);
+  await page.evaluate(() => testReads[1].respond('<p>Changed</p>'));
+  await page.frameLocator('#preview').getByText('Changed').waitFor();
+});
+
+test('changing the token invalidates the page bar’s pending identity lookup', async () => {
+  await deferReads(['/api/me']);
+  await page.goto(base + '/pages/links.html?bar=1#comments');
+  await page.locator('#signin summary').click();
+  await page.locator('#tok').fill(token);
+  await page.locator('#save').click();
+  await page.waitForFunction(() => testReads.length === 1);
+  await page.locator('#tok').fill('');
+  await page.locator('#save').click();
+  await page.evaluate(() => testReads[0].respond(JSON.stringify({ name: 'previous-reader' })));
+  assert.equal(await page.locator('#who').textContent(), 'Reading as a guest.');
+  assert.equal(await page.locator('#signin').isVisible(), true);
+});
 
 test('gallery keeps the latest results when older reads fail, and recovers from a current failure', async () => {
   await deferReads(['/?fragment=1']);

@@ -1299,6 +1299,22 @@ test('page data: who may read and write what a page keeps, compare-and-set, and 
   assert.equal((await call('GET', '/api/artifacts/secret.html/data'))[0], 404);
   assert.equal(await status('secret.html', 'shared', 'k', 1, { token: admin }), 200);
 
+  // Removing an account releases its per-reader keys, including on other people's pages.
+  const departing = await user('departing');
+  await set('poll.html', 'mine', 'draft', 'private', { token: departing });
+  await set('poll.html', 'each', 'reply', 'answer', { token: departing });
+  await req('DELETE', '/api/users/departing', { token: admin });
+  assert.deepEqual(await get('poll.html', 'mine', { token: await user('next-reader') }), []);
+  assert.deepEqual(await get('poll.html', 'each', {}, 'reply'), []);
+
+  // The JSON quota counts UTF-8 bytes across keys, including replacement of an existing value.
+  const owner = store.userForToken(admin).id;
+  store.deletePageData('secret.html', owner, 'shared');
+  const chunk = '😀'.repeat(16383) + 'ab'; // JSON quotes bring this to exactly 64 KiB
+  for (let i = 0; i < 80; i++) store.setPageData('secret.html', owner, 'mine', String(i), chunk);
+  store.setPageData('secret.html', owner, 'mine', '0', chunk);
+  assert.equal(await status('secret.html', 'mine', 'overflow', 1, { token: admin }), 413);
+
   // Limits, and what a key and a scope are.
   assert.equal(await status('poll.html', 'shared', 'big', 'x'.repeat(65 * 1024), { token: bob }), 413);
   assert.equal(await status('poll.html', 'shared', 'bad key', 1, { token: bob }), 400);
@@ -1365,6 +1381,11 @@ test('page types: a page made from content alone, changed by sending new content
   assert.equal((await send('deck.html', { type: 'dashboard', content: { title: 'x' } }))[0], 409);
   assert.deepEqual((await req('GET', '/api/artifacts/deck.html/content?v=1', { token: admin }))[1].content, deck);
   assert.match((await req('GET', '/api/artifacts/deck.html/diff', { token: admin }))[1], /Fewer timeouts/);
+
+  const create = () => req('POST', '/api/artifacts/race.html/content', { token: admin, body: JSON.stringify({ type: 'slides', content: deck }) });
+  const race = await Promise.all([create(), create()]);
+  assert.deepEqual(race.map(([status]) => status).sort(), [201, 409]);
+  assert.equal(store.find('race.html').latest_version, 1);
 
   // What a type doesn't draw is refused, naming the place; so are other kinds of page.
   const bad = async (body, name = 'bad.html') => { const [status, r] = await send(name, body); return [status, r.error]; };

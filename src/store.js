@@ -512,6 +512,13 @@ export class Store {
       this.run("INSERT OR IGNORE INTO tags (artifact_id, tag) SELECT id, category FROM artifacts WHERE category != ''");
       this.setSetting('tags_index', '1');
     }
+    if (this.setting('page_data_readers') !== '1') {
+      // Earlier databases can retain a deleted account's reader key after its author FK was cleared.
+      this.tx(() => {
+        this.run("DELETE FROM page_data WHERE reader LIKE 'u%' AND author_id IS NULL");
+        this.setSetting('page_data_readers', '1');
+      });
+    }
     this.ensureSearchIndex(); // after the tags: they're searchable
     this.ensureLinks();
     this.ensureAssetGrants();
@@ -1000,6 +1007,7 @@ export class Store {
       const u = this.one('SELECT id FROM users WHERE name = ?', name);
       if (!u) throw new ApiError(404, 'no such user');
       for (const { id } of this.all('SELECT id FROM artifacts WHERE owner_id = ?', u.id)) this.search.remove(this, id);
+      this.run('DELETE FROM page_data WHERE reader = ?', `u${u.id}`);
       this.run('DELETE FROM users WHERE id = ?', u.id);
     });
     this.vocab = null;
@@ -1111,7 +1119,7 @@ export class Store {
    * is refused with a "did you mean": that's almost always the page the uploader meant.
    * `base`: the version the uploader started from; refuse if someone has added one since.
    * `renameFrom`: the uploader's page that this is, renamed in case only (sync sends it).
-   * `create`: refuse if a page of this name exists (duplicate).
+   * `create`: refuse if a page of this name exists (duplicate or typed-page creation).
    */
   putVersion(userId, slug, doc, { title, note = '', visibility, base, source, nameKey, path, renameFrom, basePath, bundle, restoreFilesFrom, create = false } = {}) {
     validatePath(slug);
@@ -1129,8 +1137,8 @@ export class Store {
         this.run('UPDATE artifacts SET slug = ? WHERE id = ?', slug, old.id);
         a = this.one(`${SELECT} WHERE a.slug = ?`, slug);
       }
-      // A copy is always a new page (duplicate): never a version of one that's there, the user's own included.
-      if (a && create) throw new ApiError(409, `'${slug}' already exists; pick another name for the copy`);
+      // Create-only callers require a new page, even when the user owns the existing one.
+      if (a && create) throw new ApiError(409, `'${slug}' already exists; pick another name`);
       if (a && !this.canEdit(a, userId)) { // someone else's: say whose only if this user can see the page
         throw new ApiError(409, `'${slug}' is taken${visible(a, userId) ? ` by ${a.owner}` : ''}; pick another file name`);
       }
@@ -2058,7 +2066,8 @@ export class Store {
     if (value === undefined) throw new ApiError(400, 'give a value (any JSON)');
     if (ifRev != null && !Number.isSafeInteger(ifRev)) throw new ApiError(400, 'if_rev must be a whole number');
     const json = JSON.stringify(value);
-    if (Buffer.byteLength(json) > MAX_DATA_VALUE_BYTES) throw new ApiError(413, `a value is at most ${MAX_DATA_VALUE_BYTES / 1024} KB as JSON`);
+    const bytes = Buffer.byteLength(json);
+    if (bytes > MAX_DATA_VALUE_BYTES) throw new ApiError(413, `a value is at most ${MAX_DATA_VALUE_BYTES / 1024} KB as JSON`);
     return this.tx(() => {
       const where = 'artifact_id = ? AND scope = ? AND reader = ? AND key = ?', at = [a.id, scope, reader, key];
       const old = this.one(`SELECT rev, value FROM page_data WHERE ${where}`, ...at);
@@ -2070,8 +2079,8 @@ export class Store {
         const most = scope === 'shared' ? MAX_DATA_SHARED_KEYS : MAX_DATA_READER_KEYS;
         if (keys >= most) throw new ApiError(413, `this page keeps at most ${most} ${scope === 'shared' ? 'shared keys' : 'keys for each reader'}`);
       }
-      const size = this.one('SELECT COALESCE(SUM(LENGTH(value)), 0) AS n FROM page_data WHERE artifact_id = ?', a.id).n;
-      if (Number(size) - (old ? old.value.length : 0) + json.length > MAX_DATA_PAGE_BYTES) throw new ApiError(413, `this page's data is full (${MAX_DATA_PAGE_BYTES / 1024 / 1024} MB)`);
+      const size = this.one('SELECT COALESCE(SUM(octet_length(value)), 0) AS n FROM page_data WHERE artifact_id = ?', a.id).n;
+      if (Number(size) - (old ? Buffer.byteLength(old.value) : 0) + bytes > MAX_DATA_PAGE_BYTES) throw new ApiError(413, `this page's data is full (${MAX_DATA_PAGE_BYTES / 1024 / 1024} MB)`);
       const rev = (old?.rev ?? 0) + 1, t = now();
       if (old) this.run(`UPDATE page_data SET value = ?, rev = ?, author_id = ?, updated_at = ? WHERE ${where}`, json, rev, viewerId, t, ...at);
       else this.run('INSERT INTO page_data (artifact_id, scope, reader, key, value, rev, author_id, updated_at) VALUES (?,?,?,?,?,?,?,?)', ...at, json, rev, viewerId, t);
