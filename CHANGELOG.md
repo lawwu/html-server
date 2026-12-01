@@ -8,6 +8,8 @@ couldn't be migrated would be a major version.
 
 ## Unreleased
 
+## 0.22.0 (2026-11-30)
+
 - **The page bar.** An HTML page opened on its own (a typed or shared link, a card on the home page, a search result in a new tab) now sits under one slim bar: the page's name with a menu, whose it is, **Comments** and **Share**. The menu has when it was edited, Copy link, Download, Open in site, Page alone and History; the owner also gets Feature, Rename or move and Move to trash. Comments open beside the page. `?raw=1` still shows the page with nothing of the site's, and share links, embeds, curl and notes are unchanged. Cards and search now link with `?bar=1` instead of `?raw=1`.
 - **Comments waiting on you.** `html-server comments open [NAME]`, the `list_open_comments` MCP tool and `GET /api/comments` list the open comments on your pages, newest first, with their replies and whether the page has changed since each was made, so an agent can answer and resolve feedback page by page.
 - **Edit a Markdown note in the browser.** A note's **Edit** link opens its source beside a live preview; **Save as new version** adds a version with a note on what changed. A save made by someone else in the meantime is never overwritten: yours is refused and your text kept. Synced notes and notebooks are edited where they live. `POST /api/artifacts/<name>/preview` renders a draft without storing it, and page metadata says `synced` for pages a `sync` keeps.
