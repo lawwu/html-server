@@ -25,6 +25,7 @@ async function call(slug, { op, scope = 'mine', key, value, ifRev }) {
     if (!r.ok) throw Object.assign(new Error(data?.error || r.statusText), { status: r.status });
     return data;
   };
+  if (['get', 'delete'].includes(op) && (typeof key !== 'string' || !key.length)) throw new Error('give a key');
   const q = new URLSearchParams({ scope });
   if (key != null) q.set('key', String(key));
   if (op === 'viewer') { const me = await auth.identity().catch(() => null); return me ? { name: me.name } : null; }

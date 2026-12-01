@@ -13,7 +13,7 @@ const pageUrl = (slug) => `/pages/${slug.split('/').map(encodeURIComponent).join
 const $ = (id) => document.getElementById(id);
 const status = document.querySelector('.page-bar-status');
 const menu = $('page-menu'), menuBtn = $('page-menu-btn'), panel = $('page-comments'), panelBtn = $('page-comments-btn');
-const describing = latestRequest(), comments = latestRequest();
+const describing = latestRequest(), comments = latestRequest(), identity = latestRequest();
 const writing = singleAction((pending) => {
   for (const el of document.querySelectorAll('#page-menu button, #page-comments button, #page-comments textarea')) el.disabled = pending;
 });
@@ -95,7 +95,7 @@ const ACTIONS = {
     if (!to) return null;
     return writing.run(async () => {
       const copy = await api(`/api/artifacts/${S}/duplicate`, { method: 'POST', body: JSON.stringify({ to: to.trim() }) });
-      location.href = `${pageUrl(copy.slug)}?bar=1`;
+      location.href = auth.session ? `${pageUrl(copy.slug)}?bar=1` : copy.share_url;
     });
   },
   trash: () => {
@@ -115,12 +115,17 @@ document.addEventListener('click', async (e) => {
 
 // --- comments ---------------------------------------------------------------------
 async function whoami() {
-  if (!auth.signedIn) { $('who').textContent = 'Reading as a guest.'; $('signin').hidden = false; return; }
+  const request = identity.start();
+  if (!auth.signedIn) { $('who').textContent = 'Reading as a guest.'; $('signin').hidden = false; request.finish(); return; }
   try {
     const me = await auth.identity();
+    if (!request.current) return;
     $('who').textContent = me ? `Signed in as ${me.name}` : 'Reading as a guest.';
     $('signin').hidden = !!me;
-  } catch { $('who').textContent = 'Could not verify sign-in. Try your token again.'; $('signin').hidden = false; }
+  } catch {
+    if (!request.current) return;
+    $('who').textContent = 'Could not verify sign-in. Try your token again.'; $('signin').hidden = false;
+  } finally { request.finish(); }
 }
 
 async function loadComments() {

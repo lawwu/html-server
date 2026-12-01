@@ -11,7 +11,7 @@ const api = (slug) => `/api/artifacts/${encodeURIComponent(slug)}`;
 const DRAFT = `edit:${SLUG}`;
 const loading = latestRequest(), previewing = latestRequest();
 const saving = singleAction((pending) => { sync(); $('source').readOnly = pending; $('save').textContent = pending ? 'Saving…' : 'Save as new version'; });
-let meta = null, original = '', timer;
+let meta = null, baseVersion, original = '', timer;
 
 const dirty = () => meta != null && $('source').value !== original;
 function sync() { $('save').disabled = saving.pending || !dirty(); }
@@ -24,7 +24,7 @@ function problem(text, action) {
 const say = (text) => { $('status').textContent = text; };
 const draft = {
   read() { try { return JSON.parse(sessionStorage.getItem(DRAFT)); } catch { return null; } },
-  write() { try { if (dirty()) sessionStorage.setItem(DRAFT, JSON.stringify({ base: meta.latest_version, text: $('source').value })); else sessionStorage.removeItem(DRAFT); } catch { /* this tab only */ } },
+  write() { try { if (dirty()) sessionStorage.setItem(DRAFT, JSON.stringify({ base: baseVersion, text: $('source').value })); else sessionStorage.removeItem(DRAFT); } catch { /* this tab only */ } },
   clear() { try { sessionStorage.removeItem(DRAFT); } catch { /* nothing kept */ } },
 };
 
@@ -46,7 +46,18 @@ async function preview() {
   finally { request.finish(); }
 }
 
-/** Load the note as it is now. `keep`: text to put back over it (an unsaved draft). */
+function readingUrl(page) {
+  return page.visibility === 'private' && !auth.session ? page.share_url : page.url;
+}
+
+function conflict(message) {
+  problem(`${message}. Your text is still here: copy what you changed, then load the current version.`, {
+    label: 'Load the current version',
+    run: () => { if (confirm('Replace your text with the current version? Copy anything you want to keep first.')) { draft.clear(); say(''); load(); } },
+  });
+}
+
+/** Load the note as it is now. `keep`: an unsaved draft with its original base version. */
 async function load({ keep = null } = {}) {
   const request = loading.start();
   problem('');
@@ -57,20 +68,22 @@ async function load({ keep = null } = {}) {
     if (!r.ok) throw new Error(r.statusText);
     const text = await r.text();
     if (!request.current) return;
-    meta = next; original = text;
+    meta = next; original = text; baseVersion = next.latest_version;
     document.title = `Edit: ${meta.title}`;
     $('title').textContent = meta.title;
-    $('cancel').href = meta.url;
+    $('cancel').href = readingUrl(meta);
     const stop = !/\.(md|markdown)$/i.test(meta.slug) ? 'Only Markdown notes are edited here. Upload a new version of this page instead.'
       : meta.synced ? 'This note is kept in step with a folder by sync: edit the file there, or the next sync replaces what you save here.'
         : !auth.signedIn ? 'Sign in to edit this note.' : !meta.can_edit ? `Only ${meta.owner} can edit this note.` : '';
     $('source').value = text;
     $('source').disabled = !!stop;
     if (stop) { problem(stop); $('preview').srcdoc = ''; meta = stop.startsWith('Sign in') ? meta : null; return; }
-    const saved = keep != null ? { base: meta.latest_version, text: keep } : draft.read();
+    const saved = keep ?? draft.read();
     if (saved?.text != null && saved.text !== text) {
-      if (saved.base === meta.latest_version) { $('source').value = saved.text; say('Unsaved changes from before were put back'); }
-      else draft.clear(); // written against an older version: not silently laid over a newer one
+      $('source').value = saved.text;
+      baseVersion = saved.base;
+      if (baseVersion === meta.latest_version) say('Unsaved changes from before were put back');
+      else conflict(`Your draft started from v${baseVersion}. The note is now at v${meta.latest_version}`);
     }
     say($('status').textContent || `v${meta.latest_version}`);
     sync(); preview();
@@ -81,29 +94,27 @@ async function load({ keep = null } = {}) {
 
 $('source').addEventListener('input', () => {
   sync(); draft.write(); say('Unsaved changes');
+  previewing.cancel();
   clearTimeout(timer);
   timer = setTimeout(preview, 400);
 });
 $('save').onclick = () => saving.run(async () => {
   if (!dirty()) return;
-  const text = $('source').value, q = new URLSearchParams({ base: String(meta.latest_version) });
+  const text = $('source').value, q = new URLSearchParams({ base: String(baseVersion) });
   if ($('note').value.trim()) q.set('note', $('note').value.trim());
   try {
     const next = await json(await auth.request(`${api(meta.slug)}?${q}`, { method: 'PUT', body: text }));
     draft.clear(); original = text; // nothing unsaved: leaving is fine
-    location.href = next.url;
+    location.href = readingUrl(next);
   } catch (e) {
     if (e.status !== 409) return problem(e.message);
     // Someone saved while this was being edited. Their version is never overwritten, and this text is never dropped.
-    problem(`${e.message}. Your text is still here: copy what you changed, then load the current version.`, {
-      label: 'Load the current version',
-      run: () => { if (confirm('Replace your text with the current version? Copy anything you want to keep first.')) { draft.clear(); say(''); load(); } },
-    });
+    conflict(e.message);
   }
 });
 // ⌘S / Ctrl+S saves, as an editor does.
 addEventListener('keydown', (e) => { if ((e.metaKey || e.ctrlKey) && e.key === 's') { e.preventDefault(); $('save').click(); } });
 addEventListener('beforeunload', (e) => { if (dirty() && !saving.pending) e.preventDefault(); });
 $('save-token').onclick = () => { auth.save($('tok').value); $('tok').value = ''; };
-auth.subscribe(() => load({ keep: dirty() ? $('source').value : null }));
+auth.subscribe(() => load({ keep: dirty() ? { base: baseVersion, text: $('source').value } : null }));
 load();

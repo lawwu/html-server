@@ -626,10 +626,14 @@ const BAR_ICONS = {
  * are public/page-bar.js; what the viewer may not do stays hidden until the API says they
  * may. ?raw=1 is the page with nothing of the site's; ?frame=1 puts it in the site's frame.
  */
-export function barPage({ page, n, pinned = false, toc = true, data = false }) {
+export function barPage({ page, n, pinned = false, query = new URLSearchParams(), data = false }) {
   const S = encodePath(page.slug);
   const old = n !== page.latest_version;
   const v = pinned || old ? `v=${n}&amp;` : '';
+  const embed = new URLSearchParams(query);
+  for (const key of ['bar', 'frame', 'raw', 'preview', 'embed']) embed.delete(key);
+  embed.set('embed', 'bar');
+  const iframe = `<iframe class="page-frame" src="/pages/${S}?${esc(embed.toString())}" title="${esc(page.title)}"${data ? ` data-keeps-data="${esc(page.slug)}"` : ''}></iframe>`;
   const item = (attrs, label) => `<li role="none"><${attrs.startsWith('href') ? 'a' : 'button type="button"'} role="menuitem" ${attrs}>${label}</${attrs.startsWith('href') ? 'a' : 'button'}></li>`;
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -659,7 +663,13 @@ ${SESSION_LINE}
 <button type="button" id="page-comments-btn" aria-expanded="false" aria-controls="page-comments">${BAR_ICONS.comment}<span>Comments</span></button>
 <button type="button" id="page-share-btn" data-act="share">${BAR_ICONS.link}<span>Share</span></button>
 </header>
-<div class="page-bar-body"><iframe class="page-frame" src="/pages/${S}?${v}embed=bar${toc ? '' : '&amp;toc=0'}" title="${esc(page.title)}"${data ? ` data-keeps-data="${esc(page.slug)}"` : ''}></iframe>
+<div class="page-bar-body"><template id="bar-frame">${iframe}</template><noscript>${iframe}</noscript>
+<script>(() => {
+  const template = document.getElementById('bar-frame');
+  const frame = template.content.firstElementChild;
+  if (location.hash && location.hash !== '#comments') frame.setAttribute('src', frame.getAttribute('src') + location.hash);
+  template.replaceWith(frame);
+})()</script>
 <aside id="page-comments" aria-labelledby="ctitle" hidden>
 <h2 id="ctitle">Comments</h2><p id="who" class="meta"></p>
 <details id="signin"><summary>Sign in to comment</summary>

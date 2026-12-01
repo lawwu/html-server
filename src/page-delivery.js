@@ -250,7 +250,7 @@ export class PageDelivery {
     const viewer = this.#viewer();
     const n = this.#int('v') ?? a.latest_version;
     const source = this.#store.version(a, n);
-    const bar = barPage({ page: summary(a, viewer), n, pinned: this.#query.has('v'), toc: this.#query.get('toc') !== '0', data: keepsData(source.toString('utf8')) });
+    const bar = barPage({ page: summary(a, viewer), n, pinned: this.#query.has('v'), query: this.#query, data: keepsData(source.toString('utf8')) });
     return { kind: 'site', body: this.#richLink(bar, a, n, source) };
   }
 

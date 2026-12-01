@@ -409,8 +409,8 @@ property, a string where a number goes) is refused with the place it's at, and n
 the content is ever drawn as markup. A page keeps its type; `title`, `description` (or
 `subtitle`) and `category` become the page's title, card text and tag. Content is at most
 1 MB. Over MCP: `list_page_types`, `create_from_type`, `get_page_content` and
-`update_page_content`; over HTTP, `GET /api/types` and `GET` or `PUT
-/api/artifacts/<name>/content`. Each type's example is in the gallery
+`update_page_content`; over HTTP, `GET /api/types` and `/api/artifacts/<name>/content`.
+Use `GET` to read, `POST` to create only if the name is free, and `PUT` to publish or update. Each type's example is in the gallery
 (`/gallery/type-slides.html`, `/gallery/type-dashboard.html`).
 
 ### Page data
@@ -464,7 +464,8 @@ page bar and in the site's frame; on its own (`?raw=1`), by a share link or embe
 another site, `data.available` is false and every call rejects: say so in the page. Data
 belongs to the page, not to a version: it survives new versions and a move, isn't copied by
 **Duplicate**, and goes when the page is purged. A value is at most 64 KB as JSON; a page
-keeps 1,000 shared keys, 100 for each reader, and 5 MB in all.
+keeps 1,000 shared keys, 100 for each reader, and 5 MB in all, measured in UTF-8 bytes.
+Deleting an account removes its `mine` and `each` entries across pages.
 
 **From outside the page:** an agent or a script reads what people answered and feeds a page
 without publishing a version.

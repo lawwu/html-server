@@ -45,12 +45,12 @@ export async function deletePageData(name, key, { scope = 'shared' } = {}) {
 export const listTypes = () => api('GET', '/api/types');
 export const pageContent = (name, version) => api('GET', `/api/artifacts/${enc(name)}/content${version != null ? `?v=${versionNumber(version)}` : ''}`);
 /** Make a page from a type (`type` given) or give one new content. `visibility`: 'public' | 'private' | undefined to keep. */
-export function putContent(name, { type, content, note, visibility, base } = {}) {
+export function putContent(name, { type, content, note, visibility, base, create = false } = {}) {
   const q = new URLSearchParams();
   if (note) q.set('note', note);
   if (visibility) q.set('visibility', visibility);
   if (base != null) q.set('base', String(versionNumber(base)));
-  return api('PUT', `/api/artifacts/${enc(name)}/content?${q}`, { body: JSON.stringify({ ...(type ? { type } : {}), content }), auth: 'required', json: true });
+  return api(create ? 'POST' : 'PUT', `/api/artifacts/${enc(name)}/content?${q}`, { body: JSON.stringify({ ...(type ? { type } : {}), content }), auth: 'required', json: true });
 }
 export const restoreVersion = (name, version) => api('POST', `/api/artifacts/${enc(name)}/versions/${versionNumber(version)}/restore`, { auth: 'required' });
 export const listAssets = () => api('GET', '/api/assets', { auth: 'required' });
