@@ -8,7 +8,7 @@
 // public: true, so a model can't put something in a public gallery by accident. A new
 // version of an existing page keeps that page's visibility.
 import { SERVER, api, withClient } from './client.js';
-import { listTrash, restorePage, sharePage, readPage, restoreVersion, listAssets, putAsset, deleteAsset, resolveComment } from './manage.js';
+import { listTrash, restorePage, sharePage, readPage, restoreVersion, listAssets, putAsset, deleteAsset, resolveComment, listTypes, pageContent, putContent, pageData, setPageData, deletePageData, openComments } from './manage.js';
 import { MAX_ASSET_BYTES, VERSION } from './config.js';
 
 const PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05']; // newest first
@@ -84,6 +84,22 @@ export const TOOLS = [
     async run({ name }) { return deleteAsset(name); },
   },
   {
+    name: 'list_open_comments',
+    title: 'List comments waiting on you',
+    description: 'The feedback waiting on your pages: every open (unresolved) comment on pages you own, newest first, with its replies, the version it was made on and whether the page has changed since (stale). Give name for one page (any you may edit), since (an ISO date) for only newer ones. To work through them: read the page (get_page, or get_page_content for a typed page), publish the fix, reply with add_comment (reply_to the comment\'s id) saying what changed, then resolve_comment. Leave a comment open when it asks a question only the page\'s owner can answer.',
+    inputSchema: {
+      type: 'object',
+      properties: { name: exactPageArg, since: { type: 'string', description: 'Only comments made after this time, e.g. "2026-11-30" or "2026-11-30T09:00:00Z"' } },
+      required: [],
+    },
+    annotations: { readOnlyHint: true },
+    async run({ name, since }) {
+      const comments = await openComments({ page: name, since });
+      return { count: comments.length, comments: comments.map((c) => ({ ...c, url: `${SERVER}${c.url}`, created: iso(c.created_at), created_at: undefined,
+        replies: c.replies.map((r) => ({ id: r.id, author: r.author, body: r.body, created: iso(r.created_at) })) })) };
+    },
+  },
+  {
     name: 'resolve_comment',
     description: 'Resolve a comment. Only its author or the page owner may do this.',
     inputSchema: { type: 'object', properties: { id: { type: 'integer' } }, required: ['id'] },
@@ -98,6 +114,121 @@ export const TOOLS = [
     async run({ id }) { return resolveComment(id, true); },
   },
 
+  {
+    name: 'get_page_data',
+    title: 'Read a page\'s data',
+    description: 'Read what a page keeps of what its readers do (a page with <meta name="html-server-data"> that calls htmlServer.data): votes, sign-ups, checked items, answers, labels. scope "shared" (the default) is one value a key that everyone reads and writes; "each" is every reader\'s own value at a key, with whose it is (`by`); "mine" is your own alone. Give a key for one, or none for all of the scope. Use it to collect what people answered on a page you published.',
+    inputSchema: {
+      type: 'object',
+      properties: { name: exactPageArg, scope: { type: 'string', enum: ['shared', 'each', 'mine'] }, key: { type: 'string' } },
+      required: ['name'],
+    },
+    annotations: { readOnlyHint: true },
+    async run({ name, scope, key }) { return { name, scope: scope ?? 'shared', items: await pageData(name, { scope, key }) }; },
+  },
+  {
+    name: 'set_page_data',
+    title: 'Write a page\'s data',
+    description: 'Set one value in a page\'s data, as yourself: any JSON, up to 64 KB. Use scope "shared" (the default) to give a page something to show all its readers without publishing a new version: the numbers behind a live dashboard, the items of a queue, the options of a poll. Pass if_rev (the rev you read, or 0 for "only if it isn\'t there") so a change made meanwhile isn\'t lost. A page\'s owner may always write; others only where the page allows it.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: exactPageArg, key: { type: 'string', description: '1-200 letters, digits or _ . : / -' },
+        value: { description: 'Any JSON value' },
+        scope: { type: 'string', enum: ['shared', 'each', 'mine'] },
+        if_rev: { type: 'integer', description: 'Refuse if the value is no longer at this rev (0: if it exists)' },
+      },
+      required: ['name', 'key', 'value'],
+    },
+    annotations: { destructiveHint: true, idempotentHint: true },
+    async run({ name, key, value, scope, if_rev: ifRev }) { return setPageData(name, key, value, { scope, ifRev }); },
+  },
+  {
+    name: 'delete_page_data',
+    title: 'Delete a page\'s data',
+    description: 'Delete one value from a page\'s data: the shared value at a key, or your own in "each" or "mine". With no key, the page\'s owner empties the whole scope, every reader\'s values included; that cannot be undone.',
+    inputSchema: {
+      type: 'object',
+      properties: { name: exactPageArg, key: { type: 'string' }, scope: { type: 'string', enum: ['shared', 'each', 'mine'] } },
+      required: ['name'],
+    },
+    annotations: { destructiveHint: true, idempotentHint: true },
+    async run({ name, key, scope }) { return deletePageData(name, key, { scope }); },
+  },
+  {
+    name: 'list_page_types',
+    title: 'List page types',
+    description: 'Page types are ready-made pages that draw a small JSON document, their content: a slide deck (slides), a dashboard of numbers, charts and tables (dashboard). Returns each type with the schema its content must follow and an example. Prefer a type to writing HTML when one fits: it is a fraction of the output, looks consistent, and later changes send only the content. Call this before create_from_type.',
+    inputSchema: { type: 'object', properties: {}, required: [] },
+    annotations: { readOnlyHint: true },
+    async run() { return listTypes(); },
+  },
+  {
+    name: 'create_from_type',
+    title: 'Make a page from a type',
+    description: 'Make a new page from a page type by sending only its content (see list_page_types for each type\'s schema and example). The server writes the page from the type\'s template. The name must be new and end in .html. New pages are PRIVATE by default; set public: true to list it in the gallery. To change the page later, use update_page_content.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        type: { type: 'string', description: 'The type\'s name, e.g. "slides" or "dashboard"' },
+        name: { type: 'string', description: 'Path to publish as, ending in .html, e.g. "decks/q3-review.html"' },
+        content: { type: 'object', description: 'The content, following the type\'s schema' },
+        note: { type: 'string', description: 'One line on what this is' },
+        public: { type: 'boolean', description: 'List the page publicly (default false: private)' },
+      },
+      required: ['type', 'name', 'content'],
+    },
+    annotations: { destructiveHint: false, idempotentHint: false },
+    async run({ type, name, content, note = '', public: isPublic = false }) {
+      const a = await putContent(name, { type, content, note, create: true, visibility: isPublic ? 'public' : 'private' });
+      return { published: `v${a.latest_version} of ${a.slug}`, type: a.type, visibility: a.visibility, url: `${SERVER}${a.url}`,
+        ...(a.visibility === 'private' ? { share_url: `${SERVER}${a.share_url}` } : {}) };
+    },
+  },
+  {
+    name: 'get_page_content',
+    title: 'Read a typed page\'s content',
+    description: 'The content of a page made from a page type, as JSON, with its type and version. Read it before update_page_content, and pass the version back as base_version.',
+    inputSchema: { type: 'object', properties: { name: exactPageArg, version: { type: 'integer', description: 'An old version (default: latest)' } }, required: ['name'] },
+    annotations: { readOnlyHint: true },
+    async run({ name, version }) { return pageContent(name, version); },
+  },
+  {
+    name: 'update_page_content',
+    title: 'Change a typed page\'s content',
+    description: 'Give a page made from a page type new content, as its next version. Send the whole content, not a patch: get_page_content, change what is needed, send it back with base_version set to the version read, so two editors can\'t silently overwrite each other. The page keeps its type and visibility.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: exactPageArg,
+        content: { type: 'object', description: 'The whole new content, following the type\'s schema' },
+        note: { type: 'string', description: 'One line on what changed in this version' },
+        base_version: { type: 'integer', description: 'The version you started from; refused if someone has added a newer one since' },
+      },
+      required: ['name', 'content'],
+    },
+    annotations: { destructiveHint: false, idempotentHint: false },
+    async run({ name, content, note = '', base_version: base }) {
+      await pageContent(name); // a page that isn't typed, or isn't there, says so before anything is written
+      const a = await putContent(name, { content, note, base });
+      return { published: `v${a.latest_version} of ${a.slug}`, type: a.type, visibility: a.visibility, url: `${SERVER}${a.url}` };
+    },
+  },
+  {
+    name: 'duplicate_page',
+    title: 'Duplicate a page',
+    description: 'Copy a page you can read into a new private page of your own, starting at v1 from its latest version (with any files published beside it). Use it to start from someone else\'s page, or to try changes without adding versions to the original. The new name must be free and keep the file extension.',
+    inputSchema: {
+      type: 'object',
+      properties: { name: exactPageArg, to: { type: 'string', description: 'Path for the copy, e.g. "drafts/q3-report-copy.html"' } },
+      required: ['name', 'to'],
+    },
+    annotations: { destructiveHint: false, idempotentHint: false },
+    async run({ name, to }) {
+      const a = await api('POST', `/api/artifacts/${enc(name)}/duplicate`, { body: JSON.stringify({ to }), auth: 'required', json: true });
+      return { name: a.slug, copied_from: name, visibility: a.visibility, url: `${SERVER}${a.url}`, share_url: `${SERVER}${a.share_url}` };
+    },
+  },
   {
     name: 'set_page_visibility',
     title: 'Change page visibility',
@@ -352,6 +483,7 @@ function brief(a) {
 /** Enforce the schema vocabulary used by TOOLS before any HTTP side effects. */
 function validateArguments(value, schema, path = 'arguments') {
   const type = schema.type;
+  if (type == null) return; // any JSON value (a page's data)
   const valid = type === 'object' ? value !== null && typeof value === 'object' && !Array.isArray(value)
     : type === 'array' ? Array.isArray(value) : type === 'integer' ? Number.isSafeInteger(value) : typeof value === type;
   if (!valid) throw new Error(`${path} must be ${type}`);

@@ -32,6 +32,7 @@ COPY package.json LICENSE ./
 COPY src ./src
 COPY public ./public
 COPY gallery ./gallery
+COPY types ./types
 # Data, the CLI's login and backups live in /data, owned by the image's unprivileged
 # `node` user (uid 1000). The first start on an empty volume makes an admin named `node`.
 ENV HTML_SERVER_HOME=/data

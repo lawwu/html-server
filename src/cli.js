@@ -16,7 +16,7 @@ import { MAX_BUNDLE_FILES } from './bundle.js';
 import { MAX_BODY_BYTES, VERSION, githubSignIn, publicOrigin, setGitHubSignIn, setPublicUrl, setSso, sso } from './config.js';
 import { noteSlug } from './markdown.js';
 import { encodePath } from './paths.js';
-import { listTrash, restorePage, sharePage, readPage, restoreVersion, listAssets, putAsset, deleteAsset, resolveComment } from './manage.js';
+import { listTrash, restorePage, sharePage, readPage, restoreVersion, listAssets, putAsset, deleteAsset, resolveComment, listTypes, pageContent, putContent, pageData, setPageData, deletePageData, openComments } from './manage.js';
 import { usage } from './usage.js';
 import { BACKUP_DIR, CREDENTIALS_FILE, DEFAULT_DB, DEFAULT_HOST, DEFAULT_PORT, FALLBACK_URL, HOME_DIR } from './config.js';
 
@@ -365,6 +365,9 @@ function openInBrowser(url) {
 }
 
 const printJson = (value) => console.log(JSON.stringify(value, null, 2));
+function readJson(file) {
+  try { return JSON.parse(readFileSync(file, 'utf8')); } catch (e) { return fail(`${file} is not JSON: ${e.message}`); }
+}
 const clientCommands = {
   async trash([op, name, ...extra], opts) {
     if (extra.length || !['ls', 'restore'].includes(op) || (op === 'ls' ? name : !name)) fail('usage: trash ls | trash restore NAME');
@@ -393,7 +396,18 @@ const clientCommands = {
     else console.log(op === 'put' ? `uploaded ${result.name}` : `deleted ${value}`);
   },
   async comments([op, value, ...extra], opts) {
-    if (extra.length || !value || !['ls', 'resolve', 'reopen'].includes(op)) fail('usage: comments ls NAME | comments resolve ID | comments reopen ID');
+    if (op === 'open' && !extra.length) {
+      // What's waiting on you: open comments on your own pages, or on the one named.
+      const waiting = await openComments({ page: value });
+      if (opts.json) return printJson(waiting);
+      if (!waiting.length) return console.log(value ? `no open comments on ${value}` : 'no open comments on your pages');
+      for (const c of waiting) {
+        console.log(`${c.id}  ${c.page} v${c.version}${c.stale ? ` (now v${c.latest_version})` : ''}  ${c.author}: ${c.body}`);
+        for (const r of c.replies) console.log(`      ↳ ${r.author}: ${r.body}`);
+      }
+      return;
+    }
+    if (extra.length || !value || !['ls', 'resolve', 'reopen'].includes(op)) fail('usage: comments open [NAME] | comments ls NAME | comments resolve ID | comments reopen ID');
     const result = op === 'ls' ? await api('GET', `/api/artifacts/${enc(value)}/comments`) : await resolveComment(value, op === 'reopen');
     if (opts.json) return printJson(result);
     if (op === 'ls') for (const c of result) console.log(`${c.id}  ${c.author}${c.resolved_at ? ' [resolved]' : ''}: ${c.body}`);
@@ -429,6 +443,43 @@ const clientCommands = {
     const a = await api('POST', `/api/artifacts/${enc(name)}/visibility?to=${to}`, { auth: 'required' });
     console.log(`${a.slug} → ${a.visibility}: ${SERVER}${a.url}`);
     if (a.visibility === 'private') console.log(`share link: ${SERVER}${a.share_url}`);
+  },
+  async types([name, ...extra], opts) {
+    if (extra.length) fail('usage: types [TYPE] [--json]');
+    const all = await listTypes();
+    const one = name ? all.find((t) => t.name === name) : null;
+    if (name && !one) fail(`no page type is named '${name}'; there are: ${all.map((t) => t.name).join(', ')}`);
+    if (opts.json) return printJson(one ?? all);
+    // One type: its example, ready to save, change and publish with `new`.
+    if (one) return printJson(one.example);
+    for (const t of all) console.log(`${t.name.padEnd(12)}${t.description}`);
+    console.log('\n`types TYPE` prints an example of its content; `types TYPE --json` adds the schema.');
+  },
+  async new([type, name, file, note = ''], opts) {
+    if (!type || !name || !file || !existsSync(file)) fail('usage: new TYPE NAME CONTENT.json [NOTE] [--private]');
+    const a = await putContent(name, { type, content: readJson(file), note, visibility: opts.private ? 'private' : undefined });
+    if (a.latest_version !== 1) console.log(`'${a.slug}' was there already: this is its v${a.latest_version}`);
+    console.log(`${SERVER}${a.url} (${a.type}, v${a.latest_version})`);
+    if (a.visibility === 'private') console.log(`share link: ${SERVER}${a.share_url}`);
+  },
+  async content([op, name, file, note = ''], opts) {
+    if (!['get', 'put'].includes(op) || !name || (op === 'put' ? !file || !existsSync(file) : file)) {
+      fail('usage: content get NAME [--json] | content put NAME CONTENT.json [NOTE] [--base N]');
+    }
+    if (op === 'get') {
+      const page = await pageContent(name);
+      return printJson(opts.json ? page : page.content);
+    }
+    const a = await putContent(name, { content: readJson(file), note, base: opts.base });
+    console.log(`${SERVER}${a.url} (${a.type}, v${a.latest_version})`);
+  },
+  async cp([from, to]) {
+    if (!from || !to) fail('usage: cp FROM TO (a full page path, or a folder ending in /)');
+    if (to.endsWith('/')) to += from.split('/').at(-1);
+    to = to.replace(/^\/+/, '');
+    const a = await api('POST', `/api/artifacts/${encodeURIComponent(from)}/duplicate`, { body: JSON.stringify({ to }), auth: 'required', json: true });
+    console.log(`${from} → ${SERVER}${a.url} (your own private copy, at v1)`);
+    console.log(`share link: ${SERVER}${a.share_url}`);
   },
   async mv([from, to]) {
     if (!from || !to) fail('usage: mv FROM TO (a full page path, or a folder ending in /)');
@@ -573,6 +624,24 @@ const clientCommands = {
     const a = await restoreVersion(name, n);
     console.log(`v${a.latest_version} is now a copy of v${n}`);
   },
+  async data([op, name, key, json, ...extra], opts) {
+    const scope = opts.scope || 'shared';
+    const usage = 'usage: data ls NAME | data get NAME KEY | data set NAME KEY JSON | data rm NAME [KEY]   [--scope shared|each|mine] [--json]';
+    if (extra.length || !name || !['ls', 'get', 'set', 'rm'].includes(op) || (op === 'ls' && key) || (['get', 'set'].includes(op) && !key) || (op === 'set') !== (json != null)) fail(usage);
+    if (op === 'set') {
+      let value;
+      try { value = JSON.parse(json); } catch { fail(`the value must be JSON, e.g. '"text"', 12 or '{"a": 1}'`); }
+      const item = await setPageData(name, key, value, { scope, ifRev: opts.base != null ? Number(opts.base) : undefined });
+      return opts.json ? printJson(item) : console.log(`${key} set (rev ${item.rev})`);
+    }
+    if (op === 'rm') {
+      const r = await deletePageData(name, key, { scope });
+      return opts.json ? printJson(r) : console.log(`deleted ${r.deleted} ${r.deleted === 1 ? 'value' : 'values'}`);
+    }
+    const items = await pageData(name, { scope, key });
+    if (opts.json || op === 'get') return printJson(op === 'get' && scope !== 'each' ? items[0]?.value ?? null : items);
+    for (const i of items) console.log(`${i.key}${i.by ? `  [${i.by}]` : ''}  ${JSON.stringify(i.value)}`);
+  },
   async views([name]) {
     if (!name) fail('usage: views NAME');
     console.log(JSON.stringify(await api('GET', `/api/artifacts/${enc(name)}/views`, { auth: 'required' }), null, 2));
@@ -660,6 +729,7 @@ export async function main(argv) {
     source: { type: 'boolean', default: false },
     name: { type: 'string' },
     folder: { type: 'string' },
+    scope: { type: 'string' },
     'migrate-paths': { type: 'boolean', default: false },
     base: { type: 'string' },
     keep: { type: 'string' },

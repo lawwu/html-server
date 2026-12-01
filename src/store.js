@@ -8,11 +8,13 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import {
   API_CALL_RETENTION_DAYS, ASSET_TYPES, BOT_UA_RE, CLAIM_LINK_MINUTES, CLIENT_KINDS, GITHUB_LOGIN_RE, MAX_ASSET_BYTES, MAX_TAGS_PER_PAGE, SEARCH_WEIGHTS, TAG_RE, DEFAULT_EDITING, DEFAULT_USERNAMES, DEFAULT_VISIBILITY, EDITING_MODES, MASK_EMAILS_FOR_ANONYMOUS, MAX_COMMENT_CHARS,
+  DATA_SCOPES, LIST_LIMIT, MAX_DATA_PAGE_BYTES, MAX_DATA_READER_KEYS, MAX_DATA_SHARED_KEYS, MAX_DATA_VALUE_BYTES,
   PAGE_EXT_RE, POPULAR_WEEKS, SEARCH_SORT, SLUG_HINT, SLUG_RE, SORTS, USERNAME_RULES,
   VIEW_REPORT_DAYS, VISIBILITIES,
 } from './config.js';
 import { isPagePath, pageUrl, validatePath } from './paths.js';
 import { ACTIVE, NONE, PURGED, TRASHED, transition } from './lifecycle.js';
+import { typedContent } from './types.js';
 import {
   assetPaths, indexFolder, isMarkdown, linkCandidates, pageNameKey, noteAssets, noteLines, noteLinks, noteTags, noteTitle, parseFrontmatter, renderMarkdown,
 } from './markdown.js';
@@ -188,6 +190,21 @@ CREATE TABLE IF NOT EXISTS comments (
     resolved_at REAL                -- top-level comments only
 );
 CREATE INDEX IF NOT EXISTS comments_by_artifact ON comments (artifact_id, n);
+-- What a page keeps of what its readers do (0.22.0). scope 'shared': one value everyone reads
+-- and writes, reader ''. 'mine': one per reader, read only by them. 'each': one per reader,
+-- read by everyone (votes, sign-ups). reader: 'u<user id>', or 'a<id>' for a browser not signed in.
+-- It belongs to the page, not to a version; rev counts its changes, for compare-and-set.
+CREATE TABLE IF NOT EXISTS page_data (
+    artifact_id INTEGER NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
+    scope TEXT NOT NULL,
+    reader TEXT NOT NULL,
+    key TEXT NOT NULL,
+    value TEXT NOT NULL,            -- JSON
+    rev INTEGER NOT NULL,
+    author_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    updated_at REAL NOT NULL,
+    PRIMARY KEY (artifact_id, scope, reader, key)
+);
 CREATE TABLE IF NOT EXISTS tags (
     artifact_id INTEGER NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
     tag TEXT NOT NULL,
@@ -380,6 +397,9 @@ const COMMENT_SELECT = 'SELECT c.id, c.n AS version, c.parent_id AS parent, u.na
   + ' c.created_at, c.resolved_at FROM comments c JOIN users u ON u.id = c.author_id';
 
 
+/** Does this HTML page say it keeps data from its readers: <meta name="html-server-data" content="..."> (the content may be empty)? */
+export const keepsData = (html) => /<meta\b[^>]*\bname\s*=\s*["']?html-server-data["'\s>/]/i.test(html);
+
 export function visible(a, viewerId) {
   if (viewerId != null && a.owner_id === viewerId) return true;
   return a.state === ACTIVE && a.visibility === 'public';
@@ -491,6 +511,13 @@ export class Store {
     if (this.setting('tags_index') !== '1') { // 0.5.0: categories become each page's first tag
       this.run("INSERT OR IGNORE INTO tags (artifact_id, tag) SELECT id, category FROM artifacts WHERE category != ''");
       this.setSetting('tags_index', '1');
+    }
+    if (this.setting('page_data_readers') !== '1') {
+      // Earlier databases can retain a deleted account's reader key after its author FK was cleared.
+      this.tx(() => {
+        this.run("DELETE FROM page_data WHERE reader LIKE 'u%' AND author_id IS NULL");
+        this.setSetting('page_data_readers', '1');
+      });
     }
     this.ensureSearchIndex(); // after the tags: they're searchable
     this.ensureLinks();
@@ -980,6 +1007,7 @@ export class Store {
       const u = this.one('SELECT id FROM users WHERE name = ?', name);
       if (!u) throw new ApiError(404, 'no such user');
       for (const { id } of this.all('SELECT id FROM artifacts WHERE owner_id = ?', u.id)) this.search.remove(this, id);
+      this.run('DELETE FROM page_data WHERE reader = ?', `u${u.id}`);
       this.run('DELETE FROM users WHERE id = ?', u.id);
     });
     this.vocab = null;
@@ -1091,8 +1119,9 @@ export class Store {
    * is refused with a "did you mean": that's almost always the page the uploader meant.
    * `base`: the version the uploader started from; refuse if someone has added one since.
    * `renameFrom`: the uploader's page that this is, renamed in case only (sync sends it).
+   * `create`: refuse if a page of this name exists (duplicate or typed-page creation).
    */
-  putVersion(userId, slug, doc, { title, note = '', visibility, base, source, nameKey, path, renameFrom, basePath, bundle, restoreFilesFrom } = {}) {
+  putVersion(userId, slug, doc, { title, note = '', visibility, base, source, nameKey, path, renameFrom, basePath, bundle, restoreFilesFrom, create = false } = {}) {
     validatePath(slug);
     if (this.oldAddress(slug)) throw new ApiError(409, 'this address has moved; fetch the current page address before publishing');
     if (visibility != null && !VISIBILITIES.includes(visibility)) {
@@ -1108,6 +1137,8 @@ export class Store {
         this.run('UPDATE artifacts SET slug = ? WHERE id = ?', slug, old.id);
         a = this.one(`${SELECT} WHERE a.slug = ?`, slug);
       }
+      // Create-only callers require a new page, even when the user owns the existing one.
+      if (a && create) throw new ApiError(409, `'${slug}' already exists; pick another name`);
       if (a && !this.canEdit(a, userId)) { // someone else's: say whose only if this user can see the page
         throw new ApiError(409, `'${slug}' is taken${visible(a, userId) ? ` by ${a.owner}` : ''}; pick another file name`);
       }
@@ -1196,6 +1227,24 @@ export class Store {
     });
     this.changed();
     return this.describe(slug, userId);
+  }
+
+  /**
+   * A copy of a page the user can read, as a new private page of their own: v1 is the
+   * source's latest version with the files published beside it. History, comments, tags
+   * added by hand, views and the share link stay with the original. Never a new version of
+   * a page that exists: the name must be free.
+   */
+  duplicate(userId, slug, to) {
+    const a = this.readable(slug, userId);
+    if (a.state !== ACTIVE) throw new ApiError(409, 'restore the page before copying it');
+    validatePath(to);
+    const [was, will] = [a.slug, to].map((s) => (s.match(PAGE_EXT_RE)?.[0] || '').toLowerCase());
+    if (was !== will && !(was === '' && /^\.html?$/.test(will))) throw new ApiError(400, `a copy keeps the file extension: name it like '${a.slug.split('/').at(-1)}'`);
+    const n = a.latest_version, doc = this.version(a, n);
+    const files = this.all('SELECT path, data FROM bundle_files WHERE artifact_id = ? AND n = ?', a.id, n);
+    const bundle = files.length ? new Map(files.map((f) => [f.path, f.path === 'index.html' ? doc : Buffer.from(f.data)])) : null;
+    return this.putVersion(userId, to, doc, { note: `copied from ${a.slug} v${n}`, visibility: 'private', bundle, create: true });
   }
 
   /** All moves are atomic, including a bulk selection. Old addresses remain reserved. */
@@ -1327,6 +1376,7 @@ export class Store {
       can_move: a.owner_id === viewerId && a.state === ACTIVE,
       moves: this.all('SELECT old_path, new_path, created_at FROM moves WHERE artifact_id = ? ORDER BY id', a.id),
       can_edit: this.canEdit(a, viewerId), // for the viewer: may they add or restore versions?
+      synced: !!a.source, // kept in step with a folder by `sync`: an edit made here is replaced by the next one
       versions: versions.map((v) => ({ ...v, author: v.author ? displayName(v.author, viewerId) : '(deleted user)' })),
     };
   }
@@ -1950,13 +2000,109 @@ export class Store {
     const [oldDoc, newDoc] = [this.version(a, fromN), this.version(a, toN)].map((b) => b.toString('utf8'));
     // "Visible text" for a note is its Markdown source, which already reads as text.
     const lines = of === 'source' ? (d) => d.split(/\r?\n/) : isMarkdown(a.slug) ? noteLines
-      : isNotebook(a.slug) ? (d) => noteLines(notebookMarkdown(parseNotebook(d))) : extractLines; // a notebook: its cells, read as Markdown
+      : isNotebook(a.slug) ? (d) => noteLines(notebookMarkdown(parseNotebook(d)))  // a notebook: its cells, read as Markdown
+      // A page made from a type draws its content with a script: what changed is its content, as JSON, a value to a line.
+      : (d) => { const typed = typedContent(d); return typed ? JSON.stringify(typed.content, null, 2).split('\n') : extractLines(d); };
     const documents = [oldDoc, newDoc].map(lines);
     for (const [i, version] of [fromN, toN].entries()) {
       const files = this.all("SELECT path, sha256 FROM bundle_files WHERE artifact_id = ? AND n = ? AND path != 'index.html' ORDER BY path", a.id, version);
       if (files.length) documents[i].push('', 'Bundled files', ...files.map((f) => `${f.path}  ${f.sha256}`));
     }
     return [fromN, toN, ...documents];
+  }
+
+  // --- page data -------------------------------------------------------------------
+  /**
+   * Who may do what with a page's data. Reading it takes being able to read the page. The
+   * owner may always write. Anyone else may only on a page that says it keeps data
+   * (<meta name="html-server-data">, in its latest version): their own values ('mine') whoever
+   * they are, and 'each' and 'shared' when signed in, or anyone when the page says
+   * shared-write=anyone; shared-write=owner keeps 'shared' to the owner.
+   * `anon`: the id a browser that isn't signed in keeps for itself.
+   */
+  #dataAccess(slug, viewerId, scope, anon, write) {
+    if (!DATA_SCOPES.includes(scope)) throw new ApiError(400, `scope must be one of ${DATA_SCOPES.join(', ')}`);
+    const a = this.readable(slug, viewerId);
+    if (a.state !== ACTIVE) throw new ApiError(404, 'no such artifact');
+    if (anon != null && !/^[A-Za-z0-9_-]{16,64}$/.test(anon)) throw new ApiError(400, 'bad reader id');
+    const reader = scope === 'shared' ? '' : viewerId != null ? `u${viewerId}` : anon != null ? `a${anon}` : null;
+    const owner = viewerId != null && a.owner_id === viewerId;
+    if (write && !owner) {
+      const html = this.version(a, a.latest_version).toString('utf8');
+      if (!keepsData(html)) throw new ApiError(403, `'${a.slug}' doesn't keep data from its readers; its owner can write to it`);
+      const mode = metaContent(html, 'html-server-data').match(/\bshared-write\s*=\s*(anyone|signed-in|owner)\b/)?.[1] ?? 'signed-in';
+      if (scope === 'shared' && mode === 'owner') throw new ApiError(403, `only ${a.owner} writes this page's shared data`);
+      if (scope !== 'mine' && viewerId == null && mode !== 'anyone') throw new ApiError(401, 'sign in to write this');
+    }
+    if (reader == null && (write || scope === 'mine')) throw new ApiError(401, 'sign in to keep data of your own on this page');
+    return { a, reader, owner };
+  }
+
+  #dataItem(r, reader, viewerId) {
+    return {
+      key: r.key, value: JSON.parse(r.value), rev: r.rev, updated_at: r.updated_at,
+      by: r.author ? displayName(r.author, viewerId) : null,
+      ...(r.scope === 'each' ? { mine: r.reader === reader } : {}),
+    };
+  }
+
+  /** A page's data in one scope, by key: 'shared' and 'mine' one item a key; 'each' every reader's. `key` narrows it to one. */
+  pageData(slug, viewerId, scope, { key, anon } = {}) {
+    const { a, reader } = this.#dataAccess(slug, viewerId, scope, anon, false);
+    const rows = this.all('SELECT d.scope, d.reader, d.key, d.value, d.rev, d.updated_at, u.name AS author FROM page_data d'
+      + ' LEFT JOIN users u ON u.id = d.author_id WHERE d.artifact_id = ? AND d.scope = ?'
+      + `${scope === 'each' ? '' : ' AND d.reader = ?'}${key != null ? ' AND d.key = ?' : ''} ORDER BY d.key, d.updated_at, d.reader`,
+    ...[a.id, scope, ...(scope === 'each' ? [] : [reader]), ...(key != null ? [key] : [])]);
+    return rows.map((r) => this.#dataItem(r, reader, viewerId));
+  }
+
+  /**
+   * Set one value. `ifRev`: the rev it was read at (0: it must not be there yet); refused with
+   * a 409 if it has changed since, so two readers adding to one list don't lose either's.
+   */
+  setPageData(slug, viewerId, scope, key, value, { anon, ifRev } = {}) {
+    const { a, reader } = this.#dataAccess(slug, viewerId, scope, anon, true);
+    if (typeof key !== 'string' || !/^[\w.:/-]{1,200}$/.test(key)) throw new ApiError(400, 'a key is 1-200 letters, digits or _ . : / -');
+    if (value === undefined) throw new ApiError(400, 'give a value (any JSON)');
+    if (ifRev != null && !Number.isSafeInteger(ifRev)) throw new ApiError(400, 'if_rev must be a whole number');
+    const json = JSON.stringify(value);
+    const bytes = Buffer.byteLength(json);
+    if (bytes > MAX_DATA_VALUE_BYTES) throw new ApiError(413, `a value is at most ${MAX_DATA_VALUE_BYTES / 1024} KB as JSON`);
+    return this.tx(() => {
+      const where = 'artifact_id = ? AND scope = ? AND reader = ? AND key = ?', at = [a.id, scope, reader, key];
+      const old = this.one(`SELECT rev, value FROM page_data WHERE ${where}`, ...at);
+      if (ifRev != null && (old?.rev ?? 0) !== ifRev) {
+        throw new ApiError(409, old ? `'${key}' is at rev ${old.rev} now, but you read rev ${ifRev}; read it again` : `'${key}' is no longer there; read it again`);
+      }
+      if (!old) {
+        const keys = this.one('SELECT COUNT(*) AS n FROM page_data WHERE artifact_id = ? AND scope = ? AND reader = ?', a.id, scope, reader).n;
+        const most = scope === 'shared' ? MAX_DATA_SHARED_KEYS : MAX_DATA_READER_KEYS;
+        if (keys >= most) throw new ApiError(413, `this page keeps at most ${most} ${scope === 'shared' ? 'shared keys' : 'keys for each reader'}`);
+      }
+      const size = this.one('SELECT COALESCE(SUM(octet_length(value)), 0) AS n FROM page_data WHERE artifact_id = ?', a.id).n;
+      if (Number(size) - (old ? Buffer.byteLength(old.value) : 0) + bytes > MAX_DATA_PAGE_BYTES) throw new ApiError(413, `this page's data is full (${MAX_DATA_PAGE_BYTES / 1024 / 1024} MB)`);
+      const rev = (old?.rev ?? 0) + 1, t = now();
+      if (old) this.run(`UPDATE page_data SET value = ?, rev = ?, author_id = ?, updated_at = ? WHERE ${where}`, json, rev, viewerId, t, ...at);
+      else this.run('INSERT INTO page_data (artifact_id, scope, reader, key, value, rev, author_id, updated_at) VALUES (?,?,?,?,?,?,?,?)', ...at, json, rev, viewerId, t);
+      const row = this.one('SELECT d.scope, d.reader, d.key, d.value, d.rev, d.updated_at, u.name AS author FROM page_data d'
+        + ` LEFT JOIN users u ON u.id = d.author_id WHERE d.${where.replace(/ AND /g, ' AND d.')}`, ...at);
+      return this.#dataItem(row, reader, viewerId);
+    });
+  }
+
+  /**
+   * Delete one's value at `key` (in 'shared', everyone's one value). With no key, the page's
+   * owner empties the whole scope, every reader's values included. Returns how many went.
+   */
+  deletePageData(slug, viewerId, scope, key, { anon } = {}) {
+    const { a, reader, owner } = this.#dataAccess(slug, viewerId, scope, anon, true);
+    if (key == null) {
+      if (!owner) throw new ApiError(403, `only ${a.owner} can empty this page's data; give a key to delete your own`);
+      const where = 'FROM page_data WHERE artifact_id = ? AND scope = ?';
+      return this.tx(() => { const { n } = this.one(`SELECT COUNT(*) AS n ${where}`, a.id, scope); this.run(`DELETE ${where}`, a.id, scope); return Number(n); });
+    }
+    const where = 'FROM page_data WHERE artifact_id = ? AND scope = ? AND reader = ? AND key = ?', at = [a.id, scope, reader, key];
+    return this.tx(() => { const { n } = this.one(`SELECT COUNT(*) AS n ${where}`, ...at); this.run(`DELETE ${where}`, ...at); return Number(n); });
   }
 
   // --- comments --------------------------------------------------------------------
@@ -1966,6 +2112,29 @@ export class Store {
       ? this.all(`${COMMENT_SELECT} WHERE c.artifact_id = ? AND c.n = ? ORDER BY c.id`, a.id, n)
       : this.all(`${COMMENT_SELECT} WHERE c.artifact_id = ? ORDER BY c.id`, a.id))
       .map((c) => ({ ...c, author: displayName(c.author, viewerId) }));
+  }
+
+  /**
+   * The comments waiting on a user: open (unresolved) top-level comments on their own active
+   * pages, newest first, each with its replies and whether the page has moved on since
+   * (`stale`: it was made on an older version). `slug`: one page's, which may be anyone's the
+   * user may edit. `since`: only comments made after that time.
+   */
+  openComments(userId, { slug, since, limit = LIST_LIMIT } = {}) {
+    const page = slug != null ? this.editable(slug, userId) : null;
+    if (since != null && !Number.isFinite(since)) throw new ApiError(400, 'since must be a time');
+    const where = `c.parent_id IS NULL AND c.resolved_at IS NULL AND a.state = ? AND ${page ? 'a.id = ?' : 'a.owner_id = ?'}${since != null ? ' AND c.created_at > ?' : ''}`;
+    const args = [ACTIVE, page ? page.id : userId, ...(since != null ? [since] : [])];
+    const from = 'FROM comments c JOIN artifacts a ON a.id = c.artifact_id';
+    const rows = this.all(`SELECT c.id, c.n AS version, c.body, c.created_at, u.name AS author, a.slug, a.title, a.latest_version ${from}`
+      + ` JOIN users u ON u.id = c.author_id WHERE ${where} ORDER BY c.created_at DESC, c.id DESC LIMIT ?`, ...args, limit);
+    const replies = this.all(`SELECT r.id, r.parent_id, r.body, r.created_at, u.name AS author FROM comments r JOIN comments c ON c.id = r.parent_id`
+      + ` JOIN artifacts a ON a.id = c.artifact_id JOIN users u ON u.id = r.author_id WHERE ${where} ORDER BY r.id`, ...args);
+    return rows.map((c) => ({
+      id: c.id, page: c.slug, title: c.title, url: pageUrl(c.slug), version: c.version, latest_version: c.latest_version, stale: c.version < c.latest_version,
+      author: displayName(c.author, userId), body: c.body, created_at: c.created_at,
+      replies: replies.filter((r) => r.parent_id === c.id).map((r) => ({ id: r.id, author: displayName(r.author, userId), body: r.body, created_at: r.created_at })),
+    }));
   }
 
   addComment(userId, slug, body, n, parentId) {

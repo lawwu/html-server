@@ -20,4 +20,10 @@ HTML Server publishes pages, keeps their versions, and links them into a shared 
 
 **Sync**: Reconciliation of a source folder with its published pages and assets. A dry run previews changes; pruning moves missing pages from that source into the trash.
 
+**Page bar**: The site's one slim bar over an HTML page opened on its own: the page's name with its menu, whose it is, comments and Share. Trusted site chrome; the page under it is sandboxed and can't reach it.
+
+**Page data**: What an HTML page keeps of what its readers do, by key, in three scopes: a reader's own (mine), every reader's own read by all (each), and one value for everyone (shared). It belongs to the page, not to a version.
+
 **Page delivery**: Preparing a page for a viewer, including its version, presentation mode and permitted surrounding content. Trusted site chrome remains distinct from sandboxed page content.
+
+**Page type**: A ready-made page (slides, dashboard) that draws a JSON document, the page's **content**. Publishing sends the content; the server writes the HTML page from the type's template, and that page is versioned like any other.

@@ -257,6 +257,13 @@ export function setUploadLimits({ body, asset }) {
 export const MAX_INLINE_BYTES = 3 * 1024 * 1024;
 
 export const MAX_COMMENT_CHARS = 10_000;
+// Page data (what a page keeps of what its readers do): a value at most this big as JSON,
+// this many keys of everyone's and of each reader's, and this much in all, per page.
+export const MAX_DATA_VALUE_BYTES = 64 * 1024;
+export const MAX_DATA_SHARED_KEYS = 1000;
+export const MAX_DATA_READER_KEYS = 100;
+export const MAX_DATA_PAGE_BYTES = 5 * 1024 * 1024;
+export const DATA_SCOPES = ['mine', 'each', 'shared'];
 export const DIFF_CONTEXT_LINES = 3;
 // The most work one diff may take, so none holds up the server (each limit is about 0.13 s
 // on an M1 Max). Up to DIFF_MAX_CELLS lines × lines, an exact table of what the versions

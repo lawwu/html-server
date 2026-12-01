@@ -42,6 +42,9 @@ async function req(method, path, { body, token, ua = BROWSER, raw = false } = {}
 }
 const put = (slug, html, token = admin, query = '') => req('PUT', `/api/artifacts/${slug}${query}`, { body: html, token });
 const slugs = (items) => items.map((i) => i.slug);
+// A time that many days back, at local noon: calls a minute or two apart are then on one local day
+// whenever the test runs (just before a local midnight they'd fall on two, and daily totals would split).
+const noonDaysAgo = (days) => { const d = new Date(Date.now() - days * 86400e3); d.setHours(12, 0, 0, 0); return d.getTime() / 1000; };
 const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478da63f8ffff3f0005fe02fea7d6a4a00000000049454e44ae426082', 'hex');
 /** The graph's edges as "from>to" page names, sorted, as this token's owner (or anyone, without one) sees them. */
 const graphEdges = async (token) => {
@@ -574,7 +577,7 @@ test('footer and docs link to the GitHub release that is running, not the reposi
 test('cards put the category chip beside the title', async () => {
   await put('c.html', '<title>Chart</title><meta name="category" content="data-viz">');
   assert.match((await req('GET', '/'))[1],
-    /<div class="head"><h2><a href="\/pages\/c.html\?raw=1">Chart<\/a><\/h2>\s*<span class="tags"><a class="tag" href="\/\?category=data-viz">Data visualization<\/a><\/span><\/div>/);
+    /<div class="head"><h2><a href="\/pages\/c.html\?bar=1">Chart<\/a><\/h2>\s*<span class="tags"><a class="tag" href="\/\?category=data-viz">Data visualization<\/a><\/span><\/div>/);
 });
 
 test('graph: pages and the links between them, visibility-aware, local or global', async () => {
@@ -632,7 +635,7 @@ test('search highlights matched words in titles and snippets, typos included', a
   assert.equal(hits[0].title_highlight, '[Draft] Family [budget]'); // the API: [brackets]
   assert.match(hits[0].snippet, /monthly \[budget\] review/);
   const [, frag] = await req('GET', '/?q=budgt&fragment=1');
-  assert.match(frag, /<h2><a href="\/pages\/fam.html\?raw=1">\[Draft\] Family <mark>budget<\/mark><\/a><\/h2>/); // literal [Draft] stays text
+  assert.match(frag, /<h2><a href="\/pages\/fam.html\?bar=1">\[Draft\] Family <mark>budget<\/mark><\/a><\/h2>/); // literal [Draft] stays text
   assert.match(frag, /monthly <mark>budget<\/mark> review/);
   assert.equal((await req('GET', '/api/artifacts'))[1][0].title_highlight, undefined); // not searching: no highlight fields
 });
@@ -794,7 +797,7 @@ test('API usage: each /api call recorded by kind of client, shown to admins only
   assert.equal((await call('/stats/usage')).status, 401);
 
   // Past the retention period a request's details go, but it stays counted in the daily totals, for good.
-  const old = Date.now() / 1000 - 200 * 86400;
+  const old = noonDaysAgo(200);
   const insert = (at, status) => store.run('INSERT INTO api_calls (at, client, name, method, route, status, user_id) VALUES (?,?,?,?,?,?,?)',
     at, 'mcp', 'get_page', 'GET', '/api/old', status, 1);
   insert(old, 200); insert(old + 60, 404);
@@ -866,7 +869,7 @@ test('People: who made API calls and, with track-people on, who viewed which pag
   assert.doesNotMatch(panel, /Pal private/);
 
   // Past the detailed rows' 90 days, each person's calls are kept as daily totals, while tracking is on.
-  const old = Date.now() / 1000 - 200 * 86400;
+  const old = noonDaysAgo(200);
   const insert = (at) => store.run('INSERT INTO api_calls (at, client, name, method, route, status, user_id) VALUES (?,?,?,?,?,?,?)',
     at, 'mcp', 'get_page', 'GET', '/api/artifacts/<slug>', 404, palId);
   insert(old);
@@ -912,7 +915,7 @@ test('home shows the page count; header links to GitHub with the version', async
   assert.match(page, /<div class="cards" data-count="2 pages · 1 featured">/); // what live search shows when the box is cleared
   assert.match((await req('GET', '/?q=one'))[1], /<p id="count"[^>]*>1 match<\/p>/);
   assert.doesNotMatch(page, /class="gh"|github\.com\/lawwu\/html-server"/); // no repository link in the top bar (the footer names the release)
-  assert.match((await req('GET', '/gallery'))[1], /<p id="count" class="meta">34 example pages<\/p>/);
+  assert.match((await req('GET', '/gallery'))[1], /<p id="count" class="meta">37 example pages<\/p>/);
   // The featured essay, then the three maps of content, lead the gallery and its filters.
   assert.deepEqual(examples().slice(0, 4).map((e) => e.category), ['featured', 'moc', 'moc', 'moc']);
   assert.match((await req('GET', '/gallery'))[1], /Featured <span>1<\/span>[^]*?Maps of content <span>3<\/span>[^]*?Architecture/);
@@ -1116,12 +1119,25 @@ test('an HTML page opened from the site or with ?frame=1 gets the frame; other t
     assert.match(h.get('content-security-policy'), /sandbox/);
     assert.doesNotMatch(raw, /data-html-server-in-frame/, `${path} ${dest}`); // only in the frame
   }
-  // Opened from outside the site (typed, shared, or a link inside a sandboxed page): the page on its own.
+  // Opened from outside the site (typed, shared, or a link inside a sandboxed page): the page on
+  // its own under the page bar, which is the server's own page; the page inside stays sandboxed.
   for (const site of ['none', 'cross-site', null]) {
     const [alone, h] = await get('/pages/framed', 'document', site);
-    assert.match(alone, /<p>inside<\/p>/, String(site));
-    assert.match(h.get('content-security-policy'), /sandbox/);
+    assert.match(alone, /<header class="page-bar">/, String(site));
+    assert.match(alone, /<iframe class="page-frame" src="\/pages\/framed.html\?embed=bar" title="Framed"><\/iframe>/);
+    assert.doesNotMatch(alone, /<p>inside<\/p>|id="left-sidebar"/);
+    assert.equal(h.get('content-security-policy'), null);
   }
+  const [bar] = await get('/pages/framed?bar=1', 'document'); // what a card on the home page opens
+  assert.match(bar, /<header class="page-bar">/);
+  assert.match(bar, /<a role="menuitem" href="\/api\/artifacts\/framed.html\/versions\/1\?download=1" download>Download<\/a>/);
+  assert.match(bar, /<button type="button" role="menuitem" data-act="trash" class="danger" hidden>/); // owner's actions wait for the API to say so
+  const [under, uh] = await get('/pages/framed?embed=bar', 'iframe');
+  assert.match(under, /<p>inside<\/p>/);
+  assert.match(uh.get('content-security-policy'), /sandbox/);
+  assert.match(under, /<script data-html-server-in-frame>/); // its links and ⌘K reach the tab through the bar
+  assert.doesNotMatch(under, /data-html-server-embed|responsive-embedded-sizing/); // window height: nothing to size
+  assert.match(bar, /e.data\?.htmlServer!=='go'\)return;[^<]*navigator.userActivation\?.isActive===true\)location.assign\(u.href\)/);
   assert.match((await get('/pages/framed?frame=1', 'document', 'none'))[0], /<iframe class="page-frame auto"/);
   // In the frame, the page opts in to responsive iframes and reports its height.
   const [embedded] = await get('/pages/framed?embed=1', 'iframe');
@@ -1140,6 +1156,293 @@ test('an HTML page opened from the site or with ?frame=1 gets the frame; other t
   assert.match(note, /<h1 class="article-title">Points<\/h1>/);
   assert.doesNotMatch(note, /<iframe class="page-frame"/);
   assert.doesNotMatch(note, />Random<\/a>/);
+});
+
+test('open comments: what is waiting on your pages, with replies and whether the page moved on', async () => {
+  const user = async (name) => (await req('POST', '/api/users', { body: JSON.stringify({ name }), token: admin }))[1].token;
+  const [bob, cat] = [await user('bob'), await user('cat')];
+  await put('plan.html', '<title>Plan</title><p>one</p>');
+  await put('bobs.html', '<title>Bobs</title><p>b</p>', bob);
+  await put('gone.html', '<title>Gone</title><p>g</p>');
+  const say = async (page, body, token, extra = {}) => (await req('POST', `/api/artifacts/${page}/comments`, { token, body: JSON.stringify({ body, ...extra }) }))[1];
+  const first = await say('plan.html', 'Tighten the intro', bob);
+  await say('plan.html', 'Agreed', cat, { parent: first.id });
+  const done = await say('plan.html', 'Typo in the title', cat);
+  await req('POST', `/api/comments/${done.id}/resolve`, { token: admin });
+  await say('bobs.html', 'On bob\'s page', admin);
+  await say('gone.html', 'On a trashed page', bob);
+  await req('DELETE', '/api/artifacts/gone.html', { token: admin });
+  await put('plan.html', '<title>Plan</title><p>two</p>');
+  const second = await say('plan.html', 'Now add dates', cat);
+  const open = async (token, query = '') => (await req('GET', `/api/comments${query}`, { token }))[1];
+
+  // The owner's queue: open ones on their active pages, newest first; not resolved ones, replies as replies, nor other people's pages.
+  const mine = await open(admin);
+  assert.equal(mine.count, 2);
+  assert.deepEqual(mine.comments.map((c) => [c.id, c.page, c.url, c.version, c.latest_version, c.stale, c.author, c.body, c.replies.map((r) => `${r.author}: ${r.body}`)]), [
+    [second.id, 'plan.html', '/pages/plan.html', 2, 2, false, 'cat', 'Now add dates', []],
+    [first.id, 'plan.html', '/pages/plan.html', 1, 2, true, 'bob', 'Tighten the intro', ['cat: Agreed']],
+  ]);
+  assert.deepEqual((await open(bob)).comments.map((c) => c.body), ['On bob\'s page']);
+  assert.deepEqual(await open(cat), { count: 0, comments: [] });
+  assert.equal((await req('GET', '/api/comments'))[0], 401);
+  assert.equal((await req('GET', '/api/comments?state=resolved', { token: admin }))[0], 400);
+  // One page, which must be one the asker may edit; and only what came after a time.
+  assert.deepEqual((await open(admin, '?page=plan.html')).comments.map((c) => c.id), [second.id, first.id]);
+  assert.equal((await req('GET', '/api/comments?page=plan.html', { token: bob }))[0], 403);
+  assert.deepEqual((await open(admin, `?since=${second.created_at - 0.0001}`)).comments.map((c) => c.id), [second.id]);
+  assert.deepEqual((await open(admin, `?since=${encodeURIComponent(new Date(Date.now() + 60000).toISOString())}`)).comments, []);
+  assert.equal((await req('GET', '/api/comments?since=yesterday', { token: admin }))[0], 400);
+  // Resolving takes it off the queue; reopening puts it back.
+  await req('POST', `/api/comments/${first.id}/resolve`, { token: admin });
+  assert.deepEqual((await open(admin)).comments.map((c) => c.id), [second.id]);
+  await req('POST', `/api/comments/${first.id}/resolve?undo=1`, { token: admin });
+  assert.equal((await open(admin)).count, 2);
+});
+
+test('editing a note: an Edit link, a preview that stores nothing, and a save that never overwrites', async () => {
+  const bob = (await req('POST', '/api/users', { body: JSON.stringify({ name: 'bob' }), token: admin }))[1].token;
+  await put('guide.md', '# Guide\n\nFirst [[other]] draft');
+  await put('other.md', '# Other');
+  await put('nb.ipynb', JSON.stringify({ nbformat: 4, cells: [{ cell_type: 'markdown', source: ['# NB'] }] }));
+  await put('page.html', '<title>Page</title><p>html</p>');
+  await put('synced.md', '# Synced', admin, '?source=garden&path=synced.md');
+  const note = (await req('GET', '/pages/guide.md'))[1];
+  assert.match(note, /<a href="\/review\/guide.md\?edit=1" target="_top">Edit<\/a>/);
+  await put('guide.md', '# Guide\n\nSecond draft');
+  assert.doesNotMatch((await req('GET', '/pages/guide.md?v=1'))[1], /\?edit=1"/); // an old version is restored, not edited
+  for (const name of ['nb.ipynb', 'synced.md']) assert.doesNotMatch((await req('GET', `/pages/${name}`))[1], /\?edit=1"/, name);
+  assert.equal((await req('GET', '/api/artifacts/synced.md'))[1].synced, true);
+  assert.equal((await req('GET', '/api/artifacts/guide.md'))[1].synced, false);
+  const [, editor, eh] = await req('GET', '/review/guide.md?edit=1');
+  assert.match(editor, /<textarea id="source"[^>]*><\/textarea>[^]*<iframe id="preview" title="Preview" sandbox=""><\/iframe>[^]*\/_static\/edit\.js/);
+  assert.equal(eh.get('content-security-policy'), null); // the editor is the site's own page
+  assert.match((await req('GET', '/review/guide.md'))[1], /id="comments"/); // without ?edit, the review page as ever
+
+  const preview = (name, body, token) => req('POST', `/api/artifacts/${name}/preview`, { body, token });
+  const [s, html, h] = await preview('guide.md', '# Draft title\n\nA *new* line and [[other]]\n\n<script>window.pwned=1</script>', admin);
+  assert.equal(s, 200);
+  assert.match(html, /<h1 class="article-title">Draft title<\/h1>/);
+  assert.match(html, /<em>new<\/em> line and <a [^>]*href="\/pages\/other.md"/); // links resolve as the saved note's would
+  assert.doesNotMatch(html, /id="left-sidebar"|class="backlinks"/); // just the note
+  assert.equal(h.get('content-security-policy'), 'sandbox'); // and none of its scripts run
+  assert.equal(h.get('cache-control'), 'no-store');
+  assert.deepEqual([(await req('GET', '/api/artifacts/guide.md'))[1].latest_version, (await req('GET', '/api/artifacts/guide.md'))[1].title], [2, 'Guide']); // nothing stored
+  assert.equal((await preview('guide.md', '# x'))[0], 401);
+  assert.equal((await preview('guide.md', '# x', bob))[0], 403); // only who may save it
+  assert.equal((await preview('page.html', '# x', admin))[0], 400);
+  assert.equal((await preview('nb.ipynb', '# x', admin))[0], 400);
+  assert.equal((await preview('nope.md', '# x', admin))[0], 404);
+
+  // What the editor's Save sends: the version it started from. Someone else's save in between is never overwritten.
+  assert.equal((await put('guide.md', '# Guide\n\nThird, by the editor', admin, '?base=2&note=tighten'))[0], 200);
+  const [stale, refused] = await put('guide.md', '# Guide\n\nFrom an older tab', admin, '?base=2');
+  assert.equal(stale, 409);
+  assert.match(refused.error, /is at v3 now, but you started from v2/);
+  assert.match((await req('GET', '/api/artifacts/guide.md/versions/3'))[1], /Third, by the editor/);
+});
+
+test('page data: who may read and write what a page keeps, compare-and-set, and limits', async () => {
+  const user = async (name) => (await req('POST', '/api/users', { body: JSON.stringify({ name }), token: admin }))[1].token;
+  const [bob, cat] = [await user('bob'), await user('cat')];
+  const KEEPS = '<title>Poll</title><meta name="html-server-data" content=""><p>poll</p>';
+  await put('poll.html', KEEPS);
+  await put('plain.html', '<title>Plain</title><p>no data</p>');
+  await put('secret.html', KEEPS, admin, '?visibility=private');
+  await put('open.html', KEEPS.replace('content=""', 'content="shared-write=anyone"'));
+  await put('closed.html', KEEPS.replace('content=""', 'content="shared-write=owner"'));
+  const READER = 'r'.repeat(24), OTHER = 's'.repeat(24);
+  const call = async (method, path, { token, reader, body } = {}) => {
+    const r = await fetch(base + path, { method, body: body && JSON.stringify(body), headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(reader ? { 'X-Reader': reader } : {}) } });
+    return [r.status, await r.json()];
+  };
+  const set = (page, scope, key, value, who = {}, extra = {}) => call('PUT', `/api/artifacts/${page}/data`, { ...who, body: { scope, key, value, ...extra } });
+  const get = async (page, scope, who = {}, key) => (await call('GET', `/api/artifacts/${page}/data?scope=${scope}${key ? `&key=${key}` : ''}`, who))[1].items;
+  const status = async (...args) => (await set(...args))[0];
+
+  // each: one value per reader, read by everyone, with whose it is. Writing one's own never touches another's.
+  assert.deepEqual((await set('poll.html', 'each', 'vote', 'pizza', { token: bob }))[1], { key: 'vote', value: 'pizza', rev: 1, updated_at: (await get('poll.html', 'each'))[0].updated_at, by: 'bob', mine: true });
+  await set('poll.html', 'each', 'vote', 'sushi', { token: cat });
+  await set('poll.html', 'each', 'vote', 'ramen', { token: bob });
+  assert.deepEqual((await get('poll.html', 'each', {}, 'vote')).map((i) => [i.by, i.value, i.rev, i.mine]).sort(), [['bob', 'ramen', 2, false], ['cat', 'sushi', 1, false]]);
+  assert.deepEqual((await get('poll.html', 'each', { token: cat })).filter((i) => i.mine).map((i) => i.value), ['sushi']);
+  assert.equal(await status('poll.html', 'each', 'vote', 'x'), 401); // a guest signs in to vote, unless the page says anyone may
+  assert.equal(await status('open.html', 'each', 'vote', 'x', { reader: READER }), 200);
+  assert.deepEqual((await get('open.html', 'each')).map((i) => [i.by, i.value]), [[null, 'x']]);
+
+  // mine: a reader's alone, signed in or not; a guest's browser keeps an id for it.
+  assert.equal(await status('poll.html', 'mine', 'step', 3, { token: bob }), 200);
+  assert.equal(await status('poll.html', 'mine', 'step', 1, { reader: READER }), 200);
+  assert.deepEqual((await get('poll.html', 'mine', { token: bob })).map((i) => i.value), [3]);
+  assert.deepEqual((await get('poll.html', 'mine', { reader: READER })).map((i) => i.value), [1]);
+  assert.deepEqual(await get('poll.html', 'mine', { reader: OTHER }), []);
+  assert.deepEqual(await get('poll.html', 'mine', { token: cat }), []);
+  assert.equal((await call('GET', '/api/artifacts/poll.html/data?scope=mine'))[0], 401);
+  assert.equal((await call('GET', '/api/artifacts/poll.html/data?scope=mine', { reader: 'short' }))[0], 400);
+
+  // shared: one value everyone reads; signed-in readers write it, and if_rev keeps two writers from losing one's change.
+  assert.equal(await status('poll.html', 'shared', 'list', ['a'], { token: bob }, { if_rev: 0 }), 200);
+  assert.equal(await status('poll.html', 'shared', 'list', ['b'], { token: cat }, { if_rev: 0 }), 409);
+  assert.equal(await status('poll.html', 'shared', 'list', ['a', 'b'], { token: cat }, { if_rev: 1 }), 200);
+  assert.deepEqual((await get('poll.html', 'shared')).map((i) => [i.key, i.value, i.rev, i.by]), [['list', ['a', 'b'], 2, 'cat']]);
+  assert.equal(await status('poll.html', 'shared', 'list', []), 401);
+  assert.equal(await status('open.html', 'shared', 'list', [1], { reader: READER }), 200);
+  assert.equal(await status('closed.html', 'shared', 'list', [1], { token: bob }), 403);
+  assert.equal(await status('closed.html', 'each', 'vote', 1, { token: bob }), 200);
+  assert.equal(await status('closed.html', 'shared', 'list', [1], { token: admin }), 200);
+
+  // A page that doesn't say it keeps data takes only its owner's (an agent feeding a page); a private page is its owner's.
+  assert.equal(await status('plain.html', 'mine', 'k', 1, { token: bob }), 403);
+  assert.equal(await status('plain.html', 'shared', 'numbers', { signups: 12 }, { token: admin }), 200);
+  assert.deepEqual((await get('plain.html', 'shared'))[0].value, { signups: 12 });
+  assert.equal(await status('secret.html', 'shared', 'k', 1, { token: bob }), 404);
+  assert.equal((await call('GET', '/api/artifacts/secret.html/data'))[0], 404);
+  assert.equal(await status('secret.html', 'shared', 'k', 1, { token: admin }), 200);
+
+  // Removing an account releases its per-reader keys, including on other people's pages.
+  const departing = await user('departing');
+  await set('poll.html', 'mine', 'draft', 'private', { token: departing });
+  await set('poll.html', 'each', 'reply', 'answer', { token: departing });
+  await req('DELETE', '/api/users/departing', { token: admin });
+  assert.deepEqual(await get('poll.html', 'mine', { token: await user('next-reader') }), []);
+  assert.deepEqual(await get('poll.html', 'each', {}, 'reply'), []);
+
+  // The JSON quota counts UTF-8 bytes across keys, including replacement of an existing value.
+  const owner = store.userForToken(admin).id;
+  store.deletePageData('secret.html', owner, 'shared');
+  const chunk = '😀'.repeat(16383) + 'ab'; // JSON quotes bring this to exactly 64 KiB
+  for (let i = 0; i < 80; i++) store.setPageData('secret.html', owner, 'mine', String(i), chunk);
+  store.setPageData('secret.html', owner, 'mine', '0', chunk);
+  assert.equal(await status('secret.html', 'mine', 'overflow', 1, { token: admin }), 413);
+
+  // Limits, and what a key and a scope are.
+  assert.equal(await status('poll.html', 'shared', 'big', 'x'.repeat(65 * 1024), { token: bob }), 413);
+  assert.equal(await status('poll.html', 'shared', 'bad key', 1, { token: bob }), 400);
+  assert.equal(await status('poll.html', 'all', 'k', 1, { token: bob }), 400);
+  assert.equal((await call('PUT', '/api/artifacts/poll.html/data', { token: bob, body: { scope: 'shared', key: 'k' } }))[0], 400);
+  for (let i = 0; i < 100; i++) store.setPageData('poll.html', store.userForToken(cat).id, 'mine', `k${i}`, i);
+  assert.equal(await status('poll.html', 'mine', 'one-more', 1, { token: cat }), 413);
+  assert.equal(await status('poll.html', 'mine', 'k5', 'changed', { token: cat }), 200); // changing one that's there is fine
+
+  // Deleting: one's own; the owner empties a scope. Data belongs to the page, so a new version keeps it, and a purge takes it.
+  const del = (page, q, who) => call('DELETE', `/api/artifacts/${page}/data?${q}`, who);
+  assert.deepEqual((await del('poll.html', 'scope=each&key=vote', { token: bob }))[1], { scope: 'each', deleted: 1 });
+  assert.deepEqual((await get('poll.html', 'each')).map((i) => i.by), ['cat']);
+  assert.equal((await del('poll.html', 'scope=each', { token: bob }))[0], 403);
+  await put('poll.html', KEEPS.replace('poll</p>', 'poll, reworded</p>'));
+  assert.equal((await get('poll.html', 'shared')).length, 1);
+  assert.deepEqual((await del('poll.html', 'scope=each', { token: admin }))[1], { scope: 'each', deleted: 1 });
+  await req('DELETE', '/api/artifacts/poll.html', { token: admin });
+  assert.equal((await call('GET', '/api/artifacts/poll.html/data'))[0], 404); // in the trash: not served
+  await req('DELETE', '/api/artifacts/poll.html?purge=1', { token: admin });
+  assert.equal(Number(store.one("SELECT COUNT(*) AS n FROM page_data WHERE key = 'step'").n), 0); // purged with the page
+});
+
+test('page data: the page gets its script only when it asks, and its frame the bridge', async () => {
+  await put('keeps.html', '<!doctype html><html><head><title>Keeps</title><meta name="html-server-data" content=""></head><body><p>k</p></body></html>');
+  await put('plain.html', '<title>Plain</title><p>p</p>');
+  const get = async (path, dest) => (await fetch(base + path, { headers: { 'user-agent': 'Mozilla/5.0', 'sec-fetch-dest': dest, 'sec-fetch-site': dest === 'document' ? 'none' : 'same-origin' } })).text();
+  for (const [query, bridge] of [['?embed=bar', 1], ['?embed=1', 1], ['?raw=1', 0], ['?embed=external', 0], ['?embed=1&preview=1', 0]]) {
+    const page = await get(`/pages/keeps.html${query}`, 'iframe');
+    assert.match(page, new RegExp(`<head>(<meta [^>]*>)?<script data-html-server-data="${bridge}">[^]*window\\.htmlServer = [^]*<title>`), query); // before the page's own scripts
+  }
+  assert.match(await get('/pages/keeps.html?preview=1', 'iframe'), /<script data-html-server-data="0">/); // a card's preview runs the page's scripts too
+  assert.doesNotMatch(await get('/pages/plain.html?embed=bar', 'iframe'), /data-html-server-data/);
+  for (const query of ['', '?frame=1']) {
+    assert.match(await get(`/pages/keeps.html${query}`, 'document'), /<iframe class="page-frame[^>]* data-keeps-data="keeps.html"><\/iframe>[^]*\/_static\/data-bridge\.js/, query);
+    assert.doesNotMatch(await get(`/pages/plain.html${query}`, 'document'), /data-bridge|data-keeps-data/, query);
+  }
+});
+
+test('page types: a page made from content alone, changed by sending new content, and read back', async () => {
+  const [, list] = await req('GET', '/api/types');
+  assert.deepEqual(list.map((t) => t.name), ['dashboard', 'slides']);
+  for (const t of list) assert.deepEqual([typeof t.description, t.version, t.schema.type, typeof t.example.title, t.template], ['string', 1, 'object', 'string', undefined]);
+  const deck = { title: 'Q3 <review>', subtitle: 'What shipped and what slipped', slides: [{ title: 'Latency fell by a third', bullets: ['p95 down </script><script>window.pwned=1</script>'], notes: 'Pause here' }] };
+  const send = (name, body, token = admin, query = '') => req('PUT', `/api/artifacts/${name}/content${query}`, { token, body: JSON.stringify(body) });
+  assert.equal((await send('deck.html', { type: 'slides', content: deck }, null))[0], 401);
+  const [s, page] = await send('deck.html', { type: 'slides', content: deck }, admin, '?note=first&visibility=private');
+  assert.deepEqual([s, page.type, page.latest_version, page.title, page.description, page.visibility, page.tags], [201, 'slides', 1, 'Q3 <review>', 'What shipped and what slipped', 'private', ['slides']]);
+  // The page is an ordinary HTML page: its title and description are the content's, escaped, and the content can't end its script.
+  const [, html] = await req('GET', '/api/artifacts/deck.html/versions/1', { token: admin });
+  assert.match(html, /<title>Q3 &lt;review&gt;<\/title>/);
+  assert.match(html, /<meta name="html-server-type" content="slides@1">/);
+  assert.doesNotMatch(html, /<script>window\.pwned|\{\{/);
+  assert.equal(html.match(/<\/script>/g).length, 2);
+  assert.deepEqual((await req('GET', '/api/artifacts/deck.html/content', { token: admin }))[1], { name: 'deck.html', version: 1, latest_version: 1, type: 'slides', type_version: 1, content: deck });
+  assert.equal((await req('GET', '/api/artifacts/deck.html/content'))[0], 404); // private
+  assert.equal((await req('GET', '/api/search?q=latency', { token: admin }))[1].results[0]?.slug, 'deck.html'); // found by its content
+
+  // New content is the next version; the type and visibility stay, and a stale base is refused.
+  const next = { ...deck, slides: [...deck.slides, { stat: '31%', title: 'Fewer timeouts' }] };
+  const [s2, v2] = await send('deck.html', { content: next }, admin, '?base=1&note=add+a+slide');
+  assert.deepEqual([s2, v2.latest_version, v2.visibility, v2.versions[1].note], [200, 2, 'private', 'add a slide']);
+  assert.equal((await send('deck.html', { content: deck }, admin, '?base=1'))[0], 409);
+  assert.equal((await send('deck.html', { type: 'dashboard', content: { title: 'x' } }))[0], 409);
+  assert.deepEqual((await req('GET', '/api/artifacts/deck.html/content?v=1', { token: admin }))[1].content, deck);
+  assert.match((await req('GET', '/api/artifacts/deck.html/diff', { token: admin }))[1], /Fewer timeouts/);
+
+  const create = () => req('POST', '/api/artifacts/race.html/content', { token: admin, body: JSON.stringify({ type: 'slides', content: deck }) });
+  const race = await Promise.all([create(), create()]);
+  assert.deepEqual(race.map(([status]) => status).sort(), [201, 409]);
+  assert.equal(store.find('race.html').latest_version, 1);
+
+  // What a type doesn't draw is refused, naming the place; so are other kinds of page.
+  const bad = async (body, name = 'bad.html') => { const [status, r] = await send(name, body); return [status, r.error]; };
+  assert.deepEqual(await bad({ type: 'slides', content: { title: 'x', slides: [] } }), [400, 'content.slides needs at least 1']);
+  assert.deepEqual(await bad({ type: 'slides', content: { title: 'x', slides: [{ titel: 'typo' }] } }).then(([st, e]) => [st, e.split(';')[0]]), [400, 'content.slides[0].titel is not something this type draws']);
+  assert.deepEqual(await bad({ type: 'slides', content: { slides: [{}] } }), [400, 'content.title is required']);
+  assert.deepEqual(await bad({ type: 'dashboard', content: { title: 'x', charts: [{ title: 'c', labels: ['a'], series: [{ name: 's', values: ['1'] }] }] } }), [400, 'content.charts[0].series[0].values[0] must be number or null, not string']);
+  assert.match((await bad({ type: 'poster', content: {} }))[1], /no page type is named 'poster'; there are dashboard, slides/);
+  assert.match((await bad({ content: { title: 'x' } }))[1], /say which type the new page is/);
+  assert.match((await bad({ type: 'slides', content: deck }, 'deck.md'))[1], /name ending in \.html/);
+  assert.equal((await req('GET', '/api/artifacts/bad.html'))[0], 404); // nothing was written
+  await put('plain.html', '<title>Plain</title><p>hand-written</p>');
+  assert.match((await bad({ content: deck }, 'plain.html'))[1], /was not made from a page type/);
+  assert.equal((await req('GET', '/api/artifacts/plain.html/content'))[0], 404);
+
+  // Each type's own example is in the gallery, drawn by its template.
+  const [, example, h] = await req('GET', '/gallery/type-dashboard.html?raw=1');
+  assert.match(example, /<title>Signups, week 47<\/title>/);
+  assert.match(h.get('content-security-policy'), /sandbox/);
+});
+
+test('duplicate: a private copy of a page you can read, at v1, with its files; download saves the source', async () => {
+  const bob = (await req('POST', '/api/users', { body: JSON.stringify({ name: 'bob' }), token: admin }))[1].token;
+  await put('plan.html', '<title>Plan</title><p>one</p>');
+  await put('plan.html', '<title>Plan</title><p>two</p>');
+  await req('POST', '/api/tags', { token: admin, body: JSON.stringify({ pages: ['plan.html'], add: ['by-hand'] }) });
+  const dup = (from, to, token = bob) => req('POST', `/api/artifacts/${from}/duplicate`, { token, body: JSON.stringify({ to }) });
+  assert.equal((await dup('plan.html', 'mine/plan.html', null))[0], 401);
+  const [s, copy] = await dup('plan.html', 'mine/plan.html');
+  assert.deepEqual([s, copy.slug, copy.owner, copy.visibility, copy.latest_version, copy.title], [201, 'mine/plan.html', 'bob', 'private', 1, 'Plan']);
+  assert.equal(copy.versions[0].note, 'copied from plan.html v2');
+  assert.deepEqual(copy.tags, []); // tags added by hand, comments and views stay with the original
+  assert.match((await req('GET', '/api/artifacts/mine%2Fplan.html/versions/1', { token: bob }))[1], /<p>two<\/p>/);
+  assert.equal((await req('GET', '/api/artifacts/plan.html'))[1].latest_version, 2); // the original is untouched
+  // Never a new version of a page that's there, the copier's own included; and the kind of page stays.
+  assert.equal((await dup('plan.html', 'mine/plan.html'))[0], 409);
+  assert.equal((await dup('plan.html', 'plan.html', admin))[0], 409);
+  assert.equal((await dup('plan.html', 'mine/plan.md'))[0], 400);
+  assert.equal((await dup('plan.html', ''))[0], 400);
+  // Only what the copier can read.
+  await put('secret.html', '<p>secret</p>', admin, '?visibility=private');
+  assert.equal((await dup('secret.html', 'mine/secret.html'))[0], 404);
+  assert.equal((await dup('secret.html', 'secret-2.html', admin))[0], 201);
+  // A published folder is copied whole.
+  const files = Object.entries({ 'index.html': '<title>Site</title><script src="js/main.js"></script>', 'js/main.js': 'hello' })
+    .map(([path, data]) => ({ path, base64: Buffer.from(data).toString('base64') }));
+  await req('PUT', '/api/bundles/site.html', { token: admin, body: JSON.stringify({ files }) });
+  assert.equal((await dup('site.html', 'mine/site.html'))[0], 201);
+  const shared = (await req('GET', '/api/artifacts/mine%2Fsite.html', { token: bob }))[1].share_url;
+  const dirOf = (await req('GET', shared))[1].match(/<base href="([^"]+\/)index\.html">/)[1];
+  assert.equal((await req('GET', dirOf + 'js/main.js'))[1], 'hello');
+
+  const [, source, h] = await req('GET', '/api/artifacts/plan.html/versions/1?download=1');
+  assert.match(source, /<p>one<\/p>/);
+  assert.equal(h.get('content-disposition'), `attachment; filename="plan.html"; filename*=UTF-8''plan.html`);
+  assert.match(h.get('content-type'), /^text\/plain/); // never run as a page of this origin
+  assert.equal((await req('GET', '/api/artifacts/plan.html/versions/1'))[2].get('content-disposition'), null);
 });
 
 test('random: a page you can see, never the one you are on unless it is the only one', async () => {
@@ -1605,8 +1908,8 @@ test('search puts pages with the words in their title first, in whatever order i
   }
   assert.deepEqual(await top('sort=updated'), ['ticket.html', 'ticket-2.html', 'board-7.html']); // then the order chosen
   const [, cards] = await req('GET', '/?q=ACC-18&sort=updated&fragment=1'); // the home page, with a sort it remembered
-  assert.match(cards, /^[^]*?href="\/pages\/ticket\.html\?raw=1"/);
-  assert.equal(cards.indexOf('href="/pages/ticket.html?raw=1"') < cards.indexOf('href="/pages/board-7.html?raw=1"'), true);
+  assert.match(cards, /^[^]*?href="\/pages\/ticket\.html\?bar=1"/);
+  assert.equal(cards.indexOf('href="/pages/ticket.html?bar=1"') < cards.indexOf('href="/pages/board-7.html?bar=1"'), true);
 });
 
 test('diffs: big versions with a few changes are quick; versions too far apart say so instead of using GBs', async () => {

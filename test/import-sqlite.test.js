@@ -35,6 +35,8 @@ function makeSource(file) {
   s.setEditing('open');
   const c = s.addComment(b, 'plan.html', 'Porto too?');
   s.addComment(a, 'plan.html', 'Yes', null, c.id);
+  s.setPageData('plan.html', a, 'shared', 'agenda', ['Lisbon', 'Porto']);
+  s.setPageData('plan.html', a, 'mine', 'packed', true);
   s.setTrackPeople('on');
   s.countView(s.find('plan.html'), 2, ['1.2.3.4', 'Mozilla/5.0'], 'url', b); // bob, signed in
   s.recordApiCall({ client: 'cli', name: 'put', method: 'PUT', route: '/api/artifacts/<slug>', status: 200, userId: a });
@@ -64,7 +66,7 @@ test('a preview checks both sides and imports nothing', { skip: live }, () => {
   const before = fileSha(source);
   const r = importSqlite(source, dest);
   assert.deepEqual([r.applied, r.problems], [false, []]);
-  assert.match(r.report[0], /^source: users 2, artifacts 5, page_addresses 1, moves 1, versions 6, bundle_files 2, views 1, api_calls 1, api_calls_daily 1, api_calls_user_daily 1, comments 2, tags 1, aliases 1, assets 1, asset_grants 1, meta 3$/);
+  assert.match(r.report[0], /^source: users 2, artifacts 5, page_addresses 1, moves 1, versions 6, bundle_files 2, views 1, api_calls 1, api_calls_daily 1, api_calls_user_daily 1, comments 2, page_data 2, tags 1, aliases 1, assets 1, asset_grants 1, meta 3$/);
   assert.deepEqual(destinationState(dest), { content: {}, settings: [], telemetry: {} });
   assert.equal(fileSha(source), before); // the source is only ever read
 });

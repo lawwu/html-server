@@ -147,6 +147,57 @@ test('MCP publishes nested paths, moves pages, and scopes lists by folder', asyn
   assert.match(moved[0].url, /\/mcp-archive\/note.md$/);
   const list = data(await call('list_pages', { folder: 'mcp-archive' }));
   assert.deepEqual(list.map((p) => p.name), ['mcp-archive/note.md']);
+  const copy = data(await call('duplicate_page', { name: 'mcp-archive/note.md', to: 'mcp-drafts/note.md' }));
+  assert.deepEqual([copy.name, copy.copied_from, copy.visibility], ['mcp-drafts/note.md', 'mcp-archive/note.md', 'private']);
+  assert.match(copy.share_url, /\/v\//);
+  assert.equal((await call('duplicate_page', { name: 'mcp-archive/note.md', to: 'mcp-drafts/note.md' })).isError, true);
+});
+
+test('MCP lists the comments waiting on your pages, to answer and resolve', async () => {
+  data(await call('publish_page', { name: 'mcp-feedback.html', html: '<title>Feedback</title><p>draft</p>' }));
+  const c = data(await call('add_comment', { name: 'mcp-feedback.html', body: 'Say why this matters' }));
+  data(await call('publish_page', { name: 'mcp-feedback.html', html: '<title>Feedback</title><p>draft, and why it matters</p>' }));
+  const waiting = data(await call('list_open_comments', { name: 'mcp-feedback.html' }));
+  assert.equal(waiting.count, 1);
+  const [one] = waiting.comments;
+  assert.deepEqual([one.id, one.page, one.version, one.latest_version, one.stale, one.body, one.replies], [c.id, 'mcp-feedback.html', 1, 2, true, 'Say why this matters', []]);
+  assert.match(one.url, /^http.*\/pages\/mcp-feedback\.html$/);
+  assert.match(one.created, /^\d{4}-\d\d-\d\dT/);
+  data(await call('add_comment', { name: 'mcp-feedback.html', body: 'Added in v2', reply_to: c.id }));
+  assert.deepEqual(data(await call('list_open_comments', { name: 'mcp-feedback.html' })).comments[0].replies.map((r) => r.body), ['Added in v2']);
+  data(await call('resolve_comment', { id: c.id }));
+  assert.equal(data(await call('list_open_comments', {})).comments.some((x) => x.id === c.id), false);
+});
+
+test('MCP reads and writes a page\'s data', async () => {
+  data(await call('publish_page', { name: 'mcp-queue.html', html: '<title>Queue</title><meta name="html-server-data" content=""><p>q</p>', public: true }));
+  const set = data(await call('set_page_data', { name: 'mcp-queue.html', key: 'items', value: [{ id: 1, text: 'first' }], if_rev: 0 }));
+  assert.deepEqual([set.key, set.rev, set.value], ['items', 1, [{ id: 1, text: 'first' }]]);
+  assert.equal((await call('set_page_data', { name: 'mcp-queue.html', key: 'items', value: [], if_rev: 0 })).isError, true);
+  data(await call('set_page_data', { name: 'mcp-queue.html', key: 'label:1', value: 'good', scope: 'each' }));
+  assert.deepEqual(data(await call('get_page_data', { name: 'mcp-queue.html' })).items.map((i) => i.key), ['items']);
+  const labels = data(await call('get_page_data', { name: 'mcp-queue.html', scope: 'each', key: 'label:1' }));
+  assert.deepEqual(labels.items.map((i) => [i.value, i.mine]), [['good', true]]);
+  assert.deepEqual(data(await call('delete_page_data', { name: 'mcp-queue.html', key: 'items' })), { scope: 'shared', deleted: 1 });
+  assert.equal((await call('get_page_data', { name: 'mcp-queue.html', scope: 'everyone' })).isError, true);
+});
+
+test('MCP makes a page from a type, reads its content and changes it', async () => {
+  const types = data(await call('list_page_types', {}));
+  assert.deepEqual(types.map((t) => t.name), ['dashboard', 'slides']);
+  const content = { title: 'Weekly numbers', tiles: [{ label: 'Signups', value: 120 }] };
+  const made = data(await call('create_from_type', { type: 'dashboard', name: 'mcp-dash.html', content }));
+  assert.deepEqual([made.published, made.type, made.visibility], ['v1 of mcp-dash.html', 'dashboard', 'private']);
+  assert.match(made.share_url, /\/v\//);
+  assert.equal((await call('create_from_type', { type: 'dashboard', name: 'mcp-dash.html', content })).isError, true); // never a second v of an existing page
+  const read = data(await call('get_page_content', { name: 'mcp-dash.html' }));
+  assert.deepEqual([read.type, read.version, read.content], ['dashboard', 1, content]);
+  read.content.tiles[0].value = 133;
+  const next = data(await call('update_page_content', { name: 'mcp-dash.html', content: read.content, base_version: read.version, note: 'week 48' }));
+  assert.deepEqual([next.published, next.visibility], ['v2 of mcp-dash.html', 'private']);
+  assert.equal((await call('update_page_content', { name: 'mcp-dash.html', content, base_version: 1 })).isError, true);
+  const wrong = await call('create_from_type', { type: 'dashboard', name: 'mcp-bad.html', content: { tiles: [] } });
+  assert.match(wrong.content[0].text, /content\.title is required/);
 });
 
 test('MCP rejects invalid argument types before publishing or modifying anything', async () => {

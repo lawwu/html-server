@@ -42,6 +42,7 @@ export const TABLES = [
   { name: 'api_calls_daily', key: ['day:text', 'client:text', 'name:text', 'method:text', 'route:text'] },
   { name: 'api_calls_user_daily', key: ['day:text', 'user_id', 'client:text', 'name:text'] },
   { name: 'comments', key: ['id'] }, // by id, so a reply comes after the comment it answers
+  { name: 'page_data', key: ['artifact_id', 'scope:text', 'reader:text', 'key:text'] },
   { name: 'tags', key: ['artifact_id', 'tag:text'] },
   { name: 'aliases', key: ['artifact_id', 'alias:text'] },
   { name: 'assets', key: ['id'], binary: ['data'] },

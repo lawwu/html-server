@@ -78,21 +78,327 @@ test('anonymous and private reviews render, and generated frame links navigate t
   assert.equal(await page.locator('h1.article-title').textContent(), 'Beta');
 });
 
-test('a page opened from outside the site is shown alone; opened from the site, it gets the frame', async () => {
+test('a page opened from outside the site is on its own under the page bar; opened from the site, it gets the frame', async () => {
   await page.goto(base + '/pages/links.html'); // typed, bookmarked or shared
+  await page.frameLocator('.page-frame').locator('#local').waitFor();
+  assert.equal(await page.locator('header.page-bar').count(), 1);
+  assert.equal(await page.locator('#left-sidebar').count(), 0);
+  await page.goto(base + '/pages/links.html?raw=1'); // the page with nothing of the site's
   await page.locator('#local').waitFor();
-  assert.equal(await page.locator('.page-frame').count(), 0);
+  assert.equal(await page.locator('.page-frame, .page-bar').count(), 0);
   await page.goto(base + '/');
   await page.locator('#left-sidebar').getByRole('link', { name: 'Links', exact: true }).first().click();
   await page.waitForURL(base + '/pages/links.html');
   await page.frameLocator('.page-frame').locator('#local').waitFor();
+  assert.equal(await page.locator('#left-sidebar').count(), 1);
   await page.reload(); // a reload keeps the frame
   await page.frameLocator('.page-frame').locator('#local').waitFor();
-  await page.goto(base + '/'); // a card on the home page opens the page alone
+  assert.equal(await page.locator('#left-sidebar').count(), 1);
+  await page.goto(base + '/'); // a card on the home page opens the page on its own
   await page.locator('article.card .head a', { hasText: 'Links' }).first().click();
-  await page.waitForURL(base + '/pages/links.html?raw=1');
-  await page.locator('#local').waitFor();
-  assert.equal(await page.locator('.page-frame').count(), 0);
+  await page.waitForURL(base + '/pages/links.html?bar=1');
+  await page.frameLocator('.page-frame').locator('#local').waitFor();
+  assert.equal(await page.locator('header.page-bar').count(), 1);
+  // A link the page follows takes the tab, as in the frame.
+  await page.frameLocator('.page-frame').locator('#local').click();
+  await page.waitForURL(base + '/pages/beta.md');
+});
+
+test('the page bar: a guest reads, the owner features, comments, duplicates and trashes; the page reaches none of it', async () => {
+  const put = (name, body) => store.putVersion(store.userForToken(token).id, name, Buffer.from(body));
+  put('barred.html', '<title>Barred</title><h1>Barred</h1><p style="height:200vh">tall</p>');
+  put('barred.html', '<title>Barred</title><h1>Barred two</h1><p style="height:200vh">tall</p>');
+  const menu = page.getByRole('menu'), button = page.locator('#page-menu-btn');
+  const items = async () => (await menu.getByRole('menuitem').allTextContents()).map((t) => t.trim());
+  await page.goto(base + '/pages/barred.html');
+  await page.frameLocator('.page-frame').getByRole('heading', { name: 'Barred two' }).waitFor();
+  assert.equal(await button.textContent(), 'Barred');
+  assert.match(await page.locator('.page-bar-by').textContent(), /^by browser-owner$/);
+  // The page has the window under the bar and scrolls itself; the tab doesn't.
+  assert.equal(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight), true);
+  await button.click();
+  assert.deepEqual(await items(), ['Copy link', 'Download', 'Open in site', 'Page alone', 'History']); // a guest's
+  assert.match(await menu.locator('.meta').textContent(), /^Edited (just now|\d+ min ago) · v2$/);
+  await page.keyboard.press('Escape');
+  assert.equal(await menu.isHidden(), true);
+  assert.equal(await button.evaluate((el) => document.activeElement === el), true);
+  if (process.env.BAR_SHOTS) await page.screenshot({ path: join(process.env.BAR_SHOTS, 'bar-guest.png') });
+
+  // Signed in as the owner.
+  await page.locator('#page-comments-btn').click();
+  await page.locator('#signin summary').click();
+  await page.locator('#tok').fill(token);
+  await page.locator('#save').click();
+  await page.locator('#who', { hasText: 'Signed in as browser-owner' }).waitFor();
+  await page.locator('#body').fill('Tighten the intro');
+  await page.locator('#new button').click();
+  await page.locator('#list .c', { hasText: 'Tighten the intro' }).waitFor();
+  assert.equal(await page.locator('#page-comments-btn span').textContent(), 'Comments (1)');
+  assert.equal(store.comments('barred.html', null, 2).length, 1);
+  await button.click();
+  await menu.getByRole('menuitem', { name: 'Feature' }).waitFor();
+  assert.deepEqual(await items(), ['Copy link', 'Download', 'Open in site', 'Page alone', 'History', 'Feature', 'Rename or move…', 'Duplicate…', 'Move to trash']);
+  if (process.env.BAR_SHOTS) await page.screenshot({ path: join(process.env.BAR_SHOTS, 'bar-owner.png') });
+  await new AxeBuilder({ page }).include('header.page-bar').include('#page-comments').analyze().then((r) => assert.deepEqual(r.violations.map((v) => v.id), []));
+  await menu.getByRole('menuitem', { name: 'Feature' }).click();
+  await page.locator('.page-bar-status', { hasText: 'Featured on the home page' }).waitFor();
+  assert.equal(store.describe('barred.html', null).pinned, true);
+  await button.click();
+  await menu.getByRole('menuitem', { name: 'Stop featuring' }).waitFor();
+  await page.keyboard.press('Escape');
+
+  // An old version says so, and its comments are that version's.
+  await page.goto(base + '/pages/barred.html?v=1');
+  await page.frameLocator('.page-frame').getByRole('heading', { name: 'Barred', exact: true }).waitFor();
+  assert.equal(await page.locator('.page-bar-old').textContent(), 'v1 of 2 · see current');
+  await page.locator('#list', { hasText: 'No comments on this version yet.' }).waitFor(); // the panel stays open for the visit
+
+  // Duplicate: a copy of one's own, private, which the tab moves to.
+  await page.goto(base + '/pages/barred.html');
+  page.once('dialog', (d) => d.accept('copies/barred-mine.html'));
+  await button.click();
+  await menu.getByRole('menuitem', { name: 'Duplicate…' }).click();
+  await page.waitForURL(base + '/v/**');
+  await page.getByRole('heading', { name: 'Barred two' }).waitFor();
+  assert.equal(store.find('copies/barred-mine.html').visibility, 'private');
+
+  // Trash, from the page it's on.
+  await page.goto(base + '/pages/barred.html');
+  page.once('dialog', (d) => d.accept());
+  await button.click();
+  await menu.getByRole('menuitem', { name: 'Move to trash' }).click();
+  await page.waitForURL(base + '/');
+  assert.equal(store.find('barred.html').state, 'trashed');
+
+  // Under the bar, as in the frame, a page can't read the saved token or the bar, or send the tab anywhere by itself.
+  await page.goto(base + '/pages/hostile.html');
+  await page.frameLocator('.page-frame').locator('p').waitFor();
+  const frame = page.frames().find((f) => f.url().includes('embed=bar'));
+  assert.deepEqual(await frame.evaluate(() => window.probe), { storage: 'SecurityError', parent: 'SecurityError' });
+  await page.goto(base + '/pages/no-gesture.html');
+  await page.waitForTimeout(250);
+  assert.equal(page.url(), base + '/pages/no-gesture.html');
+});
+
+test('page types: a deck moves by keys and buttons under the page bar; a dashboard draws its charts and tables', async () => {
+  const { renderTyped, types } = await import('../src/types.js');
+  const owner = store.userForToken(token).id;
+  for (const t of types()) store.putVersion(owner, `typed-${t.name}.html`, renderTyped(t.name, t.example));
+  await page.goto(base + '/pages/typed-slides.html?region=west&region=east#3');
+  const slide = page.frameLocator('.page-frame');
+  await slide.locator('#count', { hasText: '3 / 8' }).waitFor();
+  assert.deepEqual(await slide.locator('body').evaluate(() => new URLSearchParams(location.search).getAll('region')), ['west', 'east']);
+  await page.goto(base + '/pages/typed-slides.html');
+  assert.equal(await page.locator('#page-menu-btn').textContent(), 'Churn model v3'); // the content's title is the page's
+  const deck = page.frameLocator('.page-frame');
+  await deck.getByRole('heading', { level: 1, name: 'Churn model v3' }).waitFor();
+  assert.equal(await deck.locator('#count').textContent(), '1 / 8');
+  assert.equal(await deck.locator('.slide.on').count(), 1);
+  await deck.locator('#next').click();
+  await deck.getByRole('heading', { name: 'v2 misses the customers who leave quietly' }).waitFor();
+  await deck.locator('body').press('ArrowRight');
+  assert.equal(await deck.locator('#count').textContent(), '3 / 8');
+  await deck.locator('body').press('n');
+  assert.match(await deck.locator('#notes').textContent(), /^Precision held at 0\.62/);
+  await deck.locator('body').press('End');
+  assert.equal(await deck.locator('#next').isDisabled(), true);
+  // The slide is scaled to fit the frame, whatever the window.
+  const fits = await deck.locator('.slide.on').evaluate((el) => { const r = el.getBoundingClientRect(); return r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight; });
+  assert.equal(fits, true);
+  if (process.env.BAR_SHOTS) await page.screenshot({ path: join(process.env.BAR_SHOTS, 'typed-slides.png') });
+
+  await page.goto(base + '/pages/typed-dashboard.html?raw=1');
+  await page.getByRole('heading', { level: 1, name: 'Signups, week 47' }).waitFor();
+  assert.equal(await page.locator('.tile').count(), 4);
+  assert.equal(await page.locator('svg.chart').count(), 2);
+  assert.equal(await page.locator('svg.chart').first().locator('path').count(), 8); // a bar a week
+  await page.locator('svg.chart .mark').nth(7).hover();
+  assert.equal(await page.locator('.tip').textContent(), 'W47\n4,812 signups');
+  await page.getByRole('button', { name: 'Signups', exact: true }).click(); // sort the table: numbers start largest first
+  assert.equal(await page.locator('section.panel tbody tr').first().locator('td').first().textContent(), 'North America');
+  await page.getByRole('button', { name: 'Signups', exact: true }).click();
+  assert.equal(await page.locator('section.panel tbody tr').first().locator('td').first().textContent(), 'Latin America');
+  for (const scheme of ['light', 'dark']) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await new AxeBuilder({ page }).analyze().then((r) => assert.deepEqual(r.violations.map((v) => v.id), [], scheme));
+  }
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.goto(base + '/pages/typed-slides.html?raw=1');
+  await new AxeBuilder({ page }).analyze().then((r) => assert.deepEqual(r.violations.map((v) => v.id), []));
+});
+
+test('page data: a page under the bar or in the frame keeps what readers do; alone, it says it cannot', async () => {
+  const owner = store.userForToken(token).id;
+  const voter = store.createUser('voter');
+  store.putVersion(owner, 'poll.html', Buffer.from(`<!doctype html><title>Lunch poll</title><meta name="html-server-data" content="">
+<p id="who"></p><p id="state">loading</p><button id="pizza">Pizza</button><button id="sushi">Sushi</button><ul id="votes"></ul><label><input type="checkbox" id="seen"> Seen</label>
+<script>
+const D = window.htmlServer.data, $ = (id) => document.getElementById(id);
+async function draw() {
+  const votes = await D.get('vote', { scope: 'each' });
+  $('votes').replaceChildren(...votes.map((v) => Object.assign(document.createElement('li'), { textContent: (v.by || 'guest') + ': ' + v.value + (v.mine ? ' (you)' : '') })));
+  $('seen').checked = (await D.get('seen'))?.value === true;
+  $('state').textContent = 'ready';
+}
+for (const id of ['pizza', 'sushi']) $(id).onclick = () => D.set('vote', id, { scope: 'each' }).then(draw, (e) => { $('state').textContent = e.message; });
+$('seen').onchange = () => D.set('seen', $('seen').checked);
+if (!D.available) $('state').textContent = 'unavailable';
+else { window.htmlServer.viewer().then((v) => { $('who').textContent = v ? v.name : 'guest'; }); draw(); }
+window.probe = () => D.get('seen', { scope: 'mine', slug: 'private.md' });
+</script>`));
+  // A guest: their own values are kept by this browser; voting takes signing in.
+  await page.goto(base + '/pages/poll.html');
+  const poll = page.frameLocator('.page-frame');
+  await poll.locator('#state', { hasText: 'ready' }).waitFor();
+  assert.equal(await poll.locator('#who').textContent(), 'guest');
+  await poll.locator('#seen').check();
+  await poll.locator('#pizza').click();
+  await poll.locator('#state', { hasText: 'sign in to write this' }).waitFor();
+  await page.reload();
+  await poll.locator('#state', { hasText: 'ready' }).waitFor();
+  assert.equal(await poll.locator('#seen').isChecked(), true);
+
+  // Signed in: a vote of one's own, shown to everyone with whose it is.
+  await page.evaluate((t) => localStorage.setItem('artifact_token', t), voter);
+  await page.reload();
+  await poll.locator('#who', { hasText: 'voter' }).waitFor();
+  assert.equal(await poll.locator('#seen').isChecked(), false); // the guest's mark was the guest's
+  await poll.locator('#sushi').click();
+  await poll.locator('#votes li', { hasText: 'voter: sushi (you)' }).waitFor();
+  store.setPageData('poll.html', owner, 'each', 'vote', 'pizza');
+  await page.goto(base + '/pages/poll.html?frame=1'); // the same in the site's frame
+  await page.frameLocator('.page-frame').locator('#votes li', { hasText: 'browser-owner: pizza' }).waitFor();
+  assert.equal(await page.frameLocator('.page-frame').locator('#votes li').count(), 2);
+
+  // The page never names the page it asks about: the bridge answers for its own frame's page only,
+  // and only that frame can ask. It still can't read the token.
+  const frame = page.frames().find((f) => f.url().includes('embed=1'));
+  assert.equal(await frame.evaluate(() => window.probe()), null);
+  assert.equal(await frame.evaluate(() => { try { return localStorage.getItem('artifact_token'); } catch (e) { return e.name; } }), 'SecurityError');
+  const calls = [];
+  page.on('request', (r) => { if (r.url().includes('/data')) calls.push(r.url()); });
+  await page.evaluate(() => postMessage({ htmlServer: 'data', id: 'x:99', op: 'set', scope: 'each', key: 'vote', value: 'spoofed' }, '*'));
+  await page.waitForTimeout(150);
+  assert.deepEqual(calls, []);
+  assert.deepEqual(store.pageData('poll.html', null, 'each').map((i) => i.value).sort(), ['pizza', 'sushi']);
+
+  await page.evaluate((t) => localStorage.setItem('artifact_token', t), token);
+  await assert.rejects(frame.evaluate(() => window.htmlServer.data.delete(undefined, { scope: 'each' })), /give a key/);
+  assert.equal(store.pageData('poll.html', owner, 'each').length, 2);
+
+  // Alone, or by its share link, there is nobody to ask: the page says so.
+  await page.goto(base + '/pages/poll.html?raw=1');
+  await page.locator('#state', { hasText: 'unavailable' }).waitFor();
+});
+
+test('editing a note: type, see the preview, save a version; a second tab is told instead of overwriting', async () => {
+  const owner = store.userForToken(token).id;
+  store.putVersion(owner, 'editable.md', Buffer.from('# Editable\n\nFirst text'));
+  await page.goto(base + '/docs');
+  await page.evaluate((t) => localStorage.setItem('artifact_token', t), token);
+  await page.goto(base + '/pages/editable.md');
+  await page.getByRole('link', { name: 'Edit', exact: true }).click();
+  await page.waitForURL(base + '/review/editable.md?edit=1');
+  const source = page.locator('#source'), preview = page.frameLocator('#preview');
+  await preview.getByText('First text').waitFor();
+  assert.equal(await source.inputValue(), '# Editable\n\nFirst text');
+  assert.equal(await page.locator('#save').isDisabled(), true); // nothing to save yet
+  await source.fill('# Editable\n\nSecond text, with **bold**\n\n<script>parent.pwned = 1</script>');
+  await preview.locator('strong', { hasText: 'bold' }).waitFor();
+  assert.equal(await page.evaluate(() => !!window.pwned), false);
+  await new AxeBuilder({ page }).exclude('#preview').analyze().then((r) => assert.deepEqual(r.violations.map((v) => v.id), []));
+  if (process.env.BAR_SHOTS) await page.screenshot({ path: join(process.env.BAR_SHOTS, 'edit.png') });
+
+  // A reload keeps what was typed; another tab saves first.
+  page.once('dialog', (d) => d.accept());
+  await page.reload();
+  await page.locator('#status', { hasText: 'Unsaved changes from before were put back' }).waitFor();
+  assert.match(await source.inputValue(), /Second text/);
+  store.putVersion(owner, 'editable.md', Buffer.from('# Editable\n\nSomeone else was quicker'));
+  await page.locator('#note').fill('second pass');
+  await page.locator('#save').click();
+  await page.locator('#problem', { hasText: 'is at v2 now, but you started from v1' }).waitFor();
+  assert.match(await source.inputValue(), /Second text/); // never dropped
+  page.once('dialog', (d) => d.accept());
+  await page.reload();
+  await page.locator('#problem', { hasText: 'Your draft started from v1' }).waitFor();
+  assert.match(await source.inputValue(), /Second text/);
+  await page.locator('#save').click();
+  await page.locator('#problem', { hasText: 'is at v2 now, but you started from v1' }).waitFor();
+  assert.equal(store.find('editable.md').latest_version, 2); // never overwritten
+  page.once('dialog', (d) => d.accept());
+  await page.getByRole('button', { name: 'Load the current version' }).click();
+  await preview.getByText('Someone else was quicker').waitFor();
+  await source.fill('# Editable\n\nMerged by hand');
+  await page.locator('#note').fill('merge');
+  await page.keyboard.press('ControlOrMeta+s');
+  await page.waitForURL(base + '/pages/editable.md');
+  const saved = store.describe('editable.md', owner);
+  assert.deepEqual([saved.latest_version, saved.versions.at(-1).note, saved.versions.at(-1).author], [3, 'merge', 'browser-owner']);
+
+  store.putVersion(owner, 'private-edit.md', Buffer.from('# Private edit'), { visibility: 'private' });
+  await page.goto(base + '/review/private-edit.md?edit=1');
+  await source.fill('# Private edit saved');
+  await page.locator('#save').click();
+  await page.waitForURL(base + '/v/**');
+  await page.getByRole('heading', { name: 'Private edit saved' }).first().waitFor();
+
+  // Someone who may not edit is told so, and can't type.
+  const guest = await context.browser().newContext();
+  const other = await guest.newPage();
+  await other.goto(base + '/review/editable.md?edit=1');
+  await other.locator('#problem', { hasText: 'Sign in to edit this note.' }).waitFor();
+  assert.equal(await other.locator('#source').isDisabled(), true);
+  await guest.close();
+});
+
+test('the page data example: sample answers in the gallery, real ones once published', async () => {
+  const { readFileSync } = await import('node:fs');
+  // In the gallery nothing is kept: the page says so and works on made-up answers.
+  await page.goto(base + '/gallery/page-data-team-lunch.html?raw=1');
+  await page.locator('#mode.demo', { hasText: 'Sample data: here nothing is kept' }).waitFor();
+  const noodles = page.getByRole('button', { name: /Noodle bar/ });
+  assert.match(await noodles.textContent(), /2 votes.*ada, linus/);
+  await page.getByRole('button', { name: /Salad place/ }).click();
+  await page.getByRole('button', { name: /Salad place/, pressed: true }).waitFor();
+  assert.match(await page.getByRole('button', { name: /Salad place/ }).textContent(), /1 vote.*you/);
+  await page.locator('#ask').fill('Is there step-free access?');
+  await page.locator('#ask-form button').click();
+  await page.locator('#asks li', { hasText: 'Is there step-free access?' }).waitFor();
+  assert.equal(await page.locator('#asks li').count(), 2);
+  await page.getByLabel('Bring cash for the tip jar').check();
+  for (const scheme of ['light', 'dark']) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await new AxeBuilder({ page }).analyze().then((r) => assert.deepEqual(r.violations.map((v) => v.id), [], scheme));
+  }
+  await page.emulateMedia({ colorScheme: 'light' });
+  if (process.env.BAR_SHOTS) await page.screenshot({ path: join(process.env.BAR_SHOTS, 'lunch-gallery.png'), fullPage: true });
+
+  // Published, the same page keeps what its readers do.
+  const owner = store.userForToken(token).id, eater = store.createUser('eater');
+  store.putVersion(owner, 'lunch.html', readFileSync(new URL('../gallery/page-data-team-lunch.html', import.meta.url)));
+  store.setPageData('lunch.html', owner, 'each', 'vote', 'tacos');
+  await page.goto(base + '/docs');
+  await page.evaluate((t) => localStorage.setItem('artifact_token', t), eater);
+  await page.goto(base + '/pages/lunch.html');
+  const lunch = page.frameLocator('.page-frame');
+  await lunch.locator('#mode', { hasText: 'You are signed in as eater.' }).waitFor();
+  assert.match(await lunch.getByRole('button', { name: /Taco truck/ }).textContent(), /1 vote.*browser-owner/);
+  await lunch.getByRole('button', { name: /Noodle bar/ }).click();
+  await lunch.getByRole('button', { name: /Noodle bar/, pressed: true }).waitFor();
+  await lunch.locator('#ask').fill('Can they seat nine?');
+  await lunch.locator('#ask-form button').click();
+  await lunch.locator('#asks li', { hasText: 'Can they seat nine?' }).waitFor();
+  await lunch.getByLabel('Block 12:00 to 13:00').check();
+  const eaterId = store.userForToken(eater).id;
+  for (let i = 0; i < 80 && !store.pageData('lunch.html', eaterId, 'mine').length; i++) await page.waitForTimeout(25); // the tick is saved
+  assert.deepEqual(store.pageData('lunch.html', eaterId, 'mine').map((v) => [v.key, v.value]), [['check:calendar', true]]);
+  assert.deepEqual(store.pageData('lunch.html', null, 'each').map((v) => [v.by, v.value]).sort(), [['browser-owner', 'tacos'], ['eater', 'noodles']]);
+  assert.deepEqual(store.pageData('lunch.html', null, 'shared')[0].value, [{ text: 'Can they seat nine?', by: 'eater' }]);
+  await page.reload();
+  await lunch.getByRole('button', { name: /Noodle bar/, pressed: true }).waitFor();
+  assert.equal(await lunch.getByLabel('Block 12:00 to 13:00').isChecked(), true);
+  if (process.env.BAR_SHOTS) await page.screenshot({ path: join(process.env.BAR_SHOTS, 'lunch-live.png') });
 });
 
 test('frame navigation ignores spoofed sources, unsafe protocols, and messages without a gesture', async () => {
@@ -141,8 +447,9 @@ test('⌘Enter, ⌘-click and a middle click on a search result open it alone in
     else await page.locator('.search-results a', { hasText: 'Links' }).first().click(how === 'click' ? { modifiers: ['ControlOrMeta'] } : { button: 'middle' });
     const tab = await opened;
     await tab.waitForLoadState();
-    assert.equal(tab.url(), base + '/pages/links.html?raw=1', how);
-    assert.equal(await tab.locator('#local').count(), 1, how);
+    assert.equal(tab.url(), base + '/pages/links.html?bar=1', how);
+    await tab.frameLocator('.page-frame').locator('#local').waitFor();
+    assert.equal(await tab.locator('#left-sidebar').count(), 0, how);
     assert.equal(page.url(), base + '/docs', how); // this tab stays where it was
     await tab.close();
   }
@@ -285,6 +592,34 @@ const deferReads = (prefixes) => page.addInitScript((prefixes) => {
     }));
   };
 }, prefixes);
+
+test('typing invalidates the pending preview before the next debounced request', async () => {
+  await deferReads(['/api/artifacts/versions.md/preview']);
+  await page.goto(base + '/docs');
+  await page.evaluate((t) => localStorage.setItem('artifact_token', t), token);
+  await page.goto(base + '/review/versions.md?edit=1');
+  await page.waitForFunction(() => testReads.length === 1);
+  await page.locator('#source').fill('# Changed');
+  await page.evaluate(() => testReads[0].respond('<p>Obsolete</p>'));
+  await page.waitForFunction(() => testReads.length === 2);
+  assert.doesNotMatch(await page.locator('#preview').getAttribute('srcdoc') ?? '', /Obsolete/);
+  await page.evaluate(() => testReads[1].respond('<p>Changed</p>'));
+  await page.frameLocator('#preview').getByText('Changed').waitFor();
+});
+
+test('changing the token invalidates the page bar’s pending identity lookup', async () => {
+  await deferReads(['/api/me']);
+  await page.goto(base + '/pages/links.html?bar=1#comments');
+  await page.locator('#signin summary').click();
+  await page.locator('#tok').fill(token);
+  await page.locator('#save').click();
+  await page.waitForFunction(() => testReads.length === 1);
+  await page.locator('#tok').fill('');
+  await page.locator('#save').click();
+  await page.evaluate(() => testReads[0].respond(JSON.stringify({ name: 'previous-reader' })));
+  assert.equal(await page.locator('#who').textContent(), 'Reading as a guest.');
+  assert.equal(await page.locator('#signin').isVisible(), true);
+});
 
 test('gallery keeps the latest results when older reads fail, and recovers from a current failure', async () => {
   await deferReads(['/?fragment=1']);

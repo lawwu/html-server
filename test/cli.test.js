@@ -100,6 +100,65 @@ test('client commands: put, ls, find, diff, restore, views, rm, whoami', async (
   assert.match((await cli(['rm', 'notes.html', '--purge'], env)).out, /notes\.html → purged/);
 });
 
+test('page types: types, new, content get and content put', async () => {
+  const env = { HTML_SERVER_TOKEN: store.createUser('presenter') };
+  let r = await cli(['types'], env);
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /^dashboard\s+A dashboard:[^]*\nslides\s+A slide deck:/);
+  r = await cli(['types', 'slides'], env); // an example, ready to save and change
+  const example = JSON.parse(r.out);
+  assert.equal(example.title, 'Churn model v3');
+  assert.equal(JSON.parse((await cli(['types', 'slides', '--json'], env)).out).schema.required.includes('slides'), true);
+  assert.match((await cli(['types', 'poster'], env)).err, /no page type is named 'poster'; there are: dashboard, slides/);
+  const file = join(dir, 'deck.json');
+  writeFileSync(file, JSON.stringify(example));
+  r = await cli(['new', 'slides', 'talks/churn.html', file, 'first cut', '--private'], env);
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /\/talks\/churn\.html \(slides, v1\)\nshare link: \S+\/v\//);
+  assert.deepEqual(JSON.parse((await cli(['content', 'get', 'talks/churn.html'], env)).out), example);
+  writeFileSync(file, JSON.stringify({ ...example, title: 'Churn model v3.1' }));
+  r = await cli(['content', 'put', 'talks/churn.html', file, 'retitle', '--base', '1'], env);
+  assert.match(r.out, /\(slides, v2\)/, r.err);
+  assert.equal(store.find('talks/churn.html').title, 'Churn model v3.1');
+  assert.match((await cli(['content', 'put', 'talks/churn.html', file, '--base', '1'], env)).err, /is at v2 now/);
+  assert.equal(JSON.parse((await cli(['content', 'get', 'talks/churn.html', '--json'], env)).out).version, 2);
+  writeFileSync(file, '{ not json');
+  assert.match((await cli(['new', 'slides', 'talks/broken.html', file], env)).err, /is not JSON/);
+});
+
+test('comments open: what is waiting on your pages', async () => {
+  const owner = store.createUser('author'), reader = store.userForToken(store.createUser('critic')).id;
+  const env = { HTML_SERVER_TOKEN: owner };
+  assert.equal((await cli(['comments', 'open'], env)).out, 'no open comments on your pages\n');
+  const id = store.userForToken(owner).id;
+  store.putVersion(id, 'essay.html', Buffer.from('<title>Essay</title><p>one</p>'));
+  const c = store.addComment(reader, 'essay.html', 'Cut the second paragraph');
+  store.addComment(id, 'essay.html', 'Will do', null, c.id);
+  store.putVersion(id, 'essay.html', Buffer.from('<title>Essay</title><p>two</p>'));
+  const r = await cli(['comments', 'open'], env);
+  assert.equal(r.out, `${c.id}  essay.html v1 (now v2)  critic: Cut the second paragraph\n      ↳ author: Will do\n`, r.err);
+  assert.equal(JSON.parse((await cli(['comments', 'open', 'essay.html', '--json'], env)).out)[0].stale, true);
+  assert.equal((await cli(['comments', 'resolve', String(c.id)], env)).code, 0);
+  assert.equal((await cli(['comments', 'open', 'essay.html'], env)).out, 'no open comments on essay.html\n');
+});
+
+test('data: read and write what a page keeps', async () => {
+  const env = { HTML_SERVER_TOKEN: store.createUser('pollster') };
+  const page = join(dir, 'poll.html');
+  writeFileSync(page, '<title>Poll</title><meta name="html-server-data" content=""><p>poll</p>');
+  assert.equal((await cli(['put', page], env)).code, 0);
+  let r = await cli(['data', 'set', 'poll.html', 'options', '["pizza","sushi"]'], env);
+  assert.equal(r.out, 'options set (rev 1)\n', r.err);
+  assert.match((await cli(['data', 'set', 'poll.html', 'options', '[]', '--base', '0'], env)).err, /is at rev 1 now/);
+  assert.match((await cli(['data', 'set', 'poll.html', 'options', 'not json'], env)).err, /the value must be JSON/);
+  await cli(['data', 'set', 'poll.html', 'vote', '"pizza"', '--scope', 'each'], env);
+  assert.deepEqual(JSON.parse((await cli(['data', 'get', 'poll.html', 'options'], env)).out), ['pizza', 'sushi']);
+  assert.equal((await cli(['data', 'ls', 'poll.html', '--scope', 'each'], env)).out, 'vote  [pollster]  "pizza"\n');
+  assert.equal(JSON.parse((await cli(['data', 'ls', 'poll.html', '--json'], env)).out)[0].rev, 1);
+  assert.equal((await cli(['data', 'rm', 'poll.html', '--scope', 'each'], env)).out, 'deleted 1 value\n');
+  assert.match((await cli(['data', 'set', 'poll.html', 'k'], env)).err, /usage: data ls NAME/);
+});
+
 test('--version prints the package.json version', async () => {
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   for (const flag of ['--version', '-v', 'version']) {
@@ -487,6 +546,10 @@ test('folder publishing, mv, sync after moving, and explicit legacy path migrati
   r = await cli(['mv', 'source/note.md', 'destination/'], env);
   assert.equal(r.code, 0, r.err);
   assert.equal(store.find('destination/note.md').id, id);
+  r = await cli(['cp', 'destination/note.md', 'copies/'], env);
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /destination\/note\.md → \S+\/copies\/note\.md \(your own private copy, at v1\)/);
+  assert.equal(store.find('copies/note.md').visibility, 'private');
   r = await cli(['sync', root, '--prune'], env);
   assert.equal(r.code, 0, r.err);
   assert.match(r.out, /2 unchanged/);
