@@ -28,10 +28,41 @@ export async function readPage(name, version) {
   const source = await api('GET', `/api/artifacts/${enc(page.slug)}/versions/${n}`, { bytes: true });
   return { page, version: n, source };
 }
+/** A page's data in one scope ('shared' | 'each' | 'mine'), optionally one key's. */
+export async function pageData(name, { scope = 'shared', key } = {}) {
+  const q = new URLSearchParams({ scope });
+  if (key != null) q.set('key', key);
+  return (await api('GET', `/api/artifacts/${enc(name)}/data?${q}`)).items;
+}
+export const setPageData = (name, key, value, { scope = 'shared', ifRev } = {}) => api('PUT', `/api/artifacts/${enc(name)}/data`, {
+  body: JSON.stringify({ scope, key, value, ...(ifRev != null ? { if_rev: ifRev } : {}) }), auth: 'required', json: true,
+});
+export async function deletePageData(name, key, { scope = 'shared' } = {}) {
+  const q = new URLSearchParams({ scope });
+  if (key != null) q.set('key', key);
+  return api('DELETE', `/api/artifacts/${enc(name)}/data?${q}`, { auth: 'required' });
+}
+export const listTypes = () => api('GET', '/api/types');
+export const pageContent = (name, version) => api('GET', `/api/artifacts/${enc(name)}/content${version != null ? `?v=${versionNumber(version)}` : ''}`);
+/** Make a page from a type (`type` given) or give one new content. `visibility`: 'public' | 'private' | undefined to keep. */
+export function putContent(name, { type, content, note, visibility, base } = {}) {
+  const q = new URLSearchParams();
+  if (note) q.set('note', note);
+  if (visibility) q.set('visibility', visibility);
+  if (base != null) q.set('base', String(versionNumber(base)));
+  return api('PUT', `/api/artifacts/${enc(name)}/content?${q}`, { body: JSON.stringify({ ...(type ? { type } : {}), content }), auth: 'required', json: true });
+}
 export const restoreVersion = (name, version) => api('POST', `/api/artifacts/${enc(name)}/versions/${versionNumber(version)}/restore`, { auth: 'required' });
 export const listAssets = () => api('GET', '/api/assets', { auth: 'required' });
 export const putAsset = (name, body) => api('PUT', `/api/assets/${enc(name)}`, { body, auth: 'required' });
 export const deleteAsset = (name) => api('DELETE', `/api/assets/${enc(name)}`, { auth: 'required' });
+/** Open comments on your pages (or on one page you may edit), newest first. `since`: seconds, or a date string. */
+export async function openComments({ page, since } = {}) {
+  const q = new URLSearchParams({ state: 'open' });
+  if (page) q.set('page', page);
+  if (since != null) q.set('since', String(since));
+  return (await api('GET', `/api/comments?${q}`, { auth: 'required' })).comments;
+}
 export function resolveComment(id, reopen = false) {
   if (!/^\d+$/.test(String(id)) || !Number.isSafeInteger(Number(id)) || Number(id) < 1) throw new ClientError('comment id must be a positive integer');
   return api('POST', `/api/comments/${id}/resolve${reopen ? '?undo=1' : ''}`, { auth: 'required' });

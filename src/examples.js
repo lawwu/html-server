@@ -4,6 +4,7 @@
 import { Buffer } from 'node:buffer';
 import { fileBytes, fileMtime, listFiles } from './files.js';
 import { extractText, metaContent, scriptText } from './text.js';
+import { renderTyped, types } from './types.js';
 
 export const EXAMPLE_FILE_RE = /^[A-Za-z0-9][\w.-]*\.html$/;
 
@@ -42,8 +43,11 @@ export function examples() {
   if (cache) return cache;
   let files = [];
   try { files = listFiles('gallery').filter((f) => EXAMPLE_FILE_RE.test(f)); } catch { /* no gallery folder */ }
-  cache = files.map((f) => {
-    const bytes = fileBytes(`gallery/${f}`);
+  // Each page type's own example, drawn by its template (types.js): type-slides.html.
+  const typed = new Map(types().map((t) => [`type-${t.name}.html`, t]));
+  cache = [...files.filter((f) => !typed.has(f)), ...typed.keys()].map((f) => {
+    const type = typed.get(f);
+    const bytes = type ? renderTyped(type.name, type.example) : fileBytes(`gallery/${f}`);
     bodies.set(f, bytes);
     const html = bytes.toString('utf8');
     const { title, body } = extractText(html);
@@ -53,7 +57,7 @@ export function examples() {
       title: title || f,
       description: metaContent(html, 'description'),
       category: metaContent(html, 'category').toLowerCase(),
-      updated_at: fileMtime(`gallery/${f}`) / 1000,
+      updated_at: fileMtime(type ? `types/${type.name}.html` : `gallery/${f}`) / 1000,
       example: true,
       text: `${title} ${f.replace(/\.html$/, '').replace(/[-_.]+/g, ' ')} ${metaContent(html, 'description')} ${body} ${scriptText(html)}`.toLowerCase(),
     };

@@ -4,13 +4,12 @@
 import { openMove } from './move.js';
 import { browserSignIn } from './signin.js';
 import { latestRequest, singleAction } from './async-state.js';
+import { commentList, esc, when } from './comments.js';
 const auth = browserSignIn();
 const SLUG = document.body.dataset.slug;
 const S = encodeURIComponent(SLUG); // for the API
 const P = SLUG.split('/').map(encodeURIComponent).join('/'); // for links: research/report.html
 const $ = (id) => document.getElementById(id);
-const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-const when = (t) => new Date(t * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
 const kb = (n) => (n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} KB`);
 
 const signedIn = () => auth.signedIn;
@@ -149,26 +148,16 @@ async function load(n, { diff = false } = {}) {
   loadComments();
 }
 
-function card(c, replies = []) {
-  const acts = `<div class="acts">${c.parent ? '' : `<button data-reply=${c.id}>Reply</button><button data-resolve=${c.id} data-undo=${c.resolved_at ? 1 : 0}>${c.resolved_at ? 'Reopen' : 'Resolve'}</button>`}<button data-del=${c.id}>Delete</button></div>`;
-  return `<div class="${c.parent ? 'r' : 'c'}${c.resolved_at ? ' done' : ''}"><div class="meta">${esc(c.author)} · ${when(c.created_at)}${c.resolved_at ? ' · resolved' : ''}</div>
-    <div class="b">${esc(c.body)}</div>${signedIn() ? acts : ''}${replies.map((r) => card(r)).join('')}
-    ${c.parent ? '' : `<form data-replyform=${c.id} hidden><textarea placeholder="Reply"></textarea><button>Reply</button></form>`}</div>`;
-}
-
 async function loadComments() {
   const request = comments.start(), version = cur;
   try {
     const all = await api(`/api/artifacts/${S}/comments?version=${version}`, { signal: request.signal });
     if (!request.current) return;
-    const top = all.filter((c) => !c.parent);
-    const open = top.filter((c) => !c.resolved_at).length;
-    const label = `Comments on v${version}${top.length ? ` (${top.length}${open < top.length ? `, ${open} open` : ''})` : ''}`;
+    const { total, open, html } = commentList(all, signedIn());
+    const label = `Comments on v${version}${total ? ` (${total}${open < total ? `, ${open} open` : ''})` : ''}`;
     $('ctitle').textContent = label;
-    $('jump').textContent = top.length ? `Comments (${top.length})` : 'Comments';
-    $('list').innerHTML = top.length
-      ? top.map((c) => card(c, all.filter((r) => r.parent === c.id))).join('')
-      : '<p class="meta">No comments on this version yet.</p>';
+    $('jump').textContent = total ? `Comments (${total})` : 'Comments';
+    $('list').innerHTML = total ? html : '<p class="meta">No comments on this version yet.</p>';
     syncControls();
   } catch (e) { if (request.current) { $('ctitle').textContent = `Comments on v${version}`; $('err').textContent = e.message; } }
   finally { request.finish(); }

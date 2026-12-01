@@ -30,7 +30,12 @@ test('HTML presentation modes own version selection, decorations and view counti
     { query: '?v=1&embed=1', kind: 'artifact', count: 1, embed: true },
     { query: '?v=1&embed=1&preview=1', kind: 'artifact', count: 0, preview: true },
     { query: '?v=1&raw=1&toc=0', kind: 'artifact', count: 1, badge: true },
-    { query: '?v=1', outside: true, kind: 'artifact', count: 1, toc: true, badge: true },
+    // From outside the site: the page bar, a site page too. The page under it is ?embed=bar.
+    { query: '?v=1', outside: true, kind: 'site', bar: true, count: 0 },
+    { query: '?v=1&bar=1', kind: 'site', bar: true, count: 0 },
+    { query: '?v=1&embed=bar', kind: 'artifact', count: 1, toc: true, inFrame: true },
+    { query: '?v=1&embed=bar&toc=0', kind: 'artifact', count: 1, inFrame: true },
+    { query: '?v=1&raw=1', outside: true, kind: 'artifact', count: 1, toc: true, badge: true },
     { query: '?v=1&frame=1', outside: true, kind: 'site', count: 0 },
   ];
   let views = 0;
@@ -40,13 +45,16 @@ test('HTML presentation modes own version selection, decorations and view counti
     const body = r.body.toString();
     if (c.kind === 'site') {
       assert.ok(body.includes('New title'), 'frame uses current metadata');
-      assert.ok(body.includes('v=1&amp;embed=1'));
+      assert.ok(body.includes(c.bar ? 'v=1&amp;embed=bar' : 'v=1&amp;embed=1'), c.query);
+      assert.equal(body.includes('class="page-bar"'), !!c.bar, c.query);
+      assert.equal(body.includes('id="left-sidebar"'), !c.bar, c.query);
+      if (c.bar) assert.ok(body.includes('v1 of 2'), 'the bar says which version is on show');
     } else {
       assert.ok(body.includes('<title>Old title</title>'));
       assert.equal(body.includes('data-artifact-toc-script'), !!c.toc, c.query);
       assert.equal(body.includes('data-artifact-version-badge'), !!c.badge, c.query);
       assert.equal(body.includes('data-html-server-embed'), !!c.embed, c.query);
-      assert.equal(body.includes('data-html-server-in-frame'), !!c.embed, c.query);
+      assert.equal(body.includes('data-html-server-in-frame'), !!(c.embed || c.inFrame), c.query);
       assert.equal(r.preview, !!c.preview, c.query);
     }
     views += c.count;

@@ -1,7 +1,7 @@
 // Search from anywhere, like Quartz: ⌘K or Ctrl+K (or / when not typing), or click the
 // sidebar's search box. Results come from /api/search as you type; arrows move, Enter
 // opens. ⌘/Ctrl+Enter, ⌘/Ctrl-click or a middle click opens the result in a new tab, an HTML
-// page on its own (?raw=1) rather than in the site's frame. Where the page can't fetch (some browsers block a sandboxed note's requests), it
+// page on its own (?bar=1) rather than in the site's frame. Where the page can't fetch (some browsers block a sandboxed note's requests), it
 // matches titles from the explorer already on the page, and Enter searches everything.
 import { trapModal } from './modal.js';
 import { latestRequest } from './async-state.js';
@@ -15,7 +15,7 @@ const go = (url) => { try { window.top.location.href = url; } catch { location.h
 // An HTML page alone; a note has no view but the site's, so it opens as it is.
 const alone = (url) => {
   const u = new URL(url, location.href);
-  if (u.origin === location.origin && !/\.(md|ipynb)$/i.test(u.pathname)) u.searchParams.set('raw', '1');
+  if (u.origin === location.origin && !/\.(md|ipynb)$/i.test(u.pathname)) u.searchParams.set('bar', '1');
   return u.href;
 };
 const goAlone = (url) => window.open(alone(url), '_blank', 'noopener');

@@ -1,4 +1,4 @@
-// The package's own files (stylesheets, scripts, fonts, the example gallery,
+// The package's own files (stylesheets, scripts, fonts, the example gallery, the page types,
 // package.json), read by their path from the package root. Under Node they come from
 // disk. Where there is no disk of ours (Cloudflare Workers), the deploy bundles them
 // (cloudflare/bundle-files.js) into globalThis.__HTML_SERVER_FILES__ before anything

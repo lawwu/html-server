@@ -39,14 +39,21 @@ Use a running server:
                                         upload an .html page, .md note or .ipynb notebook; it lives at /pages/<file name>.
                                         --base N: refuse if someone added a version after vN
                                         pass a folder with index.html to publish one version of a static site
+  types [TYPE]                          page types (slides, dashboard): ready-made pages that draw a JSON document;
+                                        with TYPE, an example of its content (--json: with its schema)
+  new TYPE NAME CONTENT.json [NOTE] [--private]
+                                        make a page from a type; only the content is yours to write
+  content get NAME | content put NAME CONTENT.json [NOTE] [--base N]
+                                        read a typed page's content, or give it new content as its next version
   get NAME [--output FILE] [--version N] [--json]
                                         download exact source; output files must not already exist
   trash ls | trash restore NAME        list your trash or recover a page without adding a version
   share NAME [--rotate]                 retrieve a share link; --rotate revokes the old one (owner only)
   assets ls | assets put FILE [--name NAME] | assets rm NAME
                                         manage uploaded images and PDFs (rm deletes permanently)
-  comments ls NAME | comments resolve ID | comments reopen ID
-                                        read comments or change resolution (author or page owner)
+  comments open [NAME] | comments ls NAME | comments resolve ID | comments reopen ID
+                                        open: the comments waiting on your pages (or on NAME), with replies;
+                                        ls: all of a page's; resolve, reopen: author or page owner
   history NAME                          every version, with date, author and note
   visibility NAME public|private        change a page's visibility without uploading a version (owner only)
                                         making it private revokes old share links
@@ -59,6 +66,7 @@ Use a running server:
                                         re-runnable; --prune trashes pages whose file is gone; --install-hook re-syncs
                                         on every git commit and pull. A Quartz repo syncs content/ and its ignorePatterns
   mv FROM TO                            move or rename; old links and history survive
+  cp FROM TO                            copy a page you can read into a new private page of your own
   ls [--folder FOLDER] [--sort updated|created|views|title]
                                         your pages and everyone's public ones, featured first
   search WORDS... [--folder FOLDER] [--tag T] [--sort S] [--json]
@@ -69,11 +77,14 @@ Use a running server:
   diff NAME [FROM TO] [--source]        what changed (default: previous vs latest)
   restore NAME N                        make version N current again (adds a copy)
   views NAME                            page views report
+  data ls NAME | data get NAME KEY | data set NAME KEY JSON | data rm NAME [KEY]   [--scope shared|each|mine]
+                                        what a page keeps of what its readers do: read it, or write it (--base REV:
+                                        only if it hasn't changed since); rm with no KEY empties the scope (owner)
   rm NAME [--purge]                     trash; --purge deletes for good (trash first)
   whoami
   claim-link NAME                       (admin or claims-only) a one-time link that shows NAME a new token in their browser;
                                         makes the user if needed. For CI: README, "Tokens from a GitHub workflow"
-  --json                                structured output for get, trash, share, assets, comments,
+  --json                                structured output for get, types, content, data, trash, share, assets, comments,
                                         ls, find, search, history, tags, diff, views and whoami
   --version                             print the version
 

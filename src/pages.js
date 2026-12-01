@@ -186,7 +186,7 @@ export function galleryCards(items, q, { base = '/' } = {}) {
     const snippet = hits?.snippet ? markHits(esc(hits.snippet)) : esc(i.description);
     const S = encodePath(i.slug);
     // A card opens an HTML page on its own, as a link from outside the site would; a note has only the site's view.
-    const open = isStaticSite() || isNote(i.slug) ? i.url : `${i.url}?raw=1`;
+    const open = isStaticSite() || isNote(i.slug) ? i.url : `${i.url}?${i.example ? 'raw' : 'bar'}=1`;
     // A purged name may be published again as v1, so distinguish the page as well as its version.
     const preview = `${i.url}?preview=1${i.example ? '' : `&v=${i.latest_version}&created=${i.created_at}`}`;
     const tags = i.tags ?? (i.category ? [i.category] : []);
@@ -551,7 +551,7 @@ const noteCss = () => (NOTE_CSS ??= ['style.css', 'note.css']
  * styles are inlined. `chrome: false` (gallery-card previews) is just the note. Links
  * that leave the note use target="_top", so they work inside the review page's frame too.
  */
-export function notePage({ slug, title, tags = [], html, backlinks = [], updated, version, latest, description, chrome = true, canEmbed = false, embedPinned = false,
+export function notePage({ slug, title, tags = [], html, backlinks = [], updated, version, latest, description, chrome = true, canEmbed = false, embedPinned = false, editable = false,
   explorer = [], path = '', graph = null, theme = null, sidebar = null, previews = {}, source = null, copyLabel, extra = '' }) {
   const S = encodePath(slug);
   const day = updated ? new Date(updated * 1000).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' }) : '';
@@ -564,7 +564,7 @@ export function notePage({ slug, title, tags = [], html, backlinks = [], updated
   const head = `<nav class="breadcrumbs" aria-label="Breadcrumbs">${crumbs(path, title, explorer)}</nav>
 <h1 class="article-title">${esc(title)}</h1>
 <p class="content-meta">${day ? `${esc(day)}, ` : ''}${Math.max(1, Math.round(words / 200))} min read${extra ? ` · ${esc(extra)}` : ''}${versions}</p>
-${source != null ? `<p class="page-actions">${copyButton(copyLabel)} ${canEmbed ? embedControl(slug, version, title, embedPinned) : ''} ${isStaticSite() ? '' : `<a href="/review/${S}?move=1" target="_top">Move…</a>`}</p>` : ''}
+${source != null ? `<p class="page-actions">${copyButton(copyLabel)} ${canEmbed ? embedControl(slug, version, title, embedPinned) : ''} ${isStaticSite() ? '' : `${editable ? `<a href="/review/${S}?edit=1" target="_top">Edit</a> ` : ''}<a href="/review/${S}?move=1" target="_top">Move…</a>`}</p>` : ''}
 ${tags.length ? `<ul class="note-tags">${tags.map((t) => `<li>${tag(t)}</li>`).join('')}</ul>` : ''}`;
   const toc = [...html.matchAll(/<h([23]) id="([^"]+)">([\s\S]*?)<\/h\1>/g)]
     .map(([, d, id, inner]) => `<li class="d${d}"><a href="#${esc(id)}">${inner.replace(/<[^>]+>/g, '')}</a></li>`);
@@ -593,7 +593,7 @@ const previewData = (previews) => `<script id="page-previews" type="application/
  * sized to the window so its own scrolling, sticky headers and full-height layouts work.
  * Below it, its local graph and backlinks. ?raw=1 is the page alone.
  */
-export function htmlFramePage({ page, n, pinned = false, canEmbed = false, backlinks, explorer, graph, previews = {} }) {
+export function htmlFramePage({ page, n, pinned = false, canEmbed = false, data = false, backlinks, explorer, graph, previews = {} }) {
   const S = encodePath(page.slug);
   const old = n !== page.latest_version;
   const src = `/pages/${S}${pinned || old ? `?v=${n}` : ''}`;
@@ -608,10 +608,74 @@ export function htmlFramePage({ page, n, pinned = false, canEmbed = false, backl
   · <a href="${src}${pinned || old ? '&amp;' : '?'}raw=1">full page ↗</a></p>
 <p class="page-actions"><button type="button" class="copy-source" data-src="/api/artifacts/${S}/versions/${n}">${COPY_ICON}<span>Copy HTML</span></button> ${canEmbed ? embedControl(page.slug, n, page.title, pinned) : ''} <a href="/review/${S}?move=1">Move…</a></p>
 </div>${page.tags.length ? `<ul class="note-tags">${page.tags.map((t) => `<li><a class="tag-link" href="/?category=${encodeURIComponent(t)}">${esc(t)}</a></li>`).join('')}</ul>` : ''}</header>
-<iframe class="page-frame auto" src="${esc(embed)}" title="${esc(page.title)}"></iframe>
+<iframe class="page-frame auto" src="${esc(embed)}" title="${esc(page.title)}"${data ? ` data-keeps-data="${esc(page.slug)}"` : ''}></iframe>
 <div class="frame-foot">${graph ? localGraph(graph, page.slug) : ''}${backlinksSection(backlinks)}</div>
-</main>${previewData(previews)}${inlined().popover}${inlined().copy}${FRAME_SCRIPT}`);
+</main>${previewData(previews)}${inlined().popover}${inlined().copy}${FRAME_SCRIPT}`, { scripts: data ? ['data-bridge.js'] : [] });
 }
+
+const BAR_ICONS = {
+  home: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11 12 4l8 7v8a1 1 0 0 1-1 1h-4v-6h-6v6H5a1 1 0 0 1-1-1z"/></svg>',
+  comment: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-7l-5 4v-4H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z"/></svg>',
+  link: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>',
+};
+
+/**
+ * An HTML page on its own (what a browser tab gets at /pages/<name>.html from outside the
+ * site): the page bar, then the page in an iframe that fills the rest of the window, so its
+ * own scrolling, sticky headers and full-height layouts work. The bar's menu and comments
+ * are public/page-bar.js; what the viewer may not do stays hidden until the API says they
+ * may. ?raw=1 is the page with nothing of the site's; ?frame=1 puts it in the site's frame.
+ */
+export function barPage({ page, n, pinned = false, toc = true, data = false }) {
+  const S = encodePath(page.slug);
+  const old = n !== page.latest_version;
+  const v = pinned || old ? `v=${n}&amp;` : '';
+  const item = (attrs, label) => `<li role="none"><${attrs.startsWith('href') ? 'a' : 'button type="button"'} role="menuitem" ${attrs}>${label}</${attrs.startsWith('href') ? 'a' : 'button'}></li>`;
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${esc(page.title)}</title>${PREFS_HEAD}<link rel="stylesheet" href="/_static/style.css"></head>
+<body class="bar-page" data-slug="${esc(page.slug)}" data-version="${n}" data-latest="${page.latest_version}">
+<header class="page-bar">
+<a class="page-bar-home" href="/" title="All pages" aria-label="All pages">${BAR_ICONS.home}</a>
+<div class="page-bar-menu"><button type="button" id="page-menu-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="page-menu"><span class="page-bar-title">${esc(page.title)}</span>${ICONS.chevron}</button>
+<ul id="page-menu" role="menu" hidden>
+<li role="none" class="meta">Edited ${esc(whenAgo(page.updated_at))} · v${n}${old ? ` of ${page.latest_version}` : ''}</li>
+${item('data-act="share"', 'Copy link')}
+${item(`href="/api/artifacts/${S}/versions/${n}?download=1" download`, 'Download')}
+${item(`href="/pages/${S}?${v}frame=1"`, 'Open in site')}
+${item(`href="/pages/${S}?${v}raw=1"`, 'Page alone')}
+<li role="separator"></li>
+${item(`href="/history/${S}"`, 'History')}
+${item('data-act="pin" hidden', 'Feature')}
+${item('data-act="move" hidden', 'Rename or move…')}
+${item('data-act="duplicate" hidden', 'Duplicate…')}
+<li role="separator" data-owner hidden></li>
+${item('data-act="trash" class="danger" hidden', 'Move to trash')}
+</ul></div>
+<span class="page-bar-by">by ${esc(page.owner)}</span>
+${old ? `<a class="page-bar-old" href="/pages/${S}?bar=1">v${n} of ${page.latest_version} · see current</a>` : ''}
+<span class="page-bar-status" role="status"></span>
+${SESSION_LINE}
+<button type="button" id="page-comments-btn" aria-expanded="false" aria-controls="page-comments">${BAR_ICONS.comment}<span>Comments</span></button>
+<button type="button" id="page-share-btn" data-act="share">${BAR_ICONS.link}<span>Share</span></button>
+</header>
+<div class="page-bar-body"><iframe class="page-frame" src="/pages/${S}?${v}embed=bar${toc ? '' : '&amp;toc=0'}" title="${esc(page.title)}"${data ? ` data-keeps-data="${esc(page.slug)}"` : ''}></iframe>
+<aside id="page-comments" aria-labelledby="ctitle" hidden>
+<h2 id="ctitle">Comments</h2><p id="who" class="meta"></p>
+<details id="signin"><summary>Sign in to comment</summary>
+<p class="meta">Paste your token (ask the admin for one). It is saved in this browser only.</p>
+<input id="tok" type="password" autocomplete="off" aria-label="Token"> <p><button type="button" id="save">Save</button></p></details>
+<form id="new"><textarea id="body" placeholder="Comment on this version" aria-label="Comment"></textarea>
+<p><button>Post</button> <span id="err" class="err"></span></p></form>
+<div id="list"></div></aside></div>
+${BAR_SCRIPT}${inlined().search}<script src="/_static/session.js" type="module"></script><script src="/_static/page-bar.js" type="module"></script>${data ? '<script src="/_static/data-bridge.js" type="module"></script>' : ''}</body></html>`;
+}
+
+// The bar's half of public/in-frame.js: a link the page follows opens in the tab, on the
+// same terms as in the site's frame (see FRAME_SCRIPT).
+const BAR_SCRIPT = `<script>addEventListener('message',(e)=>{const f=document.querySelector('.page-frame');
+if(!f||e.source!==f.contentWindow||e.data?.htmlServer!=='go')return;let u;try{u=new URL(e.data.href)}catch{return}
+if(/^https?:$/.test(u.protocol)&&navigator.userActivation?.isActive===true)location.assign(u.href)})</script>`;
 
 /**
  * An example from the gallery in the site's frame, as a browser tab gets it at /gallery/<file>:
@@ -748,6 +812,25 @@ export function reviewPage(slug) {
 <form id="new"><textarea id="body" placeholder="Comment on this version"></textarea>
 <p><button>Post</button> <span id="err" class="err"></span></p></form>
 <div id="list"></div></aside></div>`, { scripts: ['review.js'], bodyAttrs: `data-slug="${esc(slug)}"`, frame: false, search: true });
+}
+
+/**
+ * The editor for a Markdown note (/review/<name>?edit=1): its source beside a preview, saved
+ * as a new version. A trusted site page; the preview is the note rendered by the server,
+ * shown sandboxed without scripts (public/edit.js).
+ */
+export function editPage(slug) {
+  return shell('Edit', `${topBar(null, { sidebar: false })}<main class="edit-main"><div class="bar"><h1>Edit <span id="title"></span></h1>
+<span id="status" class="meta" role="status"></span>
+<input id="note" placeholder="What changed (optional)" aria-label="What changed" maxlength="200">
+<button id="save" disabled>Save as new version</button> <a id="cancel" href="/pages/${encodePath(slug)}">Cancel</a></div>
+<p id="problem" class="edit-problem" role="alert" hidden></p>
+<details id="signin" class="edit-signin" hidden><summary>Sign in to edit</summary>
+<p class="meta">Paste your token (ask the admin for one). It is saved in this browser only.</p>
+<input id="tok" type="password" autocomplete="off" aria-label="Token"> <button type="button" id="save-token">Save</button></details>
+<div class="edit"><textarea id="source" spellcheck="true" aria-label="Markdown source" disabled></textarea>
+<div class="edit-preview"><iframe id="preview" title="Preview" sandbox=""></iframe></div></div></main>`,
+  { scripts: ['edit.js'], bodyAttrs: `data-slug="${esc(slug)}" class="edit-body"`, frame: false, search: true });
 }
 
 /** Side-by-side changes. Served sandboxed (it shows page content), so styles are inline. */
@@ -1063,9 +1146,20 @@ curl -X DELETE -H "$H" "$A/api/artifacts/trip-plan.html?purge=1"
 - **Everything is public** unless uploaded with \`X-Visibility: private\`. **anyone\*** below means anyone for
   public pages, and only the owner (by token) for private or trashed ones.
 - **Opened from outside the site** (a typed or shared link) or from a card on the home page, an HTML page is
-  shown on its own. Opened from the site's other links (sidebar, search, backlinks), or with \`?frame=1\`, it sits in the site's frame
+  shown on its own under the page bar (its name with a menu, comments, Share). Opened from the site's other links (sidebar, search, backlinks), or with \`?frame=1\`, it sits in the site's frame
   (sidebar, title bar, graph, backlinks), sized to the page; ⌘K inside the page opens search, and links it
   follows open in the tab. Iframes, curl and other clients always get the page itself, as does \`?raw=1\`.
+- **Editing a note in the browser:** \`/review/<name>?edit=1\` (the note's **Edit** link). It saves with \`?base=n\`, so a save
+  made meanwhile is never overwritten; \`POST /api/artifacts/<name>/preview\` renders a draft without storing it.
+- **Page data:** an HTML page with \`<meta name="html-server-data" content="">\` gets \`window.htmlServer.data\` and keeps
+  what its readers do: \`mine\` (a reader's own), \`each\` (every reader's own, read by all: votes, sign-ups) and \`shared\`
+  (one value for everyone). \`/api/artifacts/<name>/data\` reads and writes it from outside the page; it works under the page bar
+  and in the site's frame, where the site's page asks the API for the sandboxed one.
+- **Page types** (\`GET /api/types\`: slides, dashboard) are ready-made pages that draw a JSON document, their content.
+  \`PUT /api/artifacts/<name>/content\` with \`{"type": "slides", "content": {...}}\` makes the page; the same without
+  \`type\` gives it new content as its next version. Content a type doesn't draw is refused, naming the place.
+- **Duplicate** a page you can read into a private page of your own (\`POST /api/artifacts/<name>/duplicate\`, \`html-server cp\`,
+  \`duplicate_page\`): v1 is its latest version; history, comments and views stay with the original.
 - **Gallery:** a page's \`<meta name="description">\` and \`<meta name="category">\` become its card text and
   category on [the home page](/).
 - **Editing:** by default only a page's owner adds versions. On a server with open editing

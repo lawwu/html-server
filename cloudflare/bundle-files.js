@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Packs the files HTML Server reads at run time (package.json, public/, gallery/) into
+// Packs the files HTML Server reads at run time (package.json, public/, gallery/, types/) into
 // cloudflare/files.generated.js, because a Cloudflare Worker has no disk of ours to
 // read them from (src/files.js reads them from here there). Wrangler runs this before
 // every build and deploy ([build] in wrangler.toml); the output is not committed.
@@ -8,7 +8,7 @@ import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
-const INCLUDE = ['package.json', 'public', 'gallery'];
+const INCLUDE = ['package.json', 'public', 'gallery', 'types'];
 const SKIP = /(^|\/)\.|\.txt$/; // dotfiles; the font licences are shipped in the repo, not needed at run time
 
 const files = {};

@@ -1,0 +1,187 @@
+// The page bar: what a browser tab shows over an HTML page opened on its own. The page is
+// in the iframe under it, sandboxed in an origin of its own, so nothing here (the saved
+// token, the menu's actions, the comments) is in its reach.
+import { openMove } from './move.js';
+import { browserSignIn } from './signin.js';
+import { latestRequest, singleAction } from './async-state.js';
+import { commentList } from './comments.js';
+
+const auth = browserSignIn();
+const { slug: SLUG, version, latest } = document.body.dataset;
+const N = Number(version), S = encodeURIComponent(SLUG);
+const pageUrl = (slug) => `/pages/${slug.split('/').map(encodeURIComponent).join('/')}`;
+const $ = (id) => document.getElementById(id);
+const status = document.querySelector('.page-bar-status');
+const menu = $('page-menu'), menuBtn = $('page-menu-btn'), panel = $('page-comments'), panelBtn = $('page-comments-btn');
+const describing = latestRequest(), comments = latestRequest();
+const writing = singleAction((pending) => {
+  for (const el of document.querySelectorAll('#page-menu button, #page-comments button, #page-comments textarea')) el.disabled = pending;
+});
+let meta = null, timer;
+
+function say(msg) {
+  status.textContent = msg;
+  clearTimeout(timer);
+  timer = setTimeout(() => { status.textContent = ''; }, 4000);
+}
+
+async function api(path, opts = {}) {
+  const r = await auth.request(path, { ...opts, headers: opts.body ? { 'Content-Type': 'application/json' } : {} });
+  const data = r.headers.get('Content-Type')?.includes('json') ? await r.json() : null;
+  if (!r.ok) throw new Error(data?.error || r.statusText);
+  return data;
+}
+
+// --- the menu ---------------------------------------------------------------------
+const show = (act, on) => { const el = menu.querySelector(`[data-act="${act}"]`); if (el) el.hidden = !on; };
+/** What this viewer may do, from the API as them: the bar is drawn before anyone has said who they are. */
+async function describe() {
+  const request = describing.start();
+  try {
+    const next = await api(`/api/artifacts/${S}`, { signal: request.signal });
+    if (!request.current) return;
+    meta = next;
+  } catch { if (request.current) meta = null; }
+  if (!request.current) return;
+  request.finish();
+  const owner = !!meta?.can_move;
+  show('pin', owner);
+  show('move', owner);
+  show('trash', owner);
+  show('duplicate', auth.signedIn && !!meta);
+  menu.querySelector('[data-owner]').hidden = !owner;
+  const pin = menu.querySelector('[data-act="pin"]');
+  if (pin && meta) pin.textContent = meta.pinned ? 'Stop featuring' : 'Feature';
+}
+
+function openMenu(open) {
+  menu.hidden = !open;
+  menuBtn.setAttribute('aria-expanded', String(open));
+  if (open) menu.querySelector('[role="menuitem"]:not([hidden])')?.focus();
+}
+menuBtn.onclick = () => openMenu(menu.hidden);
+document.addEventListener('click', (e) => { if (!menu.hidden && !e.target.closest('.page-bar-menu')) openMenu(false); });
+// A click in the page lands in its frame, never here: losing focus to it closes the menu.
+addEventListener('blur', () => { if (!menu.hidden) openMenu(false); });
+menu.addEventListener('keydown', (e) => {
+  const items = [...menu.querySelectorAll('[role="menuitem"]')].filter((el) => !el.hidden);
+  const at = items.indexOf(document.activeElement);
+  if (e.key === 'Escape') { openMenu(false); menuBtn.focus(); }
+  else if (e.key === 'ArrowDown') { e.preventDefault(); items[(at + 1) % items.length]?.focus(); }
+  else if (e.key === 'ArrowUp') { e.preventDefault(); items[(at - 1 + items.length) % items.length]?.focus(); }
+  else if (e.key === 'Home') { e.preventDefault(); items[0]?.focus(); }
+  else if (e.key === 'End') { e.preventDefault(); items.at(-1)?.focus(); }
+});
+
+async function copyLink() {
+  // A private page's own address opens only for its owner: they share its link instead.
+  const path = meta?.visibility === 'private' && meta.share_url ? meta.share_url : pageUrl(meta?.slug || SLUG);
+  const url = new URL(path, location.origin);
+  if (N !== Number(latest)) url.searchParams.set('v', String(N));
+  try { await navigator.clipboard.writeText(url.href); say('Link copied'); } catch { prompt('Copy this link', url.href); }
+}
+
+const ACTIONS = {
+  share: copyLink,
+  pin: () => writing.run(async () => {
+    await api(`/api/artifacts/${S}/pin`, { method: meta.pinned ? 'DELETE' : 'POST' });
+    say(meta.pinned ? 'No longer featured' : 'Featured on the home page');
+    await describe();
+  }),
+  move: () => openMove([meta.slug], (out) => { location.href = `${pageUrl(out[0].slug)}?bar=1`; }),
+  duplicate: () => {
+    const at = meta.slug.lastIndexOf('.');
+    const to = prompt('Name for your copy', at > 0 ? `${meta.slug.slice(0, at)}-copy${meta.slug.slice(at)}` : `${meta.slug}-copy`);
+    if (!to) return null;
+    return writing.run(async () => {
+      const copy = await api(`/api/artifacts/${S}/duplicate`, { method: 'POST', body: JSON.stringify({ to: to.trim() }) });
+      location.href = `${pageUrl(copy.slug)}?bar=1`;
+    });
+  },
+  trash: () => {
+    if (!confirm(`Move “${meta.title}” to the trash? You can restore it from there.`)) return null;
+    return writing.run(async () => {
+      await api(`/api/artifacts/${S}`, { method: 'DELETE' });
+      location.href = '/';
+    });
+  },
+};
+document.addEventListener('click', async (e) => {
+  const act = e.target.closest('[data-act]')?.dataset.act;
+  if (!act || !ACTIONS[act]) return;
+  openMenu(false);
+  try { await ACTIONS[act](); } catch (err) { say(err.message); }
+});
+
+// --- comments ---------------------------------------------------------------------
+async function whoami() {
+  if (!auth.signedIn) { $('who').textContent = 'Reading as a guest.'; $('signin').hidden = false; return; }
+  try {
+    const me = await auth.identity();
+    $('who').textContent = me ? `Signed in as ${me.name}` : 'Reading as a guest.';
+    $('signin').hidden = !!me;
+  } catch { $('who').textContent = 'Could not verify sign-in. Try your token again.'; $('signin').hidden = false; }
+}
+
+async function loadComments() {
+  const request = comments.start();
+  try {
+    const all = await api(`/api/artifacts/${S}/comments?version=${N}`, { signal: request.signal });
+    if (!request.current) return;
+    const { total, open, html } = commentList(all, auth.signedIn);
+    panelBtn.querySelector('span').textContent = open ? `Comments (${open})` : 'Comments';
+    $('ctitle').textContent = `Comments on v${N}${total ? ` (${total}${open < total ? `, ${open} open` : ''})` : ''}`;
+    $('list').innerHTML = total ? html : '<p class="meta">No comments on this version yet.</p>';
+  } catch (e) { if (request.current) $('err').textContent = e.message; }
+  finally { request.finish(); }
+}
+
+async function act(fn) {
+  await writing.run(async () => {
+    $('err').textContent = '';
+    try { await fn(); await loadComments(); } catch (e) { $('err').textContent = e.message; }
+  });
+}
+
+function openPanel(open) {
+  panel.hidden = !open;
+  panelBtn.setAttribute('aria-expanded', String(open));
+  try { sessionStorage.setItem('page-comments', open ? 'open' : ''); } catch { /* this visit only */ }
+  if (open) { whoami(); loadComments(); }
+}
+panelBtn.onclick = () => openPanel(panel.hidden);
+$('save').onclick = () => { auth.save($('tok').value); $('tok').value = ''; };
+$('new').onsubmit = (e) => {
+  e.preventDefault();
+  act(async () => {
+    if (!auth.signedIn) throw new Error('Sign in to comment.');
+    await api(`/api/artifacts/${S}/comments`, { method: 'POST', body: JSON.stringify({ body: $('body').value, version: N }) });
+    $('body').value = '';
+  });
+};
+$('list').onclick = (e) => {
+  const d = e.target.dataset;
+  if (d.reply) {
+    const f = document.querySelector(`[data-replyform="${d.reply}"]`);
+    f.hidden = !f.hidden;
+    f.querySelector('textarea').focus();
+  }
+  if (d.resolve) act(() => api(`/api/comments/${d.resolve}/resolve${d.undo === '1' ? '?undo=1' : ''}`, { method: 'POST' }));
+  if (d.del && confirm(e.target.closest('.r') ? 'Delete this reply?' : 'Delete this comment and its replies?')) {
+    act(() => api(`/api/comments/${d.del}`, { method: 'DELETE' }));
+  }
+};
+$('list').onsubmit = (e) => {
+  e.preventDefault();
+  const f = e.target;
+  act(() => api(`/api/artifacts/${S}/comments`, {
+    method: 'POST', body: JSON.stringify({ body: f.querySelector('textarea').value, parent: Number(f.dataset.replyform) }),
+  }));
+};
+
+// Signing in or out changes what the menu offers and whose comments can be changed.
+auth.subscribe(() => { describe(); if (!panel.hidden) { whoami(); loadComments(); } });
+describe();
+let reopen = false;
+try { reopen = sessionStorage.getItem('page-comments') === 'open'; } catch { /* closed */ }
+if (reopen || location.hash === '#comments') openPanel(true); else loadComments();

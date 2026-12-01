@@ -1,0 +1,73 @@
+{
+  "title": "Slides",
+  "description": "A slide deck: one slide at a time with arrow keys, speaker notes, and a page per slide when printed or saved as PDF.",
+  "version": 1,
+  "schema": {
+    "type": "object",
+    "required": ["title", "slides"],
+    "properties": {
+      "title": { "type": "string", "maxLength": 200 },
+      "subtitle": { "type": "string", "maxLength": 400 },
+      "description": { "type": "string", "maxLength": 400 },
+      "category": { "type": "string", "maxLength": 60 },
+      "author": { "type": "string", "maxLength": 200 },
+      "date": { "type": "string", "maxLength": 60 },
+      "slides": {
+        "type": "array", "minItems": 1, "maxItems": 200,
+        "items": {
+          "type": "object",
+          "properties": {
+            "kicker": { "type": "string", "maxLength": 120 },
+            "title": { "type": "string", "maxLength": 300 },
+            "subtitle": { "type": "string", "maxLength": 400 },
+            "text": { "type": "string", "maxLength": 2000 },
+            "bullets": { "type": "array", "maxItems": 12, "items": { "type": "string", "maxLength": 400 } },
+            "columns": {
+              "type": "array", "minItems": 2, "maxItems": 3,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "title": { "type": "string", "maxLength": 200 },
+                  "text": { "type": "string", "maxLength": 1000 },
+                  "bullets": { "type": "array", "maxItems": 8, "items": { "type": "string", "maxLength": 300 } }
+                }
+              }
+            },
+            "quote": { "type": "string", "maxLength": 600 },
+            "source": { "type": "string", "maxLength": 200 },
+            "stat": { "type": "string", "maxLength": 40 },
+            "code": { "type": "string", "maxLength": 4000 },
+            "table": {
+              "type": "object", "required": ["columns", "rows"],
+              "properties": {
+                "columns": { "type": "array", "minItems": 1, "maxItems": 8, "items": { "type": "string", "maxLength": 80 } },
+                "rows": { "type": "array", "maxItems": 12, "items": { "type": "array", "maxItems": 8, "items": { "type": ["string", "number"] } } }
+              }
+            },
+            "image": {
+              "type": "object", "required": ["src", "alt"],
+              "properties": { "src": { "type": "string", "maxLength": 200000 }, "alt": { "type": "string", "maxLength": 400 }, "caption": { "type": "string", "maxLength": 300 } }
+            },
+            "notes": { "type": "string", "maxLength": 4000 }
+          }
+        }
+      }
+    }
+  },
+  "example": {
+    "title": "Churn model v3",
+    "subtitle": "What changed, what it buys us, what we ask for",
+    "author": "Data science",
+    "date": "November 2026",
+    "category": "page-types",
+    "slides": [
+      { "kicker": "Why now", "title": "v2 misses the customers who leave quietly", "bullets": ["Recall on accounts with no support tickets is 31%", "Those accounts are 44% of all churn", "Retention offers go to people who would have stayed"], "notes": "Open with the gap, not the model. The audience owns the retention budget." },
+      { "stat": "+18 pts", "title": "Recall at the same precision", "text": "On the held-out quarter, v3 finds 18 points more of the accounts that churned, at the precision v2 runs at today.", "notes": "Precision held at 0.62. Say that the comparison is on Q3, which neither model saw." },
+      { "title": "What changed", "columns": [{ "title": "Features", "bullets": ["Usage decay over 8 weeks", "Seats removed", "Invoice disputes"] }, { "title": "Training", "bullets": ["Label is churn within 60 days", "Time-based split, no leakage across accounts"] }] },
+      { "title": "Held-out results", "table": { "columns": ["Model", "Precision", "Recall", "AUC"], "rows": [["v2", 0.62, 0.41, 0.78], ["v3", 0.62, 0.59, 0.86]] } },
+      { "quote": "The quiet accounts were invisible to us until they cancelled.", "source": "Customer success lead" },
+      { "title": "How to score an account", "code": "from churn import load\n\nmodel = load('v3')\nscore = model.predict_proba(account)[1]" },
+      { "kicker": "The ask", "title": "Ship v3 to 20% of accounts for four weeks", "bullets": ["Compare saved revenue per offer against v2", "Review calibration weekly", "Roll back with one flag"], "notes": "Decision needed today: the 20% holdout." }
+    ]
+  }
+}

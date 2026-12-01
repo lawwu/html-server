@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}}</title>
+<meta name="description" content="{{description}}">
+<meta name="category" content="{{category}}">
+<meta name="html-server-type" content="{{type}}">
+<meta name="toc" content="off">
+<style>
+:root { --bg: #faf8f8; --card: #ffffff; --fg: #2b2b2b; --text: #4e4e4e; --mute: #686868; --line: #e5e5e5; --grid: #ececec; --accent: #284b63;
+  --good: #14804f; --bad: #c0392b;
+  --series-1: #2a78d6; --series-2: #eb6834; --series-3: #1baf7a; --series-4: #eda100;
+  --head: "Schibsted Grotesk", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; color-scheme: light; }
+@media (prefers-color-scheme: dark) { :root { --bg: #161618; --card: #1e1e21; --fg: #ebebec; --text: #d4d4d4; --mute: #a0a0a0; --line: #393639; --grid: #2c2a2c; --accent: #86a2b5;
+  --good: #4ec78f; --bad: #ff8a7a;
+  --series-1: #3987e5; --series-2: #d95926; --series-3: #199e70; --series-4: #c98500; color-scheme: dark; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 var(--head); }
+main { max-width: 72rem; margin: 0 auto; padding: 2rem 1.25rem 4rem; }
+header h1 { font-size: 1.9rem; line-height: 1.15; color: var(--fg); margin: 0; letter-spacing: -.01em; }
+header p { margin: .3rem 0 0; color: var(--mute); } header .updated { font-size: 13px; }
+section { margin-top: 1.75rem; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: .75rem; }
+.tile, .panel { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 1rem 1.1rem; min-width: 0; }
+.tile .label { font-size: 13px; color: var(--mute); margin: 0; }
+.tile .value { font-size: 2rem; font-weight: 700; line-height: 1.15; color: var(--fg); margin: .15rem 0 0; font-variant-numeric: tabular-nums; }
+.tile .unit { font-size: 1rem; font-weight: 600; color: var(--mute); margin-left: .2rem; }
+.tile .change { font-size: 13px; margin: .25rem 0 0; color: var(--mute); } .tile .change.good { color: var(--good); } .tile .change.bad { color: var(--bad); }
+.tile .note { font-size: 12.5px; color: var(--mute); margin: .35rem 0 0; }
+.charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(26rem, 100%), 1fr)); gap: .75rem; } .panel.wide { grid-column: 1 / -1; }
+.panel h2 { font-size: 1rem; color: var(--fg); margin: 0 0 .6rem; }
+.panel .note { font-size: 13px; color: var(--mute); margin: .6rem 0 0; }
+svg.chart { display: block; width: 100%; height: auto; overflow: visible; }
+svg.chart text { font: 11px var(--head); fill: var(--mute); } svg.chart .grid { stroke: var(--grid); stroke-width: 1; } svg.chart .axis { stroke: var(--line); }
+svg.chart .hit { fill: transparent; } svg.chart .line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+svg.chart .mark.hover .hit { fill: color-mix(in srgb, var(--mute) 10%, transparent); }
+.legend { display: flex; flex-wrap: wrap; gap: .25rem 1rem; list-style: none; padding: 0; margin: 0 0 .5rem; font-size: 13px; }
+.legend i { display: inline-block; width: .7rem; height: .7rem; border-radius: 3px; margin-right: .35rem; vertical-align: -1px; }
+.tip { position: fixed; z-index: 10; pointer-events: none; background: var(--fg); color: var(--bg); font-size: 12.5px; line-height: 1.35; padding: .35rem .55rem; border-radius: 6px; white-space: pre; }
+details { margin-top: .6rem; font-size: 13px; } summary { cursor: pointer; color: var(--accent); font-weight: 600; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 14px; } caption { text-align: left; color: var(--mute); font-size: 13px; padding-bottom: .3rem; }
+th, td { text-align: left; padding: .4rem .6rem; border-bottom: 1px solid var(--line); white-space: nowrap; }
+th { color: var(--mute); font-weight: 600; font-size: 13px; } td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+th button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; } th button:hover { color: var(--fg); }
+.notes, .sources { font-size: 14px; } .notes p { margin: .4rem 0; max-width: 60rem; }
+.sources h2 { font-size: .85rem; text-transform: uppercase; letter-spacing: .06em; color: var(--mute); margin: 0 0 .4rem; }
+.sources ul { margin: 0; padding-left: 1.1rem; } .sources a { color: var(--accent); font-weight: 600; text-decoration: none; } .sources span { color: var(--mute); }
+@media print { .tip, details summary { display: none; } .panel, .tile { break-inside: avoid; } }
+</style>
+</head>
+<body>
+<main id="root"></main>
+<script type="application/json" id="page-content">{{content}}</script>
+<script>
+(() => {
+  const data = JSON.parse(document.getElementById('page-content').textContent);
+  const root = document.getElementById('root');
+  // Everything from the content goes in as text or as numbers, never as markup.
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  const svg = (tag, attrs = {}, text) => {
+    const e = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+    if (text != null) e.textContent = text;
+    return e;
+  };
+  const fmt = (v) => (typeof v === 'number' ? v.toLocaleString('en-US', { maximumFractionDigits: 2 }) : v == null ? '' : String(v));
+  const SERIES = ['var(--series-1)', 'var(--series-2)', 'var(--series-3)', 'var(--series-4)'];
+
+  const head = el('header');
+  head.append(el('h1', '', data.title));
+  if (data.subtitle) head.append(el('p', '', data.subtitle));
+  if (data.updated) head.append(el('p', 'updated', data.updated));
+  root.append(head);
+
+  if (data.tiles?.length) {
+    const sec = el('section', 'tiles');
+    for (const t of data.tiles) {
+      const tile = el('div', 'tile');
+      tile.append(el('p', 'label', t.label));
+      const value = el('p', 'value', fmt(t.value));
+      if (t.unit) value.append(el('span', 'unit', t.unit));
+      tile.append(value);
+      if (t.change) tile.append(el('p', `change ${t.tone || 'neutral'}`, `${{ up: '▲ ', down: '▼ ', flat: '' }[t.trend] ?? ''}${t.change}`));
+      if (t.note) tile.append(el('p', 'note', t.note));
+      sec.append(tile);
+    }
+    root.append(sec);
+  }
+
+  /** Round gridline values covering min..max, about `count` of them. */
+  function ticks(min, max, count = 4) {
+    if (max === min) max = min + 1;
+    const raw = (max - min) / count, pow = 10 ** Math.floor(Math.log10(raw));
+    const step = [1, 2, 5, 10].map((m) => m * pow).find((s) => s >= raw);
+    const out = [];
+    for (let v = Math.floor(min / step) * step; v < max + step; v += step) out.push(Number(v.toFixed(10)));
+    return out;
+  }
+  /** A bar with rounded data end (radius r) and a flat base on the baseline. */
+  const barPath = (x, y, w, h, r) => { r = Math.min(r, w / 2, h); return `M${x},${y + h}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + h}Z`; };
+
+  const tip = el('div', 'tip'); tip.hidden = true; document.body.append(tip);
+  function table(columns, rows, { caption, sortable = false } = {}) {
+    const wrap = el('div', 'scroll'), t = el('table'), body = el('tbody');
+    if (caption) t.append(el('caption', '', caption));
+    const numeric = columns.map((_, c) => rows.some((r) => r[c] != null) && rows.every((r) => r[c] == null || typeof r[c] === 'number'));
+    const fill = (list) => body.replaceChildren(...list.map((r) => {
+      const tr = el('tr');
+      columns.forEach((_, c) => tr.append(el('td', numeric[c] ? 'num' : '', fmt(r[c]))));
+      return tr;
+    }));
+    const tr = el('tr');
+    let sorted = { c: -1, dir: 1 };
+    columns.forEach((name, c) => {
+      const th = el('th', numeric[c] ? 'num' : '');
+      th.scope = 'col';
+      if (!sortable) th.textContent = name;
+      else {
+        const b = el('button', '', name); b.type = 'button'; b.title = `Sort by ${name}`;
+        b.onclick = () => {
+          sorted = { c, dir: sorted.c === c ? -sorted.dir : numeric[c] ? -1 : 1 };
+          tr.querySelectorAll('th').forEach((h, k) => { if (k === c) h.setAttribute('aria-sort', sorted.dir > 0 ? 'ascending' : 'descending'); else h.removeAttribute('aria-sort'); });
+          fill([...rows].sort((a, z) => (a[c] == null) - (z[c] == null) || (numeric[c] ? a[c] - z[c] : String(a[c]).localeCompare(String(z[c]))) * sorted.dir));
+        };
+        th.append(b);
+      }
+      tr.append(th);
+    });
+    const thead = el('thead'); thead.append(tr);
+    t.append(thead, body); fill(rows); wrap.append(t);
+    return wrap;
+  }
+
+  function chart(c) {
+    const W = c.wide ? 1040 : 520, H = 220, left = 44, right = 8, top = 10, bottom = 24;
+    const plotW = W - left - right, plotH = H - top - bottom, n = c.labels.length;
+    const values = c.series.flatMap((s) => s.values.slice(0, n)).filter((v) => typeof v === 'number');
+    const line = c.kind === 'line';
+    // Bars are lengths, so their axis starts at zero; a line's may not.
+    const lo = line ? Math.min(...values) : Math.min(0, ...values), hi = Math.max(line ? -Infinity : 0, ...values);
+    const t = ticks(values.length ? lo : 0, values.length ? hi : 1), y0 = t[0], y1 = t.at(-1);
+    const y = (v) => top + plotH - ((v - y0) / (y1 - y0)) * plotH;
+    const slot = plotW / n, g = svg('svg', { class: 'chart', viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `${c.title}: ${c.kind === 'line' ? 'line' : 'bar'} chart. The table under it has the values.` });
+    for (const v of t) {
+      g.append(svg('line', { class: 'grid', x1: left, x2: W - right, y1: y(v), y2: y(v) }));
+      g.append(svg('text', { x: left - 6, y: y(v) + 3.5, 'text-anchor': 'end' }, fmt(v)));
+    }
+    const every = Math.ceil(n / (c.wide ? 16 : 8));
+    c.labels.forEach((l, i) => { if (i % every === 0) g.append(svg('text', { x: left + i * slot + slot / 2, y: H - 6, 'text-anchor': 'middle' }, fmt(l))); });
+    if (line) {
+      c.series.forEach((s, k) => {
+        let d = '', pen = false;
+        s.values.slice(0, n).forEach((v, i) => {
+          if (typeof v !== 'number') { pen = false; return; }
+          d += `${pen ? 'L' : 'M'}${left + i * slot + slot / 2},${y(v)}`; pen = true;
+        });
+        g.append(svg('path', { class: 'line', d, stroke: SERIES[k] }));
+        if (n <= 24) s.values.slice(0, n).forEach((v, i) => { if (typeof v === 'number') g.append(svg('circle', { cx: left + i * slot + slot / 2, cy: y(v), r: 2.5, fill: SERIES[k] })); });
+      });
+    } else {
+      const gap = 2, group = Math.max(slot * .72, 2), w = Math.max((group - gap * (c.series.length - 1)) / c.series.length, 1);
+      c.series.forEach((s, k) => s.values.slice(0, n).forEach((v, i) => {
+        if (typeof v !== 'number' || v === 0) return;
+        const x = left + i * slot + (slot - group) / 2 + k * (w + gap), h = Math.abs(y(v) - y(0));
+        const bar = svg('path', { d: barPath(x, Math.min(y(v), y(0)), w, h, 4), fill: SERIES[k] });
+        if (v < 0) bar.setAttribute('transform', `translate(0 ${2 * y(0)}) scale(1 -1)`); // its rounded end points down
+        g.append(bar);
+      }));
+      g.append(svg('line', { class: 'axis', x1: left, x2: W - right, y1: y(Math.max(y0, 0)), y2: y(Math.max(y0, 0)) }));
+    }
+    // One hover target per label, as tall as the plot: every series' value at once.
+    c.labels.forEach((l, i) => {
+      const m = svg('g', { class: 'mark' });
+      m.append(svg('rect', { class: 'hit', x: left + i * slot, y: top, width: slot, height: plotH }));
+      const text = [fmt(l), ...c.series.map((s) => `${c.series.length > 1 ? `${s.name}: ` : ''}${s.values[i] == null ? '—' : `${fmt(s.values[i])}${c.unit ? ` ${c.unit}` : ''}`}`)].join('\n');
+      m.addEventListener('pointermove', (e) => {
+        m.classList.add('hover'); tip.textContent = text; tip.hidden = false;
+        const r = tip.getBoundingClientRect();
+        tip.style.left = `${Math.max(4, Math.min(e.clientX + 12, innerWidth - r.width - 4))}px`;
+        tip.style.top = `${Math.max(4, e.clientY - r.height - 10)}px`;
+      });
+      m.addEventListener('pointerleave', () => { m.classList.remove('hover'); tip.hidden = true; });
+      g.append(m);
+    });
+    const panel = el('div', `panel${c.wide ? ' wide' : ''}`);
+    panel.append(el('h2', '', c.title));
+    if (c.series.length > 1) {
+      const legend = el('ul', 'legend');
+      c.series.forEach((s, k) => { const li = el('li'), sw = el('i'); sw.style.background = SERIES[k]; li.append(sw, s.name); legend.append(li); });
+      panel.append(legend);
+    }
+    panel.append(g);
+    if (c.note) panel.append(el('p', 'note', c.note));
+    const d = el('details'); d.append(el('summary', '', 'Show as table'));
+    d.append(table(['', ...c.series.map((s) => `${s.name}${c.unit ? ` (${c.unit})` : ''}`)], c.labels.map((l, i) => [String(l), ...c.series.map((s) => s.values[i] ?? null)]), { caption: c.title }));
+    panel.append(d);
+    return panel;
+  }
+  if (data.charts?.length) { const sec = el('section', 'charts'); sec.append(...data.charts.map(chart)); root.append(sec); }
+
+  for (const t of data.tables ?? []) {
+    const sec = el('section', 'panel');
+    if (t.title) sec.append(el('h2', '', t.title));
+    sec.append(table(t.columns, t.rows, { sortable: true }));
+    if (t.note) sec.append(el('p', 'note', t.note));
+    root.append(sec);
+  }
+  if (data.notes?.length) { const sec = el('section', 'notes'); for (const n of data.notes) sec.append(el('p', '', n)); root.append(sec); }
+  if (data.sources?.length) {
+    const sec = el('section', 'sources'), ul = el('ul');
+    sec.append(el('h2', '', 'Sources'));
+    for (const s of data.sources) {
+      const li = el('li');
+      if (s.url && /^https?:\/\//i.test(s.url)) { const a = el('a', '', s.label); a.href = s.url; a.target = '_blank'; a.rel = 'noopener'; li.append(a); } else li.append(s.label);
+      if (s.note) li.append(el('span', '', ` · ${s.note}`));
+      ul.append(li);
+    }
+    sec.append(ul); root.append(sec);
+  }
+})();
+</script>
+</body>
+</html>

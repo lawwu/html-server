@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}}</title>
+<meta name="description" content="{{description}}">
+<meta name="category" content="{{category}}">
+<meta name="html-server-type" content="{{type}}">
+<meta name="html-server-frame" content="window">
+<meta name="toc" content="off">
+<style>
+:root { --bg: #f4f2ef; --slide: #ffffff; --fg: #1d1d1f; --text: #3d3d42; --mute: #6b6b73; --line: #dedcd8; --accent: #284b63; --soft: rgba(40, 75, 99, .08);
+  --head: "Schibsted Grotesk", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color-scheme: light; }
+@media (prefers-color-scheme: dark) { :root { --bg: #111113; --slide: #1c1c1f; --fg: #f0f0f2; --text: #d0d0d6; --mute: #9a9aa3; --line: #34343a; --accent: #9dbdd3; --soft: rgba(157, 189, 211, .1); color-scheme: dark; } }
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { background: var(--bg); color: var(--text); font: 16px/1.4 var(--head); display: flex; flex-direction: column; overflow: hidden; }
+#stage { flex: 1; min-height: 0; position: relative; }
+/* Every slide is drawn at 1280 by 720 and scaled to the window, so a deck looks the same everywhere. */
+.slide { position: absolute; left: 50%; top: 50%; width: 1280px; height: 720px; margin: -360px 0 0 -640px; transform: scale(var(--scale, 1));
+  background: var(--slide); border: 1px solid var(--line); border-radius: 10px; padding: 64px 80px; display: none; flex-direction: column; justify-content: center; gap: 22px; overflow: hidden; }
+.slide.on { display: flex; }
+.kicker { font-size: 20px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); margin: 0; }
+h1, h2 { color: var(--fg); margin: 0; line-height: 1.1; letter-spacing: -.01em; text-wrap: balance; }
+h1 { font-size: 76px; } h2 { font-size: 50px; }
+.sub { font-size: 30px; color: var(--mute); margin: 0; text-wrap: balance; }
+.byline { font-size: 22px; color: var(--mute); margin: 18px 0 0; }
+p.text { font-size: 30px; margin: 0; max-width: 34em; }
+ul { margin: 0; padding-left: 1.1em; font-size: 30px; display: grid; gap: 14px; } li::marker { color: var(--accent); }
+.cols { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 44px; }
+.cols h3 { font-size: 30px; color: var(--fg); margin: 0 0 12px; } .cols p, .cols ul { font-size: 25px; margin: 0; }
+.stat { font-size: 150px; font-weight: 700; line-height: 1; color: var(--accent); margin: 0; letter-spacing: -.03em; }
+blockquote { margin: 0; font-size: 46px; line-height: 1.25; color: var(--fg); text-wrap: balance; } .source { font-size: 24px; color: var(--mute); margin: 0; }
+pre { margin: 0; padding: 26px 30px; background: var(--soft); border-radius: 10px; font: 23px/1.5 var(--mono); color: var(--fg); overflow: hidden; white-space: pre-wrap; }
+table { border-collapse: collapse; font-size: 26px; width: 100%; } th, td { text-align: left; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+th { color: var(--mute); font-weight: 600; font-size: 21px; } td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+figure { margin: 0; min-height: 0; flex: 1; display: flex; flex-direction: column; gap: 10px; align-items: center; }
+figure img { max-width: 100%; min-height: 0; flex: 1; object-fit: contain; border-radius: 8px; } figcaption { font-size: 20px; color: var(--mute); }
+.slide .n { position: absolute; right: 30px; bottom: 22px; font-size: 16px; color: var(--mute); font-variant-numeric: tabular-nums; }
+#bar { flex: none; display: flex; align-items: center; gap: 10px; padding: 8px 14px; font-size: 14px; color: var(--mute); }
+#bar button { font: inherit; color: var(--fg); background: var(--slide); border: 1px solid var(--line); border-radius: 8px; padding: 5px 12px; cursor: pointer; }
+#bar button:hover { border-color: var(--mute); } #bar button:disabled { opacity: .4; cursor: default; }
+#bar button[aria-pressed="true"] { background: var(--soft); border-color: var(--accent); }
+#count { font-variant-numeric: tabular-nums; min-width: 4.5em; text-align: center; }
+#track { flex: 1; height: 3px; background: var(--line); border-radius: 2px; overflow: hidden; } #fill { height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+#notes { flex: none; max-height: 28vh; overflow: auto; margin: 0; padding: 12px 18px; border-top: 1px solid var(--line); background: var(--slide); font: 17px/1.5 var(--head); white-space: pre-wrap; }
+#notes:empty::before { content: "No notes for this slide."; color: var(--mute); }
+.hint { margin-left: 6px; } @media (max-width: 700px) { .hint { display: none; } }
+@media (prefers-reduced-motion: reduce) { #fill { transition: none; } }
+@media print {
+  @page { size: 1280px 720px; margin: 0; }
+  html, body { height: auto; overflow: visible; background: #fff; } #bar, #notes { display: none !important; }
+  #stage { position: static; }
+  .slide { position: relative; left: 0; top: 0; margin: 0; transform: none; display: flex; border: 0; border-radius: 0; break-after: page; }
+}
+</style>
+</head>
+<body>
+<main id="stage" aria-live="polite"></main>
+<aside id="notes" aria-label="Speaker notes" hidden></aside>
+<nav id="bar" aria-label="Slides">
+  <button type="button" id="prev" aria-label="Previous slide">←</button>
+  <span id="count"></span>
+  <button type="button" id="next" aria-label="Next slide">→</button>
+  <div id="track" aria-hidden="true"><div id="fill"></div></div>
+  <button type="button" id="notes-btn" aria-pressed="false" aria-controls="notes">Notes</button>
+  <span class="hint">← → to move · N for notes · print for PDF</span>
+</nav>
+<script type="application/json" id="page-content">{{content}}</script>
+<script>
+(() => {
+  const deck = JSON.parse(document.getElementById('page-content').textContent);
+  const stage = document.getElementById('stage'), notes = document.getElementById('notes');
+  // Everything from the content goes in as text, never as markup.
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  const list = (items) => { const ul = el('ul'); for (const b of items) ul.append(el('li', '', b)); return ul; };
+  const okImage = (src) => /^(https?:\/\/|data:image\/(png|jpeg|gif|webp|avif);|\/assets\/)/i.test(src);
+
+  function draw(s, i, total) {
+    const sec = el('section', 'slide');
+    sec.setAttribute('aria-roledescription', 'slide');
+    sec.setAttribute('aria-label', `Slide ${i + 1} of ${total}${s.title ? `: ${s.title}` : ''}`);
+    if (s.kicker) sec.append(el('p', 'kicker', s.kicker));
+    if (s.stat) sec.append(el('p', 'stat', s.stat));
+    if (s.title) sec.append(el(i === 0 ? 'h1' : 'h2', '', s.title));
+    if (s.subtitle) sec.append(el('p', 'sub', s.subtitle));
+    if (s.byline) sec.append(el('p', 'byline', s.byline));
+    if (s.quote) sec.append(el('blockquote', '', s.quote));
+    if (s.source) sec.append(el('p', 'source', `— ${s.source}`));
+    if (s.text) sec.append(el('p', 'text', s.text));
+    if (s.bullets?.length) sec.append(list(s.bullets));
+    if (s.columns?.length) {
+      const cols = el('div', 'cols');
+      for (const c of s.columns) {
+        const col = el('div');
+        if (c.title) col.append(el('h3', '', c.title));
+        if (c.text) col.append(el('p', '', c.text));
+        if (c.bullets?.length) col.append(list(c.bullets));
+        cols.append(col);
+      }
+      sec.append(cols);
+    }
+    if (s.code) sec.append(el('pre', '', s.code));
+    if (s.table) {
+      const t = el('table'), head = el('tr');
+      const numeric = s.table.columns.map((_, c) => s.table.rows.length > 0 && s.table.rows.every((r) => typeof r[c] === 'number'));
+      s.table.columns.forEach((c, k) => head.append(el('th', numeric[k] ? 'num' : '', c)));
+      t.append(el('thead')); t.tHead.append(head);
+      const body = el('tbody');
+      for (const r of s.table.rows) {
+        const tr = el('tr');
+        s.table.columns.forEach((_, k) => tr.append(el('td', numeric[k] ? 'num' : '', r[k] == null ? '' : typeof r[k] === 'number' ? r[k].toLocaleString('en-US') : r[k])));
+        body.append(tr);
+      }
+      t.append(body); sec.append(t);
+    }
+    if (s.image && okImage(s.image.src)) {
+      const f = el('figure'), img = el('img');
+      img.src = s.image.src; img.alt = s.image.alt;
+      f.append(img);
+      if (s.image.caption) f.append(el('figcaption', '', s.image.caption));
+      sec.append(f);
+    }
+    sec.append(el('span', 'n', `${i + 1} / ${total}`));
+    return sec;
+  }
+
+  // The deck's title is its first slide.
+  const slides = [{ title: deck.title, subtitle: deck.subtitle, byline: [deck.author, deck.date].filter(Boolean).join(' · ') }, ...deck.slides];
+  const drawn = slides.map((s, i) => draw(s, i, slides.length));
+  stage.append(...drawn);
+
+  let at = 0;
+  const fit = () => {
+    const r = stage.getBoundingClientRect();
+    stage.style.setProperty('--scale', String(Math.max(.1, Math.min((r.width - 24) / 1280, (r.height - 16) / 720))));
+  };
+  function show(i, { fromHash = false } = {}) {
+    at = Math.max(0, Math.min(slides.length - 1, i));
+    drawn.forEach((d, k) => d.classList.toggle('on', k === at));
+    document.getElementById('count').textContent = `${at + 1} / ${slides.length}`;
+    document.getElementById('prev').disabled = at === 0;
+    document.getElementById('next').disabled = at === slides.length - 1;
+    document.getElementById('fill').style.width = `${((at + 1) / slides.length) * 100}%`;
+    notes.textContent = slides[at].notes || '';
+    if (!fromHash) try { history.replaceState(null, '', `#${at + 1}`); } catch { /* an embedded page may not */ }
+  }
+  const fromHash = () => show((parseInt(location.hash.slice(1), 10) || 1) - 1, { fromHash: true });
+  const toggleNotes = () => {
+    notes.hidden = !notes.hidden;
+    document.getElementById('notes-btn').setAttribute('aria-pressed', String(!notes.hidden));
+    fit();
+  };
+  document.getElementById('prev').onclick = () => show(at - 1);
+  document.getElementById('next').onclick = () => show(at + 1);
+  document.getElementById('notes-btn').onclick = toggleNotes;
+  addEventListener('keydown', (e) => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (['ArrowRight', 'PageDown', ' ', 'Enter'].includes(e.key)) { if (e.target.tagName !== 'BUTTON' || e.key.startsWith('Arrow') || e.key === 'PageDown') { e.preventDefault(); show(at + 1); } }
+    else if (['ArrowLeft', 'PageUp', 'Backspace'].includes(e.key)) { e.preventDefault(); show(at - 1); }
+    else if (e.key === 'Home') show(0);
+    else if (e.key === 'End') show(slides.length - 1);
+    else if (e.key === 'n' || e.key === 'N') toggleNotes();
+  });
+  let x0 = null;
+  stage.addEventListener('pointerdown', (e) => { x0 = e.clientX; });
+  stage.addEventListener('pointerup', (e) => {
+    if (x0 == null) return;
+    const dx = e.clientX - x0; x0 = null;
+    if (Math.abs(dx) > 50) show(at + (dx < 0 ? 1 : -1));
+  });
+  addEventListener('hashchange', fromHash);
+  new ResizeObserver(fit).observe(stage);
+  fit(); fromHash();
+})();
+</script>
+</body>
+</html>

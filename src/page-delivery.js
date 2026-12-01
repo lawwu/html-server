@@ -4,12 +4,12 @@
 import { fileText } from './files.js';
 import { MAX_INLINE_BYTES, TOC_MIN_HEADINGS } from './config.js';
 import { ACTIVE } from './lifecycle.js';
-import { diffPage, exampleFramePage, historyPage, htmlFramePage, notePage } from './pages.js';
+import { barPage, diffPage, exampleFramePage, historyPage, htmlFramePage, notePage } from './pages.js';
 import { exampleHtml, examples } from './examples.js';
 import { ASSET_RE, renderMarkdown, safeDecode } from './markdown.js';
 import { encodePath, isPagePath, pageUrl, parentPath } from './paths.js';
 import { isNote, isNotebook, parseNotebook, renderNotebook } from './notebook.js';
-import { pageMeta, summary } from './store.js';
+import { keepsData, pageMeta, summary } from './store.js';
 import { ApiError, decodeEntities, escapeHtml, extractText, metaContent } from './text.js';
 
 export class PageDelivery {
@@ -45,6 +45,7 @@ export class PageDelivery {
     // Resolve addresses and authorize the page before parsing its version. Old
     // addresses and folders keep the original query through their redirect.
     if (this.#wantsFrame() && a.state === ACTIVE && !isNote(a.slug)) return this.#frame(a);
+    if (this.#wantsBar() && a.state === ACTIVE && !isNote(a.slug)) return this.#bar(a);
     const r = this.#store.render(slug, this.#int('v'), this.#viewer(), this.#preview() ? null : this.#visit);
     const path = encodePath(r.slug);
     const body = this.#decorate(r, { current: `/pages/${path}`, history: `/history/${path}` }, slug);
@@ -65,6 +66,17 @@ export class PageDelivery {
     if (!body) throw new ApiError(404, 'no such example');
     if (this.#wantsFrame()) return { kind: 'site', body: exampleFramePage(examples().find((e) => e.slug === file), { explorer: this.#store.explorer(this.#viewer()) }) };
     return this.#artifact(this.#decorate({ body }, {}));
+  }
+
+  /**
+   * A note as it would read with this source: for the editor's preview, never stored or
+   * counted. Just the note (no navigation, backlinks or graph), sandboxed like the page.
+   * Only for someone who may save it.
+   */
+  preview(slug, source) {
+    const page = this.#store.editable(slug, this.#viewer());
+    if (isNotebook(page.slug) || !isNote(page.slug)) throw new ApiError(400, 'only Markdown notes are edited here');
+    return this.#artifact(this.#note(page, Buffer.from(source), page.latest_version, { chrome: false }));
   }
 
   history(slug) {
@@ -113,7 +125,7 @@ export class PageDelivery {
    * (missing ones shown as such), and "Linked from" backlinks. Title and tags come from
    * the version being shown, so an old version reads as it did.
    */
-  #note(page, source, n) {
+  #note(page, source, n, { chrome: wanted = true } = {}) {
     // The caller already authorized opening this page. Its scripts can read everything
     // in this document, including navigation and preview JSON: never add private data
     // from the viewer's account. The page's own authorized assets still resolve below.
@@ -124,7 +136,7 @@ export class PageDelivery {
     const nb = isNotebook(page.slug) ? parseNotebook(text) : null;
     const opts = { ...this.#resolvers(viewer, { page }), title: meta.title, path: basePath };
     const html = nb ? renderNotebook(nb, opts) : renderMarkdown(text, opts);
-    const chrome = !this.#preview() && this.#query.get('embed') !== 'external';
+    const chrome = wanted && !this.#preview() && this.#query.get('embed') !== 'external';
     const backlinks = chrome ? this.#store.backlinks(page, viewer) : [];
     const linked = [...html.matchAll(/href="\/(?:pages\/)?([^"?#]+)/g)].map((m) => safeDecode(m[1])).concat(backlinks.map((b) => b.slug));
     return Buffer.from(notePage({
@@ -134,6 +146,7 @@ export class PageDelivery {
       updated: n === page.latest_version ? page.updated_at : null,
       html, backlinks, previews: chrome ? this.#previews(linked, viewer) : {}, source: text,
       copyLabel: nb ? 'Copy notebook' : 'Copy markdown',
+      editable: !nb && !page.source && n === page.latest_version, // a notebook is edited in Jupyter, a synced note in its folder
       extra: nb ? [nb.kernel, `${nb.cells.filter((c) => c.type === 'code').length} code cells`].filter(Boolean).join(' · ') : '',
       theme: this.#theme,
       sidebar: this.#sidebar,
@@ -191,17 +204,23 @@ export class PageDelivery {
   }
 
   /**
-   * An HTML page opened in a browser tab is shown on its own by default. It gets the site's
-   * frame around it (see frame) only when asked for: by ?frame=1, or by following a link on
-   * one of the site's own pages (the sidebar, search, backlinks; cards add ?raw=1: the browser
-   * says the navigation is same-origin; a page's own links come from its sandbox, so they
-   * don't count). Never for the frame's own iframe, gallery previews, the review page, curl
-   * and other clients (which send no Sec-Fetch-Dest), or ?raw=1.
+   * An HTML page opened in a browser tab is shown on its own, under the page bar (see bar),
+   * by default. It gets the site's frame around it (see frame) only when asked for: by
+   * ?frame=1, or by following a link on one of the site's own pages (the sidebar, search,
+   * backlinks; cards add ?bar=1: the browser says the navigation is same-origin; a page's own
+   * links come from its sandbox, so they don't count). Never for the frame's own iframe,
+   * gallery previews, the review page, curl and other clients (which send no Sec-Fetch-Dest),
+   * ?bar=1 or ?raw=1.
    */
   #wantsFrame() {
-    return this.#document && !this.#query.get('raw') && !this.#query.get('embed') && !this.#preview()
-      && (this.#fromSite || !!this.#query.get('frame'));
+    return this.#tab() && !this.#query.get('bar') && (this.#fromSite || !!this.#query.get('frame'));
   }
+
+  /** On its own in a browser tab: the page bar over the page. ?raw=1 is the page with nothing of the site's. */
+  #wantsBar() { return this.#tab() && !this.#wantsFrame(); }
+
+  /** A browser tab asking for the page to look at: not ?raw=1, an iframe (?embed) or a card's preview. */
+  #tab() { return this.#document && !this.#query.get('raw') && !this.#query.get('embed') && !this.#preview(); }
 
   /**
    * The frame: the sidebar and explorer, the page's title, tags and links, the page
@@ -214,11 +233,25 @@ export class PageDelivery {
     const source = this.#store.version(a, n);
     const backlinks = this.#store.backlinks(a, viewer);
     const frame = htmlFramePage({
-      page: summary(a, viewer), n, backlinks, pinned: this.#query.has('v'), canEmbed: a.visibility === 'public' && !this.#sso,
+      page: summary(a, viewer), n, backlinks, pinned: this.#query.has('v'), canEmbed: a.visibility === 'public' && !this.#sso, data: keepsData(source.toString('utf8')),
       explorer: this.#store.explorer(viewer), graph: this.#store.graph(viewer, { views: false }),
       previews: this.#previews(backlinks.map((b) => b.slug), viewer),
     });
     return { kind: 'site', body: this.#richLink(frame, a, n, source) };
+  }
+
+  /**
+   * The page bar: one slim bar of the site's (the page's name with its menu, whose it is,
+   * comments, Share) over the page itself in an iframe that fills the rest of the window,
+   * where it stays sandboxed. The bar is a trusted site page, so its menu and comments act
+   * as the viewer; the page can't reach them. The view is counted when the iframe loads.
+   */
+  #bar(a) {
+    const viewer = this.#viewer();
+    const n = this.#int('v') ?? a.latest_version;
+    const source = this.#store.version(a, n);
+    const bar = barPage({ page: summary(a, viewer), n, pinned: this.#query.has('v'), toc: this.#query.get('toc') !== '0', data: keepsData(source.toString('utf8')) });
+    return { kind: 'site', body: this.#richLink(bar, a, n, source) };
   }
 
   /** ?preview=1: a gallery-card thumbnail. Not a view, and no sidebar or badge drawn over it. */
@@ -246,8 +279,17 @@ export class PageDelivery {
       }
       if (this.#sso) body = withAssetLinks(body, page.share_id);
     }
+    // A page that keeps data gets the script it asks through, wherever it's shown (its own
+    // scripts count on it). Only under the page bar or in the site's frame is there anyone
+    // to ask: the trusted page around it (data-bridge.js).
+    if (page && !note && keepsData(body.toString('utf8'))) body = withPageData(body, !this.#preview() && ['1', 'bar'].includes(this.#query.get('embed')));
     if (this.#preview()) return body;
     if (this.#query.get('embed') === 'external') return based ? withInPageLinks(body) : body;
+    // Under the page bar the page has the window's height and scrolls itself, so it keeps
+    // its contents sidebar; the bar shows the version, and carries its links and ⌘K.
+    if (this.#query.get('embed') === 'bar' && !note) {
+      return withInFrame(withInPageLinks(this.#query.get('toc') === '0' ? body : withToc(body)));
+    }
     // In the site's frame the title bar shows the version, and a floating contents box
     // would be pinned to the top of a frame as tall as the page: just size it.
     if (this.#query.get('embed')) return withInFrame(withInPageLinks(note ? body : withEmbedSizing(body)));
@@ -265,6 +307,7 @@ const VERSION_BADGE_SCRIPT = fileText('public/version-badge.js');
 const EMBED_SIZE_SCRIPT = fileText('public/embed-size.js').replace(/^(\/\/.*\n)+/, ''); // without its header comment
 const IN_PAGE_LINKS_SCRIPT = fileText('public/in-page-links.js').replace(/^(\/\/.*\n)+/, '');
 const IN_FRAME_SCRIPT = fileText('public/in-frame.js').replace(/^(\/\/.*\n)+/, '');
+const PAGE_DATA_SCRIPT = fileText('public/page-data.js').replace(/^(\/\/.*\n)+/, '');
 
 /** Insert a script just before the page's last </body> (or at the end). Display-time only. */
 function injectScript(html, attrs, code) {
@@ -339,6 +382,15 @@ function withAssetLinks(doc, shareId) {
     return `${m}?${from}`;
   });
   return changed ? Buffer.from(out) : doc;
+}
+
+/**
+ * window.htmlServer.data for a page that keeps data (public/page-data.js). In the <head>, so
+ * the page's own scripts find it there. `bridge`: is the page going into one of the site's frames?
+ */
+function withPageData(doc, bridge) {
+  const code = PAGE_DATA_SCRIPT.replace(/<\/script/gi, '<\\/script');
+  return Buffer.from(inHead(doc.toString('utf8'), `<script data-html-server-data="${bridge ? 1 : 0}">${code}</script>`));
 }
 
 /** Keep links to a place on the page (#section) on the page: public/in-page-links.js. */

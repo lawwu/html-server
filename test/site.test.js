@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { buildSite, checkLinks, linker } from '../scripts/build-site.js';
-import { examples } from '../src/examples.js';
+import { exampleHtml, examples } from '../src/examples.js';
 import { TOOLS } from '../src/mcp.js';
 import { docsMarkdown, topBar } from '../src/pages.js';
 import { ROUTES } from '../src/server.js';
@@ -96,7 +96,7 @@ test('the gallery: every example, its card, and the copy the card previews', () 
   assert.match(gallery, /<span class="tag">Featured<\/span>/); // a label: there's no filtered page to link to
   for (const e of all) {
     assert.ok(gallery.includes(`<a class="thumb" href="${e.slug}" tabindex="-1" aria-hidden="true"><iframe src="preview/${e.slug}"`), e.slug);
-    const raw = readFileSync(join(ROOT, 'gallery', e.slug), 'utf8');
+    const raw = exampleHtml(e.slug).toString('utf8'); // a file in gallery/, or a page type's example drawn by its template
     assert.equal(read(`gallery/preview/${e.slug}`), raw); // as ?preview=1 serves it
     assert.ok(read(`gallery/${e.slug}`).startsWith(raw.slice(0, 200)), e.slug); // the page, with its contents sidebar when it has headings
   }

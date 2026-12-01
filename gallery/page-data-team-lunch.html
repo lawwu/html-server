@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Team lunch: a page that keeps its readers' answers</title>
+<meta name="description" content="Page data in one page: a poll where each reader has one vote, a list everyone adds to, and a checklist of your own. Published on your server it keeps the answers; in the gallery it runs on sample data.">
+<meta name="category" content="page-data">
+<meta name="html-server-data" content="">
+<meta name="toc" content="off">
+<style>
+:root { --bg: #faf8f8; --card: #ffffff; --fg: #2b2b2b; --text: #4e4e4e; --mute: #686868; --line: #e5e5e5; --accent: #284b63; --soft: rgba(40, 75, 99, .09);
+  --bar: #2a78d6; --note: #fff7df; --note-line: #ecd9a0;
+  --head: "Schibsted Grotesk", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color-scheme: light; }
+@media (prefers-color-scheme: dark) { :root { --bg: #161618; --card: #1e1e21; --fg: #ebebec; --text: #d4d4d4; --mute: #a0a0a0; --line: #393639; --accent: #9dbdd3; --soft: rgba(157, 189, 211, .12);
+  --bar: #3987e5; --note: #2c2718; --note-line: #5a4d22; color-scheme: dark; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.55 var(--head); }
+main { max-width: 46rem; margin: 0 auto; padding: 2.5rem 1.25rem 4rem; }
+h1 { font-size: 2rem; line-height: 1.15; color: var(--fg); margin: 0 0 .4rem; letter-spacing: -.01em; }
+.lede { margin: 0; color: var(--mute); }
+#mode { margin: 1.25rem 0 0; padding: .7rem .9rem; border-radius: 10px; font-size: 14.5px; background: var(--soft); }
+#mode.demo { background: var(--note); border: 1px solid var(--note-line); }
+section { margin-top: 1.5rem; padding: 1.2rem 1.3rem 1.3rem; background: var(--card); border: 1px solid var(--line); border-radius: 14px; }
+h2 { font-size: 1.15rem; color: var(--fg); margin: 0; }
+.scope { display: inline-block; margin-left: .5rem; padding: .05rem .45rem; border-radius: 6px; background: var(--soft); color: var(--accent); font: 600 12px/1.6 var(--mono); vertical-align: 2px; }
+.how { margin: .25rem 0 1rem; font-size: 14px; color: var(--mute); }
+button, input { font: inherit; color: inherit; }
+button { cursor: pointer; background: var(--card); border: 1px solid var(--line); border-radius: 9px; padding: .45rem .8rem; }
+button:hover { border-color: var(--mute); } button:disabled { opacity: .5; cursor: default; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.options { display: grid; gap: .5rem; }
+.option { position: relative; display: grid; grid-template-columns: 1fr auto; gap: .1rem .75rem; align-items: baseline; width: 100%; text-align: left; overflow: hidden; padding: .6rem .8rem; }
+.option .fill { position: absolute; inset: 0 auto 0 0; background: color-mix(in srgb, var(--bar) 16%, transparent); transition: width .25s; pointer-events: none; }
+.option > :not(.fill) { position: relative; }
+.option[aria-pressed="true"] { border-color: var(--bar); box-shadow: inset 0 0 0 1px var(--bar); }
+.option .name { font-weight: 600; color: var(--fg); } .option .count { font-variant-numeric: tabular-nums; color: var(--mute); }
+.option .who { grid-column: 1 / -1; font-size: 13px; color: var(--mute); min-height: 1.3em; }
+form { display: flex; gap: .5rem; margin-top: .8rem; } form input { flex: 1; min-width: 0; background: var(--card); border: 1px solid var(--line); border-radius: 9px; padding: .45rem .7rem; }
+ul.rows { list-style: none; margin: 0; padding: 0; display: grid; gap: .1rem; }
+ul.rows li { display: flex; gap: .6rem; align-items: baseline; padding: .4rem 0; border-bottom: 1px solid var(--line); } ul.rows li:last-child { border-bottom: 0; }
+ul.rows .by { margin-left: auto; font-size: 13px; color: var(--mute); white-space: nowrap; }
+ul.rows .empty { color: var(--mute); }
+label.check { display: flex; gap: .6rem; align-items: center; padding: .35rem 0; cursor: pointer; } label.check input { width: 1.1rem; height: 1.1rem; accent-color: var(--bar); }
+label.check input:checked + span { color: var(--mute); text-decoration: line-through; }
+.msg { min-height: 1.4em; margin: .6rem 0 0; font-size: 14px; color: var(--mute); }
+pre { margin: 1.5rem 0 0; padding: 1rem 1.1rem; background: var(--soft); border-radius: 12px; font: 13px/1.6 var(--mono); color: var(--fg); overflow-x: auto; }
+footer { margin-top: 1rem; font-size: 14px; color: var(--mute); } code { font: 13px var(--mono); }
+@media (prefers-reduced-motion: reduce) { .option .fill { transition: none; } }
+</style>
+</head>
+<body>
+<main>
+<h1>Team lunch, Friday</h1>
+<p class="lede">One page, three kinds of answer. Each section keeps what readers do in a different scope of page data.</p>
+<p id="mode" role="status">Loading…</p>
+
+<section aria-labelledby="h-poll">
+<h2 id="h-poll">Where shall we go? <span class="scope">each</span></h2>
+<p class="how">Every reader has one vote, which everyone can see and only they can change.</p>
+<div class="options" id="options"></div>
+<p class="msg" id="poll-msg" role="status"></p>
+</section>
+
+<section aria-labelledby="h-list">
+<h2 id="h-list">Things to ask the restaurant <span class="scope">shared</span></h2>
+<p class="how">One list that everyone adds to. Two people adding at once both get in.</p>
+<ul class="rows" id="asks"></ul>
+<form id="ask-form"><input id="ask" maxlength="120" placeholder="Is there step-free access?" aria-label="Something to ask"><button>Add</button></form>
+<p class="msg" id="list-msg" role="status"></p>
+</section>
+
+<section aria-labelledby="h-mine">
+<h2 id="h-mine">Before you come <span class="scope">mine</span></h2>
+<p class="how">Your own checklist. Nobody else sees what you have ticked.</p>
+<div id="checks"></div>
+</section>
+
+<pre tabindex="0" role="region" aria-label="The calls this page makes">const data = window.htmlServer.data;
+await data.set('vote', 'noodles', { scope: 'each' });      // my vote
+await data.get('vote', { scope: 'each' });                 // everyone's: [{ value, by, mine }]
+const list = await data.get('asks', { scope: 'shared' });  // { value, rev }
+await data.set('asks', [...list.value, item], { scope: 'shared', ifRev: list.rev });
+await data.set('check:cash', true);                        // scope 'mine' is the default</pre>
+<footer>The page opts in with <code>&lt;meta name="html-server-data" content=""&gt;</code>. Readers sign in to vote and to add to the list; the checklist works for anyone.</footer>
+</main>
+
+<script>
+(() => {
+  const OPTIONS = [['noodles', 'Noodle bar'], ['tacos', 'Taco truck'], ['salad', 'Salad place'], ['pizza', 'Pizza by the slice']];
+  const CHECKS = [['diet', 'Tell Sam about dietary needs'], ['cash', 'Bring cash for the tip jar'], ['calendar', 'Block 12:00 to 13:00']];
+  const $ = (id) => document.getElementById(id);
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+
+  // In the gallery (and anywhere a page is shown with nothing of the site's around it) there is
+  // nobody to keep the answers, so the page says so and runs on sample data, in memory, with
+  // the same calls. On your server, under the page bar or in the site's frame, it is real.
+  const real = window.htmlServer?.data;
+  const live = !!real?.available;
+  const data = live ? real : sample();
+  function sample() {
+    const rows = [
+      { scope: 'each', reader: 'ada', key: 'vote', value: 'noodles', by: 'ada' }, { scope: 'each', reader: 'grace', key: 'vote', value: 'tacos', by: 'grace' },
+      { scope: 'each', reader: 'linus', key: 'vote', value: 'noodles', by: 'linus' },
+      { scope: 'shared', reader: '', key: 'asks', value: [{ text: 'Can they seat nine?', by: 'ada' }], by: 'ada', rev: 1 },
+    ];
+    const me = 'you', out = (r) => ({ key: r.key, value: r.value, rev: r.rev ?? 1, by: r.by, ...(r.scope === 'each' ? { mine: r.reader === me } : {}) });
+    const reader = (scope) => (scope === 'shared' ? '' : me);
+    return {
+      available: false,
+      async get(key, { scope = 'mine' } = {}) {
+        if (scope === 'each') return rows.filter((r) => r.scope === scope && r.key === key).map(out);
+        const r = rows.find((x) => x.scope === scope && x.key === key && x.reader === reader(scope));
+        return r ? out(r) : null;
+      },
+      async set(key, value, { scope = 'mine', ifRev } = {}) {
+        let r = rows.find((x) => x.scope === scope && x.key === key && x.reader === reader(scope));
+        if (ifRev != null && (r?.rev ?? 0) !== ifRev) throw Object.assign(new Error('changed since you read it'), { status: 409 });
+        if (r) Object.assign(r, { value, by: me, rev: (r.rev ?? 1) + 1 }); else rows.push(r = { scope, reader: reader(scope), key, value, by: me, rev: 1 });
+        return out(r);
+      },
+    };
+  }
+
+  // --- each: one vote per reader -----------------------------------------------------
+  async function drawPoll() {
+    const votes = await data.get('vote', { scope: 'each' });
+    const total = votes.length;
+    $('options').replaceChildren(...OPTIONS.map(([id, name]) => {
+      const for_ = votes.filter((v) => v.value === id);
+      const b = el('button', 'option');
+      b.type = 'button';
+      b.setAttribute('aria-pressed', String(for_.some((v) => v.mine)));
+      const fill = el('span', 'fill'); fill.style.width = `${total ? (for_.length / total) * 100 : 0}%`;
+      b.append(fill, el('span', 'name', name), el('span', 'count', `${for_.length} ${for_.length === 1 ? 'vote' : 'votes'}`),
+        el('span', 'who', for_.map((v) => (v.mine ? 'you' : v.by || 'a guest')).join(', ')));
+      b.onclick = async () => {
+        try { await data.set('vote', id, { scope: 'each' }); $('poll-msg').textContent = `Your vote: ${name}. Change it any time.`; await drawPoll(); }
+        catch (e) { $('poll-msg').textContent = e.status === 401 ? 'Sign in (Comments, in the bar above) to vote.' : e.message; }
+      };
+      return b;
+    }));
+  }
+
+  // --- shared: one list, added to with compare-and-set ---------------------------------
+  async function drawList() {
+    const list = await data.get('asks', { scope: 'shared' });
+    const items = list?.value ?? [];
+    $('asks').replaceChildren(...(items.length ? items.map((i) => { const li = el('li'); li.append(el('span', '', i.text), el('span', 'by', i.by || 'a guest')); return li; })
+      : [el('li', 'empty', 'Nothing yet.')]));
+    return list;
+  }
+  $('ask-form').onsubmit = async (e) => {
+    e.preventDefault();
+    const text = $('ask').value.trim();
+    if (!text) return;
+    const who = live ? (await window.htmlServer.viewer())?.name ?? null : 'you';
+    // Read, add, write back only if nobody wrote in between; if they did, read again and retry.
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const list = await data.get('asks', { scope: 'shared' });
+      try {
+        await data.set('asks', [...(list?.value ?? []), { text, by: who }], { scope: 'shared', ifRev: list?.rev ?? 0 });
+        $('ask').value = ''; $('list-msg').textContent = 'Added.';
+        return void drawList();
+      } catch (err) {
+        if (err.status === 409) continue;
+        $('list-msg').textContent = err.status === 401 ? 'Sign in (Comments, in the bar above) to add to the list.' : err.message;
+        return;
+      }
+    }
+    $('list-msg').textContent = 'The list is busy; try again.';
+  };
+
+  // --- mine: a checklist of one's own ---------------------------------------------------
+  async function drawChecks() {
+    const boxes = await Promise.all(CHECKS.map(async ([id, text]) => {
+      const label = el('label', 'check'), box = el('input');
+      box.type = 'checkbox';
+      box.checked = (await data.get(`check:${id}`))?.value === true;
+      box.onchange = () => data.set(`check:${id}`, box.checked).catch(() => { box.checked = !box.checked; });
+      label.append(box, el('span', '', text));
+      return label;
+    }));
+    $('checks').replaceChildren(...boxes);
+  }
+
+  (async () => {
+    const mode = $('mode');
+    if (live) {
+      const viewer = await window.htmlServer.viewer().catch(() => null);
+      mode.textContent = viewer ? `Answers are kept on this server. You are signed in as ${viewer.name}.`
+        : 'Answers are kept on this server. You are reading as a guest: your checklist is kept, and voting takes signing in.';
+    } else {
+      mode.className = 'demo';
+      mode.textContent = 'Sample data: here nothing is kept, and Ada, Grace and Linus are made up. Publish this page to your server (html-server put) and open it there to keep real answers.';
+    }
+    await Promise.all([drawPoll(), drawList(), drawChecks()]);
+    // Other readers answer while this one is open: look again now and then.
+    if (live) setInterval(() => { if (!document.hidden) { drawPoll(); drawList(); } }, 15000);
+  })().catch((e) => { $('mode').textContent = `Could not load the answers: ${e.message}`; });
+})();
+</script>
+</body>
+</html>

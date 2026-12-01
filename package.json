@@ -16,6 +16,7 @@
     "src",
     "public",
     "gallery",
+    "types",
     "cloudflare/*.js",
     "!cloudflare/files.generated.js",
     "wrangler.toml"

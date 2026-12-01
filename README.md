@@ -30,7 +30,7 @@ itself (see [The docs site](#the-docs-site)).
 
 - [Install and run](#install-and-run)
 - [Publishing: the browser, CLI, AI apps, curl](#publishing-the-browser-cli-ai-apps-curl)
-- [What you can host](#what-you-can-host): [HTML pages](#html-pages), [Markdown notes](#markdown-notes), [Jupyter notebooks](#jupyter-notebooks), [syncing a folder or Quartz repo](#syncing-a-folder-or-quartz-repo)
+- [What you can host](#what-you-can-host): [HTML pages](#html-pages), [Markdown notes](#markdown-notes), [Jupyter notebooks](#jupyter-notebooks), [page types](#page-types), [page data](#page-data), [syncing a folder or Quartz repo](#syncing-a-folder-or-quartz-repo)
 - [The site](#the-site)
 - [Versions, history and review](#versions-history-and-review)
 - [Users and admins](#users-and-admins)
@@ -147,7 +147,7 @@ paths, because apps don't see your shell's PATH:
 
 Tools: `publish_page` (HTML, Markdown or a notebook), `search_pages`, `list_pages`,
 `get_page`, `page_history`, `diff_versions`, `restore_version`, `list_comments`,
-`add_comment`, `tag_pages`, `move_pages`, `feature_page` and `server_info`. **New pages published over
+`add_comment`, `tag_pages`, `move_pages`, `duplicate_page`, `feature_page`, `server_info`, for [page data](#page-data) `get_page_data`, `set_page_data` and `delete_page_data`, and for [page types](#page-types) `list_page_types`, `create_from_type`, `get_page_content` and `update_page_content`. **New pages published over
 MCP are private unless the call says `public: true`**, so a chat can't put something in the
 public gallery by accident; a private page comes back with its share link. A new version of
 an existing page keeps that page's visibility (`public: true` makes it public). Editing goes
@@ -199,6 +199,7 @@ html-server put report.html --folder research
 html-server put report.html --name research/experiments/report.html
 html-server mv research/report.html archive/report.html
 html-server mv archive/report.html research/    # keep the file name
+html-server cp research/report.html drafts/      # a private copy of your own, at v1
 html-server ls --folder research
 html-server sync ~/notes --folder research
 ```
@@ -265,8 +266,9 @@ Any single-file HTML page: reports, explainers, dashboards, small tools. A page'
 JavaScript runs, in a sandbox that keeps it away from the API and your sign-in.
 
 **Opened from a link outside the site** (typed, bookmarked, shared in chat or email, or a link
-inside another page), or from a card on the home page or the gallery, a page is shown on its own,
-as it was written. **Opened from the site's other links** (the sidebar, search, backlinks, the
+inside another page), or from a card on the home page, a page is shown on its own under the
+**page bar**: one slim bar of the site's, then the page as it was written, with the rest of
+the window to itself. **Opened from the site's other links** (the sidebar, search, backlinks, the
 graph), or with `?frame=1`, it sits
 in the site's frame: the top bar and sidebar, a title bar with its
 tags, history, comments, **Copy HTML** and "full page ↗", then the page itself in its own
@@ -281,8 +283,9 @@ search, as on every page (unless the page uses those keys itself), and a link it
 opens in the tab, so the address, title bar and sidebar go with it; links to a new tab or
 window, and ⌘-clicks, are the browser's as always.
 
-Only browser tabs get the frame. Iframes, gallery previews, the review page, curl and
-other clients get the page itself, as does `?raw=1`, and the frame isn't counted as a view.
+Only browser tabs get the frame or the page bar. Iframes, gallery previews, the review page, curl and
+other clients get the page itself, as does `?raw=1`, and neither the frame nor the bar is counted as a view:
+the page loading inside it is.
 The server tells a link on its own pages from any other by the browser's `Sec-Fetch-Site`
 header, so the address stays the same either way: copying it from a framed page shares the
 page on its own.
@@ -296,7 +299,20 @@ adds: a card can't open windows, show alerts or send the gallery's tab elsewhere
 <meta name="category" content="data-viz">
 ```
 
-**Contents sidebar.** Opened on its own (`?raw=1`, or a share link), a page with at least
+**The page bar** has the page's name, whose it is, **Comments** and **Share**. The name opens
+a menu: when it was last edited and which version is on show, **Copy link** (a private page's
+owner gets its share link), **Download**, **Open in site** (the frame), **Page alone**
+(`?raw=1`: the page with nothing of the site's, as a share link, an embed and curl get it) and
+**History**. The page's owner, signed in, also gets **Feature**, **Rename or move…** and
+**Move to trash**, and anyone signed in gets **Duplicate…**: a private copy of their own to
+change, starting at v1 (`html-server cp FROM TO`, or `duplicate_page` over MCP). **Comments**
+opens that version's comments beside the page, to read, add, reply to and resolve without
+leaving it; sign in there with a token, as on the review page. An old version says "v2 of 6 ·
+see current" in the bar. The bar is the site's own page and the page under it stays
+sandboxed, so nothing in the bar (your sign-in, the menu, the comments) is in the page's reach.
+On a phone the bar keeps its buttons as icons.
+
+**Contents sidebar.** Opened on its own (under the page bar, `?raw=1`, or a share link), a page with at least
 3 `<h2>`/`<h3>` headings gets a table of contents: pinned in the left margin when there's
 room (a centred, readable-width article), otherwise a "Contents" button. It highlights the
 section you're reading, and headings without an `id` get one. It's added only at display
@@ -331,6 +347,14 @@ linking here, Markdown or HTML).
   Owner-authorized references in readable historical versions continue to grant access.
 - **Copy markdown** copies the note's source. Diffs show the Markdown; frontmatter tags
   follow the note, and tags you add by hand stay.
+- **Edit** (beside Copy markdown, on the current version) opens the note's Markdown beside
+  a preview that follows what you type, drawn by the server as the saved note would be.
+  **Save as new version** (or ⌘S) takes a line on what changed. It never overwrites: if
+  someone saved while you were editing, the save is refused, your text stays where it is,
+  and **Load the current version** lets you carry your changes over by hand. What you typed
+  survives a reload of that tab. Whoever may add versions may edit: the owner, or anyone
+  signed in under [open editing](#open-editing). A note kept in step with a folder by
+  `sync` is edited in its folder, and a notebook in Jupyter, so neither has the link.
 
 ### Jupyter notebooks
 
@@ -351,6 +375,115 @@ Upload an `.ipynb` and it becomes a page like a note, rendered from the notebook
 - **Nothing runs:** there's no kernel. Widgets that need one (ipywidgets) show their saved
   fallback, outputs that load their library from the web when the page opens may not draw
   inside the sandbox, and LaTeX shows as text.
+
+### Page types
+
+A page type is a ready-made page that draws a small JSON document, its **content**. You
+(or an agent) write only the content; the server writes the page from the type's template.
+A deck or a dashboard is then a few kilobytes of JSON instead of a whole HTML page, every
+one looks the same, and changing it sends only the new content. Two ship with HTML Server:
+
+- **`slides`**: a deck shown one slide at a time, scaled to the window. ← → (or space, or a
+  swipe) to move, **N** for speaker notes, `#3` in the address for slide 3, and one slide
+  per page when printed or saved as PDF. A slide draws what it's given: `kicker`, `title`,
+  `subtitle`, `text`, `bullets`, `columns`, `stat` (one big number), `quote` with `source`,
+  `code`, `table`, `image`, and `notes` for the speaker.
+- **`dashboard`**: headline `tiles` (a value, its change, and whether that's good), bar and
+  line `charts` (up to four series, each with a table of its values underneath), sortable
+  `tables`, `notes`, and the `sources` behind the numbers.
+
+```bash
+html-server types                                  # the types
+html-server types slides > deck.json               # an example of its content, to change
+html-server new slides talks/q3-review.html deck.json "first cut" --private
+html-server content get talks/q3-review.html > deck.json
+html-server content put talks/q3-review.html deck.json "add the ask" --base 1
+```
+
+A typed page is an HTML page like any other: it has versions, comments, tags, search (by
+its content), a share link, and the same sandbox. Each version is the type's template as it
+was then with that version's content set into it, so an old version looks as it did, and a
+page picks up a newer template the next time its content changes. **Show changes** and
+`diff` compare the content, a value to a line. Content a type doesn't draw (a misspelt
+property, a string where a number goes) is refused with the place it's at, and nothing in
+the content is ever drawn as markup. A page keeps its type; `title`, `description` (or
+`subtitle`) and `category` become the page's title, card text and tag. Content is at most
+1 MB. Over MCP: `list_page_types`, `create_from_type`, `get_page_content` and
+`update_page_content`; over HTTP, `GET /api/types` and `GET` or `PUT
+/api/artifacts/<name>/content`. Each type's example is in the gallery
+(`/gallery/type-slides.html`, `/gallery/type-dashboard.html`).
+
+### Page data
+
+An HTML page can keep what its readers do on it: a vote, a name on a sign-up sheet, the
+steps someone has ticked, a label on each item of a review queue. The page says so with one
+tag, and gets `window.htmlServer.data`:
+
+```html
+<meta name="html-server-data" content="">
+<button id="yes">I'm coming</button> <ul id="going"></ul>
+<script>
+const data = window.htmlServer.data;
+async function draw() {
+  const all = await data.get('rsvp', { scope: 'each' });          // every reader's own answer
+  document.getElementById('going').replaceChildren(...all.filter((r) => r.value).map((r) =>
+    Object.assign(document.createElement('li'), { textContent: r.by + (r.mine ? ' (you)' : '') })));
+}
+document.getElementById('yes').onclick = () => data.set('rsvp', true, { scope: 'each' }).then(draw);
+if (data.available) draw();
+</script>
+```
+
+Three scopes, by who a value belongs to:
+
+| Scope | What it is | For |
+|---|---|---|
+| `mine` (the default) | One value a key for each reader, read only by them | Ticked steps, a draft, preferences |
+| `each` | One value a key for each reader, read by everyone, with whose it is (`by`, and `mine` on your own) | Votes, sign-ups, labels: nobody can change another's |
+| `shared` | One value a key, read and written by everyone | A list everyone adds to, numbers an agent feeds the page |
+
+`data.get(key, { scope })` gives `{ value, rev, updated_at, by }` or null (in `each`, a list
+of every reader's); `data.list({ scope })` every key; `data.set(key, value, { scope })`
+takes any JSON; `data.delete(key, { scope })` removes your own. For a `shared` value that
+several people change, pass `{ ifRev: item.rev }` (`0`: only if it isn't there) and the write
+is refused if someone changed it since, so nobody's addition is lost.
+`htmlServer.viewer()` gives `{ name }` for a signed-in reader, else null.
+
+**Who may write.** Anyone who can read the page reads its data. `mine` is open to every
+reader, signed in or not (a browser that isn't keeps an id of its own). `each` and `shared`
+take a signed-in reader, and every write records who made it. A page can change that in its
+tag: `content="shared-write=anyone"` lets guests write them too (anyone on the internet, on
+a public server: there is no rate limit), and `content="shared-write=owner"` keeps `shared`
+for the owner, so readers answer in `each` and only the owner or their agent sets what the
+page shows. The owner can always write, and empty a scope. A page without the tag takes
+data only from its owner.
+
+**Where it works.** The page is sandboxed and holds no credential: it asks the site's page
+around it, which calls the API as the viewer for that page alone. So data works under the
+page bar and in the site's frame; on its own (`?raw=1`), by a share link or embedded on
+another site, `data.available` is false and every call rejects: say so in the page. Data
+belongs to the page, not to a version: it survives new versions and a move, isn't copied by
+**Duplicate**, and goes when the page is purged. A value is at most 64 KB as JSON; a page
+keeps 1,000 shared keys, 100 for each reader, and 5 MB in all.
+
+**From outside the page:** an agent or a script reads what people answered and feeds a page
+without publishing a version.
+
+```bash
+html-server data ls rsvp.html --scope each           # who answered what
+html-server data set dashboard.html numbers '{"signups": 4812}'
+html-server data get dashboard.html numbers
+html-server data rm rsvp.html --scope each           # the owner empties a scope
+```
+
+Over MCP: `get_page_data`, `set_page_data` and `delete_page_data`; over HTTP, `GET`, `PUT`
+and `DELETE /api/artifacts/<name>/data`.
+
+**An example to start from:** `/gallery/page-data-team-lunch.html` uses all three scopes in
+one page: a poll (`each`), a list everyone adds to (`shared`, with `ifRev`) and a checklist
+of your own (`mine`). The gallery's examples aren't pages of yours, so there it runs on
+sample answers and says so; `html-server put gallery/page-data-team-lunch.html` (from a
+clone, or save it from the gallery) and open it on your server to keep real ones.
 
 ### Syncing a folder or Quartz repo
 
@@ -423,7 +556,7 @@ the SIL Open Font License, licences in `public/fonts`) and its three-column layo
   folder or with a tag, and `?not=NAME` skips a page.
 - **Search from anywhere:** ⌘K, Ctrl+K or `/` opens a search box with live results;
   arrows move, Enter opens. ⌘Enter, Ctrl+Enter, ⌘-click or a middle click opens a result in a
-  new tab, an HTML page on its own rather than in the frame. Inside an HTML page in the frame, ⌘K and Ctrl+K do too. On
+  new tab, an HTML page on its own (under the page bar) rather than in the frame. Inside an HTML page in the frame, ⌘K and Ctrl+K do too. On
   the home page the same keys go to its own search box, which filters the cards instead,
   keeping each card's live preview as it is rather than loading it again. Search is typo-tolerant (including in the start of a longer word:
   "gardn" finds "gardening"), finds other forms of a word ("studies" finds "study"), ranks
@@ -511,7 +644,7 @@ From then on a view made while signed in also records who made it, kept as long 
 
 **Gallery** (`/gallery`) shows the example pages that ship in this package's `gallery/`
 folder, read-only, so every install has them and they never mix with your own. In a browser
-tab an example opened from its card shows on its own, as your pages do; opened from the sidebar or
+tab an example opened from its card shows on its own, with nothing of the site's around it; opened from the sidebar or
 search, or with `?frame=1`, it sits in the site's frame.
 Sixteen of them show the skills of [effective-html](https://github.com/plannotator/effective-html),
 two per skill: filter by **Effective HTML**, or open them from the table on **About**. To make
@@ -540,6 +673,13 @@ a public page's comments; commenting needs a token, pasted once and saved in tha
 only. The review page asks for changes and history with that token, so a private page's
 work there too, and shows changes sandboxed, like the page. A comment's author or the
 page's owner can resolve or delete it; replies go one level deep.
+
+**Comments waiting on you.** `html-server comments open` lists the open comments on your own
+pages, newest first, each with its replies, the version it was made on and whether the page
+has changed since (`v1 (now v3)`); `comments open NAME` does one page, which may be any you
+can edit. Over MCP that is `list_open_comments`, so an agent can work through feedback: read
+each comment, publish the fix, reply with what changed (`add_comment` with `reply_to`), then
+`resolve_comment`. Over HTTP: `GET /api/comments` (`?page=`, `?since=`).
 
 **Restore never rewrites history:** making v2 current appends a new version that's a copy
 of v2, noted "restored from v2".
@@ -1092,6 +1232,9 @@ that says `did you mean 'trip-plan.html'?`, and uploading a new `trip-plan` whil
 | Upload under a different name | `curl -T page.html -H "$H" $A/api/artifacts/other-name.html` |
 | Upload as private | add `-H "X-Visibility: private"` |
 | View | `$A/pages/trip-plan` · an old version: `?v=1` · the page alone: `?raw=1` |
+| Page data | `curl "$A/api/artifacts/rsvp.html/data?scope=each"` · `curl -X PUT -H "$H" -d '{"scope":"shared","key":"numbers","value":{"signups":4812}}' $A/api/artifacts/dashboard.html/data` |
+| Page types | `curl $A/api/types` · make or change: `curl -X PUT -H "$H" -d '{"type":"slides","content":{...}}' $A/api/artifacts/deck.html/content` · read: `curl $A/api/artifacts/deck.html/content` |
+| Copy a page as your own · save its source | `curl -X POST -H "$H" -d '{"to":"my-plan.html"}' $A/api/artifacts/trip-plan.html/duplicate` · `curl -OJ "$A/api/artifacts/trip-plan.html/versions/1?download=1"` |
 | Search | `curl "$A/api/search?q=beach+shelling"` (`&tag=`, `&limit=`) |
 | List | `curl $A/api/artifacts` · `?q=`, `&owner=alice`, `&category=`, `&limit=` (up to 500) and `&offset=` for the next ones |
 | Metadata and version history | `curl $A/api/artifacts/trip-plan.html` |
@@ -1103,7 +1246,7 @@ that says `did you mean 'trip-plan.html'?`, and uploading a new `trip-plan` whil
 | Revoke a share link | `curl -X POST -H "$H" $A/api/artifacts/trip-plan.html/share` returns a replacement; the old link stops working |
 | Tag or feature | `POST /api/tags` with `{"pages": [...], "add": [...], "remove": [...]}` · `POST /api/artifacts/<name>/pin` |
 | Images and PDFs for notes | `curl -T diagram.png -H "$H" $A/api/assets/` · served at `/assets/diagram.png` to those who may see it · yours: `curl -H "$H" $A/api/assets` |
-| Comments | `curl $A/api/artifacts/trip-plan.html/comments` · add: `curl -X POST -H "$H" -d '{"body":"..."}' $A/api/artifacts/trip-plan.html/comments` |
+| Comments | `curl $A/api/artifacts/trip-plan.html/comments` · waiting on your pages: `curl -H "$H" $A/api/comments` · add: `curl -X POST -H "$H" -d '{"body":"..."}' $A/api/artifacts/trip-plan.html/comments` |
 | Page views (owner) | `curl -H "$H" $A/api/artifacts/trip-plan.html/views` |
 | Graph, stats | `curl $A/api/graph` · `curl $A/api/stats` |
 | Trash, restore, purge | `curl -X DELETE -H "$H" $A/api/artifacts/trip-plan.html` · `POST …/restore` · `DELETE …?purge=1` (trashed only) |
@@ -1138,6 +1281,7 @@ html-server get research/report.html --output report.html --version 1
 html-server assets ls --json
 html-server assets put chart.png
 html-server assets rm chart.png
+html-server comments open                     # open comments on your pages
 html-server comments ls research/report.html --json
 html-server comments resolve 42
 html-server comments reopen 42
@@ -1148,15 +1292,15 @@ recovery does not create a version. Rotating a share link invalidates the previo
 link; deleting an asset is permanent and breaks references to it. Server permissions
 apply to every operation.
 
-`--json` emits a single JSON value on stdout for `get`, `trash`, `share`, `assets`,
+`--json` emits a single JSON value on stdout for `get`, `types`, `content`, `data`, `trash`, `share`, `assets`,
 `comments`, `ls`, `find`, `search`, `history`, `tags`, `diff`, `views`, and `whoami`.
 Errors go to stderr with a nonzero exit. `get --json` returns `{name, version, source}`;
 `diff --json` returns `{name, diff}`. With `get --output FILE --json`, the source is
 also written to the file. `views` already uses JSON by default.
 
 MCP exposes `list_trash`, `restore_page`, `trash_page`, `get_share_link`,
-`rotate_share_link`, `list_assets`, `upload_asset`, `delete_asset`, `resolve_comment`
-and `reopen_comment`. Use the existing `get_page` and `list_comments` to read source
+`rotate_share_link`, `list_assets`, `upload_asset`, `delete_asset`, `list_open_comments`,
+`resolve_comment` and `reopen_comment`. Use the existing `get_page` and `list_comments` to read source
 and discussions. `upload_asset` takes a file name and standard base64 bytes, so the
 MCP server does not need access to the client's filesystem. MCP results are already
 structured; no JSON flag is needed.
@@ -1259,6 +1403,8 @@ Content-Security-Policy: sandbox allow-scripts allow-forms allow-popups allow-po
 - **The page runs in an opaque origin.** Its scripts, forms, `alert()`/`confirm()` and
   popups work, but it can't read this site's cookies or local storage (where a reviewer's
   token is saved) or call the API as the viewer, and pages can't reach each other.
+  A page that keeps [page data](#page-data) asks the site's page around it, which reads
+  and writes that one page's data for it and nothing else.
 - **Notes and notebooks receive public surrounding content.** Their navigation, graph,
   backlinks and hover previews exclude the viewer's private pages, since scripts in the
   document could read them. Embedded assets require access through the page itself or a
@@ -1326,6 +1472,7 @@ ones change:
 | `cloudflare/`, `wrangler.toml` | The Cloudflare Worker and Durable Object, its SQLite adapter, its upload limit, and the file bundler |
 | `public/` | Browser code and styles: search, previews, graphs, the contents sidebar, frame sizing, copy buttons, the upload dialog (`upload.js`); `fonts/` with their licences |
 | `gallery/` | The example pages shown at `/gallery` |
+| `types/` | The page types: each one's template (`slides.html`) and its schema and example (`slides.json`); `src/types.js` reads them and writes a page from content |
 | `test/` | `npm test`: units, the HTTP API end to end with a fresh database per test, the CLI, MCP, Markdown, notebooks, the Cloudflare and PostgreSQL adapters and the docs site; `fixture.js` runs them on SQLite, or on PostgreSQL with `TEST_DATABASE_URL` |
 | `scripts/build-site.js` | The docs site: this README, the Docs page, the changelog and the gallery as static pages (`npm run site`) |
 | `Dockerfile`, `.dockerignore` | The [Docker image](#docker): Debian 13 and Node 24, the PostgreSQL driver built in, data in `/data` |

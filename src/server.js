@@ -13,13 +13,14 @@ import { bundleMime, decodeBundle } from './bundle.js';
 import { ACTIVE, TRASHED } from './lifecycle.js';
 import { cliPackage } from './package.js';
 import { SESSION_COOKIE, clearLoginCookie, clearSessionCookie, finishLogin, logoutUrl, sessionCookie, startLogin } from './sso.js';
-import { VIEWS, aboutMarkdown, accountPage, claimPage, claimProblemPage, claimedPage, countLabel, docsMarkdown, galleryPage, graphPage, markdownPage, pagerNav, personSection, resultsBody, reviewPage, statsPage, usageSection } from './pages.js';
+import { VIEWS, aboutMarkdown, accountPage, claimPage, claimProblemPage, claimedPage, countLabel, docsMarkdown, editPage, galleryPage, graphPage, markdownPage, pagerNav, personSection, resultsBody, reviewPage, statsPage, usageSection } from './pages.js';
 import { exampleCategories, findExamples } from './examples.js';
 import { encodePath, pageUrl, validatePath } from './paths.js';
 import { Store } from './store.js';
 import { TOOLS as MCP_TOOLS } from './mcp.js';
 import { PageDelivery } from './page-delivery.js';
 import { ApiError, unifiedDiff } from './text.js';
+import { renderTyped, typeInfo, typedContent, types } from './types.js';
 
 const FILE = '(?<slug>[\\p{L}\\p{N}][\\p{L}\\p{N}\\p{M}_.-]*)'; // a page or asset name (see SLUG_RE)
 const SLUG = '(?<slug>[\\p{L}\\p{N}][\\p{L}\\p{N}\\p{M}_./-]*)'; // a page or asset name (see SLUG_RE)
@@ -32,6 +33,22 @@ export const ROUTES = [
   ['GET', '/(?<folder>[\\p{L}\\p{N}][\\p{L}\\p{N}\\p{M}_./-]*)/', 'folder', 'anyone*', 'Folder contents, subfolders, and scoped search. `?recursive=1` includes descendants'],
   ['PUT', `/api/bundles/${SLUG}`, 'putBundle', 'token', 'Publish a static folder as one version. Send JSON with a files array of relative path and base64 pairs, including index.html. Accepts the same options as a page upload'],
   ['GET', '/_bundle/(?<id>[0-9]+)/(?<n>[0-9]+)/(?<key>[a-f0-9]{64})/(?<file>.*)', 'bundleFile', 'version file link', null],
+  ['POST', `/api/artifacts/${SLUG}/preview`, 'preview', 'whoever may edit it',
+    'A Markdown note as it would read with the Markdown in the body: the rendered note, for an editor\'s preview. Nothing is stored'],
+  ['GET', `/api/artifacts/${SLUG}/data`, 'data', 'anyone*',
+    'Page data: what a page keeps of what its readers do. `?scope=shared` (one value a key, everyone\'s), `each` (every reader\'s own value, with whose it is: votes, sign-ups)'
+    + ' or `mine` (yours alone); `&key=` for one key. Each item has `key`, `value`, `rev`, `updated_at` and `by`'],
+  ['PUT', `/api/artifacts/${SLUG}/data`, 'setData', 'anyone*',
+    'Set a value: body `{"scope": "shared", "key": "agenda", "value": <any JSON>}`; `"if_rev": n` refuses (409) if it has changed since rev n (0: if it exists).'
+    + ' The owner always may. Others only on a page with `<meta name="html-server-data">`: `mine` anyone, `each` and `shared` when signed in'
+    + ' (`content="shared-write=anyone"` opens them to all, `shared-write=owner` keeps `shared` to the owner)'],
+  ['DELETE', `/api/artifacts/${SLUG}/data`, 'deleteData', 'anyone*', 'Delete your value: `?scope=&key=`. With no key, the owner empties the scope, every reader\'s values included'],
+  ['GET', '/api/types', 'types', 'anyone',
+    'Page types: ready-made pages (slides, dashboard) that draw a small JSON document, their content. Each with its `schema` and an `example`'],
+  ['GET', `/api/artifacts/${SLUG}/content`, 'content', 'anyone*', 'The content of a page made from a type, as JSON: `{type, version, content}`. `?v=n` for an old version'],
+  ['PUT', `/api/artifacts/${SLUG}/content`, 'putContent', 'token',
+    'Make a page from a type, or give it new content as its next version: body `{"type": "slides", "content": {...}}` (`type` only for a new page).'
+    + ' The server writes the page from the type\'s template. Accepts `?note=`, `?visibility=` and `?base=n` as a page upload does'],
   ['POST', '/api/moves', 'movePages', 'owner', 'Move pages atomically: `{"moves":[{"from":"report.html","to":"research/report.html"}]}`. History and share links survive; old addresses redirect'],
   ['GET', '/api/folders', 'folders', 'anyone*', 'Folder choices visible to the viewer'],
   ['GET', '/', 'gallery', 'anyone', 'Your pages: browse, filter by `?category=`, search (`?q=`, titles rank first, whatever the sort); `?sort=updated|created|views|title` (featured pages stay on top); `?view=list` for the list layout'],
@@ -74,13 +91,14 @@ export const ROUTES = [
   ['GET', '/robots\\.txt', 'notFound', 'anyone', null],
   ['GET', `/pages/${SLUG}`, 'render', 'anyone*',
     'The page itself, e.g. `/pages/trip-plan` or `/pages/trip-plan.html` (`.html` optional). `?v=n` for an old version.'
-    + ' A note always renders in the site layout; an HTML page is shown on its own, and gets the site\'s frame in a browser'
-    + ' tab only when opened from the site\'s own pages or with `?frame=1` (`?raw=1` never). `?embed=1`: the page as the frame shows it, sized to fit'],
+    + ' A note always renders in the site layout; an HTML page in a browser tab is shown on its own under the page bar (`?bar=1` asks for that),'
+    + ' and gets the site\'s frame only when opened from the site\'s own pages or with `?frame=1`. `?raw=1`: the page with nothing of the site\'s,'
+    + ' as other clients get it. `?embed=1`: the page as the frame shows it, sized to fit'],
   ['GET', `/${SLUG}`, 'render', 'anyone*', 'Short alias for `/pages/<slug>`, e.g. `/trip-plan.html`'],
   ['GET', '/v/(?<share>[\\w-]+)', 'renderShare', 'anyone with the link',
     'A page by its `share_url`; works for private pages. `?v=n` for an old version'],
   ['GET', `/review/${SLUG}`, 'review', 'anyone*',
-    'Review page in a browser: the page with its comments underneath, a version picker, changes and restore'],
+    'Review page in a browser: the page with its comments underneath, a version picker, changes and restore. `?edit=1`: edit a Markdown note beside its preview and save it as a new version'],
   ['GET', `/history/${SLUG}`, 'history', 'anyone*',
     'Every version of a page with its date, author and note; view any version, or compare any two'],
   ['GET', `/review/${SLUG}/changes`, 'reviewChanges', 'anyone*',
@@ -111,7 +129,9 @@ export const ROUTES = [
   ['PUT', '/api/artifacts/?', 'putNoName', 'token', null],
   ['POST', `/api/artifacts/${SLUG}`, 'put', 'token', 'Same as PUT'],
   ['GET', `/api/artifacts/${SLUG}`, 'describe', 'anyone*', 'Metadata and version history'],
-  ['GET', `/api/artifacts/${SLUG}/versions/(?<n>\\d+)`, 'raw', 'anyone*', 'The source of version n as text: HTML, or a note\'s Markdown'],
+  ['GET', `/api/artifacts/${SLUG}/versions/(?<n>\\d+)`, 'raw', 'anyone*', 'The source of version n as text: HTML, or a note\'s Markdown. `?download=1` saves it as a file under the page\'s name'],
+  ['POST', `/api/artifacts/${SLUG}/duplicate`, 'duplicate', 'token',
+    'Copy a page you can read into a new private page of your own: body `{"to": "my-copy.html"}`. The copy starts at v1 from the latest version, with its bundled files, and keeps the file extension'],
   ['GET', `/api/artifacts/${SLUG}/diff`, 'diff', 'anyone*',
     'What changed, as a unified diff. `?from=1&to=3` (default: previous vs latest), `?of=source` for HTML instead of visible text'],
   ['POST', `/api/artifacts/${SLUG}/versions/(?<n>\\d+)/restore`, 'restoreVersion', 'owner',
@@ -124,6 +144,9 @@ export const ROUTES = [
   ['GET', `/api/artifacts/${SLUG}/comments`, 'comments', 'anyone*', 'Comments, oldest first. `?version=n` for one version'],
   ['POST', `/api/artifacts/${SLUG}/comments`, 'addComment', 'token',
     'Comment: body `{"body": "..."}`, optionally `"version": n` (default latest) or `"parent": id` to reply'],
+  ['GET', '/api/comments', 'openComments', 'token',
+    'The comments waiting on you: open (unresolved) comments on your own pages, newest first, each with its replies, the version it was made on and'
+    + ' whether the page has moved on since (`stale`). `?page=` for one page you may edit; `?since=` (seconds, or a date) for those made after'],
   ['POST', `/api/comments/${CID}/resolve`, 'resolveComment', 'author or page owner', 'Resolve a comment; `?undo=1` reopens it'],
   ['DELETE', `/api/comments/${CID}`, 'deleteComment', 'author or page owner', 'Delete a comment and its replies'],
   ['GET', `/api/artifacts/${SLUG}/views`, 'views', 'owner',
@@ -532,7 +555,14 @@ const handlers = {
   renderShare(c, { share }) { c.deliver('shared', share); },
   // Always the shell: the script loads the page with the viewer's saved token, so
   // private pages work and missing ones show "not found" in place.
-  review(c, { slug }) { c.html(reviewPage(slug)); },
+  review(c, { slug }) { c.html(c.query.get('edit') ? editPage(slug) : reviewPage(slug)); },
+  async preview(c, { slug }) {
+    c.user();
+    const source = (await c.body()).toString('utf8');
+    const delivery = new PageDelivery(c.store, { viewer: () => c.viewerId(), sso: !!sso() });
+    // Sandboxed with no scripts at all, whatever --sandbox-allow adds: a draft is only looked at.
+    c.send(200, 'text/html; charset=utf-8', delivery.preview(slug, source).body, { 'Content-Security-Policy': 'sandbox', 'Cache-Control': 'no-store' });
+  },
   history(c, { slug }) { c.deliver('history', slug); },
   reviewChanges(c, { slug }) { c.deliver('changes', slug); },
   list(c) {
@@ -623,7 +653,15 @@ const handlers = {
   pin(c, { slug }) { c.json(200, c.store.pin(c.user(), slug, true)); },
   unpin(c, { slug }) { c.json(200, c.store.pin(c.user(), slug, false)); },
   describe(c, { slug }) { c.json(200, c.store.describe(slug, c.viewerId())); },
-  raw(c, { slug, n }) { c.text(c.store.versionHtml(slug, Number(n), c.viewerId())); },
+  raw(c, { slug, n }) {
+    const body = c.store.versionHtml(slug, Number(n), c.viewerId());
+    if (!['1', 'true'].includes(c.query.get('download'))) return c.text(body);
+    // Saved under the page's own file name; the plain name for clients that read only that.
+    const name = slug.split('/').at(-1);
+    c.send(200, 'text/plain; charset=utf-8', body, {
+      'Content-Disposition': `attachment; filename="${name.replace(/[^\x20-\x7e]|["\\]/g, '_')}"; filename*=UTF-8''${encodeURIComponent(name)}`,
+    });
+  },
   diff(c, { slug }) {
     const [from, to, a, b] = c.store.diff(slug, c.viewerId(), c.int('from'), c.int('to'), c.query.get('of') || 'text');
     c.text(unifiedDiff(a, b, `v${from}`, `v${to}`));
@@ -784,6 +822,55 @@ const handlers = {
     throw new ApiError(400, "no file name in the URL; with curl -T end the URL in '/' and pass"
       + ' options as headers (X-Note, X-Title, X-Visibility)');
   },
+  // A browser that isn't signed in keeps an id of its own, for its 'mine' values (public/data-bridge.js).
+  data(c, { slug }) {
+    const scope = c.query.get('scope') || 'shared';
+    c.json(200, { scope, items: c.store.pageData(slug, c.viewerId(), scope, { key: c.query.get('key') ?? undefined, anon: c.req.headers['x-reader'] }) });
+  },
+  async setData(c, { slug }) {
+    const viewer = c.viewerId();
+    const { scope = 'shared', key, value, if_rev: ifRev } = await c.jsonBody();
+    c.json(200, c.store.setPageData(slug, viewer, scope, key, value, { anon: c.req.headers['x-reader'], ifRev }));
+  },
+  deleteData(c, { slug }) {
+    const scope = c.query.get('scope') || 'shared';
+    c.json(200, { scope, deleted: c.store.deletePageData(slug, c.viewerId(), scope, c.query.get('key') ?? undefined, { anon: c.req.headers['x-reader'] }) });
+  },
+  types(c) { c.json(200, types().map(typeInfo)); },
+  content(c, { slug }) {
+    const a = c.store.readable(slug, c.viewerId());
+    const n = c.int('v') ?? a.latest_version;
+    const typed = typedContent(c.store.version(a, n));
+    if (!typed) throw new ApiError(404, `'${a.slug}' was not made from a page type; its source is at /api/artifacts/<name>/versions/${n}`);
+    c.json(200, { name: a.slug, version: n, latest_version: a.latest_version, ...typed });
+  },
+  async putContent(c, { slug }) {
+    const u = c.user();
+    const body = await c.jsonBody();
+    if (!/\.html?$/i.test(slug)) throw new ApiError(400, 'a page made from a type is an HTML page: give it a name ending in .html');
+    let a = null;
+    try { a = c.store.exact(slug, u.id); } catch (e) { if (e.status !== 404) throw e; }
+    let type = body.type;
+    if (a) {
+      // New content for a page keeps its type: the old versions were written for it.
+      const now = typedContent(c.store.version(a, a.latest_version));
+      if (!now) throw new ApiError(409, `'${slug}' was not made from a page type; upload its HTML instead`);
+      if (type != null && type !== now.type) throw new ApiError(409, `'${slug}' is a ${now.type} page; make a new page for another type`);
+      type = now.type;
+    } else if (typeof type !== 'string') throw new ApiError(400, `say which type the new page is: {"type": "${types()[0]?.name}", "content": {...}} (GET /api/types lists them)`);
+    const res = c.store.putVersion(u.id, slug, renderTyped(type, body.content), {
+      note: c.query.get('note') || c.req.headers['x-note'] || '',
+      visibility: c.query.get('visibility') || c.req.headers['x-visibility'],
+      base: c.int('base'),
+    });
+    c.json(res.latest_version === 1 ? 201 : 200, { ...res, type });
+  },
+  async duplicate(c, { slug }) {
+    const u = c.user();
+    const { to } = await c.jsonBody();
+    if (typeof to !== 'string' || !to.trim()) throw new ApiError(400, 'say what to call the copy: {"to": "my-copy.html"}');
+    c.json(201, c.store.duplicate(u.id, slug, to.trim()));
+  },
   restoreVersion(c, { slug, n }) { c.json(200, c.store.restoreVersion(c.user().id, slug, Number(n))); },
   visibility(c, { slug }) { c.json(200, c.store.setVisibility(c.user().id, slug, c.query.get('to') || '')); },
   rotateShare(c, { slug }) { c.json(200, c.store.rotateShare(c.user().id, slug)); },
@@ -799,6 +886,15 @@ const handlers = {
       if (data[k] != null && !Number.isInteger(data[k])) throw new ApiError(400, 'version and parent must be numbers');
     }
     c.json(201, c.store.addComment(u.id, slug, data.body, data.version, data.parent));
+  },
+  openComments(c) {
+    const u = c.user();
+    const state = c.query.get('state') || 'open';
+    if (state !== 'open') throw new ApiError(400, 'state must be open: resolved comments are listed with their page (/api/artifacts/<name>/comments)');
+    const raw = c.query.get('since');
+    const since = raw == null || raw === '' ? undefined : /^\d+(\.\d+)?$/.test(raw) ? Number(raw) : Date.parse(raw) / 1000;
+    const comments = c.store.openComments(u.id, { slug: c.query.get('page') || undefined, since });
+    c.json(200, { count: comments.length, comments });
   },
   resolveComment(c, { cid }) {
     const undo = ['1', 'true'].includes(c.query.get('undo'));
