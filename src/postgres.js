@@ -1,5 +1,5 @@
-// PostgreSQL storage, optional: chosen when DATABASE_URL is set (see the README's
-// "PostgreSQL" section). An adapter giving Store the same small synchronous interface
+// PostgreSQL storage, optional: chosen when DATABASE_URL is set (see guide/postgresql.md).
+// An adapter giving Store the same small synchronous interface
 // node:sqlite does (exec, prepare → all/get/run, transaction, close), over pg-native's
 // synchronous libpq calls, and translating the SQL Store writes for SQLite into
 // PostgreSQL's. It is a compatibility layer for this application's queries, not a

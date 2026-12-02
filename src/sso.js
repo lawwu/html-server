@@ -3,7 +3,7 @@
 // state and nonce, the provider found by discovery, and its ID token checked by openid-client
 // (signature, issuer, audience, expiry, nonce). Nothing of the provider's is kept: the
 // server reads who signed in, then runs its own session (a cookie and a row in `sessions`).
-// The settings are config.js setSso; README: Single sign-on.
+// The settings are config.js setSso; see guide/sso.md.
 import { Buffer } from 'node:buffer';
 import * as oidc from 'openid-client';
 import { sso } from './config.js';

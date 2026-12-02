@@ -1,0 +1,80 @@
+# Page data
+
+An HTML page can keep what its readers do on it: a vote, a name on a sign-up sheet, the
+steps someone has ticked, a label on each item of a review queue. The page says so with one
+tag, and gets `window.htmlServer.data`:
+
+```html
+<meta name="html-server-data" content="">
+<button id="yes">I'm coming</button> <ul id="going"></ul>
+<script>
+const data = window.htmlServer.data;
+async function draw() {
+  const all = await data.get('rsvp', { scope: 'each' });          // every reader's own answer
+  document.getElementById('going').replaceChildren(...all.filter((r) => r.value).map((r) =>
+    Object.assign(document.createElement('li'), { textContent: r.by + (r.mine ? ' (you)' : '') })));
+}
+document.getElementById('yes').onclick = () => data.set('rsvp', true, { scope: 'each' }).then(draw);
+if (data.available) draw();
+</script>
+```
+
+## Data scopes
+
+Three scopes, by who a value belongs to:
+
+| Scope | What it is | For |
+|---|---|---|
+| `mine` (the default) | One value a key for each reader, read only by them | Ticked steps, a draft, preferences |
+| `each` | One value a key for each reader, read by everyone, with whose it is (`by`, and `mine` on your own) | Votes, sign-ups, labels: nobody can change another's |
+| `shared` | One value a key, read and written by everyone | A list everyone adds to, numbers an agent feeds the page |
+
+`data.get(key, { scope })` gives `{ value, rev, updated_at, by }` or null (in `each`, a list
+of every reader's); `data.list({ scope })` every key; `data.set(key, value, { scope })`
+takes any JSON; `data.delete(key, { scope })` removes your own. For a `shared` value that
+several people change, pass `{ ifRev: item.rev }` (`0`: only if it isn't there) and the write
+is refused if someone changed it since, so nobody's addition is lost.
+`htmlServer.viewer()` gives `{ name }` for a signed-in reader, else null.
+
+## Who may write
+
+Anyone who can read the page reads its data. `mine` is open to every
+reader, signed in or not (a browser that isn't keeps an id of its own). `each` and `shared`
+take a signed-in reader, and every write records who made it. A page can change that in its
+tag: `content="shared-write=anyone"` lets guests write them too (anyone on the internet, on
+a public server: there is no rate limit), and `content="shared-write=owner"` keeps `shared`
+for the owner, so readers answer in `each` and only the owner or their agent sets what the
+page shows. The owner can always write, and empty a scope. A page without the tag takes
+data only from its owner.
+
+## Where it works
+
+The page is sandboxed and holds no credential: it asks the site's page
+around it, which calls the API as the viewer for that page alone. So data works under the
+page bar and in the site's frame; on its own (`?raw=1`), by a share link or embedded on
+another site, `data.available` is false and every call rejects: say so in the page. Data
+belongs to the page, not to a version: it survives new versions and a move, isn't copied by
+**Duplicate**, and goes when the page is purged. A value is at most 64 KB as JSON; a page
+keeps 1,000 shared keys, 100 for each reader, and 5 MB in all, measured in UTF-8 bytes.
+Deleting an account removes its `mine` and `each` entries across pages.
+
+## From outside the page
+
+An agent or a script reads what people answered and feeds a page
+without publishing a version.
+
+```bash
+html-server data ls rsvp.html --scope each           # who answered what
+html-server data set dashboard.html numbers '{"signups": 4812}'
+html-server data get dashboard.html numbers
+html-server data rm rsvp.html --scope each           # the owner empties a scope
+```
+
+Over MCP: `get_page_data`, `set_page_data` and `delete_page_data`; over HTTP, `GET`, `PUT`
+and `DELETE /api/artifacts/<name>/data`.
+
+**An example to start from:** `/gallery/page-data-team-lunch.html` uses all three scopes in
+one page: a poll (`each`), a list everyone adds to (`shared`, with `ifRev`) and a checklist
+of your own (`mine`). The gallery's examples aren't pages of yours, so there it runs on
+sample answers and says so; `html-server put gallery/page-data-team-lunch.html` (from a
+clone, or save it from the gallery) and open it on your server to keep real ones.

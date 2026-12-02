@@ -3,7 +3,7 @@
 // what needs a server left out and every link relative.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
@@ -16,6 +16,8 @@ import { ROUTES } from '../src/server.js';
 const SCRIPT = new URL('../scripts/build-site.js', import.meta.url).pathname;
 const ROOT = new URL('..', import.meta.url).pathname;
 let dir, site;
+/** The guide's topics: guide/NAME.md in the repo, guide/NAME.html on the site. */
+const GUIDE = readdirSync(join(ROOT, 'guide')).filter((f) => f.endsWith('.md')).map((f) => f.slice(0, -3)).sort();
 
 /** Run the build; resolves { code, out, err }. */
 function build(out) {
@@ -43,16 +45,40 @@ test('the README is the home page, as a note: explorer, graph, previews, backlin
   const home = read('index.html');
   assert.match(home, /<h1 class="article-title">HTML Server<\/h1>/);
   assert.doesNotMatch(home, /class="session"/); // nobody signs in to the docs site
-  assert.match(home, /<ul class="tree"><li><a href="changelog.html" target="_top">Changelog<\/a><\/li><li><a href="index.html" target="_top" class="on"/);
-  assert.match(home, /<a href="changelog.html"><code>CHANGELOG\.md<\/code><\/a>/); // the README's own link to the file
+  // The explorer: the guide's folder (its link goes home, where the README lists it), then the loose notes.
+  const folder = home.match(/<ul class="tree"><li class="folder"><details>\s*<summary>.*?<a href="index\.html" target="_top">guide<\/a><\/summary><ul>(.*?)<\/ul><\/details>/s);
+  assert.ok(folder, 'the explorer links the guide folder to the index');
+  assert.deepEqual([...folder[1].matchAll(/href="guide\/([^"]+)\.html"/g)].map((m) => m[1]).sort(), GUIDE);
+  assert.match(home, /<li><a href="changelog\.html" target="_top">Changelog<\/a><\/li><li><a href="index\.html" target="_top" class="on"/);
+  assert.match(home, /<a href="changelog\.html">Changelog<\/a>/); // the README's own link to the file
   assert.match(home, /<a href="https:\/\/github\.com\/lawwu\/html-server\/blob\/main\/LICENSE">/); // a repo file: GitHub shows it
   assert.equal(data(home, 'page-source'), readFileSync(join(ROOT, 'README.md'), 'utf8')); // Copy markdown copies the file
   // Hover previews are keyed by the link's address, which public/popover.js looks up.
   const previews = data(home, 'page-previews');
-  assert.deepEqual(Object.keys(previews), ['changelog.html']);
+  assert.deepEqual(Object.keys(previews).sort(), ['changelog.html', ...GUIDE.map((f) => `guide/${f}.html`)].sort());
   assert.match(previews['changelog.html'].html, /<h2 id="unreleased">/);
-  assert.deepEqual(data(home, 'site-graph').nodes.map((n) => n[2]).sort(), ['changelog.html', 'index.html']);
-  assert.match(read('changelog.html'), /<section class="backlinks"><h3>Backlinks<\/h3><ul><li><a href="index.html" target="_top">HTML Server<\/a>/);
+  assert.deepEqual(data(home, 'site-graph').nodes.map((n) => n[2]).sort(), ['changelog.html', ...GUIDE.map((f) => `guide/${f}.html`), 'index.html'].sort());
+  assert.match(read('changelog.html'), /<section class="backlinks"><h3>Backlinks<\/h3><ul>.*?<li><a href="index\.html" target="_top">HTML Server<\/a>/s);
+});
+
+test('the guide: a page per topic, each listed in the README and linked to its neighbours', () => {
+  assert.ok(GUIDE.length >= 15);
+  const readme = readFileSync(join(ROOT, 'README.md'), 'utf8');
+  assert.ok(readme.split('\n').length < 150, 'the README is the short way in: topics go in guide/');
+  for (const f of GUIDE) {
+    assert.ok(readme.includes(`](guide/${f}.md)`), `the README's Documentation section doesn't list guide/${f}.md`);
+    const page = read(`guide/${f}.html`);
+    assert.match(page, /<h1 class="article-title">[^<]+<\/h1>/, f);
+    assert.match(page, /<nav class="breadcrumbs"[^>]*>.*?<a href="\.\.\/index\.html"/s, f); // Home, and the guide's folder
+    assert.ok(page.includes(`<a href="${f}.html" target="_top" class="on" aria-current="page">`), `${f}: the explorer marks where you are`);
+    assert.match(page, /<details class="toc" open>.*?<a href="#[^"]+">/s, f);
+    assert.equal(data(page, 'page-source'), readFileSync(join(ROOT, 'guide', `${f}.md`), 'utf8'));
+  }
+  // Links between topics are relative, to the page and the heading in it.
+  assert.match(read('guide/teams.html'), /<a href="versions\.html#open-editing">open editing<\/a>/);
+  assert.match(read('guide/teams.html'), /<section class="backlinks"><h3>Backlinks<\/h3><ul>.*?<a href="\.\.\/index\.html" target="_top">HTML Server<\/a>/s);
+  assert.match(read('guide/development.html'), /<h3 id="stability">/); // what the changelog's first lines link to
+  assert.match(read('changelog.html'), /<a href="guide\/development\.html#stability">Stability<\/a>/);
 });
 
 test('what needs a server is left out: search, history, comments, the graph and stats pages', () => {

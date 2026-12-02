@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // The docs site, for GitHub Pages (.github/workflows/pages.yml), drawn by HTML Server
-// itself: README.md and CHANGELOG.md as notes, the Docs page, and the example gallery.
+// itself: README.md, the guide (guide/*.md) and CHANGELOG.md as notes, the Docs page, and
+// the example gallery.
 // Each page is what the server's own request handler answers (in this process, the way
-// cloudflare/worker.js hands it requests, over a throwaway database holding the two
+// cloudflare/worker.js hands it requests, over a throwaway database holding the
 // notes), saved as a file, keeping rendering shared with the server. withStaticSite
 // (src/pages.js) leaves out what needs a server, and every link is made relative, so
 // the site works under any path, such as https://lawwu.github.io/html-server/. Then
@@ -22,7 +23,7 @@ import { handleRequest } from '../src/server.js';
 import { Store } from '../src/store.js';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
-const NOTES = ['README.md', 'CHANGELOG.md'];
+const GUIDE = 'guide';
 // Left in a folder this script built, so the next build may empty it. A dotfile, so
 // Pages doesn't publish it (actions/upload-pages-artifact leaves dotfiles out).
 const MARK = '.html-server-site';
@@ -32,10 +33,11 @@ const HOST = new URL(FALLBACK_URL).host;
 const fail = (msg) => { throw Object.assign(new Error(msg), { expected: true }); };
 
 /** The site: each server URL it has → the file that holds it. */
-function siteMap() {
+function siteMap(guideNotes) {
   return new Map([
     ['/pages/README.md', 'index.html'],
     ['/pages/CHANGELOG.md', 'changelog.html'],
+    ...guideNotes.map((f) => [`/${f}`, f.replace(/\.md$/, '.html')]),
     ['/docs', 'docs.html'],
     ['/docs.md', 'docs.md'],
     ['/about', 'about.html'],
@@ -69,6 +71,11 @@ export function linker(from, site, used) {
   const locate = (path) => {
     if (site.has(path)) return site.get(path);
     if (path === '/') return 'index.html'; // the title and breadcrumbs: home
+    if (path === `/${GUIDE}/` || path === `/pages/${GUIDE}`) return 'index.html'; // the guide's folder: the README lists it
+    // A guide note by the other addresses the server answers it at: /pages/guide/NAME (a link
+    // from outside its folder) and /pages/NAME (a link inside a hover preview, found by file name).
+    const note = path.match(/^\/pages\/(?:guide\/)?([\w.-]+\.md)$/)?.[1];
+    if (note && site.has(`/${GUIDE}/${note}`)) return site.get(`/${GUIDE}/${note}`);
     const file = path.match(/^\/_static\/((?:fonts\/)?[\w.-]+)$/)?.[1];
     if (file && existsSync(join(ROOT, 'public', file))) {
       used.add(file);
@@ -145,12 +152,15 @@ function write(out, file, body) {
 export async function buildSite(out) {
   out = resolve(out);
   prepare(out);
-  const site = siteMap();
+  const guideNotes = readdirSync(join(ROOT, GUIDE), { withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith('.md'))
+    .map((entry) => `${GUIDE}/${entry.name}`).sort();
+  const site = siteMap(guideNotes);
   const used = new Set();
   const store = new Store(':memory:');
   try {
     const owner = store.userForToken(store.createUser('html-server')).id;
-    for (const f of NOTES) store.putVersion(owner, f, readFileSync(join(ROOT, f)));
+    for (const f of ['README.md', 'CHANGELOG.md', ...guideNotes]) store.putVersion(owner, f, readFileSync(join(ROOT, f)));
     for (const [url, file] of site) {
       const r = await withStaticSite(() => get(store, url));
       if (r.status !== 200) fail(`${url}: the server answered ${r.status} ${r.body}`);
