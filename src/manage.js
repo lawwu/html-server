@@ -44,11 +44,12 @@ export async function deletePageData(name, key, { scope = 'shared' } = {}) {
 }
 export const listTypes = () => api('GET', '/api/types');
 export const pageContent = (name, version) => api('GET', `/api/artifacts/${enc(name)}/content${version != null ? `?v=${versionNumber(version)}` : ''}`);
-/** Make a page from a type (`type` given) or give one new content. `visibility`: 'public' | 'private' | undefined to keep. */
-export function putContent(name, { type, content, note, visibility, base, create = false } = {}) {
+/** Make a page from a type (`type` given) or give one new content. `visibility`: 'public' | 'team' | 'private' | undefined to keep; `team`: a team you're in. */
+export function putContent(name, { type, content, note, visibility, team, base, create = false } = {}) {
   const q = new URLSearchParams();
   if (note) q.set('note', note);
   if (visibility) q.set('visibility', visibility);
+  if (team) q.set('team', team);
   if (base != null) q.set('base', String(versionNumber(base)));
   return api(create ? 'POST' : 'PUT', `/api/artifacts/${enc(name)}/content?${q}`, { body: JSON.stringify({ ...(type ? { type } : {}), content }), auth: 'required', json: true });
 }

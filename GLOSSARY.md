@@ -12,6 +12,14 @@ HTML Server publishes pages, keeps their versions, and links them into a shared 
 
 **Viewer**: The person opening a page, who may be anonymous or signed in. Their permission to open a page does not give that page access to their other private content.
 
+**Owner**: The user who created a page. Only the owner trashes, deletes or moves it, and changes who may read it or which team it belongs to.
+
+**Team**: A named group of users that a page can belong to. A page has at most one team, and its owner must be in it.
+
+**Member**: A user in a team. Members add versions to the team's pages and read the ones only the team may read. A **maintainer** is a member who also adds and removes members.
+
+**Visibility**: Who may read a page: everyone (public), its team's members (team), or its owner alone (private). The owner always may.
+
 **Share link**: A revocable link granting access to one active page and its authorized assets. A deployment requiring single sign-on also requires the viewer to sign in.
 
 **Browser sign-in**: The browser's current identity, established through a single sign-on session or a saved token. An active single sign-on session takes precedence over a saved token.

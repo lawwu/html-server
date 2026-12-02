@@ -542,8 +542,10 @@ details[open] > summary > .chev { rotate: 90deg; }
 .upload-status { margin: .5rem 0 0; font-size: 14px; color: var(--mute); }
 .upload-status:empty { display: none; }
 .upload-out.err, .upload-list .skip .meta, .upload-status.err { color: #b42318; }
-.upload-dialog .upload-private { display: flex; gap: .55rem; align-items: flex-start; font-size: 14px; }
-.upload-dialog .upload-private input { display: inline; width: auto; flex: none; margin: .25rem 0 0; accent-color: var(--accent); }
+.upload-dialog .upload-private, .upload-dialog .upload-team label:has([type="checkbox"]) { display: flex; gap: .55rem; align-items: flex-start; font-size: 14px; }
+.upload-dialog .upload-team { display: grid; gap: .6rem; }
+.upload-dialog .upload-team[hidden] { display: none; }
+.upload-dialog .upload-private input, .upload-dialog .upload-team [type="checkbox"] { display: inline; width: auto; flex: none; margin: .25rem 0 0; accent-color: var(--accent); }
 .dropping::after { content: "Drop files to upload"; position: fixed; inset: .75rem; z-index: 10; display: grid; place-items: center;
   border: 3px dashed var(--accent); border-radius: 16px; background: color-mix(in srgb, var(--bg) 88%, transparent);
   color: var(--fg); font: 600 1.4rem var(--head-font); pointer-events: none; }

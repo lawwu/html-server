@@ -353,7 +353,7 @@ const day = (t) => new Date(t * 1000).toLocaleDateString('en-CA');
 function printList(items) {
   if (!items.length) return console.log('(nothing)');
   for (const a of items) {
-    const lock = `${a.pinned ? ' [featured]' : ''}${a.visibility === 'private' ? ' [private]' : ''}`;
+    const lock = `${a.pinned ? ' [featured]' : ''}${a.visibility === 'private' ? ' [private]' : ''}${a.team ? ` [${a.visibility === 'team' ? 'only ' : ''}team ${a.team}]` : ''}`;
     console.log(`${a.slug.padEnd(40)} v${String(a.latest_version).padEnd(3)} ${String(a.views).padStart(5)} views  ${day(a.updated_at)}  ${a.owner}${lock}  ${a.title}`);
     if (a.snippet) console.log(' '.repeat(42) + a.snippet);
   }
@@ -365,6 +365,17 @@ function openInBrowser(url) {
 }
 
 const printJson = (value) => console.log(JSON.stringify(value, null, 2));
+/** --private, --team NAME and --team-only, as an upload's `visibility` and `team` (undefined: not asked for). */
+function accessOptions(opts) {
+  if (opts.private && (opts.team || opts['team-only'])) fail('--private is for you alone: leave out --team and --team-only');
+  if (opts['team-only'] && !opts.team) fail('--team-only needs the team: --team NAME --team-only');
+  return { visibility: opts.private ? 'private' : opts['team-only'] ? 'team' : undefined, team: opts.team || undefined };
+}
+const printTeam = (t) => {
+  console.log(`${t.name}  ${t.pages} ${t.pages === 1 ? 'page' : 'pages'}`);
+  for (const m of t.members) console.log(`  ${m.name}${m.role === 'maintainer' ? '  (maintainer)' : ''}`);
+  if (!t.members.length) console.log('  (no members yet: team add ' + t.name + ' USER)');
+};
 function readJson(file) {
   try { return JSON.parse(readFileSync(file, 'utf8')); } catch (e) { return fail(`${file} is not JSON: ${e.message}`); }
 }
@@ -414,14 +425,14 @@ const clientCommands = {
     else console.log(`comment ${value} ${op === 'resolve' ? 'resolved' : 'reopened'}`);
   },
   async put([file, note = ''], opts) {
-    if (!file || !existsSync(file)) fail('usage: put FILE_OR_DIR [NOTE] [--private] [--name PATH] [--folder FOLDER] [--base N]');
+    if (!file || !existsSync(file)) fail('usage: put FILE_OR_DIR [NOTE] [--private | --team NAME [--team-only]] [--name PATH] [--folder FOLDER] [--base N]');
     const isFolder = statSync(file).isDirectory();
     const defaultName = isFolder ? (noteSlug(basename(resolve(file))) || 'site') + '.html' : basename(file);
     const name = [opts.folder?.replace(/^\/+|\/+$/g, ''), opts.name || defaultName].filter(Boolean).join('/'); // upload to the base name, so out/page.html works
     // The name is in the URL, so options can ride in the query string (any characters, unlike headers).
     const q = new URLSearchParams();
     if (note) q.set('note', note);
-    if (opts.private) q.set('visibility', 'private');
+    for (const [k, v] of Object.entries(accessOptions(opts))) if (v) q.set(k, v);
     if (opts.base != null) {
       if (!/^\d+$/.test(opts.base)) fail('--base must be a version number');
       q.set('base', opts.base);
@@ -430,7 +441,8 @@ const clientCommands = {
     const a = await api('PUT', `/api/${isFolder ? 'bundles' : 'artifacts'}/${enc(name)}${q.size ? `?${q}` : ''}`, { body, json: isFolder, auth: 'required' });
     console.log(`published v${a.latest_version}: ${SERVER}${a.url}`);
     console.log(`review:       ${SERVER}/review/${encodePath(a.slug)}`);
-    if (a.visibility === 'private') console.log(`share link:   ${SERVER}${a.share_url}`);
+    if (a.team) console.log(`team:         ${a.team}${a.visibility === 'team' ? ' (only its members can read it)' : ' (its members can edit it)'}`);
+    if (a.visibility !== 'public') console.log(`share link:   ${SERVER}${a.share_url}`);
   },
   /**
    * Bring over an existing folder of pages, e.g. from a service this replaces.
@@ -438,12 +450,38 @@ const clientCommands = {
    * working. Safe to re-run: a file identical to the page's latest version is
    * skipped, and a changed one becomes a new version.
    */
-  async visibility([name, to, ...extra]) {
-    if (!name || !['public', 'private'].includes(to) || extra.length) fail('usage: visibility NAME public|private');
-    const a = await api('POST', `/api/artifacts/${enc(name)}/visibility?to=${to}`, { auth: 'required' });
-    console.log(`${a.slug} → ${a.visibility}: ${SERVER}${a.url}`);
-    if (a.visibility === 'private') console.log(`share link: ${SERVER}${a.share_url}`);
+  async visibility([name, to, ...extra], opts) {
+    if (!name || !['public', 'team', 'private'].includes(to) || extra.length) fail('usage: visibility NAME public|team|private [--team NAME]');
+    const a = await api('POST', `/api/artifacts/${enc(name)}/visibility?to=${to}${opts.team ? `&team=${enc(opts.team)}` : ''}`, { auth: 'required' });
+    console.log(`${a.slug} → ${a.visibility}${a.visibility === 'team' ? ` (${a.team})` : ''}: ${SERVER}${a.url}`);
+    if (a.visibility !== 'public') console.log(`share link: ${SERVER}${a.share_url}`);
   },
+  /** Teams: groups of users a page can belong to (README: Teams). */
+  async team([op, name, who, ...extra], opts) {
+    const usage = 'usage: team ls | team show TEAM | team create TEAM | team add TEAM USER [--maintainer] | team remove TEAM USER | team delete TEAM | team page PAGE TEAM|none';
+    const takes = { ls: 0, show: 1, create: 1, delete: 1, add: 2, remove: 2, page: 2 }[op];
+    if (takes == null || extra.length || [name, who].filter((x) => x != null).length !== takes) fail(usage);
+    const at = name != null ? `/api/teams/${enc(name)}` : '/api/teams';
+    if (op === 'page') {
+      const a = await api('POST', `/api/artifacts/${enc(name)}/team?to=${who === 'none' ? '' : enc(who)}`, { auth: 'required' });
+      if (opts.json) return printJson(a);
+      return console.log(a.team ? `${a.slug} → team ${a.team} (${a.visibility === 'team' ? 'only its members can read it' : 'its members can edit it'})` : `${a.slug} → no team (${a.visibility})`);
+    }
+    const result = op === 'ls' ? await api('GET', at, { auth: 'required' })
+      : op === 'show' ? await api('GET', at, { auth: 'required' })
+        : op === 'create' ? await api('POST', '/api/teams', { body: JSON.stringify({ name }), json: true, auth: 'required' })
+          : op === 'delete' ? await api('DELETE', at, { auth: 'required' })
+            : op === 'add' ? await api('PUT', `${at}/members/${enc(who)}${opts.maintainer ? '?role=maintainer' : ''}`, { auth: 'required' })
+              : await api('DELETE', `${at}/members/${enc(who)}`, { auth: 'required' });
+    if (opts.json) return printJson(result);
+    if (op === 'ls') {
+      if (!result.length) return console.log("(no teams: an admin makes one with 'team create NAME')");
+      for (const t of result) console.log(`${t.name.padEnd(24)} ${String(t.members).padStart(3)} ${t.members === 1 ? 'member ' : 'members'} ${String(t.pages).padStart(4)} ${t.pages === 1 ? 'page ' : 'pages'}  ${t.role ?? '(not a member)'}`);
+    } else if (op === 'delete') console.log(`deleted team ${result.deleted}`);
+    else if (op === 'remove') console.log(`${result.removed} is no longer in ${result.team}`);
+    else printTeam(result);
+  },
+  async teams(args, opts) { return clientCommands.team(['ls', ...args], opts); },
   async types([name, ...extra], opts) {
     if (extra.length) fail('usage: types [TYPE] [--json]');
     const all = await listTypes();
@@ -456,8 +494,8 @@ const clientCommands = {
     console.log('\n`types TYPE` prints an example of its content; `types TYPE --json` adds the schema.');
   },
   async new([type, name, file, note = ''], opts) {
-    if (!type || !name || !file || !existsSync(file)) fail('usage: new TYPE NAME CONTENT.json [NOTE] [--private]');
-    const a = await putContent(name, { type, content: readJson(file), note, visibility: opts.private ? 'private' : undefined });
+    if (!type || !name || !file || !existsSync(file)) fail('usage: new TYPE NAME CONTENT.json [NOTE] [--private | --team NAME [--team-only]]');
+    const a = await putContent(name, { type, content: readJson(file), note, ...accessOptions(opts) });
     if (a.latest_version !== 1) console.log(`'${a.slug}' was there already: this is its v${a.latest_version}`);
     console.log(`${SERVER}${a.url} (${a.type}, v${a.latest_version})`);
     if (a.visibility === 'private') console.log(`share link: ${SERVER}${a.share_url}`);
@@ -490,7 +528,8 @@ const clientCommands = {
   },
 
   async import([dir], opts) {
-    if (!dir || !existsSync(dir) || !statSync(dir).isDirectory()) fail('usage: import DIR [--private]');
+    if (!dir || !existsSync(dir) || !statSync(dir).isDirectory()) fail('usage: import DIR [--private | --team NAME [--team-only]]');
+    const access = accessOptions(opts);
     const files = readdirSync(dir).filter((f) => /\.html$/i.test(f) && statSync(join(dir, f)).isFile()).sort();
     if (!files.length) fail(`no .html files in ${dir}`);
     const count = { imported: 0, updated: 0, unchanged: 0, failed: 0 };
@@ -504,7 +543,7 @@ const clientCommands = {
         }
         if (latest?.sha256 === sha) { count.unchanged++; continue; }
         const q = new URLSearchParams({ note: latest ? 'imported (changed)' : 'imported' });
-        if (opts.private) q.set('visibility', 'private');
+        for (const [k, v] of Object.entries(access)) if (v) q.set(k, v);
         const a = await api('PUT', `/api/artifacts/${enc(f)}?${q}`, { body, auth: 'required' });
         count[latest ? 'updated' : 'imported']++;
         console.log(`${latest ? 'updated ' : 'imported'}  ${SERVER}${a.url}`);
@@ -575,7 +614,7 @@ const clientCommands = {
       const sync = new FolderSync(dir, { remote: syncRemote(api), onEvent: printSyncEvent });
       if (opts['install-hook']) return installHook(resolve(dir), opts);
       const { counts, flat, dryRun } = await sync.run({
-        private: opts.private, folder: opts.folder, prune: opts.prune,
+        ...accessOptions(opts), folder: opts.folder, prune: opts.prune,
         dryRun: opts['dry-run'], migratePaths: opts['migrate-paths'],
       });
       console.log(`${dryRun ? '(dry run) ' : ''}${Object.entries(counts).filter(([, n]) => n).map(([k, n]) => `${n} ${k}`).join(', ') || 'nothing to do'}`);
@@ -587,7 +626,7 @@ const clientCommands = {
       if (counts.failed) process.exitCode = 1;
     } catch (e) { if (e instanceof SyncError) fail(e.message); throw e; }
   },
-  async ls(args, opts) { (opts.json ? printJson : printList)(await api('GET', `/api/artifacts?limit=500${opts.folder ? `&folder=${enc(opts.folder)}` : ''}${opts.sort ? `&sort=${enc(opts.sort)}` : ''}`)); },
+  async ls(args, opts) { (opts.json ? printJson : printList)(await api('GET', `/api/artifacts?limit=500${opts.folder ? `&folder=${enc(opts.folder)}` : ''}${opts.team ? `&team=${enc(opts.team)}` : ''}${opts.sort ? `&sort=${enc(opts.sort)}` : ''}`)); },
   async search(words, opts) {
     if (!words.length) fail('usage: search WORDS... [--tag TAG] [--json]');
     const q = new URLSearchParams({ q: words.join(' ') });
@@ -688,7 +727,7 @@ function installHook(root, opts) {
   const MARK = '# html-server sync hook';
   const quote = (arg) => `'${arg.replace(/'/g, `'\\''`)}'`;
   const log = resolve(HOME_DIR, 'sync.log');
-  const cmd = [process.execPath, fileURLToPath(import.meta.url), 'sync', root, '--prune', ...(opts.private ? ['--private'] : []), ...(opts.folder ? ['--folder', opts.folder] : [])]
+  const cmd = [process.execPath, fileURLToPath(import.meta.url), 'sync', root, '--prune', ...(opts.private ? ['--private'] : []), ...(opts.team ? ['--team', opts.team] : []), ...(opts['team-only'] ? ['--team-only'] : []), ...(opts.folder ? ['--folder', opts.folder] : [])]
     .map(quote).join(' ');
   const script = `#!/bin/sh\n${MARK} (installed by html-server ${VERSION}; delete this file to stop)\n(${cmd} >> ${quote(log)} 2>&1 &)\n`;
   mkdirSync(dirname(log), { recursive: true, mode: 0o700 });
@@ -725,6 +764,9 @@ export async function main(argv) {
     'claims-only': { type: 'boolean', default: false },
     save: { type: 'boolean', default: false },
     private: { type: 'boolean', default: false },
+    team: { type: 'string' },
+    'team-only': { type: 'boolean', default: false },
+    maintainer: { type: 'boolean', default: false },
     purge: { type: 'boolean', default: false },
     source: { type: 'boolean', default: false },
     name: { type: 'string' },

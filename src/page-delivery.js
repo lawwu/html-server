@@ -233,7 +233,7 @@ export class PageDelivery {
     const source = this.#store.version(a, n);
     const backlinks = this.#store.backlinks(a, viewer);
     const frame = htmlFramePage({
-      page: summary(a, viewer), n, backlinks, pinned: this.#query.has('v'), canEmbed: a.visibility === 'public' && !this.#sso, data: keepsData(source.toString('utf8')),
+      page: this.#store.summarize(a, viewer), n, backlinks, pinned: this.#query.has('v'), canEmbed: a.visibility === 'public' && !this.#sso, data: keepsData(source.toString('utf8')),
       explorer: this.#store.explorer(viewer), graph: this.#store.graph(viewer, { views: false }),
       previews: this.#previews(backlinks.map((b) => b.slug), viewer),
     });
@@ -250,7 +250,7 @@ export class PageDelivery {
     const viewer = this.#viewer();
     const n = this.#int('v') ?? a.latest_version;
     const source = this.#store.version(a, n);
-    const bar = barPage({ page: summary(a, viewer), n, pinned: this.#query.has('v'), query: this.#query, data: keepsData(source.toString('utf8')) });
+    const bar = barPage({ page: this.#store.summarize(a, viewer), n, pinned: this.#query.has('v'), query: this.#query, data: keepsData(source.toString('utf8')) });
     return { kind: 'site', body: this.#richLink(bar, a, n, source) };
   }
 

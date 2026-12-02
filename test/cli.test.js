@@ -169,7 +169,7 @@ test('--version prints the package.json version', async () => {
 
 test('errors are one line with a non-zero exit', async () => {
   let r = (await cli(['put', '/nope.html']));
-  assert.deepEqual([r.code, r.err.trim()], [1, 'error: usage: put FILE_OR_DIR [NOTE] [--private] [--name PATH] [--folder FOLDER] [--base N]']);
+  assert.deepEqual([r.code, r.err.trim()], [1, 'error: usage: put FILE_OR_DIR [NOTE] [--private | --team NAME [--team-only]] [--name PATH] [--folder FOLDER] [--base N]']);
   r = (await cli(['whoami'], { HTML_SERVER_HOME: join(dir, 'empty-home') })); // no token anywhere
   assert.equal(r.code, 1);
   assert.match(r.err, /^error: not signed in: run `html-server login`/);
@@ -883,4 +883,38 @@ test('put publishes a directory under one page name and skips hidden files and s
   const page = store.find('reports/sample-site.html');
   assert.equal(page.visibility, 'private');
   assert.deepEqual(store.all('SELECT path FROM bundle_files WHERE artifact_id = ? ORDER BY path', page.id).map((x) => x.path), ['assets/style.css', 'index.html']);
+});
+
+test('team: make one, add members, publish to it', async () => {
+  const boss = { HTML_SERVER_TOKEN: store.createUser('team-admin', true) };
+  const ann = { HTML_SERVER_TOKEN: store.createUser('team-ann') }, ben = { HTML_SERVER_TOKEN: store.createUser('team-ben') };
+  const ok = async (args, env) => { const r = await cli(args, env); assert.equal(r.code, 0, r.err); return r.out; };
+  assert.notEqual((await cli(['team', 'create', 'cli-docs'], ann)).code, 0); // admins make teams
+  assert.match(await ok(['team', 'create', 'cli-docs'], boss), /no members yet/);
+  await ok(['team', 'add', 'cli-docs', 'team-ann', '--maintainer'], boss);
+  assert.match(await ok(['team', 'add', 'cli-docs', 'team-ben'], ann), /team-ann {2}\(maintainer\)\n {2}team-ben\n/); // a maintainer adds members
+  assert.match(await ok(['teams'], ben), /^cli-docs\s+2 members\s+0 pages\s+member$/m);
+  assert.deepEqual(JSON.parse(await ok(['team', 'show', 'cli-docs', '--json'], ben)).members.map((m) => m.name), ['team-ann', 'team-ben']);
+
+  const file = join(dir, 'team-page.html');
+  writeFileSync(file, '<title>Team page</title><p>v1</p>');
+  assert.match((await cli(['put', file, '--team-only'], ann)).err, /--team-only needs the team/);
+  assert.match((await cli(['put', file, '--team', 'cli-docs', '--private'], ann)).err, /leave out --team/);
+  const out = await ok(['put', file, '--team', 'cli-docs', '--team-only'], ann);
+  assert.match(out, /team: {9}cli-docs \(only its members can read it\)/);
+  assert.match(out, /share link: {3}http/);
+  assert.equal((await fetch(`${url}/api/artifacts/team-page.html`)).status, 404);
+  assert.match(await ok(['ls', '--team', 'cli-docs'], ben), /team-page\.html.*\[only team cli-docs\]/);
+  writeFileSync(file, '<title>Team page</title><p>v2, by ben</p>');
+  assert.match(await ok(['put', file], ben), /published v2/); // a member adds a version
+  assert.notEqual((await cli(['visibility', 'team-page.html', 'public'], ben)).code, 0); // the owner's to change
+
+  assert.match(await ok(['visibility', 'team-page.html', 'public'], ann), /→ public/);
+  assert.match(await ok(['team', 'page', 'team-page.html', 'none'], ann), /→ no team \(public\)/);
+  assert.match(await ok(['visibility', 'team-page.html', 'team', '--team', 'cli-docs'], ann), /→ team \(cli-docs\)/);
+  assert.match(await ok(['team', 'remove', 'cli-docs', 'team-ben'], ben), /team-ben is no longer in cli-docs/); // leaving
+  assert.notEqual((await cli(['put', file], ben)).code, 0);
+  assert.match(await ok(['team', 'delete', 'cli-docs'], boss), /deleted team cli-docs/);
+  assert.equal(store.find('team-page.html').visibility, 'private');
+  assert.match((await cli(['team', 'bogus'], ann)).err, /usage: team ls/);
 });

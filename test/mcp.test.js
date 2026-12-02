@@ -237,6 +237,32 @@ test('set_page_visibility publishes without new content and can revoke public ac
   assert.equal(data(await call('page_history', { name })).versions.length, 1);
 });
 
+test('teams over MCP: publish to a team, list teams, set team visibility', async () => {
+  const me = { id: store.userForToken(token).id, is_admin: 1 };
+  store.createTeam(me, 'mcp-docs');
+  store.setTeamMember(me, 'mcp-docs', 'agent');
+  const mate = store.createUser('mcp-mate');
+  store.setTeamMember(me, 'mcp-docs', 'mcp-mate');
+  assert.deepEqual(data(await call('list_teams', {})).map((t) => [t.name, t.role, t.members]), [['mcp-docs', 'member', 2]]);
+
+  // A new page given a team is the team's alone unless it's made public.
+  const made = data(await call('publish_page', { name: 'team/mcp.md', markdown: '# Team note', team: 'mcp-docs' }));
+  assert.deepEqual([made.visibility, made.team], ['team', 'mcp-docs']);
+  assert.match(made.note, /Only the mcp-docs team/);
+  assert.equal((await fetch(`${url}/api/artifacts/team/mcp.md`)).status, 404);
+  assert.equal((await fetch(`${url}/api/artifacts/team/mcp.md`, { headers: { Authorization: `Bearer ${mate}` } })).status, 200);
+  assert.equal(data(await call('get_page', { name: 'team/mcp.md' })).team, 'mcp-docs');
+  assert.equal((await call('publish_page', { name: 'team/other.md', markdown: '# x', team: 'not-mine' })).isError, true);
+  const open = data(await call('publish_page', { name: 'team/open.md', markdown: '# Open', team: 'mcp-docs', public: true }));
+  assert.deepEqual([open.visibility, open.team], ['public', 'mcp-docs']);
+
+  const solo = data(await call('publish_page', { name: 'team/solo.md', markdown: '# Solo' }));
+  assert.equal(solo.visibility, 'private');
+  assert.equal((await call('set_page_visibility', { name: 'team/solo.md', visibility: 'team' })).isError, true); // which team?
+  const shared = data(await call('set_page_visibility', { name: 'team/solo.md', visibility: 'team', team: 'mcp-docs' }));
+  assert.deepEqual([shared.visibility, shared.team], ['team', 'mcp-docs']);
+});
+
 test('MCP management tools preserve source history and enforce owner/author permissions', async () => {
   const name = 'management/mcp.md';
   const markdown = '\uFEFF# Manage';

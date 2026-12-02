@@ -194,7 +194,7 @@ export function galleryCards(items, q, { base = '/' } = {}) {
       : `<a class="tag" href="${base}?category=${encodeURIComponent(t)}">${esc(categoryLabel(t))}</a>`);
     const meta = i.example
       ? `example page · ${esc(i.slug)}`
-      : `${esc(i.slug)} · ${esc(i.owner)} · v${i.latest_version} · ${day(i.updated_at)} · ${plural(i.views, 'view')}${i.visibility === 'private' ? ' · private' : ''}
+      : `${esc(i.slug)} · ${esc(i.owner)} · v${i.latest_version} · ${day(i.updated_at)} · ${plural(i.views, 'view')}${i.visibility === 'private' ? ' · private' : ''}${i.team ? ` · ${i.visibility === 'team' ? 'only ' : ''}team ${esc(i.team)}` : ''}
     · <a href="/review/${S}">review</a> · <a href="/history/${S}">history</a>`;
     return `<article class="card${i.pinned ? ' pinned' : ''}" data-slug="${esc(i.slug)}">
   ${i.example ? '' : `<label class="pick"><input type="checkbox" value="${esc(i.slug)}" aria-label="Select ${esc(i.title)}"></label>`}
@@ -913,7 +913,7 @@ ${plural(mins, 'minute')}. If you already have a token, the new one replaces it.
 /** The command to install the command line: from this server when it offers its package, else from GitHub. */
 export const cliInstall = (server, cli) => (cli ? `npm install -g ${server}/api/cli/html-server.tgz` : CLI_FROM_GITHUB);
 
-export function accountPage({ user = null, sso = null, server = '', cli = false, users = null, trackPeople = false }) {
+export function accountPage({ user = null, sso = null, server = '', cli = false, users = null, teams = [], trackPeople = false }) {
   const bar = topBar(null, { sidebar: false });
   if (!sso) {
     return shell('Account · HTML Server', `${bar}<main class="wrap claim"><h1>Your account</h1>
@@ -944,6 +944,12 @@ which stops working.${idle}</p>
 <p><strong>Copy it now:</strong> it won't be shown again.</p>
 <p class="claim-token"><input id="claim-token" readonly aria-label="Your new token" spellcheck="false"> <button type="button" data-copy="claim-token">Copy</button></p>
 <p>Then run <code>html-server login</code>, give it <code>${esc(server)}</code>, and paste the token.</p></div>
+<h2>Teams</h2>
+${teams.length ? `<table class="users"><thead><tr><th>Team</th><th>Your role</th><th>Members</th><th>Pages</th></tr></thead><tbody>${
+    teams.map((t) => `<tr><td><a href="/?team=${encodeURIComponent(t.name)}">${esc(t.name)}</a></td><td>${esc(t.role ?? 'not a member')}</td><td>${t.members}</td><td>${t.pages}</td></tr>`).join('')}</tbody></table>`
+    : '<p>You aren\'t in a team.</p>'}
+<p class="meta">A page given to a team can be edited by its members, and read only by them if it's set so.
+${user.is_admin ? 'Make teams and change their members with <code>html-server team</code> or the API (<code>/api/teams</code>).' : 'An admin makes teams; a team\'s maintainers add and remove its members (<code>html-server team</code>).'}</p>
 ${users ? `<h2>Users</h2><table class="users"><thead><tr><th>Name</th><th>Role</th><th>SSO</th><th>Last sign-in</th></tr></thead><tbody>${rows}</tbody></table>
 <p class="meta">Change roles or delete users with the API (<code>DELETE /api/users/NAME</code>) or <code>html-server</code> on the server.</p>` : ''}
 <form method="post" action="/api/oidc/logout"><button type="submit">Sign out</button></form>
@@ -1155,6 +1161,10 @@ curl -X DELETE -H "$H" "$A/api/artifacts/trip-plan.html?purge=1"
   outputs. Images and PDFs that notes embed are assets (\`/api/assets\`).
 - **Everything is public** unless uploaded with \`X-Visibility: private\`. **anyone\*** below means anyone for
   public pages, and only the owner (by token) for private or trashed ones.
+- **Teams** are groups of users (\`/api/teams\`, \`html-server team\`): an admin makes one, its maintainers add members.
+  Upload with \`?team=NAME\` (a team you're in) and its members can add versions to the page; add
+  \`X-Visibility: team\` and only they can read it, which **anyone\*** then means for that page. Members get such a page's
+  \`share_url\`, since a browser tab sends no token. Only the owner changes a page's team or visibility.
 - **Opened from outside the site** (a typed or shared link) or from a card on the home page, an HTML page is
   shown on its own under the page bar (its name with a menu, comments, Share). Opened from the site's other links (sidebar, search, backlinks), or with \`?frame=1\`, it sits in the site's frame
   (sidebar, title bar, graph, backlinks), sized to the page; ⌘K inside the page opens search, and links it
@@ -1173,8 +1183,8 @@ curl -X DELETE -H "$H" "$A/api/artifacts/trip-plan.html?purge=1"
 - **Gallery:** a page's \`<meta name="description">\` and \`<meta name="category">\` become its card text and
   category on [the home page](/).
 - **Editing:** by default only a page's owner adds versions. On a server with open editing
-  (\`html-server config editing open\`), anyone signed in can add or restore versions of public pages; only the
-  owner trashes, deletes or changes visibility. Every version records who uploaded it, and \`?base=n\` refuses an
+  (\`html-server config editing open\`), anyone signed in can add or restore versions of public pages; a page given
+  to a team takes versions from its members either way. Only the owner trashes, deletes, moves or changes visibility. Every version records who uploaded it, and \`?base=n\` refuses an
   upload if the page has moved past version n. Each page's versions are listed at \`/history/<name>\`.
 - **Lifecycle:** active → trashed → purged, or trashed → active again. A trashed page can't take new versions,
   and only trashed pages can be purged; anything else returns 409 with the allowed actions.

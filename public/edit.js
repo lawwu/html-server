@@ -47,7 +47,7 @@ async function preview() {
 }
 
 function readingUrl(page) {
-  return page.visibility === 'private' && !auth.session ? page.share_url : page.url;
+  return page.visibility !== 'public' && page.share_url && !auth.session ? page.share_url : page.url;
 }
 
 function conflict(message) {

@@ -32,6 +32,8 @@ export const BATCH_BYTES = 8 * 1024 * 1024;
  */
 export const TABLES = [
   { name: 'users', key: ['id'] },
+  { name: 'teams', key: ['id'] }, // before the pages that belong to them
+  { name: 'team_members', key: ['team_id', 'user_id'] },
   { name: 'artifacts', key: ['id'] },
   { name: 'page_addresses', key: ['path:text'] },
   { name: 'moves', key: ['id'] },
@@ -58,7 +60,7 @@ const SETTINGS = ['usernames', 'editing', 'track_people'];
 /** What visitors and API calls leave behind: the only rows an unused destination may hold. */
 const TELEMETRY = ['views', 'api_calls', 'api_calls_daily'];
 /** Tables with an identity id, whose sequence must move past the imported ids. */
-const IDENTITY = ['users', 'artifacts', 'moves', 'api_calls', 'comments', 'assets'];
+const IDENTITY = ['users', 'teams', 'artifacts', 'moves', 'api_calls', 'comments', 'assets'];
 
 const keyCols = (t) => t.key.map((k) => k.split(':')[0]);
 /** ORDER BY for a table's digest: text compared byte by byte, as SQLite's BINARY and PostgreSQL's "C" both do. */

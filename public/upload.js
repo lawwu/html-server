@@ -44,6 +44,8 @@ export function openUpload({ files = [], folder = '', maxBytes, maxFiles, onUplo
     <label>Version note <input name="note" placeholder="optional: what changed" autocomplete="off"></label>
     <label class="upload-private"><input type="checkbox" name="private"> Private: only you, and whoever you send its share link.
       Otherwise a new page is public, and a new version keeps its page's setting.</label>
+    <div class="upload-team" hidden><label>Team <select name="team"><option value="">No team</option></select></label>
+      <label><input type="checkbox" name="teamOnly" disabled> Only the team can read it. Its members can add versions either way.</label></div>
     <label class="move-signin">Sign-in token <input name="token" type="password" autocomplete="off"></label>
     <p class="upload-status" role="status"></p>
     <div class="move-buttons"><button type="button" data-cancel>Close</button><button type="submit">Upload</button></div>
@@ -57,9 +59,35 @@ export function openUpload({ files = [], folder = '', maxBytes, maxFiles, onUplo
   const tokenInput = form.elements.token;
   const rows = []; // queued -> uploading -> done | failed; failed -> uploading; unsupported -> skip
 
+  // The teams the person is in: a page given to one is its members' to edit.
+  const teamBox = dialog.querySelector('.upload-team');
+  let teamsFor = null;
+  async function loadTeams() {
+    const token = tokenInput.value.trim(), who = auth.session ? 'session' : token || null;
+    if (who === teamsFor) return;
+    teamsFor = who;
+    let teams = [];
+    try { if (who) { const r = await auth.request('/api/teams', { token }); if (r.ok) teams = (await r.json()).filter((t) => t.role); } } catch { /* no teams offered */ }
+    if (who !== teamsFor) return;
+    const select = form.elements.team, chosen = select.value;
+    select.replaceChildren(new Option('No team', ''), ...teams.map((t) => new Option(t.name, t.name)));
+    select.value = teams.some((t) => t.name === chosen) ? chosen : '';
+    teamBox.dataset.teams = teams.length;
+    sync();
+  }
+  const access = () => {
+    const team = form.elements.team.value, alone = form.elements.private.checked;
+    form.elements.team.disabled = alone || writing.pending;
+    form.elements.teamOnly.disabled = alone || !team || writing.pending;
+    if (alone || !team) form.elements.teamOnly.checked = false;
+  };
+  form.elements.team.onchange = form.elements.private.onchange = () => access();
+
   form.elements.folder.value = folder;
   tokenInput.value = auth.token;
   signin.hidden = auth.signedIn;
+  tokenInput.addEventListener('change', loadTeams);
+  loadTeams();
 
   const say = (text, isError = false) => { status.textContent = text; status.classList.toggle('err', isError); };
   const pending = () => rows.filter((r) => r.state === 'queued' || r.state === 'failed');
@@ -70,7 +98,10 @@ export function openUpload({ files = [], folder = '', maxBytes, maxFiles, onUplo
     const n = pending().length;
     submit.disabled = busy || !n;
     submit.textContent = busy ? 'Uploading…' : n > 1 ? `Upload ${n} files` : 'Upload';
-    dialog.querySelector('.upload-private').hidden = !rows.some((r) => r.kind === 'page' || r.kind === 'bundle');
+    const pages = rows.some((r) => r.kind === 'page' || r.kind === 'bundle');
+    dialog.querySelector('.upload-private').hidden = !pages;
+    teamBox.hidden = !pages || !Number(teamBox.dataset.teams);
+    access();
   };
   const writing = singleAction(sync);
 
@@ -103,12 +134,13 @@ export function openUpload({ files = [], folder = '', maxBytes, maxFiles, onUplo
     if (!writing.pending && pending().length) submit.focus();
   }
 
-  async function send({ row, name }, { token, folder, note, private: privatePage }) {
+  async function send({ row, name }, { token, folder, note, private: privatePage, team, teamOnly }) {
     let path, body = row.file;
     if (row.kind !== 'asset') {
       const q = new URLSearchParams();
       if (note) q.set('note', note);
       if (privatePage) q.set('visibility', 'private');
+      else if (team) { q.set('team', team); if (teamOnly) q.set('visibility', 'team'); }
       if (row.kind === 'bundle') {
         const files = [];
         for (const file of row.file.members) {
@@ -140,9 +172,9 @@ export function openUpload({ files = [], folder = '', maxBytes, maxFiles, onUplo
     let what;
     if (row.kind !== 'asset') {
       // A private page's own address needs the sign-in header, which a new tab doesn't send.
-      link.href = data.visibility === 'private' && data.share_url ? data.share_url : data.url;
+      link.href = data.visibility !== 'public' && data.share_url ? data.share_url : data.url;
       link.setAttribute('aria-label', `Open ${data.slug}`);
-      what = `${data.latest_version === 1 ? 'new page' : `version ${data.latest_version}`}${data.visibility === 'private' ? ', private' : ''}`;
+      what = `${data.latest_version === 1 ? 'new page' : `version ${data.latest_version}`}${data.visibility === 'private' ? ', private' : data.visibility === 'team' ? `, only team ${data.team}` : ''}`;
     } else {
       link.href = data.url;
       link.setAttribute('aria-label', `Open ${data.name}`);
@@ -160,7 +192,8 @@ export function openUpload({ files = [], folder = '', maxBytes, maxFiles, onUplo
     // Snapshot intent before the first await; dropped files join the next batch.
     const batch = pending().map((row) => ({ row, name: row.name.value.trim() }));
     const options = { token, folder: form.elements.folder.value.trim().replace(/^\/+|\/+$/g, ''),
-      note: form.elements.note.value.trim(), private: form.elements.private.checked };
+      note: form.elements.note.value.trim(), private: form.elements.private.checked,
+      team: form.elements.team.value, teamOnly: form.elements.teamOnly.checked };
     let ok = 0, failed = 0, needsSignIn = false;
     await writing.run(async () => {
       say('Uploading…');
