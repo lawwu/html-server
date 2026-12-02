@@ -1673,6 +1673,17 @@ test('assets are served only to those who may see them', async () => {
   assert.match((await req('GET', priv.share_url))[1], /href="\/assets\/shared.pdf\?from=[\w-]+"/); // which its links carry
   assert.equal((await get(`secret.png?from=nope`))[0], 404);
 
+  // An HTML page's files load the same way: its links to them carry the page's share id, a public page's don't.
+  await req('PUT', '/api/assets/chart.png', { body: PNG, token: admin });
+  const [, html] = await put('private-board.html', '<title>Board</title><img src="/assets/chart.png">', admin, '?visibility=private');
+  const htmlShare = html.share_url.slice(3);
+  assert.ok((await req('GET', `${html.share_url}?raw=1`))[1].includes(`<img src="/assets/chart.png?from=${htmlShare}">`));
+  assert.equal((await get(`chart.png?from=${htmlShare}`))[0], 200);
+  assert.equal((await get('chart.png'))[0], 404);
+  assert.equal((await get(`secret.png?from=${htmlShare}`))[0], 404); // only the files that page shows
+  await put('open-board.html', '<title>Open</title><img src="/assets/shared.pdf">', bob);
+  assert.ok((await req('GET', '/open-board.html?raw=1'))[1].includes('<img src="/assets/shared.pdf">'));
+
   // Naming someone else's file in your own public page doesn't publish it, or show it there.
   const [, bobs] = await put('Bobs.md', '# Bob\n\n![[secret.png]]', bob);
   assert.equal((await get('secret.png'))[0], 404);
@@ -1685,7 +1696,7 @@ test('assets are served only to those who may see them', async () => {
   // The list: your own assets; an admin sees all; nobody anonymously.
   await req('PUT', '/api/assets/bobs.png', { body: PNG, token: bob });
   assert.deepEqual((await req('GET', '/api/assets', { token: bob }))[1].map((x) => x.name), ['bobs.png']);
-  assert.deepEqual((await req('GET', '/api/assets', { token: admin }))[1].map((x) => x.name), ['bobs.png', 'secret.png', 'shared.pdf']);
+  assert.deepEqual((await req('GET', '/api/assets', { token: admin }))[1].map((x) => x.name), ['bobs.png', 'chart.png', 'secret.png', 'shared.pdf']);
   assert.equal((await req('GET', '/api/assets'))[0], 401);
 });
 
