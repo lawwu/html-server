@@ -52,7 +52,7 @@ export const ROUTES = [
     + ' The server writes the page from the type\'s template. Accepts `?note=`, `?visibility=` and `?base=n` as a page upload does'],
   ['POST', '/api/moves', 'movePages', 'owner', 'Move pages atomically: `{"moves":[{"from":"report.html","to":"research/report.html"}]}`. History and share links survive; old addresses redirect'],
   ['GET', '/api/folders', 'folders', 'anyone*', 'Folder choices visible to the viewer'],
-  ['GET', '/', 'gallery', 'anyone', 'Your pages: browse, filter by `?category=`, search (`?q=`, titles rank first, whatever the sort); `?sort=updated|created|views|title` (featured pages stay on top); `?view=list` for the list layout'],
+  ['GET', '/', 'gallery', 'anyone', 'Your pages: browse, filter by `?category=` or `?team=` (a team\'s pages, as you may read them), search (`?q=`, titles rank first, whatever the sort); `?sort=updated|created|views|title` (featured pages stay on top); `?view=list` for the list layout'],
   ['GET', '/stats', 'stats', 'anyone*',
     `Totals, views and uploads over time, the most popular pages (most visits over the last ${POPULAR_WEEKS} weeks; \`?weeks=\` 1-${POPULAR_MAX_WEEKS} or \`all\`), the most edited, tags, recent uploads`],
   ['GET', '/api/stats', 'statsData', 'anyone*', 'The same numbers as JSON (the same `?weeks=`)'],
@@ -105,7 +105,7 @@ export const ROUTES = [
   ['GET', `/review/${SLUG}/changes`, 'reviewChanges', 'anyone*',
     'Side-by-side changes page. `?from=1&to=3` (default: previous vs latest), `?of=source` for HTML'],
   ['GET', '/api/artifacts/?', 'list', 'anyone*',
-    'List pages, featured first, then recently updated. `?sort=updated|created|views|title`, `?q=` search, `?category=`, `?owner=`, `?limit=` (up to 500) and `?offset=` for the next ones, `?state=trashed` (your own trash, token required)'],
+    'List pages, featured first, then recently updated. `?sort=updated|created|views|title`, `?q=` search, `?category=`, `?owner=`, `?team=`, `?limit=` (up to 500) and `?offset=` for the next ones, `?state=trashed` (your own trash, token required)'],
   ['GET', '/api/search', 'search', 'anyone*',
     'Search pages: `?q=` (required; typo-tolerant, titles rank first), `&tag=`, `&limit=` (default 20), `&sort=` (default `relevance`; or updated, created, views, title, after the pages whose title has the words). Results carry'
     + ' `title_highlight` and `snippet` with matched words in [brackets]. Answers cross-origin requests (sandboxed'
@@ -123,8 +123,8 @@ export const ROUTES = [
   ['POST', `/api/artifacts/${SLUG}/pin`, 'pin', 'owner or admin', 'Feature a page: pin it to the top of the home page'],
   ['DELETE', `/api/artifacts/${SLUG}/pin`, 'unpin', 'owner or admin', 'Unpin a featured page'],
   ['PUT', `/api/artifacts/${SLUG}`, 'put', 'token',
-    'Upload a page, or add a version (yours, or anyone\'s public page under open editing). `?note=` / `X-Note`,'
-    + ' `X-Title`, `X-Visibility: private`; `?base=n` refuses if the page has moved past version n. The name is exact: a'
+    'Upload a page, or add a version (yours, your team\'s, or anyone\'s public page under open editing). `?note=` / `X-Note`,'
+    + ' `X-Title`, `X-Visibility: private` (or `team`), `?team=` / `X-Team` (a team you are in: its members may add versions); `?base=n` refuses if the page has moved past version n. The name is exact: a'
     + ' new name that another page already answers to (`report` while `report.html` exists) is refused, naming that page.'
     + ' `?rename_from=` your page whose name differs only in case renames it (what `sync` does when a file is renamed so)'],
   ['PUT', '/api/artifacts/?', 'putNoName', 'token', null],
@@ -137,7 +137,10 @@ export const ROUTES = [
     'What changed, as a unified diff. `?from=1&to=3` (default: previous vs latest), `?of=source` for HTML instead of visible text'],
   ['POST', `/api/artifacts/${SLUG}/versions/(?<n>\\d+)/restore`, 'restoreVersion', 'owner',
     'Make version n current again. Adds a new version copied from n, so nothing is lost'],
-  ['POST', `/api/artifacts/${SLUG}/visibility`, 'visibility', 'owner', '`?to=public` or `?to=private`; making public pages private revokes old share links'],
+  ['POST', `/api/artifacts/${SLUG}/visibility`, 'visibility', 'owner',
+    '`?to=public`, `?to=team` (only its team reads it; `&team=NAME` gives it one of yours first) or `?to=private`. When fewer people may read a page than before, its old share link stops working'],
+  ['POST', `/api/artifacts/${SLUG}/team`, 'pageTeam', 'owner',
+    'Give a page to a team you are in: `?to=NAME`, so its members add versions to it; `?to=` (empty) takes it back. A page only its team could read becomes private when it loses its team'],
   ['POST', `/api/artifacts/${SLUG}/share`, 'rotateShare', 'owner', 'Revoke the old share link and return a new owner-only share_url'],
   ['DELETE', `/api/artifacts/${SLUG}`, 'delete', 'owner',
     'Move to trash. `?purge=1` deletes permanently, and only works on something already trashed'],
@@ -163,6 +166,14 @@ export const ROUTES = [
   ['DELETE', '/api/users/(?<name>[^/]+)', 'deleteUser', 'admin', 'Delete a user and all of their pages'],
   ['POST', '/api/users/(?<name>[^/]+)/claim', 'claimLink', 'admin, or a claims-only token',
     'A one-time link that shows the user a new token in their browser, making the user if there is none. Returns `claim_path`, `claim_url` and `expires_at`, never the token, so it can run in a CI log (README: Users and admins). A new link replaces an unused one; the old token works until the link is used. With GitHub sign-in on, NAME is a GitHub login, and only someone signed in to GitHub as it gets the token'],
+  ['GET', '/api/teams', 'listTeams', 'token', 'The teams you are in, with your role, and how many members and pages each has (an admin: every team, `role` null where they are not a member)'],
+  ['POST', '/api/teams', 'createTeam', 'admin', 'Make a team: body `{"name": "docs"}`, and optionally `"members": ["alice"]`, `"maintainers": ["bob"]`'],
+  ['GET', '/api/teams/(?<team>[^/]+)', 'team', 'member or admin', 'One team: its members and their roles'],
+  ['DELETE', '/api/teams/(?<team>[^/]+)', 'deleteTeam', 'admin', 'Delete a team. Its pages stay their owners\'; those only the team could read become private'],
+  ['PUT', '/api/teams/(?<team>[^/]+)/members/(?<name>[^/]+)', 'setTeamMember', 'maintainer or admin',
+    'Add someone to a team, or change their role: `?role=member` (the default) or `?role=maintainer`, who also adds and removes members'],
+  ['DELETE', '/api/teams/(?<team>[^/]+)/members/(?<name>[^/]+)', 'removeTeamMember', 'maintainer, admin or yourself',
+    'Take someone out of a team (or leave it). The share links of pages only that team reads are replaced'],
   ['GET', '/api/oidc/login', 'oidcLogin', 'anyone', 'Sign in through the OIDC provider (single sign-on, when it\'s set up); `?next=` is where to go after'],
   ['GET', '/api/oidc/callback', 'oidcCallback', 'anyone', 'Where the OIDC provider sends the browser back after signing in'],
   ['POST', '/api/oidc/logout', 'oidcLogout', 'anyone', 'Sign out: ends this browser\'s session, and the provider\'s too if it offers that'],
@@ -467,12 +478,16 @@ const handlers = {
     const category = c.query.get('category') || '';
     const sort = c.query.get('sort') || '';
     const page = c.pageNumber();
-    const items = c.store.list(null, { q: q || undefined, category: category || undefined, sort: sort || undefined,
+    // ?team=: that team's pages as this viewer sees them, its own included for a member (the
+    // Account page links here). Otherwise the home page is the public one, whoever asks.
+    const team = c.query.get('team') || undefined;
+    const viewer = team ? c.viewerId() : null;
+    const items = c.store.list(viewer, { q: q || undefined, category: category || undefined, team, sort: sort || undefined,
       limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE, snippets: CARD_SNIPPETS });
     // Counted, not the cards: a listing shows one page of them.
-    const total = c.store.count(null, { category: category || undefined });
-    const found = q ? c.store.count(null, { q, category: category || undefined }) : total;
-    c.listing(items, { q, category, sort, section: 'pages', total, found, page, pages: Math.ceil(found / PAGE_SIZE) },
+    const total = c.store.count(viewer, { category: category || undefined, team });
+    const found = q ? c.store.count(viewer, { q, category: category || undefined, team }) : total;
+    c.listing(items, { q, category, sort, team: team || '', section: 'pages', total, found, page, pages: Math.ceil(found / PAGE_SIZE) },
       () => ({ categories: c.store.categories(null) }));
   },
   folders(c) {
@@ -577,6 +592,7 @@ const handlers = {
       limit: Math.min(c.int('limit') ?? 50, LIST_LIMIT),
       offset: c.int('offset') ?? 0,
       owner: c.query.get('owner') || undefined,
+      team: c.query.get('team') || undefined,
       category: c.query.get('category') || undefined,
       source: c.query.get('source') || undefined,
       folder: c.query.get('folder') ?? undefined,
@@ -682,6 +698,24 @@ const handlers = {
     const token = c.store.createUser(name, !!data.admin, { claimsOnly: !!data.claims_only });
     c.json(201, { name, token, note: 'shown once; store it' });
   },
+  // --- teams ---
+  listTeams(c) { c.json(200, c.store.listTeams(c.user())); },
+  team(c, { team }) { c.json(200, c.store.team(c.user(), team)); },
+  async createTeam(c) {
+    const u = c.user({ admin: true });
+    const data = await c.jsonBody();
+    const lists = [[data.members, 'member'], [data.maintainers, 'maintainer']];
+    for (const [list] of lists) if (list != null && (!Array.isArray(list) || list.some((n) => typeof n !== 'string'))) throw new ApiError(400, 'members and maintainers are lists of user names');
+    const t = c.store.tx(() => {
+      const made = c.store.createTeam(u, data.name);
+      for (const [list, role] of lists) for (const name of list ?? []) c.store.setTeamMember(u, made.name, name, role);
+      return c.store.team(u, made.name);
+    });
+    c.json(201, t);
+  },
+  deleteTeam(c, { team }) { c.json(200, c.store.deleteTeam(c.user({ admin: true }), team)); },
+  setTeamMember(c, { team, name }) { c.json(200, c.store.setTeamMember(c.user(), team, name, c.query.get('role') || 'member')); },
+  removeTeamMember(c, { team, name }) { c.json(200, c.store.removeTeamMember(c.user(), team, name)); },
   rotateOwnToken(c) {
     const u = c.user({ claims: true }); // a claims-only token can replace itself, e.g. if CI's secret leaked
     c.json(200, { name: u.name, token: c.store.resetToken(u.name), note: 'shown once; the old token no longer works' });
@@ -758,7 +792,7 @@ const handlers = {
     const s = sso();
     if (!s) return c.html(accountPage({ sso: null }));
     const u = c.user();
-    c.html(accountPage({ user: u, sso: s, server: c.origin(), cli: !!cliPackage(), users: u.is_admin ? c.store.listUsers() : null, trackPeople: c.store.trackPeople }));
+    c.html(accountPage({ user: u, sso: s, server: c.origin(), cli: !!cliPackage(), users: u.is_admin ? c.store.listUsers() : null, teams: c.store.listTeams(u), trackPeople: c.store.trackPeople }));
   },
 
   /** Back from GitHub: who signed in, checked against the link, then the token, once. */
@@ -809,6 +843,7 @@ const handlers = {
       title: c.query.get('title') || h['x-title'],
       note: c.query.get('note') || h['x-note'] || '',
       visibility: c.query.get('visibility') || h['x-visibility'],
+      team: c.query.get('team') ?? h['x-team'],
       source: c.query.get('source') ?? undefined, // set by `sync`, so `--prune` only touches its own pages
       nameKey: c.query.get('name') ?? undefined, //  set by `sync`: the note's bare file name, for [[wikilinks]]
       path: c.query.get('path') ?? undefined, //     set by `sync`: where the note lives in its folder, for the explorer
@@ -863,6 +898,7 @@ const handlers = {
       create: c.req.method === 'POST',
       note: c.query.get('note') || c.req.headers['x-note'] || '',
       visibility: c.query.get('visibility') || c.req.headers['x-visibility'],
+      team: c.query.get('team') ?? c.req.headers['x-team'],
       base: c.int('base'),
     });
     c.json(res.latest_version === 1 ? 201 : 200, { ...res, type });
@@ -874,7 +910,11 @@ const handlers = {
     c.json(201, c.store.duplicate(u.id, slug, to.trim()));
   },
   restoreVersion(c, { slug, n }) { c.json(200, c.store.restoreVersion(c.user().id, slug, Number(n))); },
-  visibility(c, { slug }) { c.json(200, c.store.setVisibility(c.user().id, slug, c.query.get('to') || '')); },
+  visibility(c, { slug }) { c.json(200, c.store.setVisibility(c.user().id, slug, c.query.get('to') || '', c.query.get('team') ?? undefined)); },
+  pageTeam(c, { slug }) {
+    if (!c.query.has('to')) throw new ApiError(400, 'say which team: ?to=NAME, or ?to= for none');
+    c.json(200, c.store.setTeam(c.user().id, slug, c.query.get('to')));
+  },
   rotateShare(c, { slug }) { c.json(200, c.store.rotateShare(c.user().id, slug)); },
   restore(c, { slug }) { c.json(200, c.store.apply(c.user().id, slug, 'restore')); },
   delete(c, { slug }) {

@@ -194,7 +194,7 @@ export function galleryCards(items, q, { base = '/' } = {}) {
       : `<a class="tag" href="${base}?category=${encodeURIComponent(t)}">${esc(categoryLabel(t))}</a>`);
     const meta = i.example
       ? `example page · ${esc(i.slug)}`
-      : `${esc(i.slug)} · ${esc(i.owner)} · v${i.latest_version} · ${day(i.updated_at)} · ${plural(i.views, 'view')}${i.visibility === 'private' ? ' · private' : ''}
+      : `${esc(i.slug)} · ${esc(i.owner)} · v${i.latest_version} · ${day(i.updated_at)} · ${plural(i.views, 'view')}${i.visibility === 'private' ? ' · private' : ''}${i.team ? ` · ${i.visibility === 'team' ? 'only ' : ''}team ${esc(i.team)}` : ''}
     · <a href="/review/${S}">review</a> · <a href="/history/${S}">history</a>`;
     return `<article class="card${i.pinned ? ' pinned' : ''}" data-slug="${esc(i.slug)}">
   ${i.example ? '' : `<label class="pick"><input type="checkbox" value="${esc(i.slug)}" aria-label="Select ${esc(i.title)}"></label>`}
@@ -261,13 +261,13 @@ export function countLabel(items, { q = '', total = items.length, found = items.
  * on top whatever the order. A plain GET form, so it works without JS (public/gallery.js
  * re-sorts in place).
  */
-function sortControl({ q, category, view, sort, base = '/', recursive = false }) {
+function sortControl({ q, category, view, sort, base = '/', recursive = false, team = '' }) {
   const current = sort || (q ? SEARCH_SORT : 'updated');
   const options = [[SEARCH_SORT, 'Best match'], ...Object.entries(SORTS)].map(([v, label]) => {
     const off = v === SEARCH_SORT && !q; // only while searching
     return `<option value="${v}"${v === current ? ' selected' : ''}${off ? ' hidden disabled' : ''}>${esc(label)}</option>`;
   }).join('');
-  const keep = Object.entries({ q, category, recursive: recursive ? '1' : '', view: view === 'grid' ? '' : view }).filter(([, v]) => v)
+  const keep = Object.entries({ q, category, team, recursive: recursive ? '1' : '', view: view === 'grid' ? '' : view }).filter(([, v]) => v)
     .map(([k, v]) => `<input type="hidden" name="${k}" value="${esc(v)}">`).join('');
   return `<form class="sort" method="get" action="${esc(base)}">${keep}<label><span>Sort</span><select id="sort" name="sort">${options}</select></label>`
     + '<noscript><button>Go</button></noscript></form>';
@@ -278,11 +278,11 @@ function sortControl({ q, category, view, sort, base = '/', recursive = false })
  * /gallery ("gallery"). Category chips, search, sorting (your pages), grid/list and previews.
  */
 export function galleryPage(items, { q = '', category = '', categories = [], view = 'grid', section = 'pages', total = items.length,
-  found = items.length, explorer = null, sort = '', base: customBase, folder = '', folders = [], recursive = false, page = 1, pages = 1, pager = '' }) {
+  found = items.length, explorer = null, sort = '', base: customBase, folder = '', folders = [], recursive = false, page = 1, pages = 1, pager = '', team = '' }) {
   const base = customBase || (section === 'gallery' ? '/gallery' : '/');
   // Links keep the other settings, so the page works fully without JS.
   const link = (over) => {
-    const p = new URLSearchParams(Object.entries({ q, category, view, sort, recursive: recursive ? '1' : '', ...over }).filter(([k, v]) => v && !(k === 'view' && v === 'grid')));
+    const p = new URLSearchParams(Object.entries({ q, category, team, view, sort, recursive: recursive ? '1' : '', ...over }).filter(([k, v]) => v && !(k === 'view' && v === 'grid')));
     return `${base}${p.size ? `?${p}` : ''}`;
   };
   const chip = (value, label, count) => `<a class="chip${value === category ? ' on' : ''}" data-category="${esc(value)}"
@@ -298,10 +298,11 @@ export function galleryPage(items, { q = '', category = '', categories = [], vie
   const controls = isStaticSite() ? '' : `<form id="search" role="search" data-base="${base}"><input id="q" name="q" value="${esc(q)}" placeholder="${folder ? 'Search this folder' : section === 'gallery' ? 'Search examples' : 'Search pages'}" autocomplete="off" autofocus>
 ${recursive ? '<input type="hidden" name="recursive" value="1">' : ''}
 ${category ? `<input type="hidden" name="category" value="${esc(category)}">` : ''}
+${team ? `<input type="hidden" name="team" value="${esc(team)}">` : ''}
 ${view !== 'grid' ? `<input type="hidden" name="view" value="${esc(view)}">` : ''}
 ${sort ? `<input type="hidden" name="sort" value="${esc(sort)}">` : ''}</form>
 <div class="bar2"><nav class="chips" aria-label="Categories">${chip('', 'All')}${categories.map((c) => chip(c.category, categoryLabel(c.category), c.count)).join('')}</nav>
-<div class="tools">${section === 'pages' ? sortControl({ q, category, view, sort, base, recursive })
+<div class="tools">${section === 'pages' ? sortControl({ q, category, view, sort, base, recursive, team })
   + `<button type="button" id="upload" class="select-btn" data-max-bytes="${MAX_BODY_BYTES}" data-max-files="${MAX_BUNDLE_FILES}"${folder ? ` data-folder="${esc(folder)}"` : ''}>Upload</button>`
   + '<button type="button" id="select" class="select-btn">Select</button>' : ''}
 <div class="views" role="group" aria-label="Layout">${toggle('grid', 'Grid view', grid)}${toggle('list', 'List view', list)}</div></div></div>`;
@@ -913,7 +914,7 @@ ${plural(mins, 'minute')}. If you already have a token, the new one replaces it.
 /** The command to install the command line: from this server when it offers its package, else from GitHub. */
 export const cliInstall = (server, cli) => (cli ? `npm install -g ${server}/api/cli/html-server.tgz` : CLI_FROM_GITHUB);
 
-export function accountPage({ user = null, sso = null, server = '', cli = false, users = null, trackPeople = false }) {
+export function accountPage({ user = null, sso = null, server = '', cli = false, users = null, teams = [], trackPeople = false }) {
   const bar = topBar(null, { sidebar: false });
   if (!sso) {
     return shell('Account · HTML Server', `${bar}<main class="wrap claim"><h1>Your account</h1>
@@ -944,6 +945,12 @@ which stops working.${idle}</p>
 <p><strong>Copy it now:</strong> it won't be shown again.</p>
 <p class="claim-token"><input id="claim-token" readonly aria-label="Your new token" spellcheck="false"> <button type="button" data-copy="claim-token">Copy</button></p>
 <p>Then run <code>html-server login</code>, give it <code>${esc(server)}</code>, and paste the token.</p></div>
+<h2>Teams</h2>
+${teams.length ? `<table class="users"><thead><tr><th>Team</th><th>Your role</th><th>Members</th><th>Pages</th></tr></thead><tbody>${
+    teams.map((t) => `<tr><td><a href="/?team=${encodeURIComponent(t.name)}">${esc(t.name)}</a></td><td>${esc(t.role ?? 'not a member')}</td><td>${t.members}</td><td>${t.pages}</td></tr>`).join('')}</tbody></table>`
+    : '<p>You aren\'t in a team.</p>'}
+<p class="meta">A page given to a team can be edited by its members, and read only by them and admins if it's set so.
+${user.is_admin ? 'Make teams and change their members with <code>html-server team</code> or the API (<code>/api/teams</code>).' : 'An admin makes teams; a team\'s maintainers add and remove its members (<code>html-server team</code>).'}</p>
 ${users ? `<h2>Users</h2><table class="users"><thead><tr><th>Name</th><th>Role</th><th>SSO</th><th>Last sign-in</th></tr></thead><tbody>${rows}</tbody></table>
 <p class="meta">Change roles or delete users with the API (<code>DELETE /api/users/NAME</code>) or <code>html-server</code> on the server.</p>` : ''}
 <form method="post" action="/api/oidc/logout"><button type="submit">Sign out</button></form>
@@ -1155,6 +1162,10 @@ curl -X DELETE -H "$H" "$A/api/artifacts/trip-plan.html?purge=1"
   outputs. Images and PDFs that notes embed are assets (\`/api/assets\`).
 - **Everything is public** unless uploaded with \`X-Visibility: private\`. **anyone\*** below means anyone for
   public pages, and only the owner (by token) for private or trashed ones.
+- **Teams** are groups of users (\`/api/teams\`, \`html-server team\`): an admin makes one, its maintainers add members.
+  Upload with \`?team=NAME\` (a team you're in) and its members can add versions to the page; add
+  \`X-Visibility: team\` and only they (and admins) can read it, which **anyone\*** then means for that page. Members get such a page's
+  \`share_url\`, since a browser tab sends no token. Only the owner changes a page's team or visibility.
 - **Opened from outside the site** (a typed or shared link) or from a card on the home page, an HTML page is
   shown on its own under the page bar (its name with a menu, comments, Share). Opened from the site's other links (sidebar, search, backlinks), or with \`?frame=1\`, it sits in the site's frame
   (sidebar, title bar, graph, backlinks), sized to the page; ⌘K inside the page opens search, and links it
@@ -1173,8 +1184,8 @@ curl -X DELETE -H "$H" "$A/api/artifacts/trip-plan.html?purge=1"
 - **Gallery:** a page's \`<meta name="description">\` and \`<meta name="category">\` become its card text and
   category on [the home page](/).
 - **Editing:** by default only a page's owner adds versions. On a server with open editing
-  (\`html-server config editing open\`), anyone signed in can add or restore versions of public pages; only the
-  owner trashes, deletes or changes visibility. Every version records who uploaded it, and \`?base=n\` refuses an
+  (\`html-server config editing open\`), anyone signed in can add or restore versions of public pages; a page given
+  to a team takes versions from its members either way. Only the owner trashes, deletes, moves or changes visibility. Every version records who uploaded it, and \`?base=n\` refuses an
   upload if the page has moved past version n. Each page's versions are listed at \`/history/<name>\`.
 - **Lifecycle:** active → trashed → purged, or trashed → active again. A trashed page can't take new versions,
   and only trashed pages can be purged; anything else returns 409 with the allowed actions.

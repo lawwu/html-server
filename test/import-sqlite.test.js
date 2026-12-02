@@ -32,6 +32,10 @@ function makeSource(file) {
   s.movePages(a, [{ from: 'old-name.html', to: 'archive/new-name.html' }]);
   s.putAsset(b, 'pic.png', PNG);
   s.pin(s.userForToken(admin), 'plan.html', true);
+  s.createTeam(s.userForToken(admin), 'trip');
+  s.setTeamMember(s.userForToken(admin), 'trip', 'admin', 'maintainer');
+  s.setTeamMember(s.userForToken(admin), 'trip', 'bob');
+  s.setTeam(a, 'plan.html', 'trip'); // still public; its team's to edit
   s.setEditing('open');
   const c = s.addComment(b, 'plan.html', 'Porto too?');
   s.addComment(a, 'plan.html', 'Yes', null, c.id);
@@ -66,7 +70,7 @@ test('a preview checks both sides and imports nothing', { skip: live }, () => {
   const before = fileSha(source);
   const r = importSqlite(source, dest);
   assert.deepEqual([r.applied, r.problems], [false, []]);
-  assert.match(r.report[0], /^source: users 2, artifacts 5, page_addresses 1, moves 1, versions 6, bundle_files 2, views 1, api_calls 1, api_calls_daily 1, api_calls_user_daily 1, comments 2, page_data 2, tags 1, aliases 1, assets 1, asset_grants 1, meta 3$/);
+  assert.match(r.report[0], /^source: users 2, teams 1, team_members 2, artifacts 5, page_addresses 1, moves 1, versions 6, bundle_files 2, views 1, api_calls 1, api_calls_daily 1, api_calls_user_daily 1, comments 2, page_data 2, tags 1, aliases 1, assets 1, asset_grants 1, meta 3$/);
   assert.deepEqual(destinationState(dest), { content: {}, settings: [], telemetry: {} });
   assert.equal(fileSha(source), before); // the source is only ever read
 });
@@ -80,12 +84,13 @@ test('--apply keeps everything: users and tokens, ids, addresses, history, bytes
 
   const src = new Store(source);
   try {
-    for (const sql of ['SELECT id, slug, title, owner_id, visibility, state, share_id, latest_version, pinned_at, name_key, created_at FROM artifacts ORDER BY id',
+    for (const sql of ['SELECT id, slug, title, owner_id, visibility, team_id, state, share_id, latest_version, pinned_at, name_key, created_at FROM artifacts ORDER BY id',
       'SELECT id, name, token_hash, is_admin FROM users ORDER BY id', 'SELECT path, artifact_id FROM page_addresses',
       'SELECT artifact_id, n, sha256, note, author_id FROM versions ORDER BY artifact_id, n', 'SELECT id, parent_id, body FROM comments ORDER BY id',
       "SELECT key, value FROM meta WHERE key IN ('visitor_secret', 'editing', 'track_people') ORDER BY key",
       'SELECT artifact_id, viewer_id FROM views', 'SELECT day, user_id, client, name, calls, errors FROM api_calls_user_daily',
-      'SELECT artifact_id, name FROM asset_grants ORDER BY artifact_id, name']) {
+      'SELECT artifact_id, name FROM asset_grants ORDER BY artifact_id, name',
+      'SELECT id, name FROM teams ORDER BY id', 'SELECT team_id, user_id, role FROM team_members ORDER BY team_id, user_id']) {
       assert.deepEqual(rows(dest, sql), rows(src, sql), sql);
     }
     assert.ok(dest.version(dest.find('raw.html'), 1).equals(RAW)); // byte for byte
@@ -94,6 +99,10 @@ test('--apply keeps everything: users and tokens, ids, addresses, history, bytes
   } finally { src.close(); }
 
   const bob = dest.userForToken(tokens.bob);
+  assert.equal(dest.describe('plan.html', bob.id).can_edit, true); // through the team that came with it
+  dest.setEditing('owner');
+  assert.equal(dest.describe('plan.html', bob.id).can_edit, true);
+  dest.setEditing('open');
   assert.equal(bob.name, 'bob'); // tokens still work
   assert.equal(dest.editing, 'open');
   assert.equal(dest.find('old-name.html').slug, 'archive/new-name.html'); // its old address still finds it
@@ -114,7 +123,7 @@ test('--apply keeps everything: users and tokens, ids, addresses, history, bytes
   // A finished import can't be run again over its own result.
   const again = importSqlite(source, dest, { apply: true });
   assert.equal(again.applied, false);
-  assert.match(again.problems.join('\n'), /already has content \(users 3, artifacts 6/);
+  assert.match(again.problems.join('\n'), /already has content \(users 3, teams 1, team_members 2, artifacts 6/);
 });
 
 test('never into a database already in use: content, settings, or (unless asked) usage records', { skip: live }, () => {

@@ -74,8 +74,8 @@ menu.addEventListener('keydown', (e) => {
 });
 
 async function copyLink() {
-  // A private page's own address opens only for its owner: they share its link instead.
-  const path = meta?.visibility === 'private' && meta.share_url ? meta.share_url : pageUrl(meta?.slug || SLUG);
+  // A private or team page's own address opens only for those signed in as its readers: they share its link instead.
+  const path = meta?.visibility !== 'public' && meta?.share_url ? meta.share_url : pageUrl(meta?.slug || SLUG);
   const url = new URL(path, location.origin);
   if (N !== Number(latest)) url.searchParams.set('v', String(N));
   try { await navigator.clipboard.writeText(url.href); say('Link copied'); } catch { prompt('Copy this link', url.href); }

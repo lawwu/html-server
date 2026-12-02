@@ -1,0 +1,308 @@
+// Teams, end to end: groups of users a page can belong to. Members add versions to the
+// team's pages, and are the only readers of the ones set to "team".
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, test } from 'node:test';
+import { makeServer } from '../src/server.js';
+import { sqliteOnly, testDatabase } from './fixture.js';
+
+let dir, db, store, server, base, admin, alice, bob, carol;
+
+beforeEach(async () => {
+  dir = mkdtempSync(join(tmpdir(), 'teams-'));
+  db = await testDatabase(dir);
+  store = db.open();
+  admin = store.createUser('admin', true);
+  [alice, bob, carol] = ['alice', 'bob', 'carol'].map((n) => store.createUser(n));
+  server = makeServer(store);
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  base = `http://127.0.0.1:${server.address().port}`;
+});
+
+afterEach(async () => {
+  await new Promise((r) => server.close(r));
+  await store.close();
+  await db.drop();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+/** [status, parsed JSON or text] */
+async function req(method, path, { body, token, raw = false } = {}) {
+  const headers = { 'User-Agent': 'Mozilla/5.0 test' };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const r = await fetch(base + path, { method, body, headers });
+  const text = await r.text();
+  return [r.status, raw || !r.headers.get('content-type')?.includes('json') ? text : JSON.parse(text)];
+}
+const put = (slug, html, token, query = '') => req('PUT', `/api/artifacts/${slug}${query}`, { body: html, token });
+const slugs = (items) => items.map((i) => i.slug).sort();
+/** A team with alice (maintainer) and bob in it; carol is in none. */
+async function docsTeam() {
+  const [s, t] = await req('POST', '/api/teams', { token: admin, body: JSON.stringify({ name: 'docs', maintainers: ['alice'], members: ['bob'] }) });
+  assert.equal(s, 201);
+  return t;
+}
+
+test('teams: admins make them, maintainers change their members, members see them', async () => {
+  assert.equal((await req('POST', '/api/teams', { token: alice, body: '{"name":"docs"}' }))[0], 403); // admins only
+  assert.equal((await req('POST', '/api/teams', { token: admin, body: '{"name":"Not A Name"}' }))[0], 400);
+  assert.match((await req('POST', '/api/teams', { token: admin, body: '{"name":"none"}' }))[1].error, /'none' means no team/); // what `team page PAGE none` says
+  const t = await docsTeam();
+  assert.deepEqual(t.members.map((m) => [m.name, m.role]), [['alice', 'maintainer'], ['bob', 'member']]);
+  assert.equal((await req('POST', '/api/teams', { token: admin, body: '{"name":"docs"}' }))[0], 409);
+  // A team that can't be made whole isn't made at all.
+  assert.equal((await req('POST', '/api/teams', { token: admin, body: '{"name":"half","members":["nobody"]}' }))[0], 404);
+  assert.equal((await req('GET', '/api/teams/half', { token: admin }))[0], 404);
+
+  // Members see their team; to everyone else it doesn't exist. An admin sees every team.
+  assert.deepEqual((await req('GET', '/api/teams', { token: bob }))[1].map((x) => [x.name, x.role, x.members]), [['docs', 'member', 2]]);
+  assert.deepEqual((await req('GET', '/api/teams', { token: carol }))[1], []);
+  assert.deepEqual((await req('GET', '/api/teams', { token: admin }))[1].map((x) => [x.name, x.role]), [['docs', null]]);
+  assert.equal((await req('GET', '/api/teams/docs', { token: bob }))[1].role, 'member');
+  assert.equal((await req('GET', '/api/teams/docs', { token: carol }))[0], 404);
+  assert.equal((await req('GET', '/api/teams'))[0], 401);
+
+  // Only a maintainer or an admin changes the members; anyone may leave.
+  assert.equal((await req('PUT', '/api/teams/docs/members/carol', { token: bob }))[0], 403);
+  assert.equal((await req('PUT', '/api/teams/docs/members/carol?role=owner', { token: alice }))[0], 400);
+  assert.equal((await req('PUT', '/api/teams/docs/members/nobody', { token: alice }))[0], 404);
+  let [, team] = await req('PUT', '/api/teams/docs/members/carol', { token: alice });
+  assert.deepEqual(team.members.map((m) => m.name), ['alice', 'bob', 'carol']);
+  [, team] = await req('PUT', '/api/teams/docs/members/carol?role=maintainer', { token: admin }); // again: changes the role
+  assert.equal(team.members.find((m) => m.name === 'carol').role, 'maintainer');
+  assert.equal((await req('DELETE', '/api/teams/docs/members/alice', { token: bob }))[0], 403);
+  assert.equal((await req('DELETE', '/api/teams/docs/members/bob', { token: bob }))[0], 200); // leaving
+  assert.equal((await req('DELETE', '/api/teams/docs/members/bob', { token: alice }))[0], 404);
+  assert.equal((await req('DELETE', '/api/teams/docs', { token: alice }))[0], 403);
+});
+
+test('a team page is read by its members only, wherever pages are listed', async () => {
+  await docsTeam();
+  await put('Public.md', '---\ntags: [shared]\n---\n# Public\n\n[[Runbook]]', alice);
+  const [s, page] = await put('Runbook.md', '---\ntags: [internal]\n---\n# Runbook\n\nthe zebra procedure, see [[Public]]', alice, '?team=docs&visibility=team');
+  assert.deepEqual([s, page.team, page.visibility], [201, 'docs', 'team']);
+
+  const readers = [alice, bob, admin], others = [carol, undefined]; // an admin reads every team's pages, in a team or not
+  for (const token of readers) {
+    assert.equal((await req('GET', '/api/artifacts/Runbook.md', { token }))[0], 200);
+    assert.equal((await req('GET', '/api/artifacts/Runbook.md/versions/1', { token }))[0], 200);
+    assert.deepEqual(slugs((await req('GET', '/api/artifacts', { token }))[1]), ['Public.md', 'Runbook.md']);
+    assert.deepEqual(slugs((await req('GET', '/api/search?q=zebra', { token }))[1].results), ['Runbook.md']);
+    assert.deepEqual((await req('GET', '/api/tags', { token }))[1].map((t) => t.tag), ['internal', 'shared']);
+    assert.equal((await req('GET', '/api/stats', { token }))[1].totals.pages, 2);
+    assert.equal((await req('GET', '/api/graph', { token }))[1].edges.length, 2);
+    assert.deepEqual((await req('GET', '/api/artifacts?team=docs', { token }))[1].map((a) => a.slug), ['Runbook.md']);
+  }
+  for (const token of others) {
+    assert.equal((await req('GET', '/api/artifacts/Runbook.md', { token }))[0], 404);
+    assert.equal((await req('GET', '/api/artifacts/Runbook.md/versions/1', { token }))[0], 404);
+    assert.equal((await req('GET', '/pages/Runbook.md', { token }))[0], 404);
+    assert.deepEqual(slugs((await req('GET', '/api/artifacts', { token }))[1]), ['Public.md']);
+    assert.deepEqual((await req('GET', '/api/search?q=zebra', { token }))[1].results, []);
+    assert.deepEqual((await req('GET', '/api/tags', { token }))[1].map((t) => t.tag), ['shared']);
+    assert.equal((await req('GET', '/api/stats', { token }))[1].totals.pages, 1);
+    assert.equal((await req('GET', '/api/graph', { token }))[1].edges.length, 0); // nor the links to and from it
+    assert.deepEqual((await req('GET', '/api/artifacts?team=docs', { token }))[1], []);
+    assert.equal((await put('Runbook.md', '# mine now', token ?? carol))[0], 409); // the name is taken, by whom isn't said
+  }
+  // Reading is all an admin gets: the page is still its owner's and its team's to change.
+  const [, asAdmin] = await req('GET', '/api/artifacts/Runbook.md', { token: admin });
+  assert.deepEqual([asAdmin.can_edit, asAdmin.share_url], [false, page.share_url]);
+  assert.equal((await put('Runbook.md', '# admin', admin))[0], 409);
+  assert.equal((await req('POST', '/api/artifacts/Runbook.md/visibility?to=public', { token: admin }))[0], 403);
+  assert.equal((await req('DELETE', '/api/artifacts/Runbook.md', { token: admin }))[0], 403);
+  await put('Mine.md', '# Mine', alice, '?visibility=private');
+  assert.equal((await req('GET', '/api/artifacts/Mine.md', { token: admin }))[0], 404); // a private page stays its owner's
+  assert.doesNotMatch((await req('GET', '/', { raw: true }))[1], /Runbook/); // the home page is the public one
+  const teamHome = (await req('GET', '/?team=docs', { token: bob, raw: true }))[1];
+  assert.match(teamHome, /Runbook.*only team docs/s);
+  // The filter stays through the page's own controls: search, sorting, tags and layouts.
+  assert.match(teamHome, /<form id="search"[^]*?<input type="hidden" name="team" value="docs">/);
+  assert.match(teamHome, /<form class="sort"[^>]*><input type="hidden" name="team" value="docs">/);
+  assert.match(teamHome, /class="chip on" data-category=""\s+href="\/\?team=docs"/);
+  assert.match(teamHome, /data-view="list" href="\/\?team=docs&amp;view=list"/);
+  assert.doesNotMatch((await req('GET', '/?team=docs&q=Public&fragment=1', { token: bob, raw: true }))[1], /Public\.md/); // a search within it
+  assert.doesNotMatch((await req('GET', '/?team=docs', { token: carol, raw: true }))[1], /Runbook/);
+
+  // A browser tab sends no token: members open the page by its share link, which only they and the owner are given.
+  const [, asBob] = await req('GET', '/api/artifacts/Runbook.md', { token: bob });
+  assert.equal(asBob.share_url, page.share_url);
+  assert.match((await req('GET', asBob.share_url))[1], /zebra procedure/);
+  const [, pub] = await req('GET', '/api/artifacts/Public.md', { token: bob });
+  assert.equal(pub.share_url, undefined);
+});
+
+test('members add versions to their team\'s pages; the rest stays the owner\'s', async () => {
+  await docsTeam();
+  await put('guide.html', '<title>Guide</title><p>v1</p>', alice, '?team=docs'); // public, the team's to edit
+  await put('notes.html', '<title>Notes</title><p>v1</p>', alice, '?team=docs&visibility=team');
+  await put('mine.html', '<p>v1</p>', alice, '?visibility=private');
+
+  assert.equal((await req('GET', '/api/artifacts/guide.html'))[1].team, 'docs'); // anyone reads it, and whose it is
+  assert.equal((await req('GET', '/api/artifacts/guide.html', { token: bob }))[1].can_edit, true);
+  assert.equal((await req('GET', '/api/artifacts/guide.html', { token: carol }))[1].can_edit, false);
+  assert.equal((await put('guide.html', '<p>carol</p>', carol))[0], 409);
+
+  for (const name of ['guide.html', 'notes.html']) {
+    const [s, a] = await put(name, '<title>T</title><p>v2 by bob</p>', bob, '?note=tightened');
+    assert.deepEqual([s, a.latest_version, a.owner, a.team], [200, 2, 'alice', 'docs']);
+    assert.deepEqual(a.versions.map((v) => v.author), ['alice', 'bob']);
+    assert.equal((await req('POST', `/api/artifacts/${name}/versions/1/restore`, { token: bob }))[1].latest_version, 3);
+    assert.equal((await req('POST', '/api/tags', { token: bob, body: JSON.stringify({ pages: [name], add: ['reviewed'] }) }))[1].results[0].error, undefined);
+    assert.equal((await req('POST', `/api/artifacts/${name}/comments`, { token: bob, body: '{"body":"looks right"}' }))[0], 201);
+    // Only the owner trashes, moves, or changes who reads it or whose it is.
+    assert.equal((await req('DELETE', `/api/artifacts/${name}`, { token: bob }))[0], 403);
+    assert.equal((await req('POST', `/api/artifacts/${name}/visibility?to=private`, { token: bob }))[0], 403);
+    assert.equal((await req('POST', `/api/artifacts/${name}/team?to=`, { token: bob }))[0], 403);
+    assert.equal((await req('POST', `/api/artifacts/${name}/share`, { token: bob }))[0], 403);
+    assert.equal((await req('POST', '/api/moves', { token: bob, body: JSON.stringify({ moves: [{ from: name, to: `x/${name}` }] }) }))[0], 403);
+    assert.equal((await put(name, '<p>x</p>', bob, '?visibility=private'))[0], 403);
+    assert.equal((await put(name, '<p>x</p>', bob, '?team='))[0], 403);
+    assert.equal((await put(name, '<p>x</p>', bob, '?team=docs'))[0], 200); // saying the team it has changes nothing
+  }
+  assert.equal((await put('mine.html', '<p>x</p>', bob))[0], 409); // a private page is its owner's alone
+
+  // A page goes to a team its owner is in, and to no other.
+  await req('POST', '/api/teams', { token: admin, body: '{"name":"ops","members":["carol"]}' });
+  assert.equal((await put('new.html', '<p>x</p>', alice, '?team=ops'))[0], 404);
+  assert.equal((await put('new.html', '<p>x</p>', alice, '?team=nope'))[0], 404);
+  assert.equal((await put('new.html', '<p>x</p>', alice, '?visibility=team'))[0], 400); // which team?
+  assert.equal((await req('POST', '/api/artifacts/mine.html/visibility?to=team', { token: alice }))[0], 400);
+  assert.equal((await req('POST', '/api/artifacts/mine.html/team?to=ops', { token: alice }))[0], 404);
+  assert.equal((await req('GET', '/api/artifacts/new.html', { token: alice }))[0], 404); // none of those made a page
+
+  // A page in the trash takes no versions from anyone.
+  await req('DELETE', '/api/artifacts/guide.html', { token: alice });
+  assert.equal((await put('guide.html', '<p>x</p>', bob))[0], 409);
+});
+
+test('the owner gives a page to a team and takes it back; fewer readers means a new share link', async () => {
+  await docsTeam();
+  const [, made] = await put('plan.html', '<p>plan</p>', alice);
+  assert.deepEqual([made.team, made.visibility], [null, 'public']);
+
+  let [s, a] = await req('POST', '/api/artifacts/plan.html/team?to=docs', { token: alice });
+  assert.deepEqual([s, a.team, a.visibility, a.share_url], [200, 'docs', 'public', made.share_url]);
+  [, a] = await req('POST', '/api/artifacts/plan.html/visibility?to=team', { token: alice });
+  assert.equal(a.visibility, 'team');
+  assert.notEqual(a.share_url, made.share_url); // it was public: the old link no longer opens it
+  assert.equal((await req('GET', made.share_url))[0], 404);
+  assert.equal((await req('GET', '/api/artifacts/plan.html', { token: carol }))[0], 404);
+  const teamLink = a.share_url;
+
+  // Taking a team-only page from its team leaves it private, with a link its members never saw.
+  [, a] = await req('POST', '/api/artifacts/plan.html/team?to=', { token: alice });
+  assert.deepEqual([a.team, a.visibility], [null, 'private']);
+  assert.notEqual(a.share_url, teamLink);
+  assert.equal((await req('GET', '/api/artifacts/plan.html', { token: bob }))[0], 404);
+
+  // Both at once, and back to public: more readers, the same link.
+  [, a] = await req('POST', '/api/artifacts/plan.html/visibility?to=team&team=docs', { token: alice });
+  assert.deepEqual([a.team, a.visibility], ['docs', 'team']);
+  const link = a.share_url;
+  [, a] = await req('POST', '/api/artifacts/plan.html/visibility?to=public', { token: alice });
+  assert.deepEqual([a.team, a.visibility, a.share_url], ['docs', 'public', link]);
+  // An upload can say the same things.
+  [, a] = await put('plan.html', '<p>v2</p>', alice, '?team=');
+  assert.deepEqual([a.team, a.visibility], [null, 'public']);
+});
+
+test('leaving a team, and deleting one', async () => {
+  await docsTeam();
+  const [, page] = await put('notes.html', '<p>team notes</p>', alice, '?team=docs&visibility=team');
+  await put('bobs.html', '<p>bob wrote this</p>', bob, '?team=docs&visibility=team');
+  await put('guide.html', '<p>guide</p>', alice, '?team=docs');
+
+  // Out of the team, bob no longer reads or edits its pages, and the link he saw is dead; his own page is still his, and the team's.
+  assert.equal((await req('DELETE', '/api/teams/docs/members/bob', { token: alice }))[0], 200);
+  assert.equal((await req('GET', '/api/artifacts/notes.html', { token: bob }))[0], 404);
+  assert.equal((await put('guide.html', '<p>x</p>', bob))[0], 409);
+  assert.equal((await req('GET', page.share_url))[0], 404);
+  assert.match((await req('GET', (await req('GET', '/api/artifacts/notes.html', { token: alice }))[1].share_url))[1], /team notes/);
+  assert.deepEqual(slugs((await req('GET', '/api/artifacts', { token: bob }))[1]), ['bobs.html', 'guide.html']);
+  assert.equal((await req('GET', '/api/artifacts/bobs.html', { token: alice }))[1].can_edit, true);
+
+  // Deleting a user takes them out of their teams, and the links they saw there stop working too.
+  await req('PUT', '/api/teams/docs/members/carol', { token: alice });
+  const link = async () => (await req('GET', '/api/artifacts/notes.html', { token: alice }))[1].share_url;
+  const carolSaw = (await req('GET', '/api/artifacts/notes.html', { token: carol }))[1].share_url;
+  assert.equal(carolSaw, await link());
+  await req('DELETE', '/api/users/carol', { token: admin });
+  assert.deepEqual((await req('GET', '/api/teams/docs', { token: alice }))[1].members.map((m) => m.name), ['alice']);
+  assert.equal((await req('GET', carolSaw))[0], 404);
+  assert.notEqual(await link(), carolSaw);
+  // An admin read every team's pages, in the team or not: the same when their account goes.
+  const other = (await req('POST', '/api/users', { token: admin, body: '{"name":"dana","admin":true}' }))[1].token;
+  const danaSaw = (await req('GET', '/api/artifacts/notes.html', { token: other }))[1].share_url;
+  assert.equal(danaSaw, await link());
+  await req('DELETE', '/api/users/dana', { token: admin });
+  assert.equal((await req('GET', danaSaw))[0], 404);
+  assert.match((await req('GET', await link()))[1], /team notes/);
+
+  // Without the team, its pages are their owners' alone: the ones only it read become private.
+  assert.deepEqual((await req('DELETE', '/api/teams/docs', { token: admin }))[1], { deleted: 'docs' });
+  assert.deepEqual((await req('GET', '/api/teams', { token: alice }))[1], []);
+  const after = Object.fromEntries((await req('GET', '/api/artifacts', { token: alice }))[1].map((a) => [a.slug, [a.visibility, a.team]]));
+  assert.deepEqual(after, { 'notes.html': ['private', null], 'guide.html': ['public', null] });
+  assert.equal((await req('GET', '/api/artifacts/bobs.html', { token: bob }))[1].visibility, 'private');
+  assert.equal((await put('guide.html', '<p>v2</p>', alice))[1].latest_version, 2); // and they still work
+});
+
+test('a team page shows its owner\'s files to the team', async () => {
+  await docsTeam();
+  await req('PUT', '/api/assets/diagram.svg', { token: alice, body: '<svg>team diagram</svg>' });
+  await req('PUT', '/api/assets/other.svg', { token: alice, body: '<svg>not shown anywhere</svg>' });
+  const [, page] = await put('Design.md', '# Design\n\n![[diagram.svg]]', alice, '?team=docs&visibility=team');
+  const get = (name, token) => req('GET', `/assets/${name}`, { token, raw: true });
+
+  assert.equal((await get('diagram.svg', bob))[0], 200);
+  assert.equal((await get('diagram.svg', carol))[0], 404);
+  assert.equal((await get('diagram.svg', admin))[0], 200); // an admin reads the page, so its files too
+  assert.equal((await get('diagram.svg'))[0], 404);
+  assert.equal((await get(`diagram.svg?from=${page.share_url.slice(3)}`))[0], 200); // as the page's own frame asks for it
+  assert.equal((await get('other.svg', bob))[0], 404);
+  // A member's version can keep showing what the owner let the page show, and nothing more of theirs.
+  assert.equal((await put('Design.md', '# Design\n\n![[diagram.svg]] ![[other.svg]]', bob))[0], 403);
+  assert.equal((await put('Design.md', '# Design, edited\n\n![[diagram.svg]]', bob))[0], 200);
+  assert.equal((await get('diagram.svg', bob))[0], 200);
+
+  // Reading a file through the team's page isn't leave to show it on a public one.
+  await put('Open.md', '# Open\n\nNo pictures yet.', alice, '?team=docs');
+  assert.equal((await put('Open.md', '# Open\n\n![[diagram.svg]]', bob))[0], 403);
+  assert.equal((await get('diagram.svg'))[0], 404);
+  assert.equal((await put('Open.md', '# Open\n\n![[diagram.svg]]', alice))[0], 200); // its owner may
+  assert.equal((await get('diagram.svg'))[0], 200);
+  assert.equal((await put('Open.md', '# Open, edited\n\n![[diagram.svg]]', bob))[0], 200); // and then an editor keeps it there
+
+  // An HTML page of the team's, opened by its share link: its files load by that link too.
+  await req('PUT', '/api/assets/chart.svg', { token: alice, body: '<svg>team chart</svg>' });
+  const [, html] = await put('board.html', '<title>Board</title><img src="/assets/chart.svg">', alice, '?team=docs&visibility=team');
+  const share = html.share_url.slice(3);
+  assert.match((await req('GET', `${html.share_url}?raw=1`))[1], new RegExp(`<img src="/assets/chart\\.svg\\?from=${share}">`));
+  assert.equal((await get(`chart.svg?from=${share}`))[0], 200);
+  assert.equal((await get('chart.svg'))[0], 404);
+});
+
+test('older databases gain teams on startup; their pages are no team\'s', { skip: sqliteOnly }, async () => {
+  await put('old.html', '<p>x</p>', alice);
+  store.db.exec('DROP INDEX artifacts_by_team; DROP INDEX team_members_by_user;');
+  store.db.exec('ALTER TABLE artifacts DROP COLUMN team_id; DROP TABLE team_members; DROP TABLE teams;'); // what a 0.22 database looks like
+  store.close();
+  store = db.open();
+  const a = store.find('old.html');
+  assert.deepEqual([a.team_id, a.team, a.visibility], [null, null, 'public']);
+  assert.deepEqual(store.listTeams({ id: 1, is_admin: 1 }), []);
+});
+
+test('a list asks once whose team pages its viewer reads, however long it is', async () => {
+  await docsTeam();
+  for (let i = 0; i < 5; i++) await put(`p${i}.html`, `<title>P${i}</title><p>zebra</p>`, alice, '?team=docs&visibility=team');
+  const asked = [], one = store.one.bind(store);
+  store.one = (sql, ...args) => { if (/^SELECT is_admin FROM users/.test(sql)) asked.push(sql); return one(sql, ...args); };
+  const id = store.userForToken(bob).id;
+  assert.equal(store.list(id).length, 5);
+  assert.equal(store.list(id, { q: 'zebra' }).length, 5);
+  assert.equal(asked.length, 2); // one each
+});

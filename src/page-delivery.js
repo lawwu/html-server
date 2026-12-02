@@ -233,7 +233,7 @@ export class PageDelivery {
     const source = this.#store.version(a, n);
     const backlinks = this.#store.backlinks(a, viewer);
     const frame = htmlFramePage({
-      page: summary(a, viewer), n, backlinks, pinned: this.#query.has('v'), canEmbed: a.visibility === 'public' && !this.#sso, data: keepsData(source.toString('utf8')),
+      page: this.#store.summarize(a, viewer), n, backlinks, pinned: this.#query.has('v'), canEmbed: a.visibility === 'public' && !this.#sso, data: keepsData(source.toString('utf8')),
       explorer: this.#store.explorer(viewer), graph: this.#store.graph(viewer, { views: false }),
       previews: this.#previews(backlinks.map((b) => b.slug), viewer),
     });
@@ -250,7 +250,7 @@ export class PageDelivery {
     const viewer = this.#viewer();
     const n = this.#int('v') ?? a.latest_version;
     const source = this.#store.version(a, n);
-    const bar = barPage({ page: summary(a, viewer), n, pinned: this.#query.has('v'), query: this.#query, data: keepsData(source.toString('utf8')) });
+    const bar = barPage({ page: this.#store.summarize(a, viewer), n, pinned: this.#query.has('v'), query: this.#query, data: keepsData(source.toString('utf8')) });
     return { kind: 'site', body: this.#richLink(bar, a, n, source) };
   }
 
@@ -277,7 +277,8 @@ export class PageDelivery {
         const doc = withBase(body, `/pages/${encodePath(written)}${n < latest ? `?v=${n}` : ''}`);
         if (doc) { body = doc; based = true; }
       }
-      if (this.#sso) body = withAssetLinks(body, page.share_id);
+      // A private page or a team's own, too: it's opened by its share link, in a tab that sends no token.
+      if (this.#sso || page.visibility !== 'public') body = withAssetLinks(body, page.share_id);
     }
     // A page that keeps data gets the script it asks through, wherever it's shown (its own
     // scripts count on it). Only under the page bar or in the site's frame is there anyone
@@ -367,8 +368,8 @@ function withBase(doc, href) {
 }
 
 /**
- * With single sign-on, a page's own requests carry no sign-in (it's sandboxed, so the browser
- * sends no cookie with them): its links to this server's files (/assets/NAME) go by the page's
+ * With single sign-on, or on a page that isn't public, a page's own requests carry no sign-in
+ * (it's sandboxed, so the browser sends no cookie with them, and never a token): its links to this server's files (/assets/NAME) go by the page's
  * share link (?from=), as a note's do, which is what lets them load. Only addresses on this
  * server, so a share id never goes to another site; one that has a query of its own is left.
  */

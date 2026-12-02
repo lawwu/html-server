@@ -175,14 +175,15 @@ export const TOOLS = [
         content: { type: 'object', description: 'The content, following the type\'s schema' },
         note: { type: 'string', description: 'One line on what this is' },
         public: { type: 'boolean', description: 'List the page publicly (default false: private)' },
+        team: { type: 'string', description: 'A team you are in (see list_teams). A new page is then readable by that team and the server\'s admins only (with public: true, by everyone) and its members can add versions' },
       },
       required: ['type', 'name', 'content'],
     },
     annotations: { destructiveHint: false, idempotentHint: false },
-    async run({ type, name, content, note = '', public: isPublic = false }) {
-      const a = await putContent(name, { type, content, note, create: true, visibility: isPublic ? 'public' : 'private' });
-      return { published: `v${a.latest_version} of ${a.slug}`, type: a.type, visibility: a.visibility, url: `${SERVER}${a.url}`,
-        ...(a.visibility === 'private' ? { share_url: `${SERVER}${a.share_url}` } : {}) };
+    async run({ type, name, content, note = '', public: isPublic = false, team }) {
+      const a = await putContent(name, { type, content, note, create: true, team, visibility: isPublic ? 'public' : team ? 'team' : 'private' });
+      return { published: `v${a.latest_version} of ${a.slug}`, type: a.type, visibility: a.visibility, ...(a.team ? { team: a.team } : {}), url: `${SERVER}${a.url}`,
+        ...(a.visibility !== 'public' ? { share_url: `${SERVER}${a.share_url}` } : {}) };
     },
   },
   {
@@ -232,18 +233,28 @@ export const TOOLS = [
   {
     name: 'set_page_visibility',
     title: 'Change page visibility',
-    description: 'Change an existing page to public or private without uploading content or creating a version. Owner only. Public pages appear in the gallery and can be read by anyone allowed into the deployment; single sign-on restrictions still apply. Making a public page private revokes its old share links. Only make a page public when the user asks to share it publicly.',
+    description: 'Change an existing page to public, team or private without uploading content or creating a version. Owner only. Public pages appear in the gallery and can be read by anyone allowed into the deployment; single sign-on restrictions still apply. A team page is read only by the members of its team and the server\'s admins; its members can also add versions to it: pass `team` (one of the user\'s, see list_teams) if the page has none yet. When fewer people may read a page than before, its old share links are revoked. Only make a page public when the user asks to share it publicly.',
     inputSchema: {
       type: 'object',
-      properties: { name: exactPageArg, visibility: { type: 'string', enum: ['public', 'private'] } },
+      properties: { name: exactPageArg, visibility: { type: 'string', enum: ['public', 'team', 'private'] },
+        team: { type: 'string', description: 'Give the page to this team first (needed for visibility "team" on a page with no team)' } },
       required: ['name', 'visibility'],
     },
     annotations: { destructiveHint: true, idempotentHint: true },
-    async run({ name, visibility }) {
-      if (!['public', 'private'].includes(visibility)) throw new Error('visibility must be public or private');
-      const a = await api('POST', `/api/artifacts/${enc(name)}/visibility?to=${visibility}`, { auth: 'required' });
-      return { name: a.slug, visibility: a.visibility, url: `${SERVER}${a.url}`,
-        ...(a.visibility === 'private' ? { share_url: `${SERVER}${a.share_url}` } : {}) };
+    async run({ name, visibility, team }) {
+      if (!['public', 'team', 'private'].includes(visibility)) throw new Error('visibility must be public, team or private');
+      const a = await api('POST', `/api/artifacts/${enc(name)}/visibility?to=${visibility}${team ? `&team=${enc(team)}` : ''}`, { auth: 'required' });
+      return { name: a.slug, visibility: a.visibility, ...(a.team ? { team: a.team } : {}), url: `${SERVER}${a.url}`,
+        ...(a.visibility !== 'public' ? { share_url: `${SERVER}${a.share_url}` } : {}) };
+    },
+  },
+  {
+    name: 'list_teams',
+    title: 'List teams',
+    description: 'The teams the signed-in user is in: groups of users a page can belong to. A page given to a team (publish_page or create_from_type with `team`, or set_page_visibility) can be edited by its members, and read only by them and the server\'s admins when its visibility is "team". Returns each team with the user\'s role, and how many members and pages it has.',
+    inputSchema: { type: 'object', properties: {}, required: [] },
+    annotations: { readOnlyHint: true },
+    async run() { return api('GET', '/api/teams', { auth: 'required' });
     },
   },
   {
@@ -261,12 +272,13 @@ export const TOOLS = [
         notebook: { type: 'string', description: 'A Jupyter notebook\'s JSON, as saved (for .ipynb names); its saved outputs are shown, nothing runs' },
         note: { type: 'string', description: 'One line on what changed in this version' },
         public: { type: 'boolean', description: 'List the page publicly (default false: private)' },
+        team: { type: 'string', description: 'A team you are in (see list_teams). A new page is then readable by that team and the server\'s admins only (with public: true, by everyone) and its members can add versions' },
         base_version: { type: 'integer', description: 'The version you started from; the upload is refused if someone has added a newer one since' },
       },
       required: ['name'],
     },
     annotations: { destructiveHint: false, idempotentHint: false },
-    async run({ name, html, markdown, notebook, files, note = '', public: isPublic = false, base_version: baseVersion }) {
+    async run({ name, html, markdown, notebook, files, note = '', public: isPublic = false, team, base_version: baseVersion }) {
       const q = new URLSearchParams();
       if (note) q.set('note', note);
       // A new page gets the requested visibility; an existing page keeps its own unless asked to go public.
@@ -275,7 +287,8 @@ export const TOOLS = [
       // server's default visibility (public). The server refuses that upload with the name meant.
       let exists = false;
       try { exists = (await api('GET', `/api/artifacts/${enc(name)}`, { auth: 'required' })).slug === name; } catch { /* new page */ }
-      if (!exists || isPublic) q.set('visibility', isPublic ? 'public' : 'private');
+      if (!exists || isPublic) q.set('visibility', isPublic ? 'public' : team ? 'team' : 'private');
+      if (team) q.set('team', team); // the owner's to set: on someone else's page the server refuses a different team
       if (baseVersion != null) q.set('base', String(baseVersion));
       if (files && [html, markdown, notebook].some((s) => s != null)) throw new Error('give either files or inline page content');
       const content = files ? JSON.stringify({ files }) : notebook ?? markdown ?? html;
@@ -284,8 +297,10 @@ export const TOOLS = [
       return {
         published: `v${a.latest_version} of ${a.slug}`,
         visibility: a.visibility,
+        ...(a.team ? { team: a.team } : {}),
         url: `${SERVER}${a.url}`,
-        ...(a.visibility === 'private' ? { share_url: `${SERVER}${a.share_url}`, note: 'Private: send the share_url to let someone else open it.' } : {}),
+        ...(a.visibility === 'private' && a.share_url ? { share_url: `${SERVER}${a.share_url}`, note: 'Private: send the share_url to let someone else open it.' } : {}),
+        ...(a.visibility === 'team' && a.share_url ? { share_url: `${SERVER}${a.share_url}`, note: `Only the ${a.team} team and admins can read it; send the share_url to let someone outside the team open it.` } : {}),
         review_url: `${SERVER}/review/${enc(a.slug)}`,
       };
     },
@@ -474,7 +489,7 @@ const iso = (t) => new Date(t * 1000).toISOString();
 function brief(a) {
   return {
     name: a.slug, title: a.title, url: `${SERVER}${a.url}`, owner: a.owner, tags: a.tags, version: a.latest_version,
-    visibility: a.visibility, featured: a.pinned, updated: iso(a.updated_at),
+    visibility: a.visibility, ...(a.team ? { team: a.team } : {}), featured: a.pinned, updated: iso(a.updated_at),
     ...(a.description ? { description: a.description } : {}),
     ...(a.snippet ? { snippet: a.snippet, title_highlight: a.title_highlight } : {}),
   };

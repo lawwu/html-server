@@ -144,8 +144,13 @@ export const SEARCH_SORT = 'relevance';
 export const API_CALL_RETENTION_DAYS = 90;
 export const CLIENT_KINDS = ['mcp', 'cli', 'browser', 'http'];
 
-export const VISIBILITIES = ['public', 'private'];
+// "team": only the members of the page's team (and its owner) can read it.
+export const VISIBILITIES = ['public', 'team', 'private'];
 export const DEFAULT_VISIBILITY = 'public'; // everything visible unless an upload says private
+// Teams: groups of users a page can belong to. Members add versions to the team's pages,
+// and read the ones only the team can see. A maintainer also adds and removes members.
+export const TEAM_NAME = { re: /^[a-z0-9][a-z0-9-]{0,39}$/, hint: 'lowercase letters, digits and dashes (up to 40)' };
+export const TEAM_ROLES = ['member', 'maintainer'];
 
 // Rendered artifacts run in an opaque origin: scripts and forms work, but they
 // cannot read this origin's storage or call the API as the viewer.

@@ -33,7 +33,7 @@ itself (see [The docs site](#the-docs-site)).
 - [What you can host](#what-you-can-host): [HTML pages](#html-pages), [Markdown notes](#markdown-notes), [Jupyter notebooks](#jupyter-notebooks), [page types](#page-types), [page data](#page-data), [syncing a folder or Quartz repo](#syncing-a-folder-or-quartz-repo)
 - [The site](#the-site)
 - [Versions, history and review](#versions-history-and-review)
-- [Users and admins](#users-and-admins)
+- [Users and admins](#users-and-admins), [teams](#teams)
 - [Single sign-on](#single-sign-on)
 - [Docker](#docker)
 - [Deploy to Cloudflare](#deploy-to-cloudflare)
@@ -147,7 +147,7 @@ paths, because apps don't see your shell's PATH:
 
 Tools: `publish_page` (HTML, Markdown or a notebook), `search_pages`, `list_pages`,
 `get_page`, `page_history`, `diff_versions`, `restore_version`, `list_comments`,
-`add_comment`, `tag_pages`, `move_pages`, `duplicate_page`, `feature_page`, `server_info`, for [page data](#page-data) `get_page_data`, `set_page_data` and `delete_page_data`, and for [page types](#page-types) `list_page_types`, `create_from_type`, `get_page_content` and `update_page_content`. **New pages published over
+`add_comment`, `tag_pages`, `move_pages`, `duplicate_page`, `feature_page`, `list_teams`, `server_info`, for [page data](#page-data) `get_page_data`, `set_page_data` and `delete_page_data`, and for [page types](#page-types) `list_page_types`, `create_from_type`, `get_page_content` and `update_page_content`. **New pages published over
 MCP are private unless the call says `public: true`**, so a chat can't put something in the
 public gallery by accident; a private page comes back with its share link. A new version of
 an existing page keeps that page's visibility (`public: true` makes it public). Editing goes
@@ -698,7 +698,8 @@ html-server config editing open
 
 - **Who can do what:** with editing open, anyone signed in can upload a new version of a
   **public, active** page, or restore an old one. Only the owner can trash or delete a
-  page, change its visibility, or touch a private page.
+  page, change its visibility, or touch a private page. To open a page to some people
+  rather than everyone, give it to a [team](#teams): that works with editing set either way.
 - **Every version records who uploaded it**, shown in the history, the review page and
   `html-server history`.
 - **Nothing is ever overwritten.** A bad edit is undone by restoring the previous version.
@@ -714,8 +715,8 @@ stores only its hash.
 | Who | Can |
 | --- | --- |
 | Anyone (no token) | Browse, search and read public pages, their history and their comments |
-| User | Upload pages, then change, trash or delete **their own**; comment; rotate their own token. Under open editing, also add versions to anyone's public pages |
-| Admin | Everything a user can, plus create, list and delete users and reset their tokens |
+| User | Upload pages, then change, trash or delete **their own**; comment; rotate their own token. Add versions to the pages of the [teams](#teams) they're in, and read the ones only those teams can. Under open editing, also add versions to anyone's public pages |
+| Admin | Everything a user can, plus create, list and delete users and reset their tokens, and make and delete teams and change their members. An admin can read every team's own pages, in the team or not, but not edit them, and can't read anyone's private pages |
 | Claims-only | Make [claim links](#tokens-from-a-github-workflow) for new and ordinary users, and replace its own token. Nothing else: no pages, no reading, no user management, and no links for admins or other claims-only users. For CI: `create-user ci-bot --claims-only`, or `"claims_only": true` |
 | Shell access to the server | `html-server create-user NAME [--admin]` and `reset-token NAME`, with no token needed: how the first admin is made, and how a lost admin token is recovered |
 
@@ -1232,6 +1233,7 @@ that says `did you mean 'trip-plan.html'?`, and uploading a new `trip-plan` whil
 | Add a version note | add `-H "X-Note: drop rental car"` |
 | Upload under a different name | `curl -T page.html -H "$H" $A/api/artifacts/other-name.html` |
 | Upload as private | add `-H "X-Visibility: private"` |
+| Upload for a team | add `-H "X-Team: docs"` (its members edit it), and `-H "X-Visibility: team"` so only they and admins read it |
 | View | `$A/pages/trip-plan` · an old version: `?v=1` · the page alone: `?raw=1` |
 | Page data | `curl "$A/api/artifacts/rsvp.html/data?scope=each"` · `curl -X PUT -H "$H" -d '{"scope":"shared","key":"numbers","value":{"signups":4812}}' $A/api/artifacts/dashboard.html/data` |
 | Page types | `curl $A/api/types` · make or change: `curl -X PUT -H "$H" -d '{"type":"slides","content":{...}}' $A/api/artifacts/deck.html/content` · read: `curl $A/api/artifacts/deck.html/content` |
@@ -1270,6 +1272,63 @@ fetch the new owner metadata to share it again. Owners can also rotate a private
 link with `POST /api/artifacts/<name>/share`. After upgrading from an older version, rotate
 links for private pages that were previously public, since their metadata may have exposed
 the old capability.
+
+### Teams
+
+A team is a group of users that a page can belong to. Its members can add versions to
+the page, and a page can be set so that only they and admins read it. A page still has one owner,
+and belongs to at most one team.
+
+```bash
+html-server team create docs                     # an admin makes the team
+html-server team add docs alice --maintainer     # a maintainer also adds and removes members
+html-server team add docs bob                    # alice can run this too
+html-server put runbook.html --team docs --team-only   # only the team (and admins) read it; its members edit it
+html-server put guide.html --team docs                 # everyone reads it, the team edits it
+html-server team page plan.html docs             # give a page you own to a team you're in (none: take it back)
+html-server visibility plan.html team            # public | team | private
+html-server teams                                # the teams you're in; `team show docs` lists members
+```
+
+| Visibility | Who reads the page | Who adds versions |
+| --- | --- | --- |
+| `public` | Everyone | The owner, the page's team if it has one, and any signed-in user under [open editing](#open-editing) |
+| `team` | The owner, the team's members, and admins | The owner and the team's members |
+| `private` | The owner | The owner |
+
+- **The owner keeps control.** Only the owner trashes, deletes or moves a page, changes
+  its visibility or its team, and rotates its share link. A page can only be given to a
+  team its owner is in.
+- **Admins read every team's pages**, since they could add themselves to any team
+  anyway. Reading is all: they don't edit a page unless they own it or are in its team.
+  Private pages stay their owners' alone.
+- **A team's own pages stay out of sight** of everyone else: lists, search, the explorer,
+  the graph, backlinks, tags and stats leave them out, and their address answers 404.
+- **In a browser,** a tab sends no token, so members open a `team` page by its share
+  link, which the API gives them as well as the owner (`share_url`). With
+  [single sign-on](#single-sign-on) the page's own address works for them too. The home
+  page lists public pages whoever asks; `/?team=docs` lists a team's pages as you may
+  read them, and the Account page links there.
+- **Share links.** A `team` page's share link opens it for anyone who has it, like a
+  private page's. Because members can see it, it is replaced whenever fewer people
+  should read the page: when the page becomes `team` or `private`, when it changes team,
+  and for every `team` page of a team that someone leaves or is removed from, or whose
+  member's account is deleted (an admin's account: every `team` page).
+- **Leaving and deleting.** A team can't be called `none`. A member can leave (`team remove docs bob`, as bob); pages
+  they own stay the team's until they take them back. Deleting a team (`team delete`, an
+  admin) keeps its pages: the `team` ones become private, the rest lose their team.
+- **Files.** A `team` page shows its owner's images and PDFs to the team's members, as a
+  public page shows them to everyone.
+- **Sync and import:** `sync DIR --team docs [--team-only]` and `import` set the team on
+  pages they create; pages that exist keep their setting.
+- **Over HTTP:** `?team=NAME` or `X-Team` on an upload, `X-Visibility: team`,
+  `POST /api/artifacts/<name>/team?to=NAME`, and `/api/teams` for teams and members
+  (the Docs page lists each route). **Over MCP:** `list_teams`, and `team` on
+  `publish_page` and `create_from_type`: a new page is then the team's alone unless the
+  call also says `public: true`.
+
+Team membership is kept here, not read from your identity provider: with single
+sign-on, groups from the provider are not mapped to teams.
 
 ## Manage pages from the CLI and MCP
 
@@ -1314,12 +1373,14 @@ Make an existing private page public without uploading it again:
 html-server visibility research/report.html public
 ```
 
-Use `private` to hide it again and revoke its old share links. Only the owner can
+Use `private` to hide it again and revoke its old share links, or `team` so that only
+the page's [team](#teams) reads it (`--team NAME` gives it one). Only the owner can
 change visibility; content and version history stay unchanged. Single sign-on
 requirements still apply to public pages.
 
 With MCP, call `set_page_visibility` with
-`{"name":"research/report.html","visibility":"public"}` (or `"private"`).
+`{"name":"research/report.html","visibility":"public"}` (or `"team"`, with `"team"` naming
+one of yours if the page has none; or `"private"`).
 
 ## Design notes
 

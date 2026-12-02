@@ -35,13 +35,14 @@ Sign this CLI in to a server (saved, so there's nothing to add to your shell pro
   logout
 
 Use a running server:
-  put FILE_OR_DIR [NOTE] [--private] [--name PATH] [--folder FOLDER] [--base N]
+  put FILE_OR_DIR [NOTE] [--private | --team NAME [--team-only]] [--name PATH] [--folder FOLDER] [--base N]
                                         upload an .html page, .md note or .ipynb notebook; it lives at /pages/<file name>.
+                                        --team NAME: a team you're in may edit it; --team-only: and only they and admins read it
                                         --base N: refuse if someone added a version after vN
                                         pass a folder with index.html to publish one version of a static site
   types [TYPE]                          page types (slides, dashboard): ready-made pages that draw a JSON document;
                                         with TYPE, an example of its content (--json: with its schema)
-  new TYPE NAME CONTENT.json [NOTE] [--private]
+  new TYPE NAME CONTENT.json [NOTE] [--private | --team NAME [--team-only]]
                                         make a page from a type; only the content is yours to write
   content get NAME | content put NAME CONTENT.json [NOTE] [--base N]
                                         read a typed page's content, or give it new content as its next version
@@ -55,20 +56,29 @@ Use a running server:
                                         open: the comments waiting on your pages (or on NAME), with replies;
                                         ls: all of a page's; resolve, reopen: author or page owner
   history NAME                          every version, with date, author and note
-  visibility NAME public|private        change a page's visibility without uploading a version (owner only)
-                                        making it private revokes old share links
+  visibility NAME public|team|private [--team NAME]
+                                        change who reads a page without uploading a version (owner only); team: only
+                                        its team and admins (--team gives it one). Fewer readers than before revokes old share links
+  team ls | team show TEAM | team page PAGE TEAM|none
+                                        your teams; one team's members; give a page of yours to a team you're in
+                                        (its members may then edit it), or with none take it back
+  team create TEAM | team delete TEAM   (admin) make or delete a team
+  team add TEAM USER [--maintainer] | team remove TEAM USER
+                                        (a maintainer of the team, or an admin) its members; --maintainer: may do this too
   pin NAME | unpin NAME                 feature a page at the top of the home page (owner or admin)
   tag add TAG NAME... | tag rm TAG NAME...   tag or untag many pages at once
   tags                                  every tag in use, with counts
-  import DIR [--private]                upload every .html file in DIR (re-runnable: unchanged files are skipped)
-  sync DIR [--private] [--folder FOLDER] [--migrate-paths] [--prune] [--dry-run] [--install-hook]
+  import DIR [--private | --team NAME [--team-only]]
+                                        upload every .html file in DIR (re-runnable: unchanged files are skipped;
+                                        --private and --team apply to the pages it creates)
+  sync DIR [--private | --team NAME [--team-only]] [--folder FOLDER] [--migrate-paths] [--prune] [--dry-run] [--install-hook]
                                         upload a Markdown/Quartz/Obsidian folder (notes, notebooks, .html, images), recursively;
                                         re-runnable; --prune trashes pages whose file is gone; --install-hook re-syncs
                                         on every git commit and pull. A Quartz repo syncs content/ and its ignorePatterns
   mv FROM TO                            move or rename; old links and history survive
   cp FROM TO                            copy a page you can read into a new private page of your own
-  ls [--folder FOLDER] [--sort updated|created|views|title]
-                                        your pages and everyone's public ones, featured first
+  ls [--folder FOLDER] [--team NAME] [--sort updated|created|views|title]
+                                        your pages, your teams' and everyone's public ones, featured first
   search WORDS... [--folder FOLDER] [--tag T] [--sort S] [--json]
                                         search titles, file names and text; best matches first
                                         (--sort: updated, created, views or title instead)

@@ -23,7 +23,7 @@ export class FolderSync {
   #emit;
 
   constructor(dir, { remote, onEvent = () => {} } = {}) {
-    if (!dir || !existsSync(dir) || !statSync(dir).isDirectory()) fail('usage: sync DIR [--private] [--folder FOLDER] [--migrate-paths] [--prune] [--dry-run] [--install-hook]');
+    if (!dir || !existsSync(dir) || !statSync(dir).isDirectory()) fail('usage: sync DIR [--private | --team NAME [--team-only]] [--folder FOLDER] [--migrate-paths] [--prune] [--dry-run] [--install-hook]');
     this.root = resolve(dir);
     this.#quartz = quartzConfig(this.root);
     if (this.#quartz) {
@@ -151,7 +151,11 @@ export class FolderSync {
         if (opts.dryRun) { count[what]++; changed(what, rel, { target: pageUrl(name) }); continue; }
         const metadata = { note: commitNote(rel) || (renamed ? `renamed from ${renamed}` : latest ? 'synced' : 'imported'), source: root, name: nameKey, path: rel };
         if (renamed) metadata.rename_from = renamed;
-        if (opts.private && !latest) metadata.visibility = 'private';
+        // Who reads a page is set when it is made; after that it's its owner's to change on the server.
+        if (!latest) {
+          if (opts.visibility ?? (opts.private ? 'private' : null)) metadata.visibility = opts.visibility ?? 'private';
+          if (opts.team) metadata.team = opts.team;
+        }
         const a = await remote.putPage(name, body, metadata);
         count[what]++;
         changed(what, rel, { url: a.url, renamedFrom: renamed });
