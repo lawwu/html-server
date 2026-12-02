@@ -425,7 +425,7 @@ const clientCommands = {
     else console.log(`comment ${value} ${op === 'resolve' ? 'resolved' : 'reopened'}`);
   },
   async put([file, note = ''], opts) {
-    if (!file || !existsSync(file)) fail('usage: put FILE_OR_DIR [NOTE] [--private | --team NAME [--team-only]] [--name PATH] [--folder FOLDER] [--base N]');
+    if (!file || !existsSync(file)) fail('usage: put FILE_OR_DIR [NOTE] [--private | [--team NAME] [--team-only]] [--name PATH] [--folder FOLDER] [--base N]');
     const isFolder = statSync(file).isDirectory();
     const defaultName = isFolder ? (noteSlug(basename(resolve(file))) || 'site') + '.html' : basename(file);
     const name = [opts.folder?.replace(/^\/+|\/+$/g, ''), opts.name || defaultName].filter(Boolean).join('/'); // upload to the base name, so out/page.html works
@@ -441,7 +441,10 @@ const clientCommands = {
     const a = await api('PUT', `/api/${isFolder ? 'bundles' : 'artifacts'}/${enc(name)}${q.size ? `?${q}` : ''}`, { body, json: isFolder, auth: 'required' });
     console.log(`published v${a.latest_version}: ${SERVER}${a.url}`);
     console.log(`review:       ${SERVER}/review/${encodePath(a.slug)}`);
-    if (a.team) console.log(`team:         ${a.team}${a.visibility === 'team' ? ' (only its members and admins can read it)' : ' (its members can edit it)'}`);
+    if (a.team) {
+      const access = { private: 'private to you', team: 'only its members and admins can read it', public: 'its members can edit it' };
+      console.log(`team:         ${a.team} (${access[a.visibility]})`);
+    }
     if (a.visibility !== 'public') console.log(`share link:   ${SERVER}${a.share_url}`);
   },
   /**
@@ -508,11 +511,11 @@ const clientCommands = {
     console.log('\n`types TYPE` prints an example of its content; `types TYPE --json` adds the schema.');
   },
   async new([type, name, file, note = ''], opts) {
-    if (!type || !name || !file || !existsSync(file)) fail('usage: new TYPE NAME CONTENT.json [NOTE] [--private | --team NAME [--team-only]]');
+    if (!type || !name || !file || !existsSync(file)) fail('usage: new TYPE NAME CONTENT.json [NOTE] [--private | [--team NAME] [--team-only]]');
     const a = await putContent(name, { type, content: readJson(file), note, ...accessOptions(opts) });
     if (a.latest_version !== 1) console.log(`'${a.slug}' was there already: this is its v${a.latest_version}`);
     console.log(`${SERVER}${a.url} (${a.type}, v${a.latest_version})`);
-    if (a.visibility === 'private') console.log(`share link: ${SERVER}${a.share_url}`);
+    if (a.visibility !== 'public') console.log(`share link: ${SERVER}${a.share_url}`);
   },
   async content([op, name, file, note = ''], opts) {
     if (!['get', 'put'].includes(op) || !name || (op === 'put' ? !file || !existsSync(file) : file)) {

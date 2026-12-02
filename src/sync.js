@@ -23,7 +23,7 @@ export class FolderSync {
   #emit;
 
   constructor(dir, { remote, onEvent = () => {} } = {}) {
-    if (!dir || !existsSync(dir) || !statSync(dir).isDirectory()) fail('usage: sync DIR [--private | --team NAME [--team-only]] [--folder FOLDER] [--migrate-paths] [--prune] [--dry-run] [--install-hook]');
+    if (!dir || !existsSync(dir) || !statSync(dir).isDirectory()) fail('usage: sync DIR [--private | [--team NAME] [--team-only]] [--folder FOLDER] [--migrate-paths] [--prune] [--dry-run] [--install-hook]');
     this.root = resolve(dir);
     this.#quartz = quartzConfig(this.root);
     if (this.#quartz) {

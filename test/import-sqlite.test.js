@@ -149,6 +149,10 @@ test('addresses PostgreSQL can\'t take are refused before anything is copied: re
   const bad = join(dir, 'bad.db');
   const s = new Store(bad);
   const u = s.userForToken(s.createUser('eve')).id;
+  const admin = s.userForToken(s.createUser('boss', true));
+  s.createTeam(admin, 'docs');
+  for (const folder of ['Café', 'CAFÉ']) s.setFolderTeam(admin, folder, 'docs');
+
   for (const name of ['a.html', 'b.html', 'c.html', 'd.html']) s.putVersion(u, name, Buffer.from(`<p>${name}</p>`));
   // As older releases or other case rules allowed: written straight into the file.
   s.run("UPDATE artifacts SET slug = 'healthz' WHERE slug = 'a.html'");
@@ -161,6 +165,7 @@ test('addresses PostgreSQL can\'t take are refused before anything is copied: re
   const text = r.problems.join('\n');
   assert.match(text, /'healthz' takes the address of the server's \/healthz/);
   assert.match(text, /CAFÉ\.html \/ Café\.html: one name in PostgreSQL/);
+  assert.match(text, /CAFÉ \/ Café: one team folder in PostgreSQL/);
   assert.match(text, /1 artifacts row\(s\) have a NUL character in title/);
   assert.deepEqual(destinationState(dest).content, {});
 });

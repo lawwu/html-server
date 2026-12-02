@@ -147,9 +147,9 @@ paths, because apps don't see your shell's PATH:
 
 Tools: `publish_page` (HTML, Markdown or a notebook), `search_pages`, `list_pages`,
 `get_page`, `page_history`, `diff_versions`, `restore_version`, `list_comments`,
-`add_comment`, `tag_pages`, `move_pages`, `duplicate_page`, `feature_page`, `list_teams`, `server_info`, for [page data](#page-data) `get_page_data`, `set_page_data` and `delete_page_data`, and for [page types](#page-types) `list_page_types`, `create_from_type`, `get_page_content` and `update_page_content`. **New pages published over
-MCP are private unless the call says `public: true`**, so a chat can't put something in the
-public gallery by accident; a private page comes back with its share link. A new version of
+`add_comment`, `tag_pages`, `move_pages`, `duplicate_page`, `feature_page`, `list_teams`, `server_info`, for [page data](#page-data) `get_page_data`, `set_page_data` and `delete_page_data`, and for [page types](#page-types) `list_page_types`, `create_from_type`, `get_page_content` and `update_page_content`. **Only `public: true` publishes a new MCP page publicly.** A new page with a named or
+inherited team defaults to team visibility. Other new pages are private. To keep a new
+page owner-private in a team folder, pass `public: false` and omit `team`. A new version of
 an existing page keeps that page's visibility (`public: true` makes it public). Editing goes
 `get_page`, then `publish_page` with `base_version` under the exact name `get_page` gave, so
 two agents can't silently overwrite each other; a name that only finds another page
@@ -223,7 +223,7 @@ selection. The dialog previews destination addresses and lets you choose or type
 folder. Only owners may move pages. A bulk move either succeeds entirely or changes
 nothing. Occupied addresses are never overwritten; moves keep the file extension (a
 page named without one, like `trip-plan`, takes `.html` into a folder).
-Folders are inferred from their pages, so empty folders are not stored separately.
+Folders are inferred from their pages. An explicit team assignment also gives an empty folder a contents page for its members and admins.
 
 Moves keep versions, comments, tags, view counts, visibility and share links. Old
 page addresses redirect to the latest address, including version query parameters.
@@ -1344,13 +1344,15 @@ html-server team folder handbook none            # take the folder back
   team of its own.
 - **A page made there starts as the team's**, so its members can edit it; in a
   `--team-only` folder it also starts readable by the team alone. The uploader can say
-  otherwise (`--team`, `--private`, `X-Visibility`).
+  otherwise (`--team`, `--private`, `X-Visibility`). Choosing a different team keeps the
+  team-only default. Clearing the team leaves a new page private unless visibility is explicit.
 - **Who reads a page is still the page's own setting.** A folder never changes a page's
   readers: pages already there are untouched, and a page moved in or out keeps its team
   and visibility. `team adopt` gives the team your own pages in the folder that have no
-  team; it doesn't change who reads them.
+  team, wherever that folder’s team governs. Their visibility stays the same.
 - **Who gives a folder to a team:** an admin; or a maintainer of the team, when nobody
-  outside the team has pages in the folder and it isn't inside another team's folder.
+  outside the team has pages in the folder. Replacing another team’s assignment or
+  assigning a folder inside another team’s folder also requires maintaining that team.
 - The folder's page says whose it is, and `team show` lists a team's folders. Over HTTP:
   `POST /api/folders/team?folder=handbook&to=docs` (`&team_only=1`; `&to=` takes it back)
   and `POST /api/folders/adopt?folder=handbook`.

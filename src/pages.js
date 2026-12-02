@@ -308,7 +308,7 @@ ${sort ? `<input type="hidden" name="sort" value="${esc(sort)}">` : ''}</form>
 <div class="views" role="group" aria-label="Layout">${toggle('grid', 'Grid view', grid)}${toggle('list', 'List view', list)}</div></div></div>`;
   return shell(folder ? `${folder} · HTML Server` : section === 'gallery' ? 'Gallery · HTML Server' : 'HTML Server', `${siteNav(section, { explorer })}<main class="wrap">
 ${folder ? `<nav class="breadcrumbs" aria-label="Breadcrumbs">${crumbs(folder + '/_', folder.split('/').at(-1), explorer || [], true)}</nav><h1>${esc(folder.split('/').at(-1))}</h1>
-${folderTeam ? `<p class="meta folder-team">The <a href="/?team=${encodeURIComponent(folderTeam.team)}">${esc(folderTeam.team)}</a> team's folder${folderTeam.folder !== folder ? ` (with <a href="/${encodePath(folderTeam.folder)}/">${esc(folderTeam.folder)}</a>)` : ''}: its members add pages here${folderTeam.team_only ? ', and a new page is theirs alone to read unless set otherwise' : ''}.</p>` : ''}
+${folderTeam ? `<p class="meta folder-team">The <a href="/?team=${encodeURIComponent(folderTeam.team)}">${esc(folderTeam.team)}</a> team's folder${folderTeam.folder.split('/').length < folder.split('/').length ? ` (with <a href="/${encodePath(folderTeam.folder)}/">${esc(folderTeam.folder)}</a>)` : ''}: its members add pages here${folderTeam.team_only ? ', and a new page is theirs alone to read unless set otherwise' : ''}.</p>` : ''}
 ${folders.length ? `<nav class="folder-list" aria-label="Subfolders">${folders.map((f) => `<a href="/${encodePath(f.path)}/">▸ ${esc(f.name)}</a>`).join('')}</nav>` : ''}
 <p><a href="${esc(link({ recursive: recursive ? '' : '1' }))}">${recursive ? 'Show direct contents' : 'Include subfolders'}</a>${q ? ' · Search includes subfolders' : ''}</p>` : ''}
 ${intro}${controls}
@@ -1125,8 +1125,9 @@ Other apps take the same command in their MCP settings:
 { "mcpServers": { "html-server": { "command": "html-server", "args": ["mcp"] } } }
 \`\`\`
 
-**Pages published over MCP are private** unless the call says \`public: true\`, so a model can't put something
-in the public gallery by accident.
+**Only \`public: true\` publishes a new MCP page publicly.** A new page with a named or inherited
+team defaults to team visibility. Other new pages are private. With no named team, \`public: false\`
+keeps a new page owner-private in a team folder.
 
 | Tool | | What it does |
 | --- | --- | --- |

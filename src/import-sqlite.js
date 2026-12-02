@@ -120,8 +120,9 @@ export function openSource(path, { DatabaseSync = process.getBuiltinModule('node
       problems.push(`${r.table} row ${r.rowid} points at a missing ${r.parent} row`);
     }
     const addresses = [
-      ...db.prepare('SELECT slug AS addr, id AS artifact_id FROM artifacts').all(),
-      ...db.prepare('SELECT path AS addr, artifact_id FROM page_addresses').all(),
+      ...db.prepare('SELECT slug AS addr, id AS artifact_id, 0 AS old FROM artifacts').all(),
+      ...db.prepare('SELECT path AS addr, artifact_id, 1 AS old FROM page_addresses').all(),
+      ...db.prepare('SELECT path AS addr, NULL AS artifact_id, 0 AS old FROM folder_teams').all(),
     ];
     for (const { addr } of addresses) {
       const top = addr.split('/')[0].toLowerCase();
@@ -178,7 +179,7 @@ function refusals({ content, settings, telemetry }, { replaceTelemetry }) {
 /**
  * Addresses PostgreSQL would count as one name though SQLite keeps them apart (its NOCASE
  * folds ASCII only; PostgreSQL's collation folds every letter's case and composed and
- * decomposed accents): two pages, or two old addresses, under one name.
+ * decomposed accents): conflicting page addresses, or two team-folder assignments.
  */
 function ambiguousAddresses(store, addresses) {
   const db = store.db;
@@ -189,10 +190,10 @@ function ambiguousAddresses(store, addresses) {
     db.raw(`INSERT INTO import_addresses VALUES ${part.map((_, j) => `($${3 * j + 1}, $${3 * j + 2}, $${3 * j + 3})`).join(', ')}`,
       part.flatMap((a) => [a.addr, a.artifact_id, a.old ? 'true' : 'false']));
   }
-  const rows = db.raw('SELECT string_agg(addr, \' / \' ORDER BY addr) AS names FROM import_addresses'
-    + ' GROUP BY addr COLLATE nocase HAVING COUNT(DISTINCT artifact_id) > 1 OR COUNT(*) FILTER (WHERE old) > 1');
+  const rows = db.raw('SELECT string_agg(addr, \' / \' ORDER BY addr) AS names, (artifact_id IS NULL) AS folder FROM import_addresses'
+    + ' GROUP BY addr COLLATE nocase, (artifact_id IS NULL) HAVING COUNT(DISTINCT artifact_id) > 1 OR COUNT(*) FILTER (WHERE old) > 1 OR COUNT(*) FILTER (WHERE artifact_id IS NULL) > 1');
   db.raw('DROP TABLE import_addresses');
-  return rows.map((r) => `${r.names}: one name in PostgreSQL, so links and old addresses couldn't tell them apart; rename one first`);
+  return rows.map((r) => r.folder ? `${r.names}: one team folder in PostgreSQL; remove one of the assignments first` : `${r.names}: one name in PostgreSQL, so links and old addresses couldn't tell them apart; rename one first`);
 }
 
 // --- copying ------------------------------------------------------------------------
@@ -247,7 +248,7 @@ export function importSqlite(path, store, { apply = false, replaceTelemetry = fa
   try {
     const state = destinationState(store);
     const problems = [...source.problems, ...refusals(state, { replaceTelemetry })];
-    problems.push(...ambiguousAddresses(store, source.addresses.map((a, i) => ({ ...a, old: i >= source.counts.artifacts }))));
+    problems.push(...ambiguousAddresses(store, source.addresses));
     report.push(`source: ${Object.entries(source.counts).map(([t, n]) => `${t} ${n}`).join(', ')}`);
     if (Object.keys(state.telemetry).length && replaceTelemetry) {
       report.push(`destination usage records to replace: ${Object.entries(state.telemetry).map(([t, n]) => `${t} ${n}`).join(', ')}`);
