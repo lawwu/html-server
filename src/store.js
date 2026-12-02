@@ -395,15 +395,18 @@ const TEAM = '(SELECT tm.name FROM teams tm WHERE tm.id = a.team_id) AS team';
 const PAGE_COLS = `a.*, u.name AS owner, ${TEAM}, ${VIEWS}, ${TAGS}`;
 const SELECT = `SELECT ${PAGE_COLS} FROM artifacts a JOIN users u ON u.id = a.owner_id`;
 const CANDIDATE = 'SELECT a.id, a.slug, a.owner_id, a.state, a.visibility, a.team_id FROM artifacts a'; // what choosing among candidates needs
+// A team's own page is read by the team's members, and by admins (who could join any team anyway).
+const TEAM_READER = '(a.team_id IN (SELECT m.team_id FROM team_members m WHERE m.user_id = ?)'
+  + ' OR EXISTS (SELECT 1 FROM users au WHERE au.id = ? AND au.is_admin = 1))';
 /**
  * The read rule, in SQL, for a page `a` that isn't trashed: public, or the viewer's own, or
- * its team's alone and the viewer is in that team. Binds the viewer twice (see viewerArgs);
- * `visible` is the same rule for a row in hand.
+ * its team's alone and the viewer is in that team or an admin. Binds the viewer three times
+ * (see viewerArgs); `visible` is the same rule for a row in hand.
  */
-const CAN_READ = "(a.visibility = 'public' OR a.owner_id = ?"
-  + " OR (a.visibility = 'team' AND a.team_id IN (SELECT m.team_id FROM team_members m WHERE m.user_id = ?)))";
-const viewerArgs = (viewerId) => [viewerId ?? -1, viewerId ?? -1];
+const CAN_READ = `(a.visibility = 'public' OR a.owner_id = ? OR (a.visibility = 'team' AND ${TEAM_READER}))`;
+const viewerArgs = (viewerId) => [viewerId ?? -1, viewerId ?? -1, viewerId ?? -1];
 const NO_TEAMS = new Set();
+const ALL_TEAMS = { has: () => true }; // what an admin reads
 // Featured (pinned) pages first, in the order they were pinned; then newest first.
 // Featured (pinned) pages first, in the order they were pinned; then the chosen sort.
 const PINNED_FIRST = 'a.pinned_at IS NULL, a.pinned_at';
@@ -430,8 +433,8 @@ export const keepsData = (html) => /<meta\b[^>]*\bname\s*=\s*["']?html-server-da
 
 /**
  * May this viewer read page `a`? Their own, always (trashed too); else an active page that
- * is public, or is its team's alone when the viewer is in that team (`teams`: the ids of
- * the teams the viewer is in, see Store.teamIds). CAN_READ is the same rule in SQL.
+ * is public, or is its team's alone when the viewer reads that team's pages (`teams`: the
+ * ids of the teams whose pages they read, see Store.readsTeams). CAN_READ is the same rule in SQL.
  */
 /** Would page `a` have readers it shouldn't, were it given this visibility and team: a narrower visibility, or another team's alone? */
 const fewerReaders = (a, visibility, teamId) => VISIBILITIES.indexOf(visibility) > VISIBILITIES.indexOf(a.visibility)
@@ -450,9 +453,9 @@ export function displayName(name, viewerId) {
 }
 
 /**
- * A page as the API gives it to this viewer. `teams`: the ids of the teams the viewer is in
- * (Store.teamIds). The share link goes to the owner, and to the members of a team reading
- * its own page: a browser tab sends no token, so the link is how they open it.
+ * A page as the API gives it to this viewer. `teams`: the ids of the teams whose pages the
+ * viewer reads (Store.readsTeams). The share link goes to the owner, and to whoever reads a
+ * team's own page (its members, admins): a browser tab sends no token, so the link is how they open it.
  */
 export function summary(a, viewerId = null, teams = NO_TEAMS) {
   return {
@@ -797,10 +800,20 @@ export class Store {
   }
 
   /** A page as the API gives it to this viewer (see summary). */
-  summarize(a, viewerId) { return summary(a, viewerId, this.teamIds(viewerId)); }
+  summarize(a, viewerId) { return summary(a, viewerId, this.readsTeams(viewerId)); }
 
   /** May this viewer read page `a` (a row with owner_id, state, visibility and team_id)? See visible. */
-  sees(a, viewerId) { return visible(a, viewerId, this.teamIds(viewerId)); }
+  sees(a, viewerId) { return visible(a, viewerId, this.readsTeams(viewerId)); }
+
+  /**
+   * The teams whose own pages this viewer reads: the ones they're in, or every team for an
+   * admin (asked each time: an account can become one between requests). Reading only:
+   * adding versions takes being in the team (canEdit).
+   */
+  readsTeams(viewerId) {
+    if (viewerId == null) return NO_TEAMS;
+    return this.one('SELECT is_admin FROM users WHERE id = ?', viewerId)?.is_admin ? ALL_TEAMS : this.teamIds(viewerId);
+  }
 
   /**
    * May this user add versions to this page? The owner always; a member of the page's team,
@@ -1724,7 +1737,7 @@ export class Store {
     if (!want.length) return {};
     const found = [];
     for (let i = 0; i < want.length; i += 90) {
-      const part = want.slice(i, i + 90); // leave room for the viewer (bound twice) within Cloudflare's 100 bindings
+      const part = want.slice(i, i + 90); // leave room for the viewer (bound three times) within Cloudflare's 100 bindings
       found.push(...this.all(`SELECT a.id, a.slug, a.title, a.description, ${TAGS} FROM artifacts a`
         + ` WHERE a.slug IN (${part.map(() => '?').join(',')}) AND a.state = 'active' AND ${CAN_READ}`,
       ...part, ...viewerArgs(viewerId)));
@@ -1905,11 +1918,11 @@ export class Store {
   canReadAsset(x, viewerId, { via, publicPages = true } = {}) {
     if (viewerId != null && x.owner_id === viewerId) return true;
     // `publicPages: false` (single sign-on, nobody signed in): only the page whose share id is `via`.
-    // A team's own page vouches to the team's members, as a public page does to everyone.
+    // A team's own page vouches to those who read it (its members, admins), as a public page does to everyone.
     return !!this.one("SELECT 1 AS ok FROM asset_grants r JOIN artifacts a ON a.id = r.artifact_id WHERE r.name = ? AND a.owner_id = ?"
       + ` AND a.state = 'active' AND (${publicPages ? "a.visibility = 'public' OR " : ''}a.share_id = ?`
-      + " OR (a.visibility = 'team' AND a.team_id IN (SELECT m.team_id FROM team_members m WHERE m.user_id = ?))) LIMIT 1",
-    x.name, x.owner_id, via ?? '', viewerId ?? -1);
+      + ` OR (a.visibility = 'team' AND ${TEAM_READER})) LIMIT 1`,
+    x.name, x.owner_id, via ?? '', viewerId ?? -1, viewerId ?? -1);
   }
 
   /** The assets this user uploaded, or every one for an admin. */

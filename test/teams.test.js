@@ -83,7 +83,7 @@ test('a team page is read by its members only, wherever pages are listed', async
   const [s, page] = await put('Runbook.md', '---\ntags: [internal]\n---\n# Runbook\n\nthe zebra procedure, see [[Public]]', alice, '?team=docs&visibility=team');
   assert.deepEqual([s, page.team, page.visibility], [201, 'docs', 'team']);
 
-  const readers = [alice, bob], others = [carol, admin, undefined]; // an admin who isn't a member is like anyone else
+  const readers = [alice, bob, admin], others = [carol, undefined]; // an admin reads every team's pages, in a team or not
   for (const token of readers) {
     assert.equal((await req('GET', '/api/artifacts/Runbook.md', { token }))[0], 200);
     assert.equal((await req('GET', '/api/artifacts/Runbook.md/versions/1', { token }))[0], 200);
@@ -106,6 +106,14 @@ test('a team page is read by its members only, wherever pages are listed', async
     assert.deepEqual((await req('GET', '/api/artifacts?team=docs', { token }))[1], []);
     assert.equal((await put('Runbook.md', '# mine now', token ?? carol))[0], 409); // the name is taken, by whom isn't said
   }
+  // Reading is all an admin gets: the page is still its owner's and its team's to change.
+  const [, asAdmin] = await req('GET', '/api/artifacts/Runbook.md', { token: admin });
+  assert.deepEqual([asAdmin.can_edit, asAdmin.share_url], [false, page.share_url]);
+  assert.equal((await put('Runbook.md', '# admin', admin))[0], 409);
+  assert.equal((await req('POST', '/api/artifacts/Runbook.md/visibility?to=public', { token: admin }))[0], 403);
+  assert.equal((await req('DELETE', '/api/artifacts/Runbook.md', { token: admin }))[0], 403);
+  await put('Mine.md', '# Mine', alice, '?visibility=private');
+  assert.equal((await req('GET', '/api/artifacts/Mine.md', { token: admin }))[0], 404); // a private page stays its owner's
   assert.doesNotMatch((await req('GET', '/', { raw: true }))[1], /Runbook/); // the home page is the public one
   assert.match((await req('GET', '/?team=docs', { token: bob, raw: true }))[1], /Runbook.*only team docs/s);
   assert.doesNotMatch((await req('GET', '/?team=docs', { token: carol, raw: true }))[1], /Runbook/);
@@ -231,6 +239,7 @@ test('a team page shows its owner\'s files to the team', async () => {
 
   assert.equal((await get('diagram.svg', bob))[0], 200);
   assert.equal((await get('diagram.svg', carol))[0], 404);
+  assert.equal((await get('diagram.svg', admin))[0], 200); // an admin reads the page, so its files too
   assert.equal((await get('diagram.svg'))[0], 404);
   assert.equal((await get(`diagram.svg?from=${page.share_url.slice(3)}`))[0], 200); // as the page's own frame asks for it
   assert.equal((await get('other.svg', bob))[0], 404);

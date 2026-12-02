@@ -948,7 +948,7 @@ which stops working.${idle}</p>
 ${teams.length ? `<table class="users"><thead><tr><th>Team</th><th>Your role</th><th>Members</th><th>Pages</th></tr></thead><tbody>${
     teams.map((t) => `<tr><td><a href="/?team=${encodeURIComponent(t.name)}">${esc(t.name)}</a></td><td>${esc(t.role ?? 'not a member')}</td><td>${t.members}</td><td>${t.pages}</td></tr>`).join('')}</tbody></table>`
     : '<p>You aren\'t in a team.</p>'}
-<p class="meta">A page given to a team can be edited by its members, and read only by them if it's set so.
+<p class="meta">A page given to a team can be edited by its members, and read only by them and admins if it's set so.
 ${user.is_admin ? 'Make teams and change their members with <code>html-server team</code> or the API (<code>/api/teams</code>).' : 'An admin makes teams; a team\'s maintainers add and remove its members (<code>html-server team</code>).'}</p>
 ${users ? `<h2>Users</h2><table class="users"><thead><tr><th>Name</th><th>Role</th><th>SSO</th><th>Last sign-in</th></tr></thead><tbody>${rows}</tbody></table>
 <p class="meta">Change roles or delete users with the API (<code>DELETE /api/users/NAME</code>) or <code>html-server</code> on the server.</p>` : ''}
@@ -1163,7 +1163,7 @@ curl -X DELETE -H "$H" "$A/api/artifacts/trip-plan.html?purge=1"
   public pages, and only the owner (by token) for private or trashed ones.
 - **Teams** are groups of users (\`/api/teams\`, \`html-server team\`): an admin makes one, its maintainers add members.
   Upload with \`?team=NAME\` (a team you're in) and its members can add versions to the page; add
-  \`X-Visibility: team\` and only they can read it, which **anyone\*** then means for that page. Members get such a page's
+  \`X-Visibility: team\` and only they (and admins) can read it, which **anyone\*** then means for that page. Members get such a page's
   \`share_url\`, since a browser tab sends no token. Only the owner changes a page's team or visibility.
 - **Opened from outside the site** (a typed or shared link) or from a card on the home page, an HTML page is
   shown on its own under the page bar (its name with a menu, comments, Share). Opened from the site's other links (sidebar, search, backlinks), or with \`?frame=1\`, it sits in the site's frame

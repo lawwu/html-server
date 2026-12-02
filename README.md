@@ -716,7 +716,7 @@ stores only its hash.
 | --- | --- |
 | Anyone (no token) | Browse, search and read public pages, their history and their comments |
 | User | Upload pages, then change, trash or delete **their own**; comment; rotate their own token. Add versions to the pages of the [teams](#teams) they're in, and read the ones only those teams can. Under open editing, also add versions to anyone's public pages |
-| Admin | Everything a user can, plus create, list and delete users and reset their tokens, and make and delete teams and change their members. Being an admin doesn't let them read a private page or a team's own pages |
+| Admin | Everything a user can, plus create, list and delete users and reset their tokens, and make and delete teams and change their members. An admin can read every team's own pages, in the team or not, but not edit them, and can't read anyone's private pages |
 | Claims-only | Make [claim links](#tokens-from-a-github-workflow) for new and ordinary users, and replace its own token. Nothing else: no pages, no reading, no user management, and no links for admins or other claims-only users. For CI: `create-user ci-bot --claims-only`, or `"claims_only": true` |
 | Shell access to the server | `html-server create-user NAME [--admin]` and `reset-token NAME`, with no token needed: how the first admin is made, and how a lost admin token is recovered |
 
@@ -1293,12 +1293,15 @@ html-server teams                                # the teams you're in; `team sh
 | Visibility | Who reads the page | Who adds versions |
 | --- | --- | --- |
 | `public` | Everyone | The owner, the page's team if it has one, and any signed-in user under [open editing](#open-editing) |
-| `team` | The owner and the team's members | The owner and the team's members |
+| `team` | The owner, the team's members, and admins | The owner and the team's members |
 | `private` | The owner | The owner |
 
 - **The owner keeps control.** Only the owner trashes, deletes or moves a page, changes
   its visibility or its team, and rotates its share link. A page can only be given to a
   team its owner is in.
+- **Admins read every team's pages**, since they could add themselves to any team
+  anyway. Reading is all: they don't edit a page unless they own it or are in its team.
+  Private pages stay their owners' alone.
 - **A team's own pages stay out of sight** of everyone else: lists, search, the explorer,
   the graph, backlinks, tags and stats leave them out, and their address answers 404.
 - **In a browser,** a tab sends no token, so members open a `team` page by its share
