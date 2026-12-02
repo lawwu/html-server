@@ -35,14 +35,15 @@ Sign this CLI in to a server (saved, so there's nothing to add to your shell pro
   logout
 
 Use a running server:
-  put FILE_OR_DIR [NOTE] [--private | --team NAME [--team-only]] [--name PATH] [--folder FOLDER] [--base N]
+  put FILE_OR_DIR [NOTE] [--private | [--team NAME] [--team-only]] [--name PATH] [--folder FOLDER] [--base N]
                                         upload an .html page, .md note or .ipynb notebook; it lives at /pages/<file name>.
-                                        --team NAME: a team you're in may edit it; --team-only: and only they and admins read it
+                                        --team NAME gives the page to your team. --team-only limits reading to the team and admins.
+                                        A new page can take its team from the folder.
                                         --base N: refuse if someone added a version after vN
                                         pass a folder with index.html to publish one version of a static site
   types [TYPE]                          page types (slides, dashboard): ready-made pages that draw a JSON document;
                                         with TYPE, an example of its content (--json: with its schema)
-  new TYPE NAME CONTENT.json [NOTE] [--private | --team NAME [--team-only]]
+  new TYPE NAME CONTENT.json [NOTE] [--private | [--team NAME] [--team-only]]
                                         make a page from a type; only the content is yours to write
   content get NAME | content put NAME CONTENT.json [NOTE] [--base N]
                                         read a typed page's content, or give it new content as its next version
@@ -62,6 +63,10 @@ Use a running server:
   team ls | team show TEAM | team page PAGE TEAM|none
                                         your teams; one team's members; give a page of yours to a team you're in
                                         (its members may then edit it), or with none take it back
+  team folder FOLDER TEAM|none [--team-only] | team adopt FOLDER
+                                        make a folder a team's (an admin, or a maintainer of the team): only its
+                                        members add pages there, and a new page is the team's (--team-only: and
+                                        theirs alone to read). adopt: give that team your pages already in it
   team create TEAM | team delete TEAM   (admin) make or delete a team
   team add TEAM USER [--maintainer] | team remove TEAM USER
                                         (a maintainer of the team, or an admin) its members; --maintainer: may do this too
@@ -71,7 +76,7 @@ Use a running server:
   import DIR [--private | --team NAME [--team-only]]
                                         upload every .html file in DIR (re-runnable: unchanged files are skipped;
                                         --private and --team apply to the pages it creates)
-  sync DIR [--private | --team NAME [--team-only]] [--folder FOLDER] [--migrate-paths] [--prune] [--dry-run] [--install-hook]
+  sync DIR [--private | [--team NAME] [--team-only]] [--folder FOLDER] [--migrate-paths] [--prune] [--dry-run] [--install-hook]
                                         upload a Markdown/Quartz/Obsidian folder (notes, notebooks, .html, images), recursively;
                                         re-runnable; --prune trashes pages whose file is gone; --install-hook re-syncs
                                         on every git commit and pull. A Quartz repo syncs content/ and its ignorePatterns

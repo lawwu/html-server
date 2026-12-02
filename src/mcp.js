@@ -4,9 +4,8 @@
 // line, and talks to the HTML Server the CLI is signed in to (credentials.json, or
 // HTML_SERVER_URL / HTML_SERVER_TOKEN). Plain JSON-RPC: no MCP SDK needed.
 //
-// Safety default: new pages published through MCP are private unless the call says
-// public: true, so a model can't put something in a public gallery by accident. A new
-// version of an existing page keeps that page's visibility.
+// A new page defaults to team visibility with a team, or private without one. Only
+// public: true puts it in the public gallery. Later versions keep the page’s visibility.
 import { SERVER, api, withClient } from './client.js';
 import { listTrash, restorePage, sharePage, readPage, restoreVersion, listAssets, putAsset, deleteAsset, resolveComment, listTypes, pageContent, putContent, pageData, setPageData, deletePageData, openComments } from './manage.js';
 import { MAX_ASSET_BYTES, VERSION } from './config.js';
@@ -18,6 +17,15 @@ const enc = encodeURIComponent;
 const pageArg = { type: 'string', description: 'The page name (its file name, e.g. "trip-plan.html"; ".html" is optional)' };
 // Tools that change a page take its exact name: a near miss is refused with the name it may have meant.
 const exactPageArg = { type: 'string', description: 'The page\'s exact name, as get_page or list_pages give it (e.g. "trip-plan.html")' };
+
+/** Access to a new MCP page. The visibility fallback also works with older servers. */
+function publishAccess(isPublic, team) {
+  if (isPublic) return { visibility: 'public' };
+  return {
+    visibility: team ? 'team' : 'private',
+    newVisibility: isPublic === false && !team ? 'private' : 'team-or-private',
+  };
+}
 
 /** Each tool: JSON Schema for its arguments, and a handler returning text (or an object, sent as JSON). */
 export const TOOLS = [
@@ -166,7 +174,7 @@ export const TOOLS = [
   {
     name: 'create_from_type',
     title: 'Make a page from a type',
-    description: 'Make a new page from a page type by sending only its content (see list_page_types for each type\'s schema and example). The server writes the page from the type\'s template. The name must be new and end in .html. New pages are PRIVATE by default; set public: true to list it in the gallery. To change the page later, use update_page_content.',
+    description: 'Make a new page from a page type by sending only its content (see list_page_types for each type\'s schema and example). The server writes the page from the type\'s template. The name must be new and end in .html. New pages default to team visibility with a named or inherited team, otherwise private; set public: true to list it in the gallery. To change the page later, use update_page_content.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -174,14 +182,14 @@ export const TOOLS = [
         name: { type: 'string', description: 'Path to publish as, ending in .html, e.g. "decks/q3-review.html"' },
         content: { type: 'object', description: 'The content, following the type\'s schema' },
         note: { type: 'string', description: 'One line on what this is' },
-        public: { type: 'boolean', description: 'List the page publicly (default false: private)' },
+        public: { type: 'boolean', description: 'True lists the page publicly. With no named team, false keeps a new page owner-private even in a team folder.' },
         team: { type: 'string', description: 'A team you are in (see list_teams). A new page is then readable by that team and the server\'s admins only (with public: true, by everyone) and its members can add versions' },
       },
       required: ['type', 'name', 'content'],
     },
     annotations: { destructiveHint: false, idempotentHint: false },
-    async run({ type, name, content, note = '', public: isPublic = false, team }) {
-      const a = await putContent(name, { type, content, note, create: true, team, visibility: isPublic ? 'public' : team ? 'team' : 'private' });
+    async run({ type, name, content, note = '', public: isPublic, team }) {
+      const a = await putContent(name, { type, content, note, create: true, team, ...publishAccess(isPublic, team) });
       return { published: `v${a.latest_version} of ${a.slug}`, type: a.type, visibility: a.visibility, ...(a.team ? { team: a.team } : {}), url: `${SERVER}${a.url}`,
         ...(a.visibility !== 'public' ? { share_url: `${SERVER}${a.share_url}` } : {}) };
     },
@@ -260,7 +268,7 @@ export const TOOLS = [
   {
     name: 'publish_page',
     title: 'Publish an HTML page',
-    description: 'Upload a static folder (files with relative paths and base64 bytes, including index.html, under a .html name), a single-file HTML page, or a Markdown note (name ending in .md, content in `markdown`; a Jupyter notebook: .ipynb, its JSON in `notebook`; frontmatter title/tags/description, [[wikilinks]] to other pages, > [!note] callouts). If the name is new it creates the page; if a page has exactly that name (and you may edit it) it adds a new version, keeping every old one and the page\'s visibility. A new name that another page already answers to (e.g. "report" while "report.html" exists) is refused with the name it may mean. Returns the page URL. New pages are PRIVATE by default (only the owner and people with the share link can open them); set public: true to list it in the gallery. Add <meta name="description"> and <meta name="category"> to the HTML for a good gallery card, and use h2/h3 headings for a contents sidebar.',
+    description: 'Upload a static folder (files with relative paths and base64 bytes, including index.html, under a .html name), a single-file HTML page, or a Markdown note (name ending in .md, content in `markdown`; a Jupyter notebook: .ipynb, its JSON in `notebook`; frontmatter title/tags/description, [[wikilinks]] to other pages, > [!note] callouts). If the name is new it creates the page; if a page has exactly that name (and you may edit it) it adds a new version, keeping every old one and the page\'s visibility. A new name that another page already answers to (e.g. "report" while "report.html" exists) is refused with the name it may mean. Returns the page URL. New pages default to team visibility with a named or inherited team, otherwise private; set public: true to list it in the gallery. Add <meta name="description"> and <meta name="category"> to the HTML for a good gallery card, and use h2/h3 headings for a contents sidebar.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -271,23 +279,27 @@ export const TOOLS = [
         markdown: { type: 'string', description: 'The note\'s Markdown, including any frontmatter (for .md names)' },
         notebook: { type: 'string', description: 'A Jupyter notebook\'s JSON, as saved (for .ipynb names); its saved outputs are shown, nothing runs' },
         note: { type: 'string', description: 'One line on what changed in this version' },
-        public: { type: 'boolean', description: 'List the page publicly (default false: private)' },
+        public: { type: 'boolean', description: 'True lists the page publicly. With no named team, false keeps a new page owner-private even in a team folder.' },
         team: { type: 'string', description: 'A team you are in (see list_teams). A new page is then readable by that team and the server\'s admins only (with public: true, by everyone) and its members can add versions' },
         base_version: { type: 'integer', description: 'The version you started from; the upload is refused if someone has added a newer one since' },
       },
       required: ['name'],
     },
     annotations: { destructiveHint: false, idempotentHint: false },
-    async run({ name, html, markdown, notebook, files, note = '', public: isPublic = false, team, base_version: baseVersion }) {
+    async run({ name, html, markdown, notebook, files, note = '', public: isPublic, team, base_version: baseVersion }) {
       const q = new URLSearchParams();
       if (note) q.set('note', note);
-      // A new page gets the requested visibility; an existing page keeps its own unless asked to go public.
-      // Existing means exactly this name: looking a page up forgives case and a missing extension, so
-      // "report" finds report.html, and treating that as the page would publish a new "report" in the
-      // server's default visibility (public). The server refuses that upload with the name meant.
-      let exists = false;
-      try { exists = (await api('GET', `/api/artifacts/${enc(name)}`, { auth: 'required' })).slug === name; } catch { /* new page */ }
-      if (!exists || isPublic) q.set('visibility', isPublic ? 'public' : team ? 'team' : 'private');
+      const access = publishAccess(isPublic, team);
+      if (isPublic) {
+        q.set('visibility', access.visibility);
+      } else {
+        // The server chooses inside the write transaction, including if the page was just moved or deleted.
+        q.set('new_visibility', access.newVisibility);
+        // Older servers ignore new_visibility. Give them their private creation default as before.
+        let exists = false;
+        try { exists = (await api('GET', `/api/artifacts/${enc(name)}`, { auth: 'required' })).slug === name; } catch { /* new page */ }
+        if (!exists) q.set('visibility', access.visibility);
+      }
       if (team) q.set('team', team); // the owner's to set: on someone else's page the server refuses a different team
       if (baseVersion != null) q.set('base', String(baseVersion));
       if (files && [html, markdown, notebook].some((s) => s != null)) throw new Error('give either files or inline page content');

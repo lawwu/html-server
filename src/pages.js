@@ -278,7 +278,7 @@ function sortControl({ q, category, view, sort, base = '/', recursive = false, t
  * /gallery ("gallery"). Category chips, search, sorting (your pages), grid/list and previews.
  */
 export function galleryPage(items, { q = '', category = '', categories = [], view = 'grid', section = 'pages', total = items.length,
-  found = items.length, explorer = null, sort = '', base: customBase, folder = '', folders = [], recursive = false, page = 1, pages = 1, pager = '', team = '' }) {
+  found = items.length, explorer = null, sort = '', base: customBase, folder = '', folders = [], recursive = false, page = 1, pages = 1, pager = '', team = '', folderTeam = null }) {
   const base = customBase || (section === 'gallery' ? '/gallery' : '/');
   // Links keep the other settings, so the page works fully without JS.
   const link = (over) => {
@@ -308,6 +308,7 @@ ${sort ? `<input type="hidden" name="sort" value="${esc(sort)}">` : ''}</form>
 <div class="views" role="group" aria-label="Layout">${toggle('grid', 'Grid view', grid)}${toggle('list', 'List view', list)}</div></div></div>`;
   return shell(folder ? `${folder} · HTML Server` : section === 'gallery' ? 'Gallery · HTML Server' : 'HTML Server', `${siteNav(section, { explorer })}<main class="wrap">
 ${folder ? `<nav class="breadcrumbs" aria-label="Breadcrumbs">${crumbs(folder + '/_', folder.split('/').at(-1), explorer || [], true)}</nav><h1>${esc(folder.split('/').at(-1))}</h1>
+${folderTeam ? `<p class="meta folder-team">The <a href="/?team=${encodeURIComponent(folderTeam.team)}">${esc(folderTeam.team)}</a> team's folder${folderTeam.folder.split('/').length < folder.split('/').length ? ` (with <a href="/${encodePath(folderTeam.folder)}/">${esc(folderTeam.folder)}</a>)` : ''}: its members add pages here${folderTeam.team_only ? ', and a new page is theirs alone to read unless set otherwise' : ''}.</p>` : ''}
 ${folders.length ? `<nav class="folder-list" aria-label="Subfolders">${folders.map((f) => `<a href="/${encodePath(f.path)}/">▸ ${esc(f.name)}</a>`).join('')}</nav>` : ''}
 <p><a href="${esc(link({ recursive: recursive ? '' : '1' }))}">${recursive ? 'Show direct contents' : 'Include subfolders'}</a>${q ? ' · Search includes subfolders' : ''}</p>` : ''}
 ${intro}${controls}
@@ -1124,8 +1125,9 @@ Other apps take the same command in their MCP settings:
 { "mcpServers": { "html-server": { "command": "html-server", "args": ["mcp"] } } }
 \`\`\`
 
-**Pages published over MCP are private** unless the call says \`public: true\`, so a model can't put something
-in the public gallery by accident.
+**Only \`public: true\` publishes a new MCP page publicly.** A new page with a named or inherited
+team defaults to team visibility. Other new pages are private. With no named team, \`public: false\`
+keeps a new page owner-private in a team folder.
 
 | Tool | | What it does |
 | --- | --- | --- |
@@ -1166,6 +1168,8 @@ curl -X DELETE -H "$H" "$A/api/artifacts/trip-plan.html?purge=1"
   Upload with \`?team=NAME\` (a team you're in) and its members can add versions to the page; add
   \`X-Visibility: team\` and only they (and admins) can read it, which **anyone\*** then means for that page. Members get such a page's
   \`share_url\`, since a browser tab sends no token. Only the owner changes a page's team or visibility.
+  A **folder** can be a team's (\`POST /api/folders/team\`, \`html-server team folder\`): only its members make pages there,
+  and a page made there starts as the team's. Who reads a page is still the page's own setting, wherever it is moved.
 - **Opened from outside the site** (a typed or shared link) or from a card on the home page, an HTML page is
   shown on its own under the page bar (its name with a menu, comments, Share). Opened from the site's other links (sidebar, search, backlinks), or with \`?frame=1\`, it sits in the site's frame
   (sidebar, title bar, graph, backlinks), sized to the page; ⌘K inside the page opens search, and links it

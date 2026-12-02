@@ -368,11 +368,11 @@ const printJson = (value) => console.log(JSON.stringify(value, null, 2));
 /** --private, --team NAME and --team-only, as an upload's `visibility` and `team` (undefined: not asked for). */
 function accessOptions(opts) {
   if (opts.private && (opts.team || opts['team-only'])) fail('--private is for you alone: leave out --team and --team-only');
-  if (opts['team-only'] && !opts.team) fail('--team-only needs the team: --team NAME --team-only');
   return { visibility: opts.private ? 'private' : opts['team-only'] ? 'team' : undefined, team: opts.team || undefined };
 }
 const printTeam = (t) => {
   console.log(`${t.name}  ${t.pages} ${t.pages === 1 ? 'page' : 'pages'}`);
+  for (const f of t.folders ?? []) console.log(`  ${f.path}/${f.team_only ? '  (new pages: the team only)' : ''}`);
   for (const m of t.members) console.log(`  ${m.name}${m.role === 'maintainer' ? '  (maintainer)' : ''}`);
   if (!t.members.length) console.log('  (no members yet: team add ' + t.name + ' USER)');
 };
@@ -425,7 +425,7 @@ const clientCommands = {
     else console.log(`comment ${value} ${op === 'resolve' ? 'resolved' : 'reopened'}`);
   },
   async put([file, note = ''], opts) {
-    if (!file || !existsSync(file)) fail('usage: put FILE_OR_DIR [NOTE] [--private | --team NAME [--team-only]] [--name PATH] [--folder FOLDER] [--base N]');
+    if (!file || !existsSync(file)) fail('usage: put FILE_OR_DIR [NOTE] [--private | [--team NAME] [--team-only]] [--name PATH] [--folder FOLDER] [--base N]');
     const isFolder = statSync(file).isDirectory();
     const defaultName = isFolder ? (noteSlug(basename(resolve(file))) || 'site') + '.html' : basename(file);
     const name = [opts.folder?.replace(/^\/+|\/+$/g, ''), opts.name || defaultName].filter(Boolean).join('/'); // upload to the base name, so out/page.html works
@@ -441,7 +441,10 @@ const clientCommands = {
     const a = await api('PUT', `/api/${isFolder ? 'bundles' : 'artifacts'}/${enc(name)}${q.size ? `?${q}` : ''}`, { body, json: isFolder, auth: 'required' });
     console.log(`published v${a.latest_version}: ${SERVER}${a.url}`);
     console.log(`review:       ${SERVER}/review/${encodePath(a.slug)}`);
-    if (a.team) console.log(`team:         ${a.team}${a.visibility === 'team' ? ' (only its members and admins can read it)' : ' (its members can edit it)'}`);
+    if (a.team) {
+      const access = { private: 'private to you', team: 'only its members and admins can read it', public: 'its members can edit it' };
+      console.log(`team:         ${a.team} (${access[a.visibility]})`);
+    }
     if (a.visibility !== 'public') console.log(`share link:   ${SERVER}${a.share_url}`);
   },
   /**
@@ -458,10 +461,24 @@ const clientCommands = {
   },
   /** Teams: groups of users a page can belong to (README: Teams). */
   async team([op, name, who, ...extra], opts) {
-    const usage = 'usage: team ls | team show TEAM | team create TEAM | team add TEAM USER [--maintainer] | team remove TEAM USER | team delete TEAM | team page PAGE TEAM|none';
-    const takes = { ls: 0, show: 1, create: 1, delete: 1, add: 2, remove: 2, page: 2 }[op];
+    const usage = 'usage: team ls | team show TEAM | team create TEAM | team add TEAM USER [--maintainer] | team remove TEAM USER | team delete TEAM'
+      + ' | team page PAGE TEAM|none | team folder FOLDER TEAM|none [--team-only] | team adopt FOLDER';
+    const takes = { ls: 0, show: 1, create: 1, delete: 1, adopt: 1, add: 2, remove: 2, page: 2, folder: 2 }[op];
     if (takes == null || extra.length || [name, who].filter((x) => x != null).length !== takes) fail(usage);
     const at = name != null ? `/api/teams/${enc(name)}` : '/api/teams';
+    if (op === 'folder') {
+      const q = new URLSearchParams({ folder: name, to: who === 'none' ? '' : who });
+      if (opts['team-only']) q.set('team_only', '1');
+      const f = await api('POST', `/api/folders/team?${q}`, { auth: 'required' });
+      if (opts.json) return printJson(f);
+      return console.log(f.team ? `${f.folder}/ → team ${f.team}: only its members add pages there${f.team_only ? ', and new pages are theirs alone to read' : ''}` : `${f.folder}/ → no team`);
+    }
+    if (op === 'adopt') {
+      const r = await api('POST', `/api/folders/adopt?${new URLSearchParams({ folder: name })}`, { auth: 'required' });
+      if (opts.json) return printJson(r);
+      for (const p of r.pages) console.log(p);
+      return console.log(`${r.pages.length} of your pages in ${r.folder}/ given to team ${r.team}`);
+    }
     if (op === 'page') {
       const a = await api('POST', `/api/artifacts/${enc(name)}/team?to=${who === 'none' ? '' : enc(who)}`, { auth: 'required' });
       if (opts.json) return printJson(a);
@@ -494,11 +511,11 @@ const clientCommands = {
     console.log('\n`types TYPE` prints an example of its content; `types TYPE --json` adds the schema.');
   },
   async new([type, name, file, note = ''], opts) {
-    if (!type || !name || !file || !existsSync(file)) fail('usage: new TYPE NAME CONTENT.json [NOTE] [--private | --team NAME [--team-only]]');
+    if (!type || !name || !file || !existsSync(file)) fail('usage: new TYPE NAME CONTENT.json [NOTE] [--private | [--team NAME] [--team-only]]');
     const a = await putContent(name, { type, content: readJson(file), note, ...accessOptions(opts) });
     if (a.latest_version !== 1) console.log(`'${a.slug}' was there already: this is its v${a.latest_version}`);
     console.log(`${SERVER}${a.url} (${a.type}, v${a.latest_version})`);
-    if (a.visibility === 'private') console.log(`share link: ${SERVER}${a.share_url}`);
+    if (a.visibility !== 'public') console.log(`share link: ${SERVER}${a.share_url}`);
   },
   async content([op, name, file, note = ''], opts) {
     if (!['get', 'put'].includes(op) || !name || (op === 'put' ? !file || !existsSync(file) : file)) {

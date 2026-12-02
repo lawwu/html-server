@@ -15,7 +15,7 @@ import { cliPackage } from './package.js';
 import { SESSION_COOKIE, clearLoginCookie, clearSessionCookie, finishLogin, logoutUrl, sessionCookie, startLogin } from './sso.js';
 import { VIEWS, aboutMarkdown, accountPage, claimPage, claimProblemPage, claimedPage, countLabel, docsMarkdown, editPage, galleryPage, graphPage, markdownPage, pagerNav, personSection, resultsBody, reviewPage, statsPage, usageSection } from './pages.js';
 import { exampleCategories, findExamples } from './examples.js';
-import { encodePath, pageUrl, validatePath } from './paths.js';
+import { encodePath, pageUrl, parentPath, validatePath } from './paths.js';
 import { Store } from './store.js';
 import { TOOLS as MCP_TOOLS } from './mcp.js';
 import { PageDelivery } from './page-delivery.js';
@@ -52,6 +52,12 @@ export const ROUTES = [
     + ' The server writes the page from the type\'s template. Accepts `?note=`, `?visibility=` and `?base=n` as a page upload does'],
   ['POST', '/api/moves', 'movePages', 'owner', 'Move pages atomically: `{"moves":[{"from":"report.html","to":"research/report.html"}]}`. History and share links survive; old addresses redirect'],
   ['GET', '/api/folders', 'folders', 'anyone*', 'Folder choices visible to the viewer'],
+  ['POST', '/api/folders/team', 'folderTeam', 'admin, or a maintainer of the team',
+    'Give a folder to a team: `?folder=handbook&to=NAME`. Only its members then make pages in it or move pages into it, and a page made there starts as the team\'s'
+    + ' (`&team_only=1`: and readable by the team alone). Folders inside follow it; pages already there are untouched. `?to=` (empty) takes it back.'
+    + ' A maintainer may when nobody outside the team has pages in the folder'],
+  ['POST', '/api/folders/adopt', 'adoptFolder', 'member of the folder\'s team',
+    'Give the folder\'s team your pages in it that have no team yet: `?folder=handbook`. Who reads each page stays as it was'],
   ['GET', '/', 'gallery', 'anyone', 'Your pages: browse, filter by `?category=` or `?team=` (a team\'s pages, as you may read them), search (`?q=`, titles rank first, whatever the sort); `?sort=updated|created|views|title` (featured pages stay on top); `?view=list` for the list layout'],
   ['GET', '/stats', 'stats', 'anyone*',
     `Totals, views and uploads over time, the most popular pages (most visits over the last ${POPULAR_WEEKS} weeks; \`?weeks=\` 1-${POPULAR_MAX_WEEKS} or \`all\`), the most edited, tags, recent uploads`],
@@ -124,7 +130,7 @@ export const ROUTES = [
   ['DELETE', `/api/artifacts/${SLUG}/pin`, 'unpin', 'owner or admin', 'Unpin a featured page'],
   ['PUT', `/api/artifacts/${SLUG}`, 'put', 'token',
     'Upload a page, or add a version (yours, your team\'s, or anyone\'s public page under open editing). `?note=` / `X-Note`,'
-    + ' `X-Title`, `X-Visibility: private` (or `team`), `?team=` / `X-Team` (a team you are in: its members may add versions); `?base=n` refuses if the page has moved past version n. The name is exact: a'
+    + ' `X-Title`, `X-Visibility: private` (or `team`), `?team=` / `X-Team` (a team you are in: its members may add versions; a new page in a team\'s folder is that team\'s unless you say otherwise, and only its members make one there); use `?new_visibility=team-or-private` or `private` in place of `visibility` to set access only on creation. The former uses team visibility when the new page has a team, otherwise private. `?base=n` refuses if the page has moved past version n. The name is exact: a'
     + ' new name that another page already answers to (`report` while `report.html` exists) is refused, naming that page.'
     + ' `?rename_from=` your page whose name differs only in case renames it (what `sync` does when a file is renamed so)'],
   ['PUT', '/api/artifacts/?', 'putNoName', 'token', null],
@@ -379,6 +385,15 @@ class Ctx {
     return `${proto === 'https' ? 'https' : 'http'}://${this.req.headers.host || 'localhost'}`;
   }
 
+  uploadAccess() {
+    const newVisibility = this.query.get('new_visibility');
+    return {
+      newVisibility,
+      visibility: newVisibility == null ? this.query.get('visibility') || this.req.headers['x-visibility'] : undefined,
+      team: this.query.get('team') ?? this.req.headers['x-team'],
+    };
+  }
+
   int(name) {
     const v = this.query.get(name);
     if (v == null || v === '') return null;
@@ -492,11 +507,21 @@ const handlers = {
   },
   folders(c) {
     const paths = new Set();
-    for (const a of c.store.explorer(c.viewerId())) {
-      const parts = a.slug.split('/');
-      for (let i = 1; i < parts.length; i++) paths.add(parts.slice(0, i).join('/'));
+    const viewer = c.viewerId();
+    const folders = [...c.store.explorer(viewer).map((a) => parentPath(a.slug)), ...c.store.teamFolderPaths(viewer)];
+    for (const path of folders) {
+      for (let folder = path; folder && !paths.has(folder); folder = parentPath(folder)) paths.add(folder);
     }
     c.json(200, [...paths].sort());
+  },
+  folderTeam(c) {
+    const u = c.user();
+    if (!c.query.has('folder') || !c.query.has('to')) throw new ApiError(400, 'say which folder and team: ?folder=PATH&to=TEAM, or &to= for none');
+    c.json(200, c.store.setFolderTeam(u, c.query.get('folder').replace(/^\/+|\/+$/g, ''), c.query.get('to'), { teamOnly: c.query.get('team_only') === '1' }));
+  },
+  adoptFolder(c) {
+    const u = c.user();
+    c.json(200, c.store.adoptFolder(u.id, (c.query.get('folder') || '').replace(/^\/+|\/+$/g, '')));
   },
   folder(c, { folder }) {
     try { validatePath(folder, { folder: true }); } catch { throw new ApiError(404, 'no such folder'); }
@@ -510,7 +535,7 @@ const handlers = {
     const items = c.store.list(viewer, opts);
     const total = c.store.count(viewer, { folder, recursive, category });
     const found = q ? c.store.count(viewer, { folder, recursive, category, q }) : total;
-    c.listing(items, { q, sort, category, section: 'pages', base: `/${encodePath(folder)}/`, folder, folders,
+    c.listing(items, { q, sort, category, section: 'pages', base: `/${encodePath(folder)}/`, folder, folders, folderTeam: c.store.folderInfo(folder),
       recursive, total, found, page, pages: Math.ceil(found / PAGE_SIZE) });
   },
   async movePages(c) {
@@ -842,8 +867,7 @@ const handlers = {
       bundle,
       title: c.query.get('title') || h['x-title'],
       note: c.query.get('note') || h['x-note'] || '',
-      visibility: c.query.get('visibility') || h['x-visibility'],
-      team: c.query.get('team') ?? h['x-team'],
+      ...c.uploadAccess(),
       source: c.query.get('source') ?? undefined, // set by `sync`, so `--prune` only touches its own pages
       nameKey: c.query.get('name') ?? undefined, //  set by `sync`: the note's bare file name, for [[wikilinks]]
       path: c.query.get('path') ?? undefined, //     set by `sync`: where the note lives in its folder, for the explorer
@@ -897,8 +921,7 @@ const handlers = {
     const res = c.store.putVersion(u.id, slug, renderTyped(type, body.content), {
       create: c.req.method === 'POST',
       note: c.query.get('note') || c.req.headers['x-note'] || '',
-      visibility: c.query.get('visibility') || c.req.headers['x-visibility'],
-      team: c.query.get('team') ?? c.req.headers['x-team'],
+      ...c.uploadAccess(),
       base: c.int('base'),
     });
     c.json(res.latest_version === 1 ? 201 : 200, { ...res, type });

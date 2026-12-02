@@ -169,7 +169,7 @@ test('--version prints the package.json version', async () => {
 
 test('errors are one line with a non-zero exit', async () => {
   let r = (await cli(['put', '/nope.html']));
-  assert.deepEqual([r.code, r.err.trim()], [1, 'error: usage: put FILE_OR_DIR [NOTE] [--private | --team NAME [--team-only]] [--name PATH] [--folder FOLDER] [--base N]']);
+  assert.deepEqual([r.code, r.err.trim()], [1, 'error: usage: put FILE_OR_DIR [NOTE] [--private | [--team NAME] [--team-only]] [--name PATH] [--folder FOLDER] [--base N]']);
   r = (await cli(['whoami'], { HTML_SERVER_HOME: join(dir, 'empty-home') })); // no token anywhere
   assert.equal(r.code, 1);
   assert.match(r.err, /^error: not signed in: run `html-server login`/);
@@ -898,7 +898,7 @@ test('team: make one, add members, publish to it', async () => {
 
   const file = join(dir, 'team-page.html');
   writeFileSync(file, '<title>Team page</title><p>v1</p>');
-  assert.match((await cli(['put', file, '--team-only'], ann)).err, /--team-only needs the team/);
+  assert.match((await cli(['put', file, '--team-only'], ann)).err, /say which team may read/); // outside a team's folder
   assert.match((await cli(['put', file, '--team', 'cli-docs', '--private'], ann)).err, /leave out --team/);
   const out = await ok(['put', file, '--team', 'cli-docs', '--team-only'], ann);
   assert.match(out, /team: {9}cli-docs \(only its members and admins can read it\)/);
@@ -921,6 +921,16 @@ test('team: make one, add members, publish to it', async () => {
   await ok(['import', pages, '--team', 'cli-docs', '--team-only'], ann);
   assert.deepEqual(['kept-private.html', 'made-for-team.html'].map((n) => { const a = store.find(n); return [a.latest_version, a.visibility, a.team]; }),
     [[2, 'private', null], [1, 'team', 'cli-docs']]);
+  // A folder of the team's: its members make pages there, which start as the team's.
+  assert.notEqual((await cli(['team', 'folder', 'cli-handbook', 'cli-docs'], ben)).code, 0); // a maintainer's to give
+  assert.match(await ok(['team', 'folder', 'cli-handbook', 'cli-docs', '--team-only'], ann), /cli-handbook\/ → team cli-docs: only its members add pages there, and new pages are theirs alone to read/);
+  assert.match(await ok(['team', 'show', 'cli-docs'], ben), /^ {2}cli-handbook\/ {2}\(new pages: the team only\)$/m);
+  assert.match(await ok(['put', file, '--folder', 'cli-handbook'], ben), /team: {9}cli-docs \(only its members and admins can read it\)/);
+  const outsider = { HTML_SERVER_TOKEN: store.createUser('team-cy') };
+  assert.match((await cli(['put', file, '--folder', 'cli-handbook', '--name', 'theirs.html'], outsider)).err, /is the cli-docs team's folder/);
+  store.putVersion(store.userForToken(ann.HTML_SERVER_TOKEN).id, 'cli-handbook/older.html', Buffer.from('<p>from before</p>'), { team: '' });
+  assert.match(await ok(['team', 'adopt', 'cli-handbook'], ann), /^cli-handbook\/older\.html\n1 of your pages in cli-handbook\/ given to team cli-docs$/m);
+  assert.match(await ok(['team', 'folder', 'cli-handbook', 'none'], ann), /cli-handbook\/ → no team/);
   assert.match(await ok(['team', 'remove', 'cli-docs', 'team-ben'], ben), /team-ben is no longer in cli-docs/); // leaving
   assert.notEqual((await cli(['put', file], ben)).code, 0);
   assert.match(await ok(['team', 'delete', 'cli-docs'], boss), /deleted team cli-docs/);

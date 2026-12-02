@@ -252,6 +252,16 @@ test('teams over MCP: publish to a team, list teams, set team visibility', async
   assert.equal((await fetch(`${url}/api/artifacts/team/mcp.md`)).status, 404);
   assert.equal((await fetch(`${url}/api/artifacts/team/mcp.md`, { headers: { Authorization: `Bearer ${mate}` } })).status, 200);
   assert.equal(data(await call('get_page', { name: 'team/mcp.md' })).team, 'mcp-docs');
+  store.setFolderTeam(me, 'mcp-handbook', 'mcp-docs', { teamOnly: true });
+  const inherited = data(await call('publish_page', { name: 'mcp-handbook/note.md', markdown: '# Inherited' }));
+  assert.deepEqual([inherited.team, inherited.visibility], ['mcp-docs', 'team']);
+  const typed = data(await call('create_from_type', { name: 'mcp-handbook/typed.html', type: 'dashboard', content: { title: 'Counts', tiles: [{ label: 'Notes', value: 2 }] } }));
+  assert.deepEqual([typed.team, typed.visibility], ['mcp-docs', 'team']);
+  const personal = data(await call('publish_page', { name: 'mcp-handbook/personal.md', markdown: '# Solo', public: false }));
+  assert.equal(personal.visibility, 'private');
+  const updated = data(await call('publish_page', { name: 'mcp-handbook/personal.md', markdown: '# Second version' }));
+  assert.equal(updated.visibility, 'private');
+
   assert.equal((await call('publish_page', { name: 'team/other.md', markdown: '# x', team: 'not-mine' })).isError, true);
   const open = data(await call('publish_page', { name: 'team/open.md', markdown: '# Open', team: 'mcp-docs', public: true }));
   assert.deepEqual([open.visibility, open.team], ['public', 'mcp-docs']);

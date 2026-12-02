@@ -18,6 +18,8 @@ HTML Server publishes pages, keeps their versions, and links them into a shared 
 
 **Member**: A user in a team. Members add versions to the team's pages and read the ones only the team may read. A **maintainer** is a member who also adds and removes members.
 
+**Team folder**: A folder given to a team. Only the team's members make pages in it or move pages into it, and a page made there starts as the team's. It never decides who reads a page.
+
 **Visibility**: Who may read a page: everyone (public), its team's members and admins (team), or its owner alone (private). The owner always may.
 
 **Share link**: A revocable link granting access to one active page and its authorized assets. A deployment requiring single sign-on also requires the viewer to sign in.

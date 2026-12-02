@@ -43,8 +43,8 @@ export function openUpload({ files = [], folder = '', maxBytes, maxFiles, onUplo
     <datalist id="upload-folders"></datalist>
     <label>Version note <input name="note" placeholder="optional: what changed" autocomplete="off"></label>
     <label class="upload-private"><input type="checkbox" name="private"> Private: only you, and whoever you send its share link.
-      Otherwise a new page is public, and a new version keeps its page's setting.</label>
-    <div class="upload-team" hidden><label>Team <select name="team"><option value="">No team</option></select></label>
+      New pages use the folder’s visibility default. Existing pages keep their visibility.</label>
+    <div class="upload-team" hidden><label>Team <select name="team"><option value="">Use page or folder default</option></select></label>
       <label><input type="checkbox" name="teamOnly" disabled> Only the team and admins can read it. Its members can add versions either way.</label></div>
     <label class="move-signin">Sign-in token <input name="token" type="password" autocomplete="off"></label>
     <p class="upload-status" role="status"></p>
@@ -75,16 +75,16 @@ export function openUpload({ files = [], folder = '', maxBytes, maxFiles, onUplo
     if (!request.current) return;
     request.finish();
     const select = form.elements.team, chosen = select.value;
-    select.replaceChildren(new Option('No team', ''), ...teams.map((t) => new Option(t.name, t.name)));
-    select.value = teams.some((t) => t.name === chosen) ? chosen : '';
+    select.replaceChildren(new Option('Use page or folder default', ''), new Option('No team', 'none'), ...teams.map((t) => new Option(t.name, t.name)));
+    select.value = chosen === 'none' || teams.some((t) => t.name === chosen) ? chosen : '';
     teamBox.dataset.teams = teams.length;
     sync();
   }
   const access = () => {
     const team = form.elements.team.value, alone = form.elements.private.checked;
     form.elements.team.disabled = alone || writing.pending;
-    form.elements.teamOnly.disabled = alone || !team || writing.pending;
-    if (alone || !team) form.elements.teamOnly.checked = false;
+    form.elements.teamOnly.disabled = alone || team === 'none' || writing.pending;
+    if (alone || team === 'none') form.elements.teamOnly.checked = false;
   };
   form.elements.team.onchange = form.elements.private.onchange = () => access();
 
@@ -145,7 +145,10 @@ export function openUpload({ files = [], folder = '', maxBytes, maxFiles, onUplo
       const q = new URLSearchParams();
       if (note) q.set('note', note);
       if (privatePage) q.set('visibility', 'private');
-      else if (team) { q.set('team', team); if (teamOnly) q.set('visibility', 'team'); }
+      else {
+        if (team) q.set('team', team === 'none' ? '' : team);
+        if (teamOnly) q.set('visibility', 'team');
+      }
       if (row.kind === 'bundle') {
         const files = [];
         for (const file of row.file.members) {

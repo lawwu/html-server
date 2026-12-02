@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { makeServer } from '../src/server.js';
-import { sqliteOnly, testDatabase } from './fixture.js';
+import { onPostgres, sqliteOnly, testDatabase } from './fixture.js';
 
 let dir, db, store, server, base, admin, alice, bob, carol;
 
@@ -305,4 +305,145 @@ test('a list asks once whose team pages its viewer reads, however long it is', a
   assert.equal(store.list(id).length, 5);
   assert.equal(store.list(id, { q: 'zebra' }).length, 5);
   assert.equal(asked.length, 2); // one each
+});
+
+test('a folder can be a team\'s: its members make pages there, which start as the team\'s', async () => {
+  await docsTeam();
+  const give = (folder, to, token, more = '') => req('POST', `/api/folders/team?folder=${folder}&to=${to}${more}`, { token });
+  await put('handbook/old.html', '<p>from before</p>', alice);
+  await put('handbook/carols.html', '<p>carol was here first</p>', carol);
+
+  // Who may give a folder to a team: an admin, or a maintainer of it when nobody outside the team has pages there.
+  assert.equal((await give('handbook', 'docs', bob))[0], 403); // a member, not a maintainer
+  assert.equal((await give('handbook', 'docs', carol))[0], 404); // not her team
+  assert.match((await give('handbook', 'docs', alice))[1].error, /has 1 page of people outside docs/);
+  assert.equal((await give('', 'docs', admin))[0], 400);
+  assert.equal((await req('POST', '/api/folders/team?folder=handbook', { token: admin }))[0], 400);
+  assert.deepEqual((await give('handbook', 'docs', admin))[1], { folder: 'handbook', team: 'docs', team_only: false });
+  assert.deepEqual((await req('GET', '/api/teams/docs', { token: bob }))[1].folders, [{ path: 'handbook', team_only: false }]);
+
+  // Pages already there are as they were; a new one is its members' to make, and the team's.
+  assert.equal((await req('GET', '/api/artifacts/handbook/old.html'))[1].team, null);
+  assert.equal((await put('handbook/carols.html', '<p>v2</p>', carol))[0], 200); // her page is still hers
+  assert.match((await put('handbook/new.html', '<p>x</p>', carol))[1].error, /'handbook\/' is the docs team's folder: only its members add pages there/);
+  assert.equal((await put('handbook/deep/er/new.html', '<p>x</p>', carol))[0], 403); // folders inside follow it
+  assert.equal((await put('handbook/by-admin.html', '<p>x</p>', admin))[0], 403); // an admin outside the team, too
+  let [s, a] = await put('handbook/deep/guide.html', '<p>x</p>', bob);
+  assert.deepEqual([s, a.team, a.visibility, a.owner], [201, 'docs', 'public', 'bob']);
+  assert.equal((await put('handbook/deep/guide.html', '<p>v2</p>', alice))[0], 200); // so the team edits it
+  [, a] = await put('handbook/mine.html', '<p>x</p>', bob, '?team=&visibility=private'); // said otherwise
+  assert.deepEqual([a.team, a.visibility], [null, 'private']);
+  assert.equal((await req('POST', '/api/artifacts/handbook/copy.html/duplicate', { token: carol, body: '{"to":"handbook/copy2.html"}' }))[0], 404);
+  assert.equal((await req('POST', '/api/artifacts/handbook/old.html/duplicate', { token: carol, body: '{"to":"handbook/copy.html"}' }))[0], 403);
+
+  // Moving a page in is making one there; within the folder, or out of it, is the owner's as ever.
+  await put('loose.html', '<p>x</p>', carol);
+  const move = (from, to, token) => req('POST', '/api/moves', { token, body: JSON.stringify({ moves: [{ from, to }] }) });
+  assert.equal((await move('loose.html', 'handbook/loose.html', carol))[0], 403);
+  assert.equal((await move('handbook/carols.html', 'handbook/deep/carols.html', carol))[0], 200);
+  assert.equal((await move('handbook/deep/carols.html', 'elsewhere/carols.html', carol))[0], 200);
+  await put('bobs.html', '<p>x</p>', bob);
+  [s, a] = await move('bobs.html', 'handbook/bobs.html', bob);
+  assert.deepEqual([s, a.results[0].team], [200, null]); // it keeps its own team and readers
+
+  // Members give the team their pages already there; who reads each stays as it was.
+  assert.equal((await req('POST', '/api/folders/adopt?folder=handbook', { token: carol }))[0], 403);
+  assert.deepEqual((await req('POST', '/api/folders/adopt?folder=handbook', { token: alice }))[1], { folder: 'handbook', team: 'docs', pages: ['handbook/old.html'] });
+  assert.deepEqual((await req('POST', '/api/folders/adopt?folder=handbook/deep', { token: bob }))[1].pages, []); // only pages in that folder
+  [, a] = await req('GET', '/api/artifacts/handbook/old.html');
+  assert.deepEqual([a.team, a.visibility], ['docs', 'public']);
+  assert.equal((await req('POST', '/api/folders/adopt?folder=elsewhere', { token: alice }))[0], 404);
+
+  // Its page says whose it is.
+  assert.match((await req('GET', '/handbook/', { raw: true }))[1], /The <a href="\/\?team=docs">docs<\/a> team's folder: its members add pages here\./);
+  assert.match((await req('GET', '/handbook/deep/', { raw: true }))[1], /team's folder \(with <a href="\/handbook\/">handbook<\/a>\)/);
+
+  // Team-only folders: a new page is the team's alone, unless its maker says otherwise.
+  assert.deepEqual((await give('handbook/internal', 'docs', alice, '&team_only=1'))[1], { folder: 'handbook/internal', team: 'docs', team_only: true });
+  [, a] = await put('handbook/internal/notes.html', '<p>x</p>', bob);
+  assert.deepEqual([a.team, a.visibility], ['docs', 'team']);
+  assert.equal((await req('GET', '/api/artifacts/handbook/internal/notes.html', { token: carol }))[0], 404);
+  [, a] = await put('handbook/internal/open.html', '<p>x</p>', bob, '?visibility=public');
+  assert.deepEqual([a.team, a.visibility], ['docs', 'public']);
+  [, a] = await move('handbook/internal/notes.html', 'handbook/notes.html', bob); // moving it changes nobody's access
+  assert.equal(a.results[0].visibility, 'team');
+
+  // Another team's maintainer can't carve a folder out of it; taking it back is its maintainers' or an admin's.
+  await req('POST', '/api/teams', { token: admin, body: '{"name":"ops","maintainers":["carol"]}' });
+  assert.match((await give('handbook/ops', 'ops', carol))[1].error, /is the docs team's folder: one of its maintainers or an admin/);
+  assert.equal((await give('handbook', '', carol))[0], 403);
+  assert.equal((await give('handbook/deep', '', alice))[0], 404); // it only follows handbook/
+  assert.deepEqual((await give('handbook/internal', '', alice))[1], { folder: 'handbook/internal', team: 'docs', team_only: false });
+  // Without the team, its folders are anyone's again.
+  await req('DELETE', '/api/teams/docs', { token: admin });
+  assert.equal((await put('handbook/new.html', '<p>x</p>', carol))[0], 201);
+});
+
+test('adoption follows the effective team and reports the requested subtree', async () => {
+  await docsTeam();
+  const boss = store.userForToken(admin), owner = store.userForToken(alice);
+  store.createTeam(boss, 'ops');
+  const root = '𠀀-guides', sub = root + '/notes';
+  const personal = sub + '/draft.md', other = sub + '/ops/draft.md', shared = sub + '/ops/docs/draft.md';
+  for (const slug of [personal, other, shared]) store.putVersion(owner.id, slug, '# draft');
+  store.setFolderTeam(owner, root, 'docs');
+  const deep = root + '/' + 'a/'.repeat(104) + 'note.md';
+  assert.equal(store.folderTeam(deep).path, root);
+  store.setFolderTeam(boss, sub + '/ops', 'ops');
+  store.setFolderTeam(boss, sub + '/ops/docs', 'docs');
+
+  assert.deepEqual(store.adoptFolder(owner.id, sub), { folder: sub, team: 'docs', pages: [personal, shared] });
+  assert.equal(store.find(other).team, null);
+  assert.deepEqual(store.adoptFolder(owner.id, root).pages, []);
+  assert.deepEqual(store.list(null, { folder: sub, recursive: false }).map((a) => a.slug), [personal]);
+});
+
+test('folder assignments respect enclosing maintainers, empty folders and visibility defaults', async () => {
+  await docsTeam();
+  const boss = store.userForToken(admin), owner = store.userForToken(alice);
+  store.createTeam(boss, 'ops');
+  store.setTeamMember(boss, 'ops', 'bob', 'maintainer');
+  store.setFolderTeam(boss, 'library', 'ops', { teamOnly: true });
+  store.setFolderTeam(boss, 'library/guides', 'docs');
+  assert.throws(() => store.setFolderTeam(owner, 'library/guides', 'docs', { teamOnly: true }), /maintainers or an admin/);
+  const [, html] = await req('GET', '/library/guides/', { token: alice, raw: true });
+  assert.match(html, /docs<\/a> team's folder/);
+  assert.equal((await req('GET', '/library/guides/', { token: carol }))[0], 404);
+  assert.deepEqual((await req('GET', '/api/folders', { token: alice }))[1], ['library', 'library/guides']);
+  assert.deepEqual(store.setFolderTeam(owner, 'library/guides', ''), { folder: 'library/guides', team: 'ops', team_only: true });
+
+  // A create-only access preference is resolved at write time, including for clients that send a legacy fallback.
+  const createAccess = '?new_visibility=team-or-private&visibility=private';
+  const [, inherited] = await put('library/note.md', '# First', bob, createAccess);
+  assert.deepEqual([inherited.team, inherited.visibility], ['ops', 'team']);
+  await req('POST', '/api/artifacts/library/note.md/visibility?to=public', { token: bob });
+  assert.equal((await put('library/note.md', '# Second', bob, createAccess))[1].visibility, 'public');
+  assert.equal((await put('library/invalid.md', '# Invalid', bob, '?new_visibility=invalid'))[0], 400);
+
+  const member = store.userForToken(bob);
+  for (const [team, visibility] of [['docs', 'team'], ['', 'private']]) {
+    const page = store.putVersion(member.id, 'library/' + visibility + '.md', '# notes', { team });
+    assert.deepEqual([page.team, page.visibility], [team || null, visibility]);
+  }
+});
+
+test('folder decisions use the database’s comparison for Unicode names', async () => {
+  await docsTeam();
+  const boss = store.userForToken(admin), owner = store.userForToken(alice);
+  const first = '𠀀-Café', equivalent = '𠀀-CAFE\u0301';
+  const page = first + '/notes.md';
+  store.putVersion(store.userForToken(carol).id, page, '# notes');
+  assert.throws(() => store.setFolderTeam(owner, first, 'docs'), /outside docs/);
+  if (onPostgres) {
+    assert.throws(() => store.setFolderTeam(owner, equivalent, 'docs'), /outside docs/);
+    store.setFolderTeam(boss, equivalent, 'docs');
+    const mine = store.putVersion(owner.id, first + '/own.md', '# notes', { team: '' });
+    assert.deepEqual(store.adoptFolder(owner.id, equivalent).pages, [mine.slug]);
+  } else {
+    store.createTeam(boss, 'ops');
+    store.setFolderTeam(boss, 'Équipe', 'docs');
+    store.setFolderTeam(boss, 'équipe', 'ops');
+    store.putVersion(owner.id, 'Équipe/guide.md', '# guide');
+    assert.throws(() => store.movePages(owner.id, [{ from: 'Équipe/guide.md', to: 'équipe/guide.md' }]), /only its members move/);
+  }
 });

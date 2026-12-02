@@ -367,6 +367,15 @@ export class PostgresDatabase {
     if (script.length) this.raw(script.join(';\n'));
   }
 
+  // ICU can equate path segments of different lengths (e.g. composed accents).
+  // Split on actual slashes before comparing the requested ancestor.
+  folderFilter(folder, recursive) {
+    const depth = folder.split('/').length;
+    const parts = "string_to_array(a.slug, '/')";
+    return [`(${parts})[1:${depth}] = string_to_array(?, '/') COLLATE NOCASE`
+      + ` AND cardinality(${parts}) ${recursive ? '>' : '='} ?`, [folder, recursive ? depth : depth + 1]];
+  }
+
   prepare(sql) {
     const text = translate(sql);
     const query = (args) => (text ? this.raw(text, args) : []);
