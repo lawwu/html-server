@@ -1327,6 +1327,34 @@ html-server teams                                # the teams you're in; `team sh
   `publish_page` and `create_from_type`: a new page is then the team's alone unless the
   call also says `public: true`.
 
+#### Team folders
+
+A folder can be a team's, so that its members are the only ones who add pages there:
+
+```bash
+html-server team folder handbook docs            # an admin, or a maintainer of docs
+html-server team folder handbook/internal docs --team-only   # new pages there start as the team's alone
+html-server put runbook.html --folder handbook   # a member: the page is the docs team's, with no --team
+html-server team adopt handbook                  # give the team your pages that were already there
+html-server team folder handbook none            # take the folder back
+```
+
+- **Making pages there is the team's.** Only its members create a page in the folder or
+  move one into it, admins included. Folders inside follow it, unless one is given to a
+  team of its own.
+- **A page made there starts as the team's**, so its members can edit it; in a
+  `--team-only` folder it also starts readable by the team alone. The uploader can say
+  otherwise (`--team`, `--private`, `X-Visibility`).
+- **Who reads a page is still the page's own setting.** A folder never changes a page's
+  readers: pages already there are untouched, and a page moved in or out keeps its team
+  and visibility. `team adopt` gives the team your own pages in the folder that have no
+  team; it doesn't change who reads them.
+- **Who gives a folder to a team:** an admin; or a maintainer of the team, when nobody
+  outside the team has pages in the folder and it isn't inside another team's folder.
+- The folder's page says whose it is, and `team show` lists a team's folders. Over HTTP:
+  `POST /api/folders/team?folder=handbook&to=docs` (`&team_only=1`; `&to=` takes it back)
+  and `POST /api/folders/adopt?folder=handbook`.
+
 Team membership is kept here, not read from your identity provider: with single
 sign-on, groups from the provider are not mapped to teams.
 

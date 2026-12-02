@@ -274,6 +274,12 @@ CREATE TABLE IF NOT EXISTS teams (               -- groups of users a page can b
     name TEXT NOT NULL UNIQUE,
     created_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS folder_teams (        -- a folder that is a team's: its members alone make pages there
+    path TEXT PRIMARY KEY COLLATE NOCASE,        -- "docs/runbooks", no slash at either end; folders inside follow it
+    team_id INTEGER NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+    team_only INTEGER NOT NULL DEFAULT 0,        -- pages made there start as their team's alone
+    created_at REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS team_members (
     team_id INTEGER NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -888,6 +894,7 @@ export class Store {
       created_at: t.created_at,
       role: t.role,
       pages: this.one('SELECT COUNT(*) AS n FROM artifacts WHERE team_id = ?', t.id).n,
+      folders: this.all('SELECT path, team_only FROM folder_teams WHERE team_id = ? ORDER BY path', t.id).map((f) => ({ path: f.path, team_only: !!f.team_only })),
       members: this.all('SELECT u.name, m.role, m.added_at FROM team_members m JOIN users u ON u.id = m.user_id WHERE m.team_id = ? ORDER BY u.name', t.id)
         .map((m) => ({ ...m })),
     };
@@ -936,10 +943,88 @@ export class Store {
       this.run("UPDATE artifacts SET visibility = 'private' WHERE team_id = ? AND visibility = 'team'", t.id);
       this.run('UPDATE artifacts SET team_id = NULL WHERE team_id = ?', t.id);
       this.run('DELETE FROM team_members WHERE team_id = ?', t.id);
+      this.run('DELETE FROM folder_teams WHERE team_id = ?', t.id);
       this.run('DELETE FROM teams WHERE id = ?', t.id);
     });
     this.changed();
     return { deleted: t.name };
+  }
+
+  // --- team folders ---
+  /**
+   * The team whose folder a page or folder path is in: the nearest folder above it (or, for a
+   * folder, itself) that was given to a team, as { path, team, team_id, team_only }; null if none.
+   * It decides who makes pages there and what they start as. Who reads a page is the page's own.
+   */
+  folderTeam(path, { self = false } = {}) {
+    const parts = String(path).split('/');
+    for (let i = self ? parts.length : parts.length - 1; i > 0; i--) {
+      const f = this.one('SELECT f.path, f.team_id, f.team_only, t.name AS team FROM folder_teams f JOIN teams t ON t.id = f.team_id WHERE f.path = ?',
+        parts.slice(0, i).join('/'));
+      if (f) return { ...f, team_only: !!f.team_only };
+    }
+    return null;
+  }
+
+  /** What a folder's page says of it, to someone who can open the folder: whose it is, if a team's. */
+  folderInfo(folder) {
+    const f = folder ? this.folderTeam(folder, { self: true }) : null;
+    return f ? { folder: f.path, team: f.team, team_only: f.team_only } : null;
+  }
+
+  /**
+   * Give a folder to a team ('' takes it back): from then on only the team's members make
+   * pages in it or move pages into it, and a page made there starts as the team's (and with
+   * `teamOnly`, as its alone). Pages already there are untouched (see adoptFolder). An admin
+   * may; so may a maintainer of the team, of a folder nobody outside the team has pages in,
+   * and which isn't inside another team's folder unless they maintain that team too.
+   */
+  setFolderTeam(user, folder, team, { teamOnly = false } = {}) {
+    validatePath(folder, { folder: true });
+    if (!folder) throw new ApiError(400, 'say which folder: the top level is nobody\'s');
+    const held = this.folderTeam(folder, { self: true }); // this folder's team, or the one it follows
+    const maintains = (teamId) => this.one("SELECT 1 AS ok FROM team_members WHERE team_id = ? AND user_id = ? AND role = 'maintainer'", teamId, user.id);
+    const mayRelease = () => {
+      if (!user.is_admin && held && !maintains(held.team_id)) throw new ApiError(403, `'${held.path}/' is the ${held.team} team's folder: one of its maintainers or an admin changes that`);
+    };
+    if (String(team ?? '').trim() === '') {
+      const own = this.one('SELECT path FROM folder_teams WHERE path = ?', folder);
+      if (!own) throw new ApiError(404, held ? `'${folder}/' follows '${held.path}/', the ${held.team} team's folder` : `'${folder}/' is no team's folder`);
+      mayRelease();
+      this.run('DELETE FROM folder_teams WHERE path = ?', folder);
+      this.changed();
+      return { folder: own.path, team: null, team_only: false };
+    }
+    const t = this.#team(user, team);
+    if (!user.is_admin) {
+      if (t.role !== 'maintainer') throw new ApiError(403, `only a maintainer of '${t.name}' or an admin gives it a folder`);
+      if (held && held.team_id !== t.id) mayRelease();
+      const prefix = `${folder}/`;
+      const others = this.one('SELECT COUNT(*) AS n FROM artifacts a WHERE substr(a.slug, 1, ?) = ? COLLATE NOCASE'
+        + ' AND a.owner_id NOT IN (SELECT m.user_id FROM team_members m WHERE m.team_id = ?)', prefix.length, prefix, t.id).n;
+      if (others) throw new ApiError(409, `'${folder}/' has ${others} ${others === 1 ? 'page' : 'pages'} of people outside ${t.name}: an admin can give it the folder`);
+    }
+    this.run('INSERT INTO folder_teams (path, team_id, team_only, created_at) VALUES (?,?,?,?)'
+      + ' ON CONFLICT(path) DO UPDATE SET team_id = excluded.team_id, team_only = excluded.team_only', folder, t.id, teamOnly ? 1 : 0, now());
+    this.changed();
+    return this.folderInfo(folder);
+  }
+
+  /**
+   * Give the folder's team every page of this user's in it that is no team's yet, so its
+   * members can add versions to them. Who reads each page stays as it was. Returns the names.
+   */
+  adoptFolder(userId, folder) {
+    validatePath(folder, { folder: true });
+    const home = folder ? this.folderTeam(folder, { self: true }) : null;
+    if (!home) throw new ApiError(404, `'${folder}/' is no team's folder`);
+    if (!this.teamIds(userId).has(home.team_id)) throw new ApiError(403, `'${home.path}/' is the ${home.team} team's folder: only its members give it pages`);
+    const prefix = `${folder}/`;
+    const pages = this.all('SELECT a.id, a.slug FROM artifacts a WHERE a.owner_id = ? AND a.team_id IS NULL AND a.state = ?'
+      + ' AND substr(a.slug, 1, ?) = ? COLLATE NOCASE ORDER BY a.slug', userId, ACTIVE, prefix.length, prefix);
+    this.tx(() => { for (const p of pages) this.run('UPDATE artifacts SET team_id = ? WHERE id = ?', home.team_id, p.id); });
+    this.changed();
+    return { folder: home.path, team: home.team, pages: pages.map((p) => p.slug) };
   }
 
   /** Lowercase, then check against this deployment's rule. */
@@ -1336,14 +1421,19 @@ export class Store {
       if (a && a.owner_id !== userId && visibility != null && visibility !== a.visibility) {
         throw new ApiError(403, `only ${a.owner} can change the visibility of '${slug}'`);
       }
+      // A new page in a team's folder is that team's to make, and starts as its page.
+      const home = a ? null : this.folderTeam(slug);
+      if (home && !this.teamIds(userId).has(home.team_id)) {
+        throw new ApiError(403, `'${home.path}/' is the ${home.team} team's folder: only its members add pages there`);
+      }
       // The team is the owner's to set, to one they're in ('' for none); kept when not given.
-      let teamId = a ? a.team_id : null;
+      let teamId = a ? a.team_id : home && team == null ? home.team_id : null;
       if (team != null && a && a.owner_id !== userId) {
         if (String(team).trim().toLowerCase() !== (a.team ?? '')) throw new ApiError(403, `only ${a.owner} can change the team of '${slug}'`);
       } else if (team != null) {
         teamId = String(team).trim() === '' ? null : this.#memberTeam(userId, team).id;
       }
-      let vis = visibility || (a ? a.visibility : DEFAULT_VISIBILITY);
+      let vis = visibility || (a ? a.visibility : home?.team_only && teamId === home.team_id ? 'team' : DEFAULT_VISIBILITY);
       if (vis === 'team' && teamId == null) {
         if (visibility === 'team') throw new ApiError(400, `say which team may read '${slug}': ?team=NAME (X-Team), one you're in`);
         vis = 'private'; // it was its team's alone, and now has none
@@ -1466,6 +1556,11 @@ export class Store {
         const [was, will] = [a.slug, to].map((s) => (s.match(PAGE_EXT_RE)?.[0] || '').toLowerCase());
         if (was !== will && !(was === '' && /^\.html?$/.test(will))) throw new ApiError(400, 'moving a page must keep its file extension');
         this.checkDestination(a, to);
+        // Into a team's folder from outside it: as for making a page there, its members only.
+        const home = this.folderTeam(to);
+        if (home && home.path.toLowerCase() !== this.folderTeam(a.slug)?.path.toLowerCase() && !this.teamIds(userId).has(home.team_id)) {
+          throw new ApiError(403, `'${home.path}/' is the ${home.team} team's folder: only its members move pages there`);
+        }
         return { a, to };
       });
       for (const { a, to } of changes) {

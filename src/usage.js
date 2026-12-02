@@ -62,6 +62,10 @@ Use a running server:
   team ls | team show TEAM | team page PAGE TEAM|none
                                         your teams; one team's members; give a page of yours to a team you're in
                                         (its members may then edit it), or with none take it back
+  team folder FOLDER TEAM|none [--team-only] | team adopt FOLDER
+                                        make a folder a team's (an admin, or a maintainer of the team): only its
+                                        members add pages there, and a new page is the team's (--team-only: and
+                                        theirs alone to read). adopt: give that team your pages already in it
   team create TEAM | team delete TEAM   (admin) make or delete a team
   team add TEAM USER [--maintainer] | team remove TEAM USER
                                         (a maintainer of the team, or an admin) its members; --maintainer: may do this too

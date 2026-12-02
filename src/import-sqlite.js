@@ -34,6 +34,7 @@ export const TABLES = [
   { name: 'users', key: ['id'] },
   { name: 'teams', key: ['id'] }, // before the pages that belong to them
   { name: 'team_members', key: ['team_id', 'user_id'] },
+  { name: 'folder_teams', key: ['path:text'] },
   { name: 'artifacts', key: ['id'] },
   { name: 'page_addresses', key: ['path:text'] },
   { name: 'moves', key: ['id'] },

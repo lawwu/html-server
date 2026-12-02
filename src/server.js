@@ -52,6 +52,12 @@ export const ROUTES = [
     + ' The server writes the page from the type\'s template. Accepts `?note=`, `?visibility=` and `?base=n` as a page upload does'],
   ['POST', '/api/moves', 'movePages', 'owner', 'Move pages atomically: `{"moves":[{"from":"report.html","to":"research/report.html"}]}`. History and share links survive; old addresses redirect'],
   ['GET', '/api/folders', 'folders', 'anyone*', 'Folder choices visible to the viewer'],
+  ['POST', '/api/folders/team', 'folderTeam', 'admin, or a maintainer of the team',
+    'Give a folder to a team: `?folder=handbook&to=NAME`. Only its members then make pages in it or move pages into it, and a page made there starts as the team\'s'
+    + ' (`&team_only=1`: and readable by the team alone). Folders inside follow it; pages already there are untouched. `?to=` (empty) takes it back.'
+    + ' A maintainer may when nobody outside the team has pages in the folder'],
+  ['POST', '/api/folders/adopt', 'adoptFolder', 'member of the folder\'s team',
+    'Give the folder\'s team your pages in it that have no team yet: `?folder=handbook`. Who reads each page stays as it was'],
   ['GET', '/', 'gallery', 'anyone', 'Your pages: browse, filter by `?category=` or `?team=` (a team\'s pages, as you may read them), search (`?q=`, titles rank first, whatever the sort); `?sort=updated|created|views|title` (featured pages stay on top); `?view=list` for the list layout'],
   ['GET', '/stats', 'stats', 'anyone*',
     `Totals, views and uploads over time, the most popular pages (most visits over the last ${POPULAR_WEEKS} weeks; \`?weeks=\` 1-${POPULAR_MAX_WEEKS} or \`all\`), the most edited, tags, recent uploads`],
@@ -124,7 +130,7 @@ export const ROUTES = [
   ['DELETE', `/api/artifacts/${SLUG}/pin`, 'unpin', 'owner or admin', 'Unpin a featured page'],
   ['PUT', `/api/artifacts/${SLUG}`, 'put', 'token',
     'Upload a page, or add a version (yours, your team\'s, or anyone\'s public page under open editing). `?note=` / `X-Note`,'
-    + ' `X-Title`, `X-Visibility: private` (or `team`), `?team=` / `X-Team` (a team you are in: its members may add versions); `?base=n` refuses if the page has moved past version n. The name is exact: a'
+    + ' `X-Title`, `X-Visibility: private` (or `team`), `?team=` / `X-Team` (a team you are in: its members may add versions; a new page in a team\'s folder is that team\'s unless you say otherwise, and only its members make one there); `?base=n` refuses if the page has moved past version n. The name is exact: a'
     + ' new name that another page already answers to (`report` while `report.html` exists) is refused, naming that page.'
     + ' `?rename_from=` your page whose name differs only in case renames it (what `sync` does when a file is renamed so)'],
   ['PUT', '/api/artifacts/?', 'putNoName', 'token', null],
@@ -498,6 +504,15 @@ const handlers = {
     }
     c.json(200, [...paths].sort());
   },
+  folderTeam(c) {
+    const u = c.user();
+    if (!c.query.has('folder') || !c.query.has('to')) throw new ApiError(400, 'say which folder and team: ?folder=PATH&to=TEAM, or &to= for none');
+    c.json(200, c.store.setFolderTeam(u, c.query.get('folder').replace(/^\/+|\/+$/g, ''), c.query.get('to'), { teamOnly: c.query.get('team_only') === '1' }));
+  },
+  adoptFolder(c) {
+    const u = c.user();
+    c.json(200, c.store.adoptFolder(u.id, (c.query.get('folder') || '').replace(/^\/+|\/+$/g, '')));
+  },
   folder(c, { folder }) {
     try { validatePath(folder, { folder: true }); } catch { throw new ApiError(404, 'no such folder'); }
     const viewer = c.viewerId();
@@ -510,7 +525,7 @@ const handlers = {
     const items = c.store.list(viewer, opts);
     const total = c.store.count(viewer, { folder, recursive, category });
     const found = q ? c.store.count(viewer, { folder, recursive, category, q }) : total;
-    c.listing(items, { q, sort, category, section: 'pages', base: `/${encodePath(folder)}/`, folder, folders,
+    c.listing(items, { q, sort, category, section: 'pages', base: `/${encodePath(folder)}/`, folder, folders, folderTeam: c.store.folderInfo(folder),
       recursive, total, found, page, pages: Math.ceil(found / PAGE_SIZE) });
   },
   async movePages(c) {

@@ -368,11 +368,11 @@ const printJson = (value) => console.log(JSON.stringify(value, null, 2));
 /** --private, --team NAME and --team-only, as an upload's `visibility` and `team` (undefined: not asked for). */
 function accessOptions(opts) {
   if (opts.private && (opts.team || opts['team-only'])) fail('--private is for you alone: leave out --team and --team-only');
-  if (opts['team-only'] && !opts.team) fail('--team-only needs the team: --team NAME --team-only');
   return { visibility: opts.private ? 'private' : opts['team-only'] ? 'team' : undefined, team: opts.team || undefined };
 }
 const printTeam = (t) => {
   console.log(`${t.name}  ${t.pages} ${t.pages === 1 ? 'page' : 'pages'}`);
+  for (const f of t.folders ?? []) console.log(`  ${f.path}/${f.team_only ? '  (new pages: the team only)' : ''}`);
   for (const m of t.members) console.log(`  ${m.name}${m.role === 'maintainer' ? '  (maintainer)' : ''}`);
   if (!t.members.length) console.log('  (no members yet: team add ' + t.name + ' USER)');
 };
@@ -458,10 +458,24 @@ const clientCommands = {
   },
   /** Teams: groups of users a page can belong to (README: Teams). */
   async team([op, name, who, ...extra], opts) {
-    const usage = 'usage: team ls | team show TEAM | team create TEAM | team add TEAM USER [--maintainer] | team remove TEAM USER | team delete TEAM | team page PAGE TEAM|none';
-    const takes = { ls: 0, show: 1, create: 1, delete: 1, add: 2, remove: 2, page: 2 }[op];
+    const usage = 'usage: team ls | team show TEAM | team create TEAM | team add TEAM USER [--maintainer] | team remove TEAM USER | team delete TEAM'
+      + ' | team page PAGE TEAM|none | team folder FOLDER TEAM|none [--team-only] | team adopt FOLDER';
+    const takes = { ls: 0, show: 1, create: 1, delete: 1, adopt: 1, add: 2, remove: 2, page: 2, folder: 2 }[op];
     if (takes == null || extra.length || [name, who].filter((x) => x != null).length !== takes) fail(usage);
     const at = name != null ? `/api/teams/${enc(name)}` : '/api/teams';
+    if (op === 'folder') {
+      const q = new URLSearchParams({ folder: name, to: who === 'none' ? '' : who });
+      if (opts['team-only']) q.set('team_only', '1');
+      const f = await api('POST', `/api/folders/team?${q}`, { auth: 'required' });
+      if (opts.json) return printJson(f);
+      return console.log(f.team ? `${f.folder}/ → team ${f.team}: only its members add pages there${f.team_only ? ', and new pages are theirs alone to read' : ''}` : `${f.folder}/ → no team`);
+    }
+    if (op === 'adopt') {
+      const r = await api('POST', `/api/folders/adopt?${new URLSearchParams({ folder: name })}`, { auth: 'required' });
+      if (opts.json) return printJson(r);
+      for (const p of r.pages) console.log(p);
+      return console.log(`${r.pages.length} of your pages in ${r.folder}/ given to team ${r.team}`);
+    }
     if (op === 'page') {
       const a = await api('POST', `/api/artifacts/${enc(name)}/team?to=${who === 'none' ? '' : enc(who)}`, { auth: 'required' });
       if (opts.json) return printJson(a);
