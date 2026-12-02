@@ -441,7 +441,7 @@ const clientCommands = {
     const a = await api('PUT', `/api/${isFolder ? 'bundles' : 'artifacts'}/${enc(name)}${q.size ? `?${q}` : ''}`, { body, json: isFolder, auth: 'required' });
     console.log(`published v${a.latest_version}: ${SERVER}${a.url}`);
     console.log(`review:       ${SERVER}/review/${encodePath(a.slug)}`);
-    if (a.team) console.log(`team:         ${a.team}${a.visibility === 'team' ? ' (only its members can read it)' : ' (its members can edit it)'}`);
+    if (a.team) console.log(`team:         ${a.team}${a.visibility === 'team' ? ' (only its members and admins can read it)' : ' (its members can edit it)'}`);
     if (a.visibility !== 'public') console.log(`share link:   ${SERVER}${a.share_url}`);
   },
   /**
@@ -465,7 +465,7 @@ const clientCommands = {
     if (op === 'page') {
       const a = await api('POST', `/api/artifacts/${enc(name)}/team?to=${who === 'none' ? '' : enc(who)}`, { auth: 'required' });
       if (opts.json) return printJson(a);
-      return console.log(a.team ? `${a.slug} → team ${a.team} (${a.visibility === 'team' ? 'only its members can read it' : 'its members can edit it'})` : `${a.slug} → no team (${a.visibility})`);
+      return console.log(a.team ? `${a.slug} → team ${a.team} (${a.visibility === 'team' ? 'only its members and admins can read it' : 'its members can edit it'})` : `${a.slug} → no team (${a.visibility})`);
     }
     const result = op === 'ls' ? await api('GET', at, { auth: 'required' })
       : op === 'show' ? await api('GET', at, { auth: 'required' })
@@ -543,7 +543,8 @@ const clientCommands = {
         }
         if (latest?.sha256 === sha) { count.unchanged++; continue; }
         const q = new URLSearchParams({ note: latest ? 'imported (changed)' : 'imported' });
-        for (const [k, v] of Object.entries(access)) if (v) q.set(k, v);
+        // Who reads a page is set when it is made: a page that exists keeps its own (as sync does).
+        if (!latest) for (const [k, v] of Object.entries(access)) if (v) q.set(k, v);
         const a = await api('PUT', `/api/artifacts/${enc(f)}?${q}`, { body, auth: 'required' });
         count[latest ? 'updated' : 'imported']++;
         console.log(`${latest ? 'updated ' : 'imported'}  ${SERVER}${a.url}`);

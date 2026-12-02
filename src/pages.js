@@ -261,13 +261,13 @@ export function countLabel(items, { q = '', total = items.length, found = items.
  * on top whatever the order. A plain GET form, so it works without JS (public/gallery.js
  * re-sorts in place).
  */
-function sortControl({ q, category, view, sort, base = '/', recursive = false }) {
+function sortControl({ q, category, view, sort, base = '/', recursive = false, team = '' }) {
   const current = sort || (q ? SEARCH_SORT : 'updated');
   const options = [[SEARCH_SORT, 'Best match'], ...Object.entries(SORTS)].map(([v, label]) => {
     const off = v === SEARCH_SORT && !q; // only while searching
     return `<option value="${v}"${v === current ? ' selected' : ''}${off ? ' hidden disabled' : ''}>${esc(label)}</option>`;
   }).join('');
-  const keep = Object.entries({ q, category, recursive: recursive ? '1' : '', view: view === 'grid' ? '' : view }).filter(([, v]) => v)
+  const keep = Object.entries({ q, category, team, recursive: recursive ? '1' : '', view: view === 'grid' ? '' : view }).filter(([, v]) => v)
     .map(([k, v]) => `<input type="hidden" name="${k}" value="${esc(v)}">`).join('');
   return `<form class="sort" method="get" action="${esc(base)}">${keep}<label><span>Sort</span><select id="sort" name="sort">${options}</select></label>`
     + '<noscript><button>Go</button></noscript></form>';
@@ -278,11 +278,11 @@ function sortControl({ q, category, view, sort, base = '/', recursive = false })
  * /gallery ("gallery"). Category chips, search, sorting (your pages), grid/list and previews.
  */
 export function galleryPage(items, { q = '', category = '', categories = [], view = 'grid', section = 'pages', total = items.length,
-  found = items.length, explorer = null, sort = '', base: customBase, folder = '', folders = [], recursive = false, page = 1, pages = 1, pager = '' }) {
+  found = items.length, explorer = null, sort = '', base: customBase, folder = '', folders = [], recursive = false, page = 1, pages = 1, pager = '', team = '' }) {
   const base = customBase || (section === 'gallery' ? '/gallery' : '/');
   // Links keep the other settings, so the page works fully without JS.
   const link = (over) => {
-    const p = new URLSearchParams(Object.entries({ q, category, view, sort, recursive: recursive ? '1' : '', ...over }).filter(([k, v]) => v && !(k === 'view' && v === 'grid')));
+    const p = new URLSearchParams(Object.entries({ q, category, team, view, sort, recursive: recursive ? '1' : '', ...over }).filter(([k, v]) => v && !(k === 'view' && v === 'grid')));
     return `${base}${p.size ? `?${p}` : ''}`;
   };
   const chip = (value, label, count) => `<a class="chip${value === category ? ' on' : ''}" data-category="${esc(value)}"
@@ -298,10 +298,11 @@ export function galleryPage(items, { q = '', category = '', categories = [], vie
   const controls = isStaticSite() ? '' : `<form id="search" role="search" data-base="${base}"><input id="q" name="q" value="${esc(q)}" placeholder="${folder ? 'Search this folder' : section === 'gallery' ? 'Search examples' : 'Search pages'}" autocomplete="off" autofocus>
 ${recursive ? '<input type="hidden" name="recursive" value="1">' : ''}
 ${category ? `<input type="hidden" name="category" value="${esc(category)}">` : ''}
+${team ? `<input type="hidden" name="team" value="${esc(team)}">` : ''}
 ${view !== 'grid' ? `<input type="hidden" name="view" value="${esc(view)}">` : ''}
 ${sort ? `<input type="hidden" name="sort" value="${esc(sort)}">` : ''}</form>
 <div class="bar2"><nav class="chips" aria-label="Categories">${chip('', 'All')}${categories.map((c) => chip(c.category, categoryLabel(c.category), c.count)).join('')}</nav>
-<div class="tools">${section === 'pages' ? sortControl({ q, category, view, sort, base, recursive })
+<div class="tools">${section === 'pages' ? sortControl({ q, category, view, sort, base, recursive, team })
   + `<button type="button" id="upload" class="select-btn" data-max-bytes="${MAX_BODY_BYTES}" data-max-files="${MAX_BUNDLE_FILES}"${folder ? ` data-folder="${esc(folder)}"` : ''}>Upload</button>`
   + '<button type="button" id="select" class="select-btn">Select</button>' : ''}
 <div class="views" role="group" aria-label="Layout">${toggle('grid', 'Grid view', grid)}${toggle('list', 'List view', list)}</div></div></div>`;

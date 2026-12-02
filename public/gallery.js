@@ -15,6 +15,7 @@ const count = document.getElementById('count');
 const toggles = [...document.querySelectorAll('.vt')];
 const url = new URLSearchParams(location.search);
 const category = url.get('category') || '';
+const team = url.get('team') || ''; // a team's pages: kept through search, sorting, tags and layouts
 const BASE = box.form.dataset.base || '/'; // "/" for your pages, "/gallery" for the examples
 const PREF = 'artifact_gallery_view';
 const SORT_PREF = 'artifact_gallery_sort';
@@ -35,6 +36,7 @@ let view = [url.get('view'), pref()].find((v) => v === 'grid' || v === 'list') |
 function stateParams(q = box.value.trim()) {
   const p = new URLSearchParams();
   if (url.get('recursive') === '1') p.set('recursive', '1');
+  if (team) p.set('team', team);
   if (q) p.set('q', q);
   if (category) p.set('category', category);
   if (view !== 'grid') p.set('view', view);
@@ -68,6 +70,7 @@ function setView(v) {
 function fragmentUrl(q = box.value.trim()) {
   const p = new URLSearchParams({ fragment: '1' });
   if (url.get('recursive') === '1') p.set('recursive', '1');
+  if (team) p.set('team', team);
   if (q) p.set('q', q);
   if (category) p.set('category', category);
   if (sortFor(q)) p.set('sort', sortFor(q));
@@ -180,6 +183,7 @@ document.querySelectorAll('.chip').forEach((chip) => chip.addEventListener('clic
   e.preventDefault();
   const p = new URLSearchParams();
   if (url.get('recursive') === '1') p.set('recursive', '1');
+  if (team) p.set('team', team);
   const q = box.value.trim();
   if (q) p.set('q', q);
   if (chip.dataset.category) p.set('category', chip.dataset.category);

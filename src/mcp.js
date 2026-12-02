@@ -175,7 +175,7 @@ export const TOOLS = [
         content: { type: 'object', description: 'The content, following the type\'s schema' },
         note: { type: 'string', description: 'One line on what this is' },
         public: { type: 'boolean', description: 'List the page publicly (default false: private)' },
-        team: { type: 'string', description: 'A team you are in (see list_teams). A new page is then readable by that team only (with public: true, by everyone) and its members can add versions' },
+        team: { type: 'string', description: 'A team you are in (see list_teams). A new page is then readable by that team and the server\'s admins only (with public: true, by everyone) and its members can add versions' },
       },
       required: ['type', 'name', 'content'],
     },
@@ -233,7 +233,7 @@ export const TOOLS = [
   {
     name: 'set_page_visibility',
     title: 'Change page visibility',
-    description: 'Change an existing page to public, team or private without uploading content or creating a version. Owner only. Public pages appear in the gallery and can be read by anyone allowed into the deployment; single sign-on restrictions still apply. A team page is read only by the members of its team, who can also add versions to it: pass `team` (one of the user\'s, see list_teams) if the page has none yet. When fewer people may read a page than before, its old share links are revoked. Only make a page public when the user asks to share it publicly.',
+    description: 'Change an existing page to public, team or private without uploading content or creating a version. Owner only. Public pages appear in the gallery and can be read by anyone allowed into the deployment; single sign-on restrictions still apply. A team page is read only by the members of its team and the server\'s admins; its members can also add versions to it: pass `team` (one of the user\'s, see list_teams) if the page has none yet. When fewer people may read a page than before, its old share links are revoked. Only make a page public when the user asks to share it publicly.',
     inputSchema: {
       type: 'object',
       properties: { name: exactPageArg, visibility: { type: 'string', enum: ['public', 'team', 'private'] },
@@ -251,7 +251,7 @@ export const TOOLS = [
   {
     name: 'list_teams',
     title: 'List teams',
-    description: 'The teams the signed-in user is in: groups of users a page can belong to. A page given to a team (publish_page or create_from_type with `team`, or set_page_visibility) can be edited by its members, and read only by them when its visibility is "team". Returns each team with the user\'s role, and how many members and pages it has.',
+    description: 'The teams the signed-in user is in: groups of users a page can belong to. A page given to a team (publish_page or create_from_type with `team`, or set_page_visibility) can be edited by its members, and read only by them and the server\'s admins when its visibility is "team". Returns each team with the user\'s role, and how many members and pages it has.',
     inputSchema: { type: 'object', properties: {}, required: [] },
     annotations: { readOnlyHint: true },
     async run() { return api('GET', '/api/teams', { auth: 'required' });
@@ -272,7 +272,7 @@ export const TOOLS = [
         notebook: { type: 'string', description: 'A Jupyter notebook\'s JSON, as saved (for .ipynb names); its saved outputs are shown, nothing runs' },
         note: { type: 'string', description: 'One line on what changed in this version' },
         public: { type: 'boolean', description: 'List the page publicly (default false: private)' },
-        team: { type: 'string', description: 'A team you are in (see list_teams). A new page is then readable by that team only (with public: true, by everyone) and its members can add versions' },
+        team: { type: 'string', description: 'A team you are in (see list_teams). A new page is then readable by that team and the server\'s admins only (with public: true, by everyone) and its members can add versions' },
         base_version: { type: 'integer', description: 'The version you started from; the upload is refused if someone has added a newer one since' },
       },
       required: ['name'],
@@ -300,7 +300,7 @@ export const TOOLS = [
         ...(a.team ? { team: a.team } : {}),
         url: `${SERVER}${a.url}`,
         ...(a.visibility === 'private' && a.share_url ? { share_url: `${SERVER}${a.share_url}`, note: 'Private: send the share_url to let someone else open it.' } : {}),
-        ...(a.visibility === 'team' && a.share_url ? { share_url: `${SERVER}${a.share_url}`, note: `Only the ${a.team} team can read it; send the share_url to let someone outside the team open it.` } : {}),
+        ...(a.visibility === 'team' && a.share_url ? { share_url: `${SERVER}${a.share_url}`, note: `Only the ${a.team} team and admins can read it; send the share_url to let someone outside the team open it.` } : {}),
         review_url: `${SERVER}/review/${enc(a.slug)}`,
       };
     },

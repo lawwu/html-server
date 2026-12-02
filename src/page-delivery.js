@@ -277,7 +277,8 @@ export class PageDelivery {
         const doc = withBase(body, `/pages/${encodePath(written)}${n < latest ? `?v=${n}` : ''}`);
         if (doc) { body = doc; based = true; }
       }
-      if (this.#sso) body = withAssetLinks(body, page.share_id);
+      // A team's own page too: its readers open it by its share link, in a tab that sends no token.
+      if (this.#sso || page.visibility === 'team') body = withAssetLinks(body, page.share_id);
     }
     // A page that keeps data gets the script it asks through, wherever it's shown (its own
     // scripts count on it). Only under the page bar or in the site's frame is there anyone
@@ -367,8 +368,8 @@ function withBase(doc, href) {
 }
 
 /**
- * With single sign-on, a page's own requests carry no sign-in (it's sandboxed, so the browser
- * sends no cookie with them): its links to this server's files (/assets/NAME) go by the page's
+ * With single sign-on, or on a team's own page, a page's own requests carry no sign-in (it's
+ * sandboxed, so the browser sends no cookie with them, and never a token): its links to this server's files (/assets/NAME) go by the page's
  * share link (?from=), as a note's do, which is what lets them load. Only addresses on this
  * server, so a share id never goes to another site; one that has a query of its own is left.
  */

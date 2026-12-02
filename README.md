@@ -1233,7 +1233,7 @@ that says `did you mean 'trip-plan.html'?`, and uploading a new `trip-plan` whil
 | Add a version note | add `-H "X-Note: drop rental car"` |
 | Upload under a different name | `curl -T page.html -H "$H" $A/api/artifacts/other-name.html` |
 | Upload as private | add `-H "X-Visibility: private"` |
-| Upload for a team | add `-H "X-Team: docs"` (its members edit it), and `-H "X-Visibility: team"` so only they read it |
+| Upload for a team | add `-H "X-Team: docs"` (its members edit it), and `-H "X-Visibility: team"` so only they and admins read it |
 | View | `$A/pages/trip-plan` · an old version: `?v=1` · the page alone: `?raw=1` |
 | Page data | `curl "$A/api/artifacts/rsvp.html/data?scope=each"` · `curl -X PUT -H "$H" -d '{"scope":"shared","key":"numbers","value":{"signups":4812}}' $A/api/artifacts/dashboard.html/data` |
 | Page types | `curl $A/api/types` · make or change: `curl -X PUT -H "$H" -d '{"type":"slides","content":{...}}' $A/api/artifacts/deck.html/content` · read: `curl $A/api/artifacts/deck.html/content` |
@@ -1276,14 +1276,14 @@ the old capability.
 ### Teams
 
 A team is a group of users that a page can belong to. Its members can add versions to
-the page, and a page can be set so that only they read it. A page still has one owner,
+the page, and a page can be set so that only they and admins read it. A page still has one owner,
 and belongs to at most one team.
 
 ```bash
 html-server team create docs                     # an admin makes the team
 html-server team add docs alice --maintainer     # a maintainer also adds and removes members
 html-server team add docs bob                    # alice can run this too
-html-server put runbook.html --team docs --team-only   # only the team reads it, and its members edit it
+html-server put runbook.html --team docs --team-only   # only the team (and admins) read it; its members edit it
 html-server put guide.html --team docs                 # everyone reads it, the team edits it
 html-server team page plan.html docs             # give a page you own to a team you're in (none: take it back)
 html-server visibility plan.html team            # public | team | private
@@ -1312,8 +1312,9 @@ html-server teams                                # the teams you're in; `team sh
 - **Share links.** A `team` page's share link opens it for anyone who has it, like a
   private page's. Because members can see it, it is replaced whenever fewer people
   should read the page: when the page becomes `team` or `private`, when it changes team,
-  and for every `team` page of a team that someone leaves or is removed from.
-- **Leaving and deleting.** A member can leave (`team remove docs bob`, as bob); pages
+  and for every `team` page of a team that someone leaves or is removed from, or whose
+  member's account is deleted (an admin's account: every `team` page).
+- **Leaving and deleting.** A team can't be called `none`. A member can leave (`team remove docs bob`, as bob); pages
   they own stay the team's until they take them back. Deleting a team (`team delete`, an
   admin) keeps its pages: the `team` ones become private, the rest lose their team.
 - **Files.** A `team` page shows its owner's images and PDFs to the team's members, as a

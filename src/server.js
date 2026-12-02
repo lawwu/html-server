@@ -487,7 +487,7 @@ const handlers = {
     // Counted, not the cards: a listing shows one page of them.
     const total = c.store.count(viewer, { category: category || undefined, team });
     const found = q ? c.store.count(viewer, { q, category: category || undefined, team }) : total;
-    c.listing(items, { q, category, sort, section: 'pages', total, found, page, pages: Math.ceil(found / PAGE_SIZE) },
+    c.listing(items, { q, category, sort, team: team || '', section: 'pages', total, found, page, pages: Math.ceil(found / PAGE_SIZE) },
       () => ({ categories: c.store.categories(null) }));
   },
   folders(c) {

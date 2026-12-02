@@ -862,6 +862,7 @@ export class Store {
     if (!user.is_admin) throw new ApiError(403, 'admin only');
     const n = String(name ?? '').trim().toLowerCase();
     if (!TEAM_NAME.re.test(n)) throw new ApiError(400, `a team's name must be ${TEAM_NAME.hint}`);
+    if (n === 'none') throw new ApiError(400, "'none' means no team (team page PAGE none): pick another name");
     try {
       this.run('INSERT INTO teams (name, created_at) VALUES (?, ?)', n, now());
     } catch (e) {
@@ -1185,8 +1186,12 @@ export class Store {
   deleteUser(name) {
     name = String(name ?? '').trim().toLowerCase();
     this.tx(() => {
-      const u = this.one('SELECT id FROM users WHERE name = ?', name);
+      const u = this.one('SELECT id, is_admin FROM users WHERE name = ?', name);
       if (!u) throw new ApiError(404, 'no such user');
+      // They read their teams' own pages (an admin: every team's), share links included: as
+      // when a member leaves, those links are replaced. Their own pages go with them.
+      if (u.is_admin) for (const { id } of this.all("SELECT id FROM artifacts WHERE visibility = 'team' AND owner_id <> ?", u.id)) this.replaceShare(id);
+      else for (const { team_id: teamId } of this.all('SELECT team_id FROM team_members WHERE user_id = ?', u.id)) this.#replaceTeamShares(teamId);
       for (const { id } of this.all('SELECT id FROM artifacts WHERE owner_id = ?', u.id)) this.search.remove(this, id);
       this.run('DELETE FROM page_data WHERE reader = ?', `u${u.id}`);
       this.run('DELETE FROM users WHERE id = ?', u.id);
@@ -1356,7 +1361,10 @@ export class Store {
         if (!a || a.owner_id === userId) { grants.push(name); continue; }
         const asset = this.asset(name, { data: false });
         if (asset?.owner_id !== a.owner_id) continue;
-        if (!this.canReadAsset(asset, userId)) throw new ApiError(403, 'an editor cannot publish a private asset');
+        // An editor adds no reader to a file: the page shows it already, or everyone may have it.
+        // Reading it through another page (a team's) isn't leave to show it on this one.
+        const shown = this.one('SELECT 1 AS ok FROM asset_grants WHERE artifact_id = ? AND name IN (?, ?)', a.id, name, asset.name);
+        if (!shown && !this.canReadAsset(asset, null)) throw new ApiError(403, 'an editor cannot publish a private asset');
         grants.push(asset.name);
       }
       const namesBefore = a ? this.namesOf(a.id) : [];
@@ -1604,10 +1612,11 @@ export class Store {
       throw new ApiError(400, `sort must be one of ${[...Object.keys(SORTS), ...(q ? [SEARCH_SORT] : [])].join(', ')}`);
     }
     const ranked = q && (!sort || sort === SEARCH_SORT);
+    const reads = this.readsTeams(viewerId); // once for the whole list, not per page
     const [where, args] = this.listFilter(viewerId, { state, owner, team, category, source, folder, recursive });
     if (!q) {
       return this.all(`${SELECT} WHERE ${where} ORDER BY ${PINNED_FIRST}, ${SORT_ORDER[sort || 'updated']} LIMIT ? OFFSET ?`, ...args, limit, offset)
-        .map((r) => this.summarize(r, viewerId));
+        .map((r) => summary(r, viewerId, reads));
     }
     const words = queryWords(q, this.vocabulary());
     const rows = this.search.search(this, {
@@ -1616,7 +1625,7 @@ export class Store {
     // A one-letter search gets no snippets: nearly every word would be marked.
     const texts = words.some((w) => w.word.length > 1) ? this.indexedText(rows.slice(0, snippets).map((r) => r.id)) : new Map();
     return rows.map((r) => {
-      const item = this.summarize(r, viewerId);
+      const item = summary(r, viewerId, reads);
       const snip = texts.has(r.id) ? snippet(texts.get(r.id), words) || null : null;
       // The API gets [brackets] around matched words; cards get the raw markers (HIT, not serialized).
       Object.assign(item, { snippet: snip && bracketHits(snip), title_highlight: bracketHits(r.title_hits) });

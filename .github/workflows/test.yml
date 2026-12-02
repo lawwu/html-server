@@ -68,8 +68,8 @@ jobs:
           grep -E '^# (tests|pass|fail|skipped) ' tap.txt
           skipped=$(grep -E '^# skipped ' tap.txt | awk '{print $3}')
           sqlite_only=$(grep -c '# SKIP SQLite only' tap.txt || true)
-          if [ "$skipped" != "$sqlite_only" ] || [ "$skipped" -gt 3 ]; then
-            echo "expected only the 3 SQLite-only tests to be skipped; $skipped were:"; grep '# SKIP' tap.txt; exit 1
+          if [ "$skipped" != "$sqlite_only" ] || [ "$skipped" -gt 4 ]; then
+            echo "expected only the 4 SQLite-only tests to be skipped; $skipped were:"; grep '# SKIP' tap.txt; exit 1
           fi
           grep -q "^ok .*the driver loads and these tests run against PostgreSQL" tap.txt
 

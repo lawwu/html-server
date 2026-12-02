@@ -37,7 +37,7 @@ Sign this CLI in to a server (saved, so there's nothing to add to your shell pro
 Use a running server:
   put FILE_OR_DIR [NOTE] [--private | --team NAME [--team-only]] [--name PATH] [--folder FOLDER] [--base N]
                                         upload an .html page, .md note or .ipynb notebook; it lives at /pages/<file name>.
-                                        --team NAME: a team you're in may edit it; --team-only: and only they read it
+                                        --team NAME: a team you're in may edit it; --team-only: and only they and admins read it
                                         --base N: refuse if someone added a version after vN
                                         pass a folder with index.html to publish one version of a static site
   types [TYPE]                          page types (slides, dashboard): ready-made pages that draw a JSON document;
@@ -58,7 +58,7 @@ Use a running server:
   history NAME                          every version, with date, author and note
   visibility NAME public|team|private [--team NAME]
                                         change who reads a page without uploading a version (owner only); team: only
-                                        its team (--team gives it one). Fewer readers than before revokes old share links
+                                        its team and admins (--team gives it one). Fewer readers than before revokes old share links
   team ls | team show TEAM | team page PAGE TEAM|none
                                         your teams; one team's members; give a page of yours to a team you're in
                                         (its members may then edit it), or with none take it back
@@ -69,7 +69,8 @@ Use a running server:
   tag add TAG NAME... | tag rm TAG NAME...   tag or untag many pages at once
   tags                                  every tag in use, with counts
   import DIR [--private | --team NAME [--team-only]]
-                                        upload every .html file in DIR (re-runnable: unchanged files are skipped)
+                                        upload every .html file in DIR (re-runnable: unchanged files are skipped;
+                                        --private and --team apply to the pages it creates)
   sync DIR [--private | --team NAME [--team-only]] [--folder FOLDER] [--migrate-paths] [--prune] [--dry-run] [--install-hook]
                                         upload a Markdown/Quartz/Obsidian folder (notes, notebooks, .html, images), recursively;
                                         re-runnable; --prune trashes pages whose file is gone; --install-hook re-syncs

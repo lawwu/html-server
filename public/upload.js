@@ -3,7 +3,7 @@
 // `curl -T diagram.png …/api/assets/`, signed in with the token this site's other forms
 // save. This module runs only in trusted site UI, never inside uploaded content.
 import { browserSignIn } from './signin.js';
-import { singleAction } from './async-state.js';
+import { latestRequest, singleAction } from './async-state.js';
 const PAGE_RE = /\.(html?|md|markdown|ipynb)$/i; // config.js PAGE_EXT_RE
 const ASSET_RE = /\.(png|jpe?g|gif|webp|avif|svg|pdf)$/i; // config.js ASSET_TYPES
 const encodePath = (p) => p.split('/').map(encodeURIComponent).join('/');
@@ -45,7 +45,7 @@ export function openUpload({ files = [], folder = '', maxBytes, maxFiles, onUplo
     <label class="upload-private"><input type="checkbox" name="private"> Private: only you, and whoever you send its share link.
       Otherwise a new page is public, and a new version keeps its page's setting.</label>
     <div class="upload-team" hidden><label>Team <select name="team"><option value="">No team</option></select></label>
-      <label><input type="checkbox" name="teamOnly" disabled> Only the team can read it. Its members can add versions either way.</label></div>
+      <label><input type="checkbox" name="teamOnly" disabled> Only the team and admins can read it. Its members can add versions either way.</label></div>
     <label class="move-signin">Sign-in token <input name="token" type="password" autocomplete="off"></label>
     <p class="upload-status" role="status"></p>
     <div class="move-buttons"><button type="button" data-cancel>Close</button><button type="submit">Upload</button></div>
@@ -62,13 +62,18 @@ export function openUpload({ files = [], folder = '', maxBytes, maxFiles, onUplo
   // The teams the person is in: a page given to one is its members' to edit.
   const teamBox = dialog.querySelector('.upload-team');
   let teamsFor = null;
+  const teamsRead = latestRequest(); // a lookup for a token since replaced never fills the choices
   async function loadTeams() {
     const token = tokenInput.value.trim(), who = auth.session ? 'session' : token || null;
     if (who === teamsFor) return;
     teamsFor = who;
+    const request = teamsRead.start();
     let teams = [];
-    try { if (who) { const r = await auth.request('/api/teams', { token }); if (r.ok) teams = (await r.json()).filter((t) => t.role); } } catch { /* no teams offered */ }
-    if (who !== teamsFor) return;
+    try {
+      if (who) { const r = await auth.request('/api/teams', { token, signal: request.signal }); if (r.ok) teams = (await r.json()).filter((t) => t.role); }
+    } catch { /* no teams offered */ }
+    if (!request.current) return;
+    request.finish();
     const select = form.elements.team, chosen = select.value;
     select.replaceChildren(new Option('No team', ''), ...teams.map((t) => new Option(t.name, t.name)));
     select.value = teams.some((t) => t.name === chosen) ? chosen : '';
@@ -240,7 +245,7 @@ export function openUpload({ files = [], folder = '', maxBytes, maxFiles, onUplo
   picker.onchange = () => { add(picker.files); picker.value = ''; };
   dialog.querySelector('[data-cancel]').onclick = () => { if (!writing.pending) dialog.close(); };
   dialog.addEventListener('cancel', (e) => { if (writing.pending) e.preventDefault(); });
-  dialog.addEventListener('close', () => { current = null; dialog.remove(); });
+  dialog.addEventListener('close', () => { current = null; teamsRead.cancel(); dialog.remove(); });
   current = add;
   document.body.append(dialog);
   dialog.showModal();

@@ -901,7 +901,7 @@ test('team: make one, add members, publish to it', async () => {
   assert.match((await cli(['put', file, '--team-only'], ann)).err, /--team-only needs the team/);
   assert.match((await cli(['put', file, '--team', 'cli-docs', '--private'], ann)).err, /leave out --team/);
   const out = await ok(['put', file, '--team', 'cli-docs', '--team-only'], ann);
-  assert.match(out, /team: {9}cli-docs \(only its members can read it\)/);
+  assert.match(out, /team: {9}cli-docs \(only its members and admins can read it\)/);
   assert.match(out, /share link: {3}http/);
   assert.equal((await fetch(`${url}/api/artifacts/team-page.html`)).status, 404);
   assert.match(await ok(['ls', '--team', 'cli-docs'], ben), /team-page\.html.*\[only team cli-docs\]/);
@@ -912,6 +912,15 @@ test('team: make one, add members, publish to it', async () => {
   assert.match(await ok(['visibility', 'team-page.html', 'public'], ann), /→ public/);
   assert.match(await ok(['team', 'page', 'team-page.html', 'none'], ann), /→ no team \(public\)/);
   assert.match(await ok(['visibility', 'team-page.html', 'team', '--team', 'cli-docs'], ann), /→ team \(cli-docs\)/);
+  // import gives its options to the pages it makes; one that exists keeps who reads it.
+  const pages = join(dir, 'team-import');
+  mkdirSync(pages);
+  writeFileSync(join(pages, 'kept-private.html'), '<p>v1</p>');
+  writeFileSync(join(pages, 'made-for-team.html'), '<p>v1</p>');
+  store.putVersion(store.userForToken(ann.HTML_SERVER_TOKEN).id, 'kept-private.html', Buffer.from('<p>v0</p>'), { visibility: 'private' });
+  await ok(['import', pages, '--team', 'cli-docs', '--team-only'], ann);
+  assert.deepEqual(['kept-private.html', 'made-for-team.html'].map((n) => { const a = store.find(n); return [a.latest_version, a.visibility, a.team]; }),
+    [[2, 'private', null], [1, 'team', 'cli-docs']]);
   assert.match(await ok(['team', 'remove', 'cli-docs', 'team-ben'], ben), /team-ben is no longer in cli-docs/); // leaving
   assert.notEqual((await cli(['put', file], ben)).code, 0);
   assert.match(await ok(['team', 'delete', 'cli-docs'], boss), /deleted team cli-docs/);
