@@ -1,0 +1,122 @@
+# The site
+
+The pages the server draws borrow Quartz's default theme (MIT): its colours, its
+typefaces (Schibsted Grotesk, Source Sans 3, IBM Plex Mono, served from this server under
+the SIL Open Font License, licences in `public/fonts`) and its three-column layout.
+
+- **Top bar** on every page: the title, the running version (linking to its release), the
+  site's sections (Pages, Graph, Stats, Gallery, Docs, About), search, a light/dark switch,
+  and who you're signed in as, with **Sign out**. It's on the review page too.
+- **Left sidebar** under it on every page: an **explorer** of your folders and pages. Every
+  page has the same frame, so nothing shifts as you move between them. The button at the
+  top bar's left hides it and
+  brings it back, and the choice is kept like light/dark; the top bar stays either way. An
+  HTML page in the frame takes the whole width beside it (all of it when it's hidden). On a
+  phone it collapses above the page.
+- **About** (`/about`): why HTML, from Thariq Shihipar's essay [The unreasonable
+  effectiveness of HTML](https://claude.dev/blog/using-claude-code-the-unreasonable-effectiveness-of-html/);
+  why a server for it; and the eight skills of [effective-html](https://github.com/plannotator/effective-html)
+  (agent skills for HTML artifacts), each with its examples in the gallery, one on data or
+  machine learning and one on Claude Code. Each of those examples names its skill at the top.
+- **A random page:** `/random` opens a random page you can see (there's no link to it;
+  bookmark it). `/random?folder=research` or `/random?category=trips` picks one in a
+  folder or with a tag, and `?not=NAME` skips a page.
+- **Search from anywhere:** ⌘K, Ctrl+K or `/` opens a search box with live results;
+  arrows move, Enter opens. ⌘Enter, Ctrl+Enter, ⌘-click or a middle click opens a result in a
+  new tab, an HTML page on its own (under the page bar) rather than in the frame. Inside an HTML page in the frame, ⌘K and Ctrl+K do too. On
+  the home page the same keys go to its own search box, which filters the cards instead,
+  keeping each card's live preview as it is rather than loading it again. Search is typo-tolerant (including in the start of a longer word:
+  "gardn" finds "gardening"), finds other forms of a word ("studies" finds "study"), ranks
+  title matches first and marks the matched words. It also covers text a page writes
+  with JavaScript, tags and aliases. From the terminal: `html-server search WORDS`
+  (`--tag`, `--json`).
+- **Hover previews:** point at a link to another page here to see it: a note or notebook
+  rendered, an HTML page as its title, tags and opening text.
+- **Graph view:** on notes and pages, a live local graph of the pages linked to or from
+  this one (drag, zoom, hover for neighbours, click to open); its expand button opens the
+  graph of every page over the current one.
+- **Light and dark:** follows the system unless you pick one with the switch.
+
+**Pages** (`/`) shows every page as a card with a live preview, filterable by tag chips,
+with live search; the grid/list toggle switches to one compact row per page (remembered in
+that browser; `?view=list` puts it in a link). Previews don't count as views.
+
+**Sort** the pages by **Recently updated** (the default), **Newest**, **Most viewed** or
+**Title A–Z** with the menu beside the layout toggle; while searching, **Best match** is
+the default. The choice is remembered in that browser and `?sort=views` puts it in a link.
+Featured pages stay on top whatever the order, and so, in a search, do pages whose title
+has the words: searching `ACC-18` by **Recently updated** still puts the ACC-18 ticket
+first, then the newer pages that mention it. The same works elsewhere:
+`html-server ls --sort views`, `html-server search WORDS --sort updated`, `?sort=` on
+`/api/artifacts` and `/api/search`, and the MCP `list_pages` and `search_pages` tools.
+
+**Featured pages** are pinned to the top: their own section on the home page, first in
+`html-server ls` (marked `[featured]`) and in lists over the API, in the order they were
+pinned. Pin with `html-server pin NAME` (`unpin` to undo), or press **Select** on the home
+page, tick pages and press **Feature** (**Unfeature** to undo). A page's owner or an admin
+can pin it.
+
+**Tags** label pages. Manual tagging permits at most 20 tags per page. An HTML page's `category` and a note's or
+notebook's frontmatter tags are added automatically, and the chips filter by tag. To tag many pages at once, press
+**Select**, tick the pages, type a tag, and press Add tag or Remove tag; or
+`html-server tag add trips plan.html notes.md` (`tag rm` to remove, `tags` to list them).
+Pages you can't edit are listed and skipped.
+
+**Graph** (`/graph`) is the full graph page: pages as dots sized by their links, links as
+arrows, and tags as small rings joined to their pages, so pages that share a tag cluster
+(switch them off with **Tags**); unconnected pages wait on an outer ring. **Fit** and
+**Full screen** are in the corner. `/graph?page=<name>` shows one page's neighbourhood.
+Links are read from each page's latest version: wikilinks, `/pages/x`, `/x` or a relative
+`x.html`. What each one means is worked out when pages change, the same way for the graph,
+backlinks and a note's links, and each reader sees the links to pages they can see.
+
+**Stats** (`/stats`): views over the last 30 days (with a trend line and the change from the
+30 days before), pages, versions and visitors; views per day and uploads per week; the
+popular and most edited pages, pages per tag, and recent uploads, all counted over the pages
+you can see. Hover any bar for its value, or open "Show as table". **Popular** ranks pages by
+visits over the last 2 weeks, or the period picked beside it (1 week to a year, or all time;
+`?weeks=` takes any number up to 520). A visit counts each visitor once a day per page, so
+reloading a page while you edit it doesn't make it popular; hover a page for its views too.
+
+**API and MCP usage**, for admins, at the bottom of `/stats` (and as JSON at
+`/api/stats/usage`): API calls over the last 30 days by kind of client (MCP tools, the
+CLI, browsers, other HTTP such as curl and scripts), per day, the most used MCP tools and
+CLI commands, the busiest routes and the error rate. The page uses the admin token your
+browser saved (or asks for one). The CLI and MCP label their requests with an
+`X-HTML-Server-Client` header (`cli/<command>`, `mcp/<tool>`), since MCP runs on your
+machine and calls the API like any client. Pick 30 days, 90 days, 1 year or all time; longer
+periods show weekly or monthly bars. Each `/api` request is kept for 90 days as its route's
+pattern, client, status and user (never its query string, body or token), then folded into
+daily totals per client, tool or command and route, which are kept for good: the long-run
+numbers stay, only who made each call goes. MCP calls
+that fail on your machine before reaching the server (not signed in, server down) aren't
+counted.
+
+**People**, in the same section: each signed-in user's API calls (split by kind of client),
+errors, the pages they viewed, and when they were last seen, busiest first, over the period
+picked. A name opens that person's activity: their totals, the pages they viewed (most recent
+first) and the MCP tools and CLI commands they used most; as JSON,
+`/api/stats/usage/people/NAME`. A page the admin can't see themselves (someone else's private
+page, or one in the trash) is counted there but not named. Who viewed which pages is recorded
+only once it's turned on:
+
+```bash
+html-server config track-people on
+```
+
+From then on a view made while signed in also records who made it, kept as long as the view
+(for good), and each person's API calls are kept as daily totals once their details pass the
+90 days. Anonymous visitors stay anonymous. Each user's Account page says that it's on.
+`config track-people off` stops recording; what was recorded stays.
+
+**Gallery** (`/gallery`) shows the example pages that ship in this package's `gallery/`
+folder, read-only, so every install has them and they never mix with your own. In a browser
+tab an example opened from its card shows on its own, with nothing of the site's around it; opened from the sidebar or
+search, or with `?frame=1`, it sits in the site's frame.
+Sixteen of them show the skills of [effective-html](https://github.com/plannotator/effective-html),
+two per skill: filter by **Effective HTML**, or open them from the table on **About**. To make
+one your own, copy it and `html-server put` it.
+
+**Docs** (`/docs`, also `/api`): the command line, MCP and the HTTP API on one page, built
+from the CLI's own usage text, the MCP tool definitions and the route table, so it stays
+current. It's Markdown, with **Copy markdown**, and at `/docs.md` as is.

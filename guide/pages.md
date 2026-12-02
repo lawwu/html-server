@@ -1,0 +1,212 @@
+# What you can host
+
+Every page, whatever its kind, gets versions, search, tags, comments, views, the graph,
+featuring and a stable URL: `/pages/<file name>`, with the extension optional
+(`/pages/trip-plan` finds `trip-plan.html`).
+
+## Publish a folder as one site
+
+Choose **Upload → Publish a folder** in the browser, or pass the folder to the CLI. The folder needs an `index.html` at its root. Stylesheets, scripts, images, fonts, data files, and nested pages keep their relative paths. Use relative URLs in the build (for example, `./assets/main.js`). An address starting with `/` points to the server root.
+
+```bash
+html-server put ./dist "First dashboard" --name reports/dashboard.html
+html-server put ./dist "Update the chart" --name reports/dashboard.html --base 1
+```
+
+The first command publishes one page at `/reports/dashboard.html`. The second creates v2 at the same address. Opening `/reports/dashboard.html?v=1` still loads the original chart. Restoring v1 also restores its files. Publishing a complete folder replaces its file list for the new version. Uploading just an updated entry page keeps the files from the preceding version. Without `--name`, a directory named `dist` publishes as `dist.html`.
+
+Publish the built output. The server serves static files, with the same sandbox and visibility settings as other pages. A folder upload accepts up to 512 files within the server's existing request limit (16 MiB on Node, about 1.9 MiB on Cloudflare, including base64 and JSON). The browser and CLI skip hidden entries and `node_modules`. The CLI also skips symlinks inside the folder.
+
+HTTP clients can send `PUT /api/bundles/<name>.html` with a body like `{"files":[{"path":"index.html","base64":"PHA+SGk8L3A+"}]}`. MCP clients can pass the same `files` array to `publish_page` with the published page name.
+
+## Rich links and embeds
+
+Paste a public page URL into a chat or document that supports link previews to show its title and description. The server reads descriptions from HTML metadata, Markdown frontmatter, or notebook metadata. A URL with `?v=1` describes that version.
+
+To embed a public page in another site, open the page, choose **Latest version** or **Fixed at vN**, then select **Copy embed**. Paste the copied iframe into the destination. Latest follows future publishes. Fixed keeps the selected version, including its bundled files. These public sharing controls apply to deployments that allow anonymous reads.
+
+## Folders and moving pages
+
+Publish under any non-reserved folder, including nested folders:
+
+```bash
+html-server put report.html --folder research
+html-server put report.html --name research/experiments/report.html
+html-server mv research/report.html archive/report.html
+html-server mv archive/report.html research/    # keep the file name
+html-server cp research/report.html drafts/      # a private copy of your own, at v1
+html-server ls --folder research
+html-server sync ~/notes --folder research
+```
+
+A nested page opens at `/research/report.html`; `/pages/research/report.html` also
+works. A page in a folder keeps its file extension in its name (`research/report.html`;
+`research/report` is refused), so no page's name can read as another page's route:
+`/api/artifacts/plan/comments` is always `plan`'s comments. Reading still forgives the
+extension (`/research/report` opens `research/report.html`), and a top-level name may
+leave it off. `/research/` is an automatic contents page with subfolders, search,
+sorting, and grid/list views. It shows direct children by default; **Include
+subfolders** shows descendants, and searches always include them. Folder names also
+become links in the explorer and breadcrumbs. The home page still shows all pages. The
+home page and folders show 48 cards at a time, featured pages first, with **Previous** and
+**Next** under them (`?page=2`); those keep the search, tag, order and layout, and a new
+search or order starts again at page 1. The line above the cards counts every page or match
+you can see, and says which page this is.
+
+Use **Move…** on a page (through its review screen), or **Select → Move…** for a
+selection. The dialog previews destination addresses and lets you choose or type a
+folder. Only owners may move pages. A bulk move either succeeds entirely or changes
+nothing. Occupied addresses are never overwritten; moves keep the file extension (a
+page named without one, like `trip-plan`, takes `.html` into a folder).
+Folders are inferred from their pages, so empty folders are not stored separately.
+
+Moves keep versions, comments, tags, view counts, visibility and share links. Old
+page addresses redirect to the latest address, including version query parameters.
+Old addresses remain reserved until the page is permanently deleted. Publish later
+edits to the current address: writes to an old address are refused. Moves appear in
+History separately from content versions. Each version retains its original base
+address for relative links; restoring a version preserves that base too. An HTML page
+shown away from where it was written (after a move, or through a share link) gets a
+`<base>` at that address, and its links to `#sections` still stay on the page. HTML
+with its own `<base>` keeps that explicit setting.
+
+Sync tracks the original source file separately from the published address, so a
+server-side move survives subsequent syncs and pruning. Renaming a file locally is
+not automatic rename detection: sync treats that as a new source file. Syncing the same
+vault from another checkout or folder keeps the pages an older sync made with flat
+names, as long as the page was synced from that file's path and you can edit it; any
+other page that happens to have the flat name is left alone. Existing flat sync
+addresses can be migrated explicitly:
+
+```bash
+html-server sync ~/notes --migrate-paths --dry-run
+html-server sync ~/notes --migrate-paths
+```
+
+Migration uses the current local folder structure (and optional `--folder`), so it
+also resets earlier server-side moves to that structure. Ordinary sync preserves
+them. Assets keep their existing `/assets/<name>` addresses. Folder pages obey page
+visibility; sharing one private page does not share its folder or siblings. Custom
+folder introductions are not part of this first version.
+
+For HTTP clients, use `POST /api/moves` with
+`{"moves":[{"from":"report.html","to":"research/report.html"}]}`.
+`GET /api/folders` lists visible folders, and `GET /api/artifacts?folder=research`
+filters pages recursively (`&recursive=0` for direct children). MCP supports folder
+paths in `publish_page`, folder filters in search/list, and the `move_pages` tool.
+
+## HTML pages
+
+Any single-file HTML page: reports, explainers, dashboards, small tools. A page's
+JavaScript runs, in a sandbox that keeps it away from the API and your sign-in.
+
+**Opened from a link outside the site** (typed, bookmarked, shared in chat or email, or a link
+inside another page), or from a card on the home page, a page is shown on its own under the
+**page bar**: one slim bar of the site's, then the page as it was written, with the rest of
+the window to itself. **Opened from the site's other links** (the sidebar, search, backlinks, the
+graph), or with `?frame=1`, it sits
+in the site's frame: the top bar and sidebar, a title bar with its
+tags, history, comments, **Copy HTML** and "full page ↗", then the page itself in its own
+design, then its local graph and backlinks. The frame grows to the page's full height, so
+the whole thing scrolls as one page: natively with [responsive
+iframes](https://developer.chrome.com/blog/responsive-iframes) (`frame-sizing:
+content-height`; the server adds the page's opt-in meta tag) where the browser has them,
+otherwise by a small script that reports the page's height. Pages built to fill the window
+(100vh or `height: 100%` layouts, `overflow: hidden`) stay at window height, as does any
+page with `<meta name="html-server-frame" content="window">`. ⌘K inside the page opens
+search, as on every page (unless the page uses those keys itself), and a link it follows
+opens in the tab, so the address, title bar and sidebar go with it; links to a new tab or
+window, and ⌘-clicks, are the browser's as always.
+
+Only browser tabs get the frame or the page bar. Iframes, gallery previews, the review page, curl and
+other clients get the page itself, as does `?raw=1`, and neither the frame nor the bar is counted as a view:
+the page loading inside it is.
+The server tells a link on its own pages from any other by the browser's `Sec-Fetch-Site`
+header, so the address stays the same either way: copying it from a framed page shares the
+page on its own.
+A gallery preview runs the page's scripts and nothing more, whatever `--sandbox-allow`
+adds: a card can't open windows, show alerts or send the gallery's tab elsewhere.
+
+**Gallery cards** take their text and first tag from the page:
+
+```html
+<meta name="description" content="One sentence for the card.">
+<meta name="category" content="data-viz">
+```
+
+**The page bar** has the page's name, whose it is, **Comments** and **Share**. The name opens
+a menu: when it was last edited and which version is on show, **Copy link** (a private page's
+owner gets its share link), **Download**, **Open in site** (the frame), **Page alone**
+(`?raw=1`: the page with nothing of the site's, as a share link, an embed and curl get it) and
+**History**. The page's owner, signed in, also gets **Feature**, **Rename or move…** and
+**Move to trash**, and anyone signed in gets **Duplicate…**: a private copy of their own to
+change, starting at v1 (`html-server cp FROM TO`, or `duplicate_page` over MCP). **Comments**
+opens that version's comments beside the page, to read, add, reply to and resolve without
+leaving it; sign in there with a token, as on the review page. An old version says "v2 of 6 ·
+see current" in the bar. The bar is the site's own page and the page under it stays
+sandboxed, so nothing in the bar (your sign-in, the menu, the comments) is in the page's reach.
+On a phone the bar keeps its buttons as icons.
+
+**Contents sidebar.** Opened on its own (under the page bar, `?raw=1`, or a share link), a page with at least
+3 `<h2>`/`<h3>` headings gets a table of contents: pinned in the left margin when there's
+room (a centred, readable-width article), otherwise a "Contents" button. It highlights the
+section you're reading, and headings without an `id` get one. It's added only at display
+time (`public/toc.js`, in a shadow root so styles can't clash); stored versions, source,
+diffs and search never include it. `<meta name="toc" content="off">` turns it off for a
+page, `?toc=0` for one view, and pages with their own `<nav class="toc">` are left alone.
+
+## Markdown notes
+
+Upload a `.md` file and the server renders it as a page of the site, laid out like a
+Quartz page: breadcrumbs, date and reading time, tag pills, then the note, with a right
+sidebar holding a live local graph, the table of contents and **backlinks** (every page
+linking here, Markdown or HTML).
+
+- **Frontmatter** sets the title, `tags`, `description` and `aliases` (`draft: true` or
+  `publish: false` keeps a note out of `sync`). Without a title, the first `# heading` or
+  the file name is used.
+- **`[[Wikilinks]]`** (`[[Note]]`, `[[Note|text]]`, `[[Note#Heading]]`) resolve by name to
+  notes, notebooks **or** HTML pages, ignoring case. A page in the trash, or one the reader
+  can't see, never takes a link: the next page with that name does. A link to a page that
+  doesn't exist yet is drawn faded, as in Quartz. Ordinary Markdown links to other pages
+  count too, relative paths included: in a synced folder, `../finance/profile.md#savings`
+  goes to the page made of that file, as it does on GitHub or in an editor.
+- **Obsidian/Quartz callouts** (`> [!warning] Title`, foldable with `-` or `+`),
+  `==highlights==`, task lists, tables, and code blocks with syntax highlighting.
+- **Images and PDFs** are assets, embedded with `![[diagram.png]]`, `![[diagram.png|800]]`
+  or `![](img/diagram.png)` (uploaded by `sync`, or `PUT /api/assets/<name>`). Images over
+  3 MB link instead of embedding. An asset is shown to whoever uploaded it and to anyone
+  who can see one of the uploader's pages that shows it, a private note's share link
+  included. Only the owner or an editor who already has access may authorize an asset
+  reference; naming a private file in someone else's public page does not publish it.
+  Owner-authorized references in readable historical versions continue to grant access.
+- **Copy markdown** copies the note's source. Diffs show the Markdown; frontmatter tags
+  follow the note, and tags you add by hand stay.
+- **Edit** (beside Copy markdown, on the current version) opens the note's Markdown beside
+  a preview that follows what you type, drawn by the server as the saved note would be.
+  **Save as new version** (or ⌘S) takes a line on what changed. It never overwrites: if
+  someone saved while you were editing, the save is refused, your text stays where it is,
+  and **Load the current version** lets you carry your changes over by hand. What you typed
+  survives a reload of that tab. Whoever may add versions may edit: the owner, or anyone
+  signed in under [open editing](versions.md#open-editing). A note kept in step with a folder by
+  `sync` is edited in its folder, and a notebook in Jupyter, so neither has the link.
+
+## Jupyter notebooks
+
+Upload an `.ipynb` and it becomes a page like a note, rendered from the notebook as saved:
+
+- **Markdown cells** render as notes do: wikilinks, callouts, headings in the contents
+  sidebar, backlinks, and pasted (`attachment:`) images.
+- **Code cells** are highlighted (Python, JavaScript/TypeScript, shell, SQL and R; other
+  languages plain), with their `In [n]` prompts. The meta line shows the kernel and
+  number of code cells.
+- **Saved outputs:** printed text, `Out [n]` results, HTML (pandas tables; charts like
+  Plotly or Bokeh whose JavaScript is in the output), PNG/JPEG/SVG images, Markdown, JSON,
+  and errors (tracebacks without their terminal colours).
+- **Title, tags and description** come from a first raw cell of YAML frontmatter (as
+  Quarto and Jupytext write it), or the notebook's metadata, else the first `#` heading.
+- **Search** covers Markdown cells, code and short text outputs; **diffs** compare cells,
+  not JSON; **Copy notebook** copies the `.ipynb`. Notebook formats 3 and 4 are read.
+- **Nothing runs:** there's no kernel. Widgets that need one (ipywidgets) show their saved
+  fallback, outputs that load their library from the web when the page opens may not draw
+  inside the sandbox, and LaTeX shows as text.

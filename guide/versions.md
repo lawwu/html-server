@@ -1,0 +1,51 @@
+# Versions, history and review
+
+**Old versions** are always reachable at `/pages/<name>?v=n`. Looking at one, the title bar
+(or, on the raw page, a small badge) says "v2 of 6", with links to the current version and
+the history.
+
+**History** (`/history/<name>`): every version, newest first, with its date, author, note
+and size. Each row links to that version, its changes from the previous one, and the
+review page at that version. **Compare** diffs any two versions side by side: by visible
+text (for notes and notebooks, the Markdown and cells), or the raw source. In the
+terminal: `html-server history NAME` and `html-server diff NAME FROM TO`.
+
+**Review** (`/review/<name>`): the page at the top (drag its bottom edge to resize) and its
+comments for that version underneath, with a version picker, **Show changes**, **History**
+(the same table and Compare, in place) and **Make this version current**. Anyone can read
+a public page's comments; commenting needs a token, pasted once and saved in that browser
+only. The review page asks for changes and history with that token, so a private page's
+work there too, and shows changes sandboxed, like the page. A comment's author or the
+page's owner can resolve or delete it; replies go one level deep.
+
+**Comments waiting on you.** `html-server comments open` lists the open comments on your own
+pages, newest first, each with its replies, the version it was made on and whether the page
+has changed since (`v1 (now v3)`); `comments open NAME` does one page, which may be any you
+can edit. Over MCP that is `list_open_comments`, so an agent can work through feedback: read
+each comment, publish the fix, reply with what changed (`add_comment` with `reply_to`), then
+`resolve_comment`. Over HTTP: `GET /api/comments` (`?page=`, `?since=`).
+
+**Restore never rewrites history:** making v2 current appends a new version that's a copy
+of v2, noted "restored from v2".
+
+## Open editing
+
+By default only a page's owner can upload new versions of it. To let any signed-in user
+add versions to public pages, like a wiki:
+
+```bash
+html-server config editing open
+```
+
+`config editing owner` turns it back off; `config` shows the current setting.
+
+- **Who can do what:** with editing open, anyone signed in can upload a new version of a
+  **public, active** page, or restore an old one. Only the owner can trash or delete a
+  page, change its visibility, or touch a private page. To open a page to some people
+  rather than everyone, give it to a [team](teams.md): that works with editing set either way.
+- **Every version records who uploaded it**, shown in the history, the review page and
+  `html-server history`.
+- **Nothing is ever overwritten.** A bad edit is undone by restoring the previous version.
+- **To avoid stepping on someone else's edit,** upload with `--base N`, the version you
+  started from (`?base=N` or `X-Base: N` over the API). If someone added a version since,
+  the upload is refused with "at v5 now, but you started from v4".

@@ -456,7 +456,7 @@ const clientCommands = {
     console.log(`${a.slug} → ${a.visibility}${a.visibility === 'team' ? ` (${a.team})` : ''}: ${SERVER}${a.url}`);
     if (a.visibility !== 'public') console.log(`share link: ${SERVER}${a.share_url}`);
   },
-  /** Teams: groups of users a page can belong to (README: Teams). */
+  /** Teams: groups of users a page can belong to (guide/teams.md). */
   async team([op, name, who, ...extra], opts) {
     const usage = 'usage: team ls | team show TEAM | team create TEAM | team add TEAM USER [--maintainer] | team remove TEAM USER | team delete TEAM'
       + ' | team page PAGE TEAM|none | team folder FOLDER TEAM|none [--team-only] | team adopt FOLDER';

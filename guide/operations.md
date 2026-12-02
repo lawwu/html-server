@@ -1,0 +1,80 @@
+# Running a server
+
+## Backups and updating
+
+**Back up** with one command. It's safe while the server is running (SQLite takes a
+consistent snapshot without writing to the live file), and the copy is checked before it
+reports success:
+
+```bash
+html-server backup                  # → ~/.html-server/backups/artifacts-<date-time>.db
+html-server backup /mnt/nas/        # or any folder or file path; never overwrites
+html-server backup --keep 14        # then keep only the newest 14 in the backups folder
+```
+
+Backups are readable only by you, and `--keep` deletes only its own timestamped files. For
+a nightly backup, run `html-server backup --keep 14` from cron or launchd. **Restore** by
+stopping the server, copying a backup over `~/.html-server/artifacts.db`, and starting it
+again. On [PostgreSQL](postgresql.md), back up with `pg_dump` instead.
+
+**Update a deployment:**
+
+1. `html-server backup`
+2. `npm install -g github:lawwu/html-server#vX.Y.Z` (or `git checkout vX.Y.Z` in an
+   `npm link`ed clone; `html-server deploy cloudflare` again for Cloudflare; for Docker,
+   see [Docker](docker.md)).
+3. Restart the server with the same flags. On startup it upgrades the database in place;
+   so far every change has only added columns and tables.
+4. `html-server --version`, then open a few pages.
+
+To roll back, reinstall the previous tag and restart. Older versions ignore columns they
+don't know about. Restore the backup only if the data itself went wrong.
+
+## Behind a reverse proxy
+
+Most deployments sit behind something that terminates HTTPS: nginx, Caddy, a cloud load
+balancer, a Kubernetes ingress. The server works out its own address from each request's
+`Host` header and `X-Forwarded-Proto`, which is right when the proxy passes both on. When it
+doesn't (it sends its own backend host name, or drops the scheme), tell the server its
+public address:
+
+```bash
+HTML_SERVER_PUBLIC_URL=https://pages.company.com html-server serve --host 127.0.0.1
+```
+
+It's used for the addresses the server writes (claim links, the install command on
+**Account** and `/docs`, sign-in and sign-out) and, with single sign-on, to recognize the
+site's own pages when a signed-in browser makes a change. Only its scheme, host and port
+count. `X-Forwarded-Host` is never used: anyone can send it, and a cache in front could keep
+a page written for an address of their choosing. Page views count each client by the first
+address in `X-Forwarded-For`.
+
+## Replacing an existing page service
+
+If pages are already being served at `/pages/{slug}` by another service, this server can
+take over without breaking any links:
+
+1. **Import the existing pages.** Each keeps its file name, so `/pages/showstopper-timeline`
+   serves `showstopper-timeline.html` exactly as before. Re-running is safe: unchanged
+   files are skipped and changed ones become new versions.
+
+   ```bash
+   html-server import /path/to/current/pages
+   ```
+
+2. **Try it on a spare port with a backup database** while the current service keeps
+   running, and check a few old links:
+
+   ```bash
+   review_home=$(mktemp -d)
+   html-server backup "$review_home/artifacts.db"
+   HTML_SERVER_HOME="$review_home" html-server serve --host 127.0.0.1 --port 8766
+   ```
+
+3. **Switch over.** Stop the current service, then start this one on the same host and
+   port, e.g. `html-server serve --host 0.0.0.0 --port 8080` (or `--host 127.0.0.1` behind
+   a reverse proxy; the proxy config doesn't change).
+
+Pages are rendered sandboxed, so a page that relied on reading cookies or local storage,
+or on calling its old service's API, will need a look. Plain HTML, CSS and JavaScript pages
+behave the same.

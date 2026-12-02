@@ -97,13 +97,13 @@ Use a running server:
   rm NAME [--purge]                     trash; --purge deletes for good (trash first)
   whoami
   claim-link NAME                       (admin or claims-only) a one-time link that shows NAME a new token in their browser;
-                                        makes the user if needed. For CI: README, "Tokens from a GitHub workflow"
+                                        makes the user if needed. For CI: the guide, "Tokens from a GitHub workflow"
   --json                                structured output for get, types, content, data, trash, share, assets, comments,
                                         ls, find, search, history, tags, diff, views and whoami
   --version                             print the version
 
 Data lives in ${homeDir} (HTML_SERVER_HOME moves it), or in PostgreSQL when
-DATABASE_URL is set to a postgres:// URI (server commands only; see the README).
+DATABASE_URL is set to a postgres:// URI (server commands only; see the guide's PostgreSQL page).
 Behind a proxy that changes the address serve sees, HTML_SERVER_PUBLIC_URL gives it.
 Client commands use the server and token saved by login (or by the first serve on
 this machine). HTML_SERVER_URL and HTML_SERVER_TOKEN override them for one shell.${server ? `\nCurrently: ${server}` : ''}`;

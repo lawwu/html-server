@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // The docs site, for GitHub Pages (.github/workflows/pages.yml), drawn by HTML Server
-// itself: README.md and CHANGELOG.md as notes, the Docs page, and the example gallery.
+// itself: README.md, the guide (guide/*.md) and CHANGELOG.md as notes, the Docs page, and
+// the example gallery.
 // Each page is what the server's own request handler answers (in this process, the way
 // cloudflare/worker.js hands it requests, over a throwaway database holding the two
 // notes), saved as a file, keeping rendering shared with the server. withStaticSite
@@ -22,7 +23,10 @@ import { handleRequest } from '../src/server.js';
 import { Store } from '../src/store.js';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
-const NOTES = ['README.md', 'CHANGELOG.md'];
+// The guide: one note per topic, in the folder the README's Documentation section lists.
+const GUIDE = 'guide';
+const guideNotes = () => readdirSync(join(ROOT, GUIDE)).filter((f) => f.endsWith('.md')).sort().map((f) => `${GUIDE}/${f}`);
+const NOTES = ['README.md', 'CHANGELOG.md', ...guideNotes()];
 // Left in a folder this script built, so the next build may empty it. A dotfile, so
 // Pages doesn't publish it (actions/upload-pages-artifact leaves dotfiles out).
 const MARK = '.html-server-site';
@@ -36,6 +40,7 @@ function siteMap() {
   return new Map([
     ['/pages/README.md', 'index.html'],
     ['/pages/CHANGELOG.md', 'changelog.html'],
+    ...guideNotes().map((f) => [`/${f}`, f.replace(/\.md$/, '.html')]),
     ['/docs', 'docs.html'],
     ['/docs.md', 'docs.md'],
     ['/about', 'about.html'],
@@ -69,6 +74,11 @@ export function linker(from, site, used) {
   const locate = (path) => {
     if (site.has(path)) return site.get(path);
     if (path === '/') return 'index.html'; // the title and breadcrumbs: home
+    if (path === `/${GUIDE}/` || path === `/pages/${GUIDE}`) return 'index.html'; // the guide's folder: the README lists it
+    // A guide note by the other addresses the server answers it at: /pages/guide/NAME (a link
+    // from outside its folder) and /pages/NAME (a link inside a hover preview, found by file name).
+    const note = path.match(/^\/pages\/(?:guide\/)?([\w.-]+\.md)$/)?.[1];
+    if (note && site.has(`/${GUIDE}/${note}`)) return site.get(`/${GUIDE}/${note}`);
     const file = path.match(/^\/_static\/((?:fonts\/)?[\w.-]+)$/)?.[1];
     if (file && existsSync(join(ROOT, 'public', file))) {
       used.add(file);

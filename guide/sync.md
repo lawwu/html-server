@@ -1,0 +1,45 @@
+# Syncing a folder or Quartz repo
+
+`sync` uploads a Quartz repo, an Obsidian vault or any folder of notes, notebooks, HTML
+pages and images, one way:
+
+```bash
+html-server sync ~/github/my-garden --dry-run        # see what would happen
+html-server sync ~/github/my-garden --prune          # upload new and changed files; trash deleted ones
+html-server sync ~/github/my-garden --install-hook   # re-sync on every git commit and pull
+```
+
+- **A Quartz repo is recognised** by its `quartz.config.yaml` (or `.ts`) next to
+  `content/`. Sync then reads `content/` and honours the config's `ignorePatterns`. Any
+  other folder is read as is, skipping hidden folders (`.obsidian`, `.git`,
+  `.ipynb_checkpoints`). File and directory symlinks are skipped, including links inside
+  the selected folder. YAML block and inline exclusion lists are supported; invalid
+  exclusions abort before uploads or pruning. TypeScript configs must use a literal list
+  of quoted strings for `ignorePatterns` and are never executed.
+- **Pages keep their folders:** `plugins/Backlinks.md` becomes `/plugins/Backlinks.md`.
+  `/plugins/` automatically lists the folder's pages and subfolders. Existing synced
+  pages keep their old addresses until you run `sync DIR --migrate-paths`; the old URLs
+  then redirect. A folder's `index.md` remains a regular note in the listing, and
+  `[[features]]` links to `features/index.md`, as it did when sync named it `features.md`.
+- **Assets need unique file names across the folder.** `a/chart.png` and `b/chart.png`
+  both publish as `chart.png`. Sync refuses such collisions before uploading, moving or
+  pruning anything, including in `--dry-run`; it names both files so you can rename one.
+  Names differing only in case or in spaces replaced by dashes also collide.
+- **`[[Wikilinks]]` resolve the way Quartz does:** `[[Backlinks]]` finds the note named
+  Backlinks wherever it lives (the shortest path wins if several do), `[[plugins/Backlinks]]`
+  goes exactly there, `aliases` work, and `[[tags/plugin/emitter]]` goes to that tag.
+  Nested tags (`plugin/emitter`) become `plugin-emitter`.
+- **Re-runnable:** unchanged files are skipped, changed ones become new versions, and
+  drafts stay out. In a git checkout, each new version's note is the commit message that
+  last touched the file.
+- **`--prune`** trashes pages that came from this folder but whose file is gone (they can
+  be restored), however many the folder has; pages uploaded any other way are never
+  touched. An existing empty source folder can be pruned too. A file renamed only in case (`Notes.md` → `notes.md`) renames its page.
+- **`--install-hook`** adds `post-commit` and `post-merge` hooks, so every commit and every
+  `git pull` re-syncs in the background (with `--prune`); output goes to
+  `~/.html-server/sync.log`. Delete the hook files to stop. An existing hook of your own is
+  left alone, and you're shown the line to add.
+
+The repo stays where you write; the server keeps a versioned, searchable, linked copy.
+Tested against Quartz's own documentation: 111 notes and 15 images, every wikilink
+resolving.

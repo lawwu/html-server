@@ -171,7 +171,7 @@ export const ROUTES = [
     'Issue a new token for a user who lost theirs. Their pages are untouched; the old token stops working'],
   ['DELETE', '/api/users/(?<name>[^/]+)', 'deleteUser', 'admin', 'Delete a user and all of their pages'],
   ['POST', '/api/users/(?<name>[^/]+)/claim', 'claimLink', 'admin, or a claims-only token',
-    'A one-time link that shows the user a new token in their browser, making the user if there is none. Returns `claim_path`, `claim_url` and `expires_at`, never the token, so it can run in a CI log (README: Users and admins). A new link replaces an unused one; the old token works until the link is used. With GitHub sign-in on, NAME is a GitHub login, and only someone signed in to GitHub as it gets the token'],
+    'A one-time link that shows the user a new token in their browser, making the user if there is none. Returns `claim_path`, `claim_url` and `expires_at`, never the token, so it can run in a CI log (guide: Users and admins). A new link replaces an unused one; the old token works until the link is used. With GitHub sign-in on, NAME is a GitHub login, and only someone signed in to GitHub as it gets the token'],
   ['GET', '/api/teams', 'listTeams', 'token', 'The teams you are in, with your role, and how many members and pages each has (an admin: every team, `role` null where they are not a member)'],
   ['POST', '/api/teams', 'createTeam', 'admin', 'Make a team: body `{"name": "docs"}`, and optionally `"members": ["alice"]`, `"maintainers": ["bob"]`'],
   ['GET', '/api/teams/(?<team>[^/]+)', 'team', 'member or admin', 'One team: its members and their roles'],
