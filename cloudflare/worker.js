@@ -1,7 +1,7 @@
 // HTML Server on Cloudflare: a Worker that hands every request to one Durable Object,
 // which holds the whole database in its built-in SQLite and runs the same request
 // handler as `html-server serve` (src/server.js). Deploy with `html-server deploy
-// cloudflare` (or `npx wrangler deploy`); see README "Deploy to Cloudflare".
+// cloudflare` (or `npx wrangler deploy`); see guide/cloudflare.md.
 //
 // One Durable Object, so every request sees one consistent database, like the single
 // Node process. Its SQLite holds at most 2 MB per row, so uploads are capped below that,

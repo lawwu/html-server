@@ -1,5 +1,7 @@
 # Page types
 
+## Slides and dashboards
+
 A page type is a ready-made page that draws a small JSON document, its **content**. You
 (or an agent) write only the content; the server writes the page from the type's template.
 A deck or a dashboard is then a few kilobytes of JSON instead of a whole HTML page, every
@@ -13,6 +15,8 @@ one looks the same, and changing it sends only the new content. Two ship with HT
 - **`dashboard`**: headline `tiles` (a value, its change, and whether that's good), bar and
   line `charts` (up to four series, each with a table of its values underneath), sortable
   `tables`, `notes`, and the `sources` behind the numbers.
+
+## Create and update a typed page
 
 ```bash
 html-server types                                  # the types

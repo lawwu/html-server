@@ -2,7 +2,7 @@
 // Object's storage, built on node:sqlite with the same API shape: sql.exec(query,
 // ...bindings) → cursor (toArray, one, rowsWritten), BLOBs back as ArrayBuffers,
 // BEGIN refused, transactionSync for transactions. The real thing is exercised with
-// `npx wrangler dev` (README, "Deploy to Cloudflare").
+// `npx wrangler dev` (guide/cloudflare.md).
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';

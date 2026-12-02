@@ -4,6 +4,8 @@ The pages the server draws borrow Quartz's default theme (MIT): its colours, its
 typefaces (Schibsted Grotesk, Source Sans 3, IBM Plex Mono, served from this server under
 the SIL Open Font License, licences in `public/fonts`) and its three-column layout.
 
+## Navigation and search
+
 - **Top bar** on every page: the title, the running version (linking to its release), the
   site's sections (Pages, Graph, Stats, Gallery, Docs, About), search, a light/dark switch,
   and who you're signed in as, with **Sign out**. It's on the review page too.
@@ -37,6 +39,8 @@ the SIL Open Font License, licences in `public/fonts`) and its three-column layo
   graph of every page over the current one.
 - **Light and dark:** follows the system unless you pick one with the switch.
 
+## Browse and organize pages
+
 **Pages** (`/`) shows every page as a card with a live preview, filterable by tag chips,
 with live search; the grid/list toggle switches to one compact row per page (remembered in
 that browser; `?view=list` puts it in a link). Previews don't count as views.
@@ -62,6 +66,8 @@ notebook's frontmatter tags are added automatically, and the chips filter by tag
 `html-server tag add trips plan.html notes.md` (`tag rm` to remove, `tags` to list them).
 Pages you can't edit are listed and skipped.
 
+## Graph
+
 **Graph** (`/graph`) is the full graph page: pages as dots sized by their links, links as
 arrows, and tags as small rings joined to their pages, so pages that share a tag cluster
 (switch them off with **Tags**); unconnected pages wait on an outer ring. **Fit** and
@@ -69,6 +75,8 @@ arrows, and tags as small rings joined to their pages, so pages that share a tag
 Links are read from each page's latest version: wikilinks, `/pages/x`, `/x` or a relative
 `x.html`. What each one means is worked out when pages change, the same way for the graph,
 backlinks and a note's links, and each reader sees the links to pages they can see.
+
+## Usage and activity
 
 **Stats** (`/stats`): views over the last 30 days (with a trend line and the change from the
 30 days before), pages, versions and visitors; views per day and uploads per week; the
@@ -108,6 +116,8 @@ From then on a view made while signed in also records who made it, kept as long 
 (for good), and each person's API calls are kept as daily totals once their details pass the
 90 days. Anonymous visitors stay anonymous. Each user's Account page says that it's on.
 `config track-people off` stops recording; what was recorded stays.
+
+## Gallery and docs
 
 **Gallery** (`/gallery`) shows the example pages that ship in this package's `gallery/`
 folder, read-only, so every install has them and they never mix with your own. In a browser

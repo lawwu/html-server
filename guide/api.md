@@ -4,6 +4,8 @@ The full reference is the server's own **Docs** page (`/docs`, or `/docs.md`), g
 from the route table. A summary, with `A=http://127.0.0.1:8765` and
 `H="Authorization: Bearer $HTML_SERVER_TOKEN"`:
 
+## Access and page names
+
 **Everything is public by default.** Anyone can browse, open pages, list and search without
 a token. Writes need a token, and only the owner can change or delete a page (unless
 [open editing](versions.md#open-editing) is on).
@@ -19,6 +21,8 @@ uploading, trashing, restoring, purging, tagging, featuring and changing visibil
 so a near miss can't land on some other page: `DELETE $A/api/artifacts/trip-plan` is a 404
 that says `did you mean 'trip-plan.html'?`, and uploading a new `trip-plan` while
 `trip-plan.html` exists is a 409 that says the same.
+
+## Requests with curl
 
 | Do | curl |
 | --- | --- |

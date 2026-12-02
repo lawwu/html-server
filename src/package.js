@@ -11,7 +11,7 @@ import { gzipSync } from 'node:zlib';
 
 const ROOT = new URL('..', import.meta.url);
 /** What goes in, as package.json's "files" says (test/package.test.js checks it against `npm pack`). */
-export const INCLUDE = ['src', 'public', 'gallery', 'types', 'wrangler.toml', 'package.json', 'README.md', 'LICENSE'];
+export const INCLUDE = ['src', 'public', 'gallery', 'types', 'wrangler.toml', 'package.json', 'README.md', 'guide', 'CHANGELOG.md', 'GLOSSARY.md', 'STATE-MACHINES.md', 'LICENSE'];
 const SKIP = [/(^|\/)\./, /^cloudflare\/files\.generated\.js$/];
 const CLOUDFLARE = /^cloudflare\/[^/]+\.js$/; // "cloudflare/*.js"
 const MTIME = 499162500; // 1985-10-26T08:15:00Z, the date npm gives every file it packs

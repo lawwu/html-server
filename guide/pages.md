@@ -58,7 +58,7 @@ selection. The dialog previews destination addresses and lets you choose or type
 folder. Only owners may move pages. A bulk move either succeeds entirely or changes
 nothing. Occupied addresses are never overwritten; moves keep the file extension (a
 page named without one, like `trip-plan`, takes `.html` into a folder).
-Folders are inferred from their pages, so empty folders are not stored separately.
+Folders are inferred from their pages. An explicit team assignment also gives an empty folder a contents page for its members and admins.
 
 Moves keep versions, comments, tags, view counts, visibility and share links. Old
 page addresses redirect to the latest address, including version query parameters.

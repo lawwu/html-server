@@ -49,7 +49,7 @@ test('the tarball holds what `npm pack` would, under package/, with the bin exec
   const pkg = cliPackage();
   assert.equal(pkg.version, VERSION);
   const root = unpack(pkg.data, 'unpacked');
-  for (const rel of ['src/server.js', 'public/style.css', 'LICENSE']) {
+  for (const rel of ['src/server.js', 'public/style.css', 'README.md', 'guide/install.md', 'LICENSE']) {
     assert.deepEqual(readFileSync(join(root, rel)), readFileSync(join(ROOT, rel)), rel); // byte for byte
   }
   assert.ok(statSync(join(root, 'src/cli.js')).mode & 0o100, 'the bin is executable');

@@ -59,7 +59,7 @@ ok "runs as $(in_image id -un)"
 in_image node -e "require('pg-native')" || fail "the PostgreSQL driver doesn't load"
 ok "pg-native loads"
 
-# SQLite, in a named volume, as the README runs it.
+# SQLite, in a named volume, as in guide/docker.md.
 docker volume create "$run-data" >/dev/null
 docker run -d --name "$run-sqlite" ${platform[@]+"${platform[@]}"} -v "$run-data:/data" "$image" >/dev/null
 healthy "$run-sqlite"

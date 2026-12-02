@@ -1,5 +1,7 @@
 # Install and run
 
+## Install the CLI
+
 ```bash
 npm install -g github:lawwu/html-server#latest
 ```
@@ -26,6 +28,8 @@ sign in and it's the same MIT code as here; the **Account** page and `/docs` sho
 command with your server's address. A server on Cloudflare can't offer it (the Worker
 has no copy of its own code to pack), and `/api/cli` gives the GitHub command instead.
 
+## Start the server
+
 **On the machine that runs the server**, start it:
 
 ```bash
@@ -39,6 +43,8 @@ goes in your shell profile. The server binds to 127.0.0.1 by default; pass
 `~/.html-server/artifacts.db` (`HTML_SERVER_HOME` moves the folder, `--db` uses another
 file), outside the code, so reinstalling can't lose it. Or set `DATABASE_URL` to keep it
 in [PostgreSQL](postgresql.md).
+
+## Sign in from another machine
 
 **On any other machine,** or as another user, sign in once:
 

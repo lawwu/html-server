@@ -1,5 +1,7 @@
 # Deploy to Cloudflare
 
+## Deploy a Worker
+
 HTML Server runs anywhere Node 24 runs. It can also run on **Cloudflare Workers**, with no
 server to look after: one command from a clone of the repo (Node 24 and a Cloudflare
 account; the free plan is fine):
@@ -17,6 +19,8 @@ one, it stops there rather than replace the admin token.) `--name NAME` deploys 
 second, separate server. Everything else (the CLI,
 MCP, the API, `sync`) works the same against the `https://….workers.dev` URL; on another
 machine, `html-server login --url URL`.
+
+## Storage and runtime
 
 How it fits: a Worker hands every request to one Durable Object that keeps the whole
 database in its built-in SQLite (with the same full-text search) and runs the same request

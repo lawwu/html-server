@@ -9,6 +9,8 @@ html-server sync ~/github/my-garden --prune          # upload new and changed fi
 html-server sync ~/github/my-garden --install-hook   # re-sync on every git commit and pull
 ```
 
+## Folders, files and links
+
 - **A Quartz repo is recognised** by its `quartz.config.yaml` (or `.ts`) next to
   `content/`. Sync then reads `content/` and honours the config's `ignorePatterns`. Any
   other folder is read as is, skipping hidden folders (`.obsidian`, `.git`,
@@ -29,6 +31,9 @@ html-server sync ~/github/my-garden --install-hook   # re-sync on every git comm
   Backlinks wherever it lives (the shortest path wins if several do), `[[plugins/Backlinks]]`
   goes exactly there, `aliases` work, and `[[tags/plugin/emitter]]` goes to that tag.
   Nested tags (`plugin/emitter`) become `plugin-emitter`.
+
+## Sync changes and install hooks
+
 - **Re-runnable:** unchanged files are skipped, changed ones become new versions, and
   drafts stay out. In a git checkout, each new version's note is the commit message that
   last touched the file.

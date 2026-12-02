@@ -15,6 +15,8 @@ html-server visibility plan.html team            # public | team | private
 html-server teams                                # the teams you're in; `team show docs` lists members
 ```
 
+## Page visibility and permissions
+
 | Visibility | Who reads the page | Who adds versions |
 | --- | --- | --- |
 | `public` | Everyone | The owner, the page's team if it has one, and any signed-in user under [open editing](versions.md#open-editing) |
@@ -69,13 +71,15 @@ html-server team folder handbook none            # take the folder back
   team of its own.
 - **A page made there starts as the team's**, so its members can edit it; in a
   `--team-only` folder it also starts readable by the team alone. The uploader can say
-  otherwise (`--team`, `--private`, `X-Visibility`).
+  otherwise (`--team`, `--private`, `X-Visibility`). Choosing a different team keeps the
+  team-only default. Clearing the team leaves a new page private unless visibility is explicit.
 - **Who reads a page is still the page's own setting.** A folder never changes a page's
   readers: pages already there are untouched, and a page moved in or out keeps its team
   and visibility. `team adopt` gives the team your own pages in the folder that have no
-  team; it doesn't change who reads them.
+  team, wherever that folder’s team governs. Their visibility stays the same.
 - **Who gives a folder to a team:** an admin; or a maintainer of the team, when nobody
-  outside the team has pages in the folder and it isn't inside another team's folder.
+  outside the team has pages in the folder. Replacing another team’s assignment or
+  assigning a folder inside another team’s folder also requires maintaining that team.
 - The folder's page says whose it is, and `team show` lists a team's folders. Over HTTP:
   `POST /api/folders/team?folder=handbook&to=docs` (`&team_only=1`; `&to=` takes it back)
   and `POST /api/folders/adopt?folder=handbook`.

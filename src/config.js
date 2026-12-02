@@ -47,7 +47,7 @@ export const CLAIM_LINK_MINUTES = 15;
 
 // GitHub sign-in for claim links: with a GitHub OAuth app's ID and secret set, a claim link
 // is for a GitHub account, and shows its token only to whoever signs in to GitHub as it
-// (README: Tokens from a GitHub workflow). Set from the environment by `serve`, and by the
+// (guide/users.md#tokens-from-a-github-workflow). Set from the environment by `serve`, and by the
 // Cloudflare Worker from its own: GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET, and optionally
 // GITHUB_CALLBACK_URL (default: this server's /api/claim/callback, as the browser reached
 // it) and GITHUB_URL / GITHUB_API_URL (GitHub Enterprise Server; also the tests' fake GitHub).
@@ -64,7 +64,7 @@ export const githubSignIn = () => GITHUB;
 // Keycloak…): with OIDC_ISSUER, OIDC_CLIENT_ID and OIDC_CLIENT_SECRET set, every page and
 // API call needs a sign-in (a browser session) or an API token, and people make their own
 // token on /account. Set from the environment by `serve` and by the Cloudflare Worker.
-// README: Single sign-on.
+// See guide/sso.md.
 export const SSO_SESSION_HOURS = 12; // a browser session; the provider's own session usually makes signing in again a click
 export const SSO_TOKEN_IDLE_DAYS = 30; // an SSO user's API token stops working after this long without signing in (0: never)
 let SSO = null;

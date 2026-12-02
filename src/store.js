@@ -12,7 +12,7 @@ import {
   PAGE_EXT_RE, POPULAR_WEEKS, SEARCH_SORT, SLUG_HINT, SLUG_RE, SORTS, USERNAME_RULES,
   TEAM_NAME, TEAM_ROLES, VIEW_REPORT_DAYS, VISIBILITIES,
 } from './config.js';
-import { isPagePath, pageUrl, validatePath } from './paths.js';
+import { isPagePath, pageUrl, parentPath, validatePath } from './paths.js';
 import { ACTIVE, NONE, PURGED, TRASHED, transition } from './lifecycle.js';
 import { typedContent } from './types.js';
 import {
@@ -957,13 +957,23 @@ export class Store {
    * It decides who makes pages there and what they start as. Who reads a page is the page's own.
    */
   folderTeam(path, { self = false } = {}) {
-    const parts = String(path).split('/');
-    for (let i = self ? parts.length : parts.length - 1; i > 0; i--) {
-      const f = this.one('SELECT f.path, f.team_id, f.team_only, t.name AS team FROM folder_teams f JOIN teams t ON t.id = f.team_id WHERE f.path = ?',
-        parts.slice(0, i).join('/'));
-      if (f) return { ...f, team_only: !!f.team_only };
+    const ancestors = [];
+    for (let folder = self ? path : parentPath(path); folder; folder = parentPath(folder)) ancestors.push(folder);
+    // Deepest first. One indexed lookup per batch, within Cloudflare's 100 bindings.
+    for (let i = 0; i < ancestors.length; i += 100) {
+      const nearest = this.#nearestAssignment(ancestors.slice(i, i + 100));
+      if (nearest) return nearest;
     }
     return null;
+  }
+
+  #nearestAssignment(paths) {
+    const values = paths.map((_, i) => `(CAST(? AS TEXT), ${i})`).join(',');
+    const rule = this.one(`WITH ancestors(path, distance) AS (VALUES ${values})`
+      + ' SELECT f.path, f.team_id, f.team_only, t.name AS team FROM ancestors a'
+      + ' JOIN folder_teams f ON f.path = a.path COLLATE NOCASE JOIN teams t ON t.id = f.team_id'
+      + ' ORDER BY a.distance LIMIT 1', ...paths);
+    return rule ? { ...rule, team_only: !!rule.team_only } : null;
   }
 
   /** What a folder's page says of it, to someone who can open the folder: whose it is, if a team's. */
@@ -982,49 +992,61 @@ export class Store {
   setFolderTeam(user, folder, team, { teamOnly = false } = {}) {
     validatePath(folder, { folder: true });
     if (!folder) throw new ApiError(400, 'say which folder: the top level is nobody\'s');
-    const held = this.folderTeam(folder, { self: true }); // this folder's team, or the one it follows
-    const maintains = (teamId) => this.one("SELECT 1 AS ok FROM team_members WHERE team_id = ? AND user_id = ? AND role = 'maintainer'", teamId, user.id);
-    const mayRelease = () => {
-      if (!user.is_admin && held && !maintains(held.team_id)) throw new ApiError(403, `'${held.path}/' is the ${held.team} team's folder: one of its maintainers or an admin changes that`);
-    };
-    if (String(team ?? '').trim() === '') {
-      const own = this.one('SELECT path FROM folder_teams WHERE path = ?', folder);
-      if (!own) throw new ApiError(404, held ? `'${folder}/' follows '${held.path}/', the ${held.team} team's folder` : `'${folder}/' is no team's folder`);
-      mayRelease();
-      this.run('DELETE FROM folder_teams WHERE path = ?', folder);
-      this.changed();
-      return { folder: own.path, team: null, team_only: false };
-    }
-    const t = this.#team(user, team);
-    if (!user.is_admin) {
-      if (t.role !== 'maintainer') throw new ApiError(403, `only a maintainer of '${t.name}' or an admin gives it a folder`);
-      if (held && held.team_id !== t.id) mayRelease();
-      const prefix = `${folder}/`;
-      const others = this.one('SELECT COUNT(*) AS n FROM artifacts a WHERE substr(a.slug, 1, ?) = ? COLLATE NOCASE'
-        + ' AND a.owner_id NOT IN (SELECT m.user_id FROM team_members m WHERE m.team_id = ?)', prefix.length, prefix, t.id).n;
-      if (others) throw new ApiError(409, `'${folder}/' has ${others} ${others === 1 ? 'page' : 'pages'} of people outside ${t.name}: an admin can give it the folder`);
-    }
-    this.run('INSERT INTO folder_teams (path, team_id, team_only, created_at) VALUES (?,?,?,?)'
-      + ' ON CONFLICT(path) DO UPDATE SET team_id = excluded.team_id, team_only = excluded.team_only', folder, t.id, teamOnly ? 1 : 0, now());
+    const result = this.tx(() => {
+      const own = this.#nearestAssignment([folder]);
+      const parent = this.folderTeam(folder);
+      const requireMaintainer = (rule) => {
+        if (rule && !user.is_admin && !this.one("SELECT 1 AS ok FROM team_members WHERE team_id = ? AND user_id = ? AND role = 'maintainer'", rule.team_id, user.id)) {
+          throw new ApiError(403, `'${rule.path}/' is the ${rule.team} team's folder: one of its maintainers or an admin changes that`);
+        }
+      };
+      if (String(team ?? '').trim() === '') {
+        if (!own) throw new ApiError(404, parent ? `'${folder}/' follows '${parent.path}/', the ${parent.team} team's folder` : `'${folder}/' is no team's folder`);
+        requireMaintainer(own);
+        this.run('DELETE FROM folder_teams WHERE path = ?', folder);
+        return { folder: own.path, team: parent?.team ?? null, team_only: parent?.team_only ?? false };
+      }
+      const t = this.#team(user, team);
+      if (!user.is_admin) {
+        if (t.role !== 'maintainer') throw new ApiError(403, `only a maintainer of '${t.name}' or an admin gives it a folder`);
+        if (own && own.team_id !== t.id) requireMaintainer(own);
+        if (parent && parent.team_id !== t.id) requireMaintainer(parent);
+        const [where, args] = this.#folderFilter(folder);
+        const others = this.one(`SELECT COUNT(*) AS n FROM artifacts a WHERE ${where}`
+          + ' AND a.owner_id NOT IN (SELECT m.user_id FROM team_members m WHERE m.team_id = ?)', ...args, t.id).n;
+        if (others) throw new ApiError(409, `'${folder}/' has ${others} ${others === 1 ? 'page' : 'pages'} of people outside ${t.name}: an admin can give it the folder`);
+      }
+      this.run('INSERT INTO folder_teams (path, team_id, team_only, created_at) VALUES (?,?,?,?)'
+        + ' ON CONFLICT(path) DO UPDATE SET team_id = excluded.team_id, team_only = excluded.team_only', folder, t.id, teamOnly ? 1 : 0, now());
+      return { folder: own?.path ?? folder, team: t.name, team_only: teamOnly };
+    });
     this.changed();
-    return this.folderInfo(folder);
+    return result;
   }
 
-  /**
-   * Give the folder's team every page of this user's in it that is no team's yet, so its
-   * members can add versions to them. Who reads each page stays as it was. Returns the names.
-   */
+  /** Adopt the caller's unteamed pages in this subtree wherever the same team governs. */
   adoptFolder(userId, folder) {
     validatePath(folder, { folder: true });
-    const home = folder ? this.folderTeam(folder, { self: true }) : null;
-    if (!home) throw new ApiError(404, `'${folder}/' is no team's folder`);
-    if (!this.teamIds(userId).has(home.team_id)) throw new ApiError(403, `'${home.path}/' is the ${home.team} team's folder: only its members give it pages`);
-    const prefix = `${folder}/`;
-    const pages = this.all('SELECT a.id, a.slug FROM artifacts a WHERE a.owner_id = ? AND a.team_id IS NULL AND a.state = ?'
-      + ' AND substr(a.slug, 1, ?) = ? COLLATE NOCASE ORDER BY a.slug', userId, ACTIVE, prefix.length, prefix);
-    this.tx(() => { for (const p of pages) this.run('UPDATE artifacts SET team_id = ? WHERE id = ?', home.team_id, p.id); });
+    const result = this.tx(() => {
+      const home = this.folderTeam(folder, { self: true });
+      if (!home) throw new ApiError(404, `'${folder}/' is no team's folder`);
+      if (!this.teamIds(userId).has(home.team_id)) throw new ApiError(403, `'${home.path}/' is the ${home.team} team's folder: only its members give it pages`);
+      const [where, args] = this.#folderFilter(folder);
+      const candidates = this.all('SELECT a.id, a.slug FROM artifacts a WHERE a.owner_id = ? AND a.team_id IS NULL AND a.state = ?'
+        + ` AND ${where} ORDER BY a.slug`, userId, ACTIVE, ...args);
+      const teams = new Map([[folder, home.team_id]]);
+      const pages = [];
+      for (const page of candidates) {
+        const parent = parentPath(page.slug);
+        if (!teams.has(parent)) teams.set(parent, this.folderTeam(page.slug)?.team_id);
+        if (teams.get(parent) !== home.team_id) continue;
+        this.run('UPDATE artifacts SET team_id = ? WHERE id = ?', home.team_id, page.id);
+        pages.push(page.slug);
+      }
+      return { folder, team: home.team, pages };
+    });
     this.changed();
-    return { folder: home.path, team: home.team, pages: pages.map((p) => p.slug) };
+    return result;
   }
 
   /** Lowercase, then check against this deployment's rule. */
@@ -1392,11 +1414,14 @@ export class Store {
    * `renameFrom`: the uploader's page that this is, renamed in case only (sync sends it).
    * `create`: refuse if a page of this name exists (duplicate or typed-page creation).
    */
-  putVersion(userId, slug, doc, { title, note = '', visibility, team, base, source, nameKey, path, renameFrom, basePath, bundle, restoreFilesFrom, create = false } = {}) {
+  putVersion(userId, slug, doc, { title, note = '', visibility, team, newVisibility, base, source, nameKey, path, renameFrom, basePath, bundle, restoreFilesFrom, create = false } = {}) {
     validatePath(slug);
     if (this.oldAddress(slug)) throw new ApiError(409, 'this address has moved; fetch the current page address before publishing');
     if (visibility != null && !VISIBILITIES.includes(visibility)) {
       throw new ApiError(400, `visibility must be one of ${VISIBILITIES.join(', ')}`);
+    }
+    if (newVisibility != null && !['private', 'team-or-private'].includes(newVisibility)) {
+      throw new ApiError(400, 'new_visibility must be private or team-or-private');
     }
     const text = Buffer.from(doc).toString('utf8');
     const t = now();
@@ -1427,13 +1452,14 @@ export class Store {
         throw new ApiError(403, `'${home.path}/' is the ${home.team} team's folder: only its members add pages there`);
       }
       // The team is the owner's to set, to one they're in ('' for none); kept when not given.
-      let teamId = a ? a.team_id : home && team == null ? home.team_id : null;
+      let teamId = a ? a.team_id : home?.team_id ?? null;
       if (team != null && a && a.owner_id !== userId) {
         if (String(team).trim().toLowerCase() !== (a.team ?? '')) throw new ApiError(403, `only ${a.owner} can change the team of '${slug}'`);
       } else if (team != null) {
         teamId = String(team).trim() === '' ? null : this.#memberTeam(userId, team).id;
       }
-      let vis = visibility || (a ? a.visibility : home?.team_only && teamId === home.team_id ? 'team' : DEFAULT_VISIBILITY);
+      let vis = visibility ?? a?.visibility ?? (home?.team_only ? 'team' : DEFAULT_VISIBILITY);
+      if (!a && newVisibility != null) vis = newVisibility === 'team-or-private' && teamId != null ? 'team' : 'private';
       if (vis === 'team' && teamId == null) {
         if (visibility === 'team') throw new ApiError(400, `say which team may read '${slug}': ?team=NAME (X-Team), one you're in`);
         vis = 'private'; // it was its team's alone, and now has none
@@ -1558,7 +1584,7 @@ export class Store {
         this.checkDestination(a, to);
         // Into a team's folder from outside it: as for making a page there, its members only.
         const home = this.folderTeam(to);
-        if (home && home.path.toLowerCase() !== this.folderTeam(a.slug)?.path.toLowerCase() && !this.teamIds(userId).has(home.team_id)) {
+        if (home && !this.teamIds(userId).has(home.team_id) && home.path !== this.folderTeam(a.slug)?.path) {
           throw new ApiError(403, `'${home.path}/' is the ${home.team} team's folder: only its members move pages there`);
         }
         return { a, to };
@@ -1607,13 +1633,27 @@ export class Store {
     return moved ? page.slug : page.path;
   }
 
+  /** Explicit folders visible through team membership or admin access, including empty ones. */
+  teamFolderPaths(viewerId, folder = '') {
+    if (viewerId == null) return [];
+    const [where, args] = this.#folderFilter(folder);
+    return this.all(`SELECT a.slug FROM (SELECT path AS slug, team_id FROM folder_teams) a WHERE ${TEAM_READER}`
+      + ` AND (a.slug = ? COLLATE NOCASE OR (${where}))`, viewerId, viewerId, folder, ...args).map((r) => r.slug);
+  }
+
   folder(folder, viewerId) {
     validatePath(folder, { folder: true });
-    const prefix = folder ? `${folder}/` : '';
-    const items = this.explorer(viewerId).filter((a) => a.slug.toLowerCase().startsWith(prefix.toLowerCase()));
-    if (folder && !items.length) throw new ApiError(404, 'no such folder');
-    const folders = [...new Set(items.map((a) => a.slug.slice(prefix.length)).filter((p) => p.includes('/')).map((p) => p.split('/')[0]))].sort();
-    return { folders: folders.map((name) => ({ name, path: prefix + name })), total: items.length };
+    const [where, args] = this.listFilter(viewerId, { folder });
+    const items = this.all(`SELECT a.slug FROM artifacts a WHERE ${where}`, ...args);
+    const assigned = this.teamFolderPaths(viewerId, folder);
+    if (folder && !items.length && !assigned.length) throw new ApiError(404, 'no such folder');
+    const depth = folder ? folder.split('/').length : 0;
+    const names = new Set();
+    for (const path of [...items.map((a) => parentPath(a.slug)), ...assigned]) {
+      const child = path.split('/')[depth];
+      if (child) names.add(child);
+    }
+    return { folders: [...names].sort().map((name) => ({ name, path: folder ? folder + '/' + name : name })), total: items.length };
   }
 
   setVisibility(userId, slug, visibility, team) {
@@ -1729,6 +1769,16 @@ export class Store {
     });
   }
 
+  /** Match whole folder segments using the database's name comparison. */
+  #folderFilter(folder, recursive = true) {
+    if (!folder) return [recursive ? '1 = 1' : "instr(a.slug, '/') = 0", []];
+    if (this.db.folderFilter) return this.db.folderFilter(folder, recursive);
+    const prefix = folder + '/';
+    const length = [...prefix].length; // SQL substr counts Unicode characters
+    const where = 'substr(a.slug, 1, ?) = ? COLLATE NOCASE';
+    return recursive ? [where, [length, prefix]] : [where + " AND instr(substr(a.slug, ?), '/') = 0", [length, prefix, length + 1]];
+  }
+
   /** Which pages a list() may give: the SQL condition on `a` (and its owner, `u`) and its values. */
   listFilter(viewerId, { state = ACTIVE, owner, team, category, source, folder, recursive = true } = {}) {
     if (folder != null) validatePath(folder, { folder: true });
@@ -1741,9 +1791,8 @@ export class Store {
     // ?category= is the older name for a tag filter; both match a page's tags.
     if (category) { where += ' AND EXISTS (SELECT 1 FROM tags t WHERE t.artifact_id = a.id AND t.tag = ?)'; args.push(category); }
     if (folder != null) {
-      const prefix = folder ? `${folder}/` : '';
-      where += ' AND substr(a.slug, 1, ?) = ? COLLATE NOCASE'; args.push(prefix.length, prefix);
-      if (!recursive) { where += " AND instr(substr(a.slug, ?), '/') = 0"; args.push(prefix.length + 1); }
+      const [inFolder, params] = this.#folderFilter(folder, recursive);
+      where += ` AND ${inFolder}`; args.push(...params);
     }
     return [where, args];
   }

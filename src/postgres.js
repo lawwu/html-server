@@ -1,5 +1,5 @@
-// PostgreSQL storage, optional: chosen when DATABASE_URL is set (see the README's
-// "PostgreSQL" section). An adapter giving Store the same small synchronous interface
+// PostgreSQL storage, optional: chosen when DATABASE_URL is set (see guide/postgresql.md).
+// An adapter giving Store the same small synchronous interface
 // node:sqlite does (exec, prepare → all/get/run, transaction, close), over pg-native's
 // synchronous libpq calls, and translating the SQL Store writes for SQLite into
 // PostgreSQL's. It is a compatibility layer for this application's queries, not a
@@ -365,6 +365,15 @@ export class PostgresDatabase {
   exec(sql) {
     const script = statements(sql).map(translate).filter(Boolean);
     if (script.length) this.raw(script.join(';\n'));
+  }
+
+  // ICU can equate path segments of different lengths (e.g. composed accents).
+  // Split on actual slashes before comparing the requested ancestor.
+  folderFilter(folder, recursive) {
+    const depth = folder.split('/').length;
+    const parts = "string_to_array(a.slug, '/')";
+    return [`(${parts})[1:${depth}] = string_to_array(?, '/') COLLATE NOCASE`
+      + ` AND cardinality(${parts}) ${recursive ? '>' : '='} ?`, [folder, recursive ? depth : depth + 1]];
   }
 
   prepare(sql) {

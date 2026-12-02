@@ -1,5 +1,7 @@
 # PostgreSQL
 
+## Connect to PostgreSQL
+
 SQLite is the default and needs nothing. To keep the data in PostgreSQL instead (a
 managed database, say, with its own backups), set `DATABASE_URL` for the server and
 its server-side commands:
@@ -27,6 +29,9 @@ html-server create-user alice --admin --save   # PostgreSQL starts with no users
   says which host and database, never the user or password.
 - **First run** doesn't make an admin as it does on SQLite: an empty database may be
   waiting for data to be moved in (below). Or create one with `create-user NAME --admin --save`.
+
+## Migrate from SQLite
+
 - **Moving a SQLite server's data in:** stop the old server (or use a fresh
   `html-server backup`), then, with `DATABASE_URL` set,
 
@@ -49,6 +54,9 @@ html-server create-user alice --admin --save   # PostgreSQL starts with no users
   Anything wrong and none of it is kept. Two things to know: the tables a preview or a
   failed run creates stay (empty) in the database, and a finished import can't be run
   again over its own result, since the database is then in use.
+
+## Running on PostgreSQL
+
 - **Search** works the same way (prefixes, other forms of a word, typos, titles first),
   on PostgreSQL's full-text search: the first 32,768 characters of each page's title,
   name and text are indexed, with accents folded, and the whole text kept for snippets

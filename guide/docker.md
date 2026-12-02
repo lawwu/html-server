@@ -1,5 +1,7 @@
 # Docker
 
+## Run the image
+
 Each release is also an image, **`ghcr.io/lawwu/html-server`**, on Debian 13 (trixie) and
 Node 24, for amd64 and arm64, with the PostgreSQL driver built in. Its tags are the
 version (`0.17.1`), the minor line (`0.17`) and `latest`, the newest release.
@@ -19,6 +21,9 @@ docker run -d --name html-server --restart unless-stopped \
   docker exec html-server html-server create-user alice --admin   # prints the token once
   html-server login                                               # http://127.0.0.1:8765 and that token
   ```
+
+## Configure and update the container
+
 - **The port.** Inside its container the server listens on every interface, so `-p` can
   reach it; `-p 127.0.0.1:8765:8765` then publishes it to this machine only, like
   `serve`'s default. Publish it more widely only behind something like Tailscale.

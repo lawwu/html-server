@@ -476,6 +476,27 @@ test('a search starting with no results reports its newly inserted card', async 
   assert.equal(await page.locator('.card:visible').count(), 1);
 });
 
+test('uploads distinguish the folder default from explicitly choosing no team', async () => {
+  const owner = store.userForToken(token);
+  store.createTeam(owner, 'browser-docs');
+  store.setTeamMember(owner, 'browser-docs', owner.name);
+  store.setFolderTeam(owner, 'browser-handbook', 'browser-docs', { teamOnly: true });
+  await page.addInitScript((t) => { if (window === window.top) localStorage.setItem('artifact_token', t); }, token);
+  await page.goto(base + '/');
+  for (const [name, team] of [['shared.md', 'browser-docs'], ['personal.md', null]]) {
+    await page.locator('#upload').click();
+    const dialog = page.locator('.upload-dialog');
+    await dialog.locator('[name=folder]').fill('browser-handbook');
+    await dialog.locator('input[type=file]:not([webkitdirectory])').setInputFiles({ name, mimeType: 'text/markdown', buffer: Buffer.from('# Notes') });
+    if (!team) await dialog.locator('[name=team]').selectOption({ label: 'No team' });
+    await dialog.getByRole('button', { name: 'Upload', exact: true }).click();
+    await dialog.getByText('Uploaded 1.', { exact: true }).waitFor();
+    const saved = store.find('browser-handbook/' + name);
+    assert.deepEqual([saved.team, saved.visibility], [team, team ? 'team' : 'private']);
+    await dialog.getByRole('button', { name: 'Close' }).click();
+  }
+});
+
 test('uploading a new version refreshes its gallery preview and preserves unchanged previews', async () => {
   const slug = 'preview-refresh.html';
   store.putVersion(store.userForToken(token).id, slug, Buffer.from('<title>Preview draft</title><p>First preview</p>'));

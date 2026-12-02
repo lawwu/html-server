@@ -5,7 +5,7 @@
 #
 #   docker run -d --name html-server -p 127.0.0.1:8765:8765 -v html-server:/data ghcr.io/lawwu/html-server
 #
-# SQLite in the /data volume by default; set DATABASE_URL for PostgreSQL (README: Docker).
+# SQLite in the /data volume by default; set DATABASE_URL for PostgreSQL (guide/docker.md).
 
 # Build: production dependencies only, with pg-native compiled against Debian's libpq.
 FROM node:24.22.3-trixie-slim@sha256:af02d57b57719b9657a45199a79264a9437940cd55b3c7b3fc99615654f124a0 AS build
@@ -28,7 +28,8 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=build /app/node_modules ./node_modules
-COPY package.json LICENSE ./
+COPY package.json README.md CHANGELOG.md GLOSSARY.md STATE-MACHINES.md LICENSE ./
+COPY guide ./guide
 COPY src ./src
 COPY public ./public
 COPY gallery ./gallery

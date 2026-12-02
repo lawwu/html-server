@@ -19,6 +19,8 @@ if (data.available) draw();
 </script>
 ```
 
+## Data scopes
+
 Three scopes, by who a value belongs to:
 
 | Scope | What it is | For |
@@ -34,7 +36,9 @@ several people change, pass `{ ifRev: item.rev }` (`0`: only if it isn't there) 
 is refused if someone changed it since, so nobody's addition is lost.
 `htmlServer.viewer()` gives `{ name }` for a signed-in reader, else null.
 
-**Who may write.** Anyone who can read the page reads its data. `mine` is open to every
+## Who may write
+
+Anyone who can read the page reads its data. `mine` is open to every
 reader, signed in or not (a browser that isn't keeps an id of its own). `each` and `shared`
 take a signed-in reader, and every write records who made it. A page can change that in its
 tag: `content="shared-write=anyone"` lets guests write them too (anyone on the internet, on
@@ -43,7 +47,9 @@ for the owner, so readers answer in `each` and only the owner or their agent set
 page shows. The owner can always write, and empty a scope. A page without the tag takes
 data only from its owner.
 
-**Where it works.** The page is sandboxed and holds no credential: it asks the site's page
+## Where it works
+
+The page is sandboxed and holds no credential: it asks the site's page
 around it, which calls the API as the viewer for that page alone. So data works under the
 page bar and in the site's frame; on its own (`?raw=1`), by a share link or embedded on
 another site, `data.available` is false and every call rejects: say so in the page. Data
@@ -52,7 +58,9 @@ belongs to the page, not to a version: it survives new versions and a move, isn'
 keeps 1,000 shared keys, 100 for each reader, and 5 MB in all, measured in UTF-8 bytes.
 Deleting an account removes its `mine` and `each` entries across pages.
 
-**From outside the page:** an agent or a script reads what people answered and feeds a page
+## From outside the page
+
+An agent or a script reads what people answered and feeds a page
 without publishing a version.
 
 ```bash

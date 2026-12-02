@@ -1,5 +1,7 @@
 # Versions, history and review
 
+## History and review
+
 **Old versions** are always reachable at `/pages/<name>?v=n`. Looking at one, the title bar
 (or, on the raw page, a small badge) says "v2 of 6", with links to the current version and
 the history.

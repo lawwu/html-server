@@ -46,7 +46,9 @@ test('the README is the home page, as a note: explorer, graph, previews, backlin
   assert.match(home, /<h1 class="article-title">HTML Server<\/h1>/);
   assert.doesNotMatch(home, /class="session"/); // nobody signs in to the docs site
   // The explorer: the guide's folder (its link goes home, where the README lists it), then the loose notes.
-  assert.match(home, /<ul class="tree"><li class="folder"><details>\s*<summary>.*?<a href="index\.html" target="_top">guide<\/a><\/summary><ul><li><a href="guide\/cloudflare\.html" target="_top">Deploy to Cloudflare<\/a>/s);
+  const folder = home.match(/<ul class="tree"><li class="folder"><details>\s*<summary>.*?<a href="index\.html" target="_top">guide<\/a><\/summary><ul>(.*?)<\/ul><\/details>/s);
+  assert.ok(folder, 'the explorer links the guide folder to the index');
+  assert.deepEqual([...folder[1].matchAll(/href="guide\/([^"]+)\.html"/g)].map((m) => m[1]).sort(), GUIDE);
   assert.match(home, /<li><a href="changelog\.html" target="_top">Changelog<\/a><\/li><li><a href="index\.html" target="_top" class="on"/);
   assert.match(home, /<a href="changelog\.html">Changelog<\/a>/); // the README's own link to the file
   assert.match(home, /<a href="https:\/\/github\.com\/lawwu\/html-server\/blob\/main\/LICENSE">/); // a repo file: GitHub shows it
@@ -69,6 +71,7 @@ test('the guide: a page per topic, each listed in the README and linked to its n
     assert.match(page, /<h1 class="article-title">[^<]+<\/h1>/, f);
     assert.match(page, /<nav class="breadcrumbs"[^>]*>.*?<a href="\.\.\/index\.html"/s, f); // Home, and the guide's folder
     assert.ok(page.includes(`<a href="${f}.html" target="_top" class="on" aria-current="page">`), `${f}: the explorer marks where you are`);
+    assert.match(page, /<details class="toc" open>.*?<a href="#[^"]+">/s, f);
     assert.equal(data(page, 'page-source'), readFileSync(join(ROOT, 'guide', `${f}.md`), 'utf8'));
   }
   // Links between topics are relative, to the page and the heading in it.

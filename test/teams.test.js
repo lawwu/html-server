@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { makeServer } from '../src/server.js';
-import { sqliteOnly, testDatabase } from './fixture.js';
+import { onPostgres, sqliteOnly, testDatabase } from './fixture.js';
 
 let dir, db, store, server, base, admin, alice, bob, carol;
 
@@ -373,8 +373,77 @@ test('a folder can be a team\'s: its members make pages there, which start as th
   assert.match((await give('handbook/ops', 'ops', carol))[1].error, /is the docs team's folder: one of its maintainers or an admin/);
   assert.equal((await give('handbook', '', carol))[0], 403);
   assert.equal((await give('handbook/deep', '', alice))[0], 404); // it only follows handbook/
-  assert.deepEqual((await give('handbook/internal', '', alice))[1], { folder: 'handbook/internal', team: null, team_only: false });
+  assert.deepEqual((await give('handbook/internal', '', alice))[1], { folder: 'handbook/internal', team: 'docs', team_only: false });
   // Without the team, its folders are anyone's again.
   await req('DELETE', '/api/teams/docs', { token: admin });
   assert.equal((await put('handbook/new.html', '<p>x</p>', carol))[0], 201);
+});
+
+test('adoption follows the effective team and reports the requested subtree', async () => {
+  await docsTeam();
+  const boss = store.userForToken(admin), owner = store.userForToken(alice);
+  store.createTeam(boss, 'ops');
+  const root = '𠀀-guides', sub = root + '/notes';
+  const personal = sub + '/draft.md', other = sub + '/ops/draft.md', shared = sub + '/ops/docs/draft.md';
+  for (const slug of [personal, other, shared]) store.putVersion(owner.id, slug, '# draft');
+  store.setFolderTeam(owner, root, 'docs');
+  const deep = root + '/' + 'a/'.repeat(104) + 'note.md';
+  assert.equal(store.folderTeam(deep).path, root);
+  store.setFolderTeam(boss, sub + '/ops', 'ops');
+  store.setFolderTeam(boss, sub + '/ops/docs', 'docs');
+
+  assert.deepEqual(store.adoptFolder(owner.id, sub), { folder: sub, team: 'docs', pages: [personal, shared] });
+  assert.equal(store.find(other).team, null);
+  assert.deepEqual(store.adoptFolder(owner.id, root).pages, []);
+  assert.deepEqual(store.list(null, { folder: sub, recursive: false }).map((a) => a.slug), [personal]);
+});
+
+test('folder assignments respect enclosing maintainers, empty folders and visibility defaults', async () => {
+  await docsTeam();
+  const boss = store.userForToken(admin), owner = store.userForToken(alice);
+  store.createTeam(boss, 'ops');
+  store.setTeamMember(boss, 'ops', 'bob', 'maintainer');
+  store.setFolderTeam(boss, 'library', 'ops', { teamOnly: true });
+  store.setFolderTeam(boss, 'library/guides', 'docs');
+  assert.throws(() => store.setFolderTeam(owner, 'library/guides', 'docs', { teamOnly: true }), /maintainers or an admin/);
+  const [, html] = await req('GET', '/library/guides/', { token: alice, raw: true });
+  assert.match(html, /docs<\/a> team's folder/);
+  assert.equal((await req('GET', '/library/guides/', { token: carol }))[0], 404);
+  assert.deepEqual((await req('GET', '/api/folders', { token: alice }))[1], ['library', 'library/guides']);
+  assert.deepEqual(store.setFolderTeam(owner, 'library/guides', ''), { folder: 'library/guides', team: 'ops', team_only: true });
+
+  // A create-only access preference is resolved at write time, including for clients that send a legacy fallback.
+  const createAccess = '?new_visibility=team-or-private&visibility=private';
+  const [, inherited] = await put('library/note.md', '# First', bob, createAccess);
+  assert.deepEqual([inherited.team, inherited.visibility], ['ops', 'team']);
+  await req('POST', '/api/artifacts/library/note.md/visibility?to=public', { token: bob });
+  assert.equal((await put('library/note.md', '# Second', bob, createAccess))[1].visibility, 'public');
+  assert.equal((await put('library/invalid.md', '# Invalid', bob, '?new_visibility=invalid'))[0], 400);
+
+  const member = store.userForToken(bob);
+  for (const [team, visibility] of [['docs', 'team'], ['', 'private']]) {
+    const page = store.putVersion(member.id, 'library/' + visibility + '.md', '# notes', { team });
+    assert.deepEqual([page.team, page.visibility], [team || null, visibility]);
+  }
+});
+
+test('folder decisions use the database’s comparison for Unicode names', async () => {
+  await docsTeam();
+  const boss = store.userForToken(admin), owner = store.userForToken(alice);
+  const first = '𠀀-Café', equivalent = '𠀀-CAFE\u0301';
+  const page = first + '/notes.md';
+  store.putVersion(store.userForToken(carol).id, page, '# notes');
+  assert.throws(() => store.setFolderTeam(owner, first, 'docs'), /outside docs/);
+  if (onPostgres) {
+    assert.throws(() => store.setFolderTeam(owner, equivalent, 'docs'), /outside docs/);
+    store.setFolderTeam(boss, equivalent, 'docs');
+    const mine = store.putVersion(owner.id, first + '/own.md', '# notes', { team: '' });
+    assert.deepEqual(store.adoptFolder(owner.id, equivalent).pages, [mine.slug]);
+  } else {
+    store.createTeam(boss, 'ops');
+    store.setFolderTeam(boss, 'Équipe', 'docs');
+    store.setFolderTeam(boss, 'équipe', 'ops');
+    store.putVersion(owner.id, 'Équipe/guide.md', '# guide');
+    assert.throws(() => store.movePages(owner.id, [{ from: 'Équipe/guide.md', to: 'équipe/guide.md' }]), /only its members move/);
+  }
 });

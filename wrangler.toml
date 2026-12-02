@@ -1,6 +1,6 @@
 # HTML Server on Cloudflare Workers, one of its deploy targets (`html-server serve` on
 # any machine with Node is the other). `html-server deploy cloudflare` runs Wrangler
-# with this file; see README "Deploy to Cloudflare". Change `name` to deploy more than
+# with this file; see guide/cloudflare.md. Change `name` to deploy more than
 # one, and add `routes` for your own domain.
 name = "html-server"
 main = "cloudflare/worker.js"

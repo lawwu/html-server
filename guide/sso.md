@@ -7,7 +7,9 @@ browser or an API token. People sign in once in the browser, and make their own 
 (OIDC) provider: Microsoft Entra ID, Okta, Google Workspace, Auth0, Keycloak. It's off unless
 you set it up, and modelled on [agile-tools](https://github.com/rubiss-projects/agile-tools)' SSO.
 
-**Set it up:** register html-server with the provider as a web app using the authorization code
+## Set up the provider
+
+Register html-server with the provider as a web app using the authorization code
 flow (not SAML), with the redirect URI `https://YOUR-SERVER/api/oidc/callback`, then give the
 server:
 
@@ -28,7 +30,7 @@ on Cloudflare, set them as the Worker's secrets.
 If any of the three required settings is present, all three must be nonblank; otherwise
 startup fails with the missing setting names. Unset all three to disable single sign-on.
 
-**Microsoft Entra ID, step by step:**
+## Microsoft Entra ID, step by step
 
 1. *App registrations → New registration* (not *Enterprise applications*, which offers SAML):
    single tenant; redirect URI, platform **Web**: `https://YOUR-SERVER/api/oidc/callback`.
@@ -50,7 +52,7 @@ startup fails with the missing setting names. Unset all three to disable single 
 The server has to reach the provider (`login.microsoftonline.com`); the provider never
 connects to the server, so it can stay private.
 
-**How it works:**
+## How it works
 
 - **Signing in** is the authorization code flow with PKCE, a state and a nonce, through
   [openid-client](https://github.com/panva/openid-client): the provider is found by discovery

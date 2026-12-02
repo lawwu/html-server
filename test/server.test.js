@@ -240,7 +240,7 @@ test('one docs page for the CLI, MCP and API, from Markdown; static files', asyn
   assert.equal((await req('GET', '/api'))[1], page); // /api is the same page
   assert.match(page, /\/api\/artifacts\/&lt;slug&gt;\/restore/);
   assert.match(page, /<h2 id="command-line">Command line<\/h2>/);
-  assert.match(page, /sync DIR \[--private \| --team NAME/); // the CLI's own usage text
+  assert.match(page, /sync DIR \[--private \| \[--team NAME\] \[--team-only\]/); // the CLI's own usage text
   assert.match(page, /<code>publish_page<\/code>/); // the MCP tools
   assert.doesNotMatch(page, /\/Users\//); // generic paths, not this machine's
   assert.match(page, /<button type="button" class="copy-source" data-copy-source="page-source">.*<span>Copy markdown<\/span><\/button>/);
