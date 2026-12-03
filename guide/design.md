@@ -143,7 +143,7 @@ ones change:
 | `src/mcp.js` | The MCP server and its tools |
 | `src/rooms.js` | Rooms, the live channel of a page: tickets, presence, page data changes as they land; on Node through `ws`, on Cloudflare through `cloudflare/rooms.js` |
 | `src/live-notes.js` | Markdown notes edited by several people at once: the Yjs document in a note's room, its draft, saving it as a version |
-| `src/vendor.js` | Serves the browser's Yjs from `node_modules` (`/_static/vendor/`), its imports rewritten, for the note editor (`public/edit.js`) |
+| `src/vendor.js` | Serves browser libraries from `node_modules` (`/_static/vendor/`): Yjs, its imports rewritten, for the note editor (`public/edit.js`); Excalidraw's UMD build, its fonts and chunks, and React 18, for the whiteboard type. Sent with `Access-Control-Allow-Origin: *`, since sandboxed pages load them from an opaque origin |
 | `src/client.js` | How the CLI and MCP reach a server: saved login, one request helper |
 | `src/sync.js`, `src/sync-remote.js` | Folder reconciliation and its HTTP adapter; structured results/events keep output and exit status in the CLI |
 | `public/signin.js`, `public/session.js` | Shared browser sign-in and its top bar presentation |

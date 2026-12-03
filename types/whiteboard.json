@@ -1,6 +1,6 @@
 {
   "title": "Whiteboard",
-  "description": "A whiteboard people arrange together, live: sticky notes, boxes, text, sections and arrows that stay attached, with everyone's cursors. Each element is page data (key el/<id>), so agents write boards with set_page_data.",
+  "description": "An Excalidraw whiteboard people draw on together, live, with everyone's cursors. Each element is page data (key el/<id>): agents write boards with set_page_data, as Excalidraw element skeletons ({type: 'rectangle', x, y, width, height, label: {text}}, arrows with start/end {id}).",
   "version": 1,
   "schema": {
     "type": "object",
@@ -11,25 +11,7 @@
       "category": { "type": "string", "maxLength": 60 },
       "elements": {
         "type": "array", "maxItems": 800,
-        "items": {
-          "type": "object", "required": ["id", "type"],
-          "properties": {
-            "id": { "type": "string", "maxLength": 40 },
-            "type": { "type": "string", "enum": ["shape", "section", "text", "arrow"] },
-            "kind": { "type": "string", "enum": ["sticky", "rect", "rounded", "pill", "diamond", "ellipse"] },
-            "x": { "type": "number" }, "y": { "type": "number" }, "w": { "type": "number" }, "h": { "type": "number" }, "z": { "type": "number" },
-            "color": { "type": "string", "maxLength": 20 },
-            "text": { "type": "string", "maxLength": 4000 },
-            "size": { "type": "string", "enum": ["small", "body", "large", "title"] },
-            "wrap": { "type": "number" },
-            "from": { "type": ["string", "array"] }, "to": { "type": ["string", "array"] },
-            "fromSide": { "type": "string", "enum": ["top", "right", "bottom", "left"] },
-            "toSide": { "type": "string", "enum": ["top", "right", "bottom", "left"] },
-            "label": { "type": "string", "maxLength": 200 },
-            "head": { "type": "string", "enum": ["end", "both", "none"] },
-            "dash": { "type": "boolean" }
-          }
-        }
+        "items": { "type": "object", "required": ["type"] }
       }
     }
   },
@@ -38,14 +20,14 @@
     "description": "What went well, what didn't, and what we'll change for the next launch.",
     "category": "page-types",
     "elements": [
-      { "id": "e1", "type": "text", "x": 0, "y": -90, "text": "Launch retro", "size": "title" },
-      { "id": "e2", "type": "section", "x": 0, "y": 0, "w": 520, "h": 300, "text": "Went well", "color": "green" },
-      { "id": "e3", "type": "shape", "kind": "sticky", "x": 24, "y": 40, "w": 220, "h": 120, "color": "yellow", "text": "Docs were ready **before** the announcement" },
-      { "id": "e4", "type": "shape", "kind": "sticky", "x": 268, "y": 40, "w": 220, "h": 120, "color": "yellow", "text": "Zero rollbacks" },
-      { "id": "e5", "type": "section", "x": 580, "y": 0, "w": 520, "h": 300, "text": "Didn't", "color": "pink" },
-      { "id": "e6", "type": "shape", "kind": "sticky", "x": 604, "y": 40, "w": 220, "h": 120, "color": "peach", "text": "Load test ran on last month's traffic" },
-      { "id": "e7", "type": "shape", "kind": "rounded", "x": 604, "y": 380, "w": 260, "h": 90, "color": "blue", "text": "Action: replay last week's traffic before each launch" },
-      { "id": "e8", "type": "arrow", "from": "e6", "to": "e7", "label": "so" }
+      { "id": "title", "type": "text", "x": 0, "y": -80, "text": "Launch retro", "fontSize": 36 },
+      { "id": "well", "type": "frame", "children": ["e1", "e2"], "name": "Went well" },
+      { "id": "e1", "type": "rectangle", "x": 20, "y": 20, "width": 220, "height": 120, "backgroundColor": "#ffec99", "fillStyle": "solid", "label": { "text": "Docs were ready before the announcement" } },
+      { "id": "e2", "type": "rectangle", "x": 260, "y": 20, "width": 220, "height": 120, "backgroundColor": "#ffec99", "fillStyle": "solid", "label": { "text": "Zero rollbacks" } },
+      { "id": "didnt", "type": "frame", "children": ["e3"], "name": "Didn't" },
+      { "id": "e3", "type": "rectangle", "x": 600, "y": 20, "width": 220, "height": 120, "backgroundColor": "#ffc9c9", "fillStyle": "solid", "label": { "text": "Load test ran on last month's traffic" } },
+      { "id": "e4", "type": "rectangle", "roundness": { "type": 3 }, "x": 580, "y": 280, "width": 260, "height": 100, "backgroundColor": "#a5d8ff", "fillStyle": "solid", "label": { "text": "Replay last week's traffic before each launch" } },
+      { "id": "e5", "type": "arrow", "x": 710, "y": 145, "width": 1, "height": 130, "start": { "id": "e3" }, "end": { "id": "e4" }, "label": { "text": "so" } }
     ]
   }
 }

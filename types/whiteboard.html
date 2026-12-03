@@ -12,787 +12,297 @@
 <meta name="html-server-room" content="">
 <meta name="toc" content="off">
 <style>
-:root { --bg: #f7f6f3; --dot: #d9d6d0; --fg: #1d1d1f; --mute: #6b6b73; --line: #dedcd8; --panel: #ffffff; --accent: #2563eb; --sel: rgba(37, 99, 235, .12);
-  --ui: "Schibsted Grotesk", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; color-scheme: light; }
-@media (prefers-color-scheme: dark) { :root { --bg: #141416; --dot: #2c2c31; --fg: #f0f0f2; --mute: #9a9aa3; --line: #34343a; --panel: #1f1f23; --accent: #7aa7ff; --sel: rgba(122, 167, 255, .16); color-scheme: dark; } }
-* { box-sizing: border-box; }
-html, body { height: 100%; margin: 0; overflow: hidden; }
-body { background: var(--bg); color: var(--fg); font: 14px/1.35 var(--ui); }
-#board { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; outline: none; user-select: none; -webkit-user-select: none;
-  background-image: radial-gradient(var(--dot) 1px, transparent 1px); background-size: 24px 24px; }
-#board.pan { cursor: grab; } #board.panning { cursor: grabbing; } #board.create { cursor: crosshair; }
-.bar { position: fixed; display: flex; gap: 4px; align-items: center; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 4px;
-  box-shadow: 0 1px 3px rgba(0,0,0,.08); z-index: 2; }
-#head { top: 10px; left: 10px; max-width: min(40vw, calc(50vw - 270px)); padding: 6px 12px; flex-direction: column; align-items: flex-start; gap: 0; }
-#head h1 { font-size: 15px; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
-#head p { margin: 0; color: var(--mute); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
-#tools { top: 10px; left: 50%; transform: translateX(-50%); }
-#side { top: 10px; right: 10px; }
-#style { bottom: 14px; left: 50%; transform: translateX(-50%); display: none; }
-#style.on { display: flex; }
-button { font: inherit; color: var(--fg); background: none; border: 0; border-radius: 7px; min-width: 32px; height: 32px; padding: 0 8px; cursor: pointer; }
-button:hover { background: var(--sel); }
-button[aria-pressed="true"] { background: var(--accent); color: #fff; }
-button:focus-visible, #board:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.swatch { width: 22px; min-width: 22px; height: 22px; border-radius: 50%; border: 1px solid rgba(0,0,0,.2); padding: 0; }
-.swatch[aria-pressed="true"] { outline: 2px solid var(--accent); outline-offset: 2px; background-clip: padding-box; }
-select { font: inherit; color: var(--fg); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; height: 28px; }
-.sep { width: 1px; align-self: stretch; background: var(--line); margin: 2px 2px; }
-#peers { display: flex; gap: 2px; }
-.peer { width: 26px; height: 26px; border-radius: 50%; color: #fff; display: grid; place-items: center; font-size: 11px; font-weight: 600; }
-#zoom { color: var(--mute); min-width: 52px; }
-#notice { position: fixed; left: 50%; top: 60px; transform: translateX(-50%); background: var(--fg); color: var(--bg); padding: 6px 12px; border-radius: 8px;
-  font-size: 13px; z-index: 3; display: none; max-width: 80vw; }
-#notice.on { display: block; }
-#banner { position: fixed; left: 10px; bottom: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; color: var(--mute);
-  font-size: 12px; z-index: 2; display: none; max-width: 60vw; }
+html, body { height: 100%; margin: 0; overflow: hidden; font: 14px/1.4 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+#app { position: fixed; inset: 0; }
+#banner { position: fixed; left: 50%; bottom: 64px; transform: translateX(-50%); z-index: 10; background: #1d1d1f; color: #fff; padding: 6px 12px;
+  border-radius: 8px; font-size: 13px; display: none; max-width: 80vw; text-align: center; }
 #banner.on { display: block; }
-#editor { position: fixed; z-index: 4; display: none; border: 2px solid var(--accent); border-radius: 6px; background: var(--panel); color: var(--fg);
-  font: 15px/1.35 var(--ui); padding: 6px 8px; resize: none; outline: none; }
-.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-/* Element text: drawn by the page, never as markup from the board. */
-.txt { width: 100%; height: 100%; display: flex; flex-direction: column; justify-content: center; overflow: hidden; color: #1d1d1f; padding: 8px 10px;
-  word-wrap: break-word; overflow-wrap: anywhere; font-family: var(--ui); }
-.txt.free { display: block; padding: 0; color: var(--fg); }
-.txt.center { text-align: center; } .txt p { margin: 0; } .txt ul, .txt ol { margin: 0; padding-left: 1.2em; text-align: left; }
-.txt code { font: .9em ui-monospace, Menlo, monospace; background: rgba(0,0,0,.06); padding: 0 3px; border-radius: 3px; }
-.sec-title { font: 600 14px var(--ui); fill: var(--fg); }
-.label-bg { fill: var(--bg); }
-.label { font: 13px var(--ui); fill: var(--fg); }
-@media (max-width: 900px) {
-  #head { display: none; }
-  #tools { left: 10px; transform: none; flex-wrap: wrap; max-width: calc(100vw - 150px); }
-  #style { bottom: 50px; flex-wrap: wrap; max-width: calc(100vw - 20px); }
-  #zoomout, #zoomin { display: none; }
-}
-@media print {
-  .bar, #notice, #banner, #editor { display: none !important; }
-  #board { background: none; }
-}
+#fallback { padding: 2rem; color: #6b6b73; display: none; }
 </style>
+<!-- Excalidraw (MIT) and React, served by this server from its own packages: no other site is contacted. -->
+<script src="/_static/vendor/react/umd/react.production.min.js"></script>
+<script src="/_static/vendor/react-dom/umd/react-dom.production.min.js"></script>
+<script>
+// Excalidraw loads its fonts and chunks from here: beside it, wherever the page is served from.
+window.EXCALIDRAW_ASSET_PATH = new URL('../../@excalidraw/excalidraw/dist/', document.querySelector('script[src*="react-dom.production"]').src).href;
+</script>
+<script src="/_static/vendor/@excalidraw/excalidraw/dist/excalidraw.production.min.js"></script>
 </head>
 <body>
-<svg id="board" tabindex="0" role="application" aria-label="Whiteboard. Tab moves between items, arrow keys move them, Delete removes them.">
-  <defs>
-    <marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="context-stroke"/></marker>
-  </defs>
-  <g id="world"><g id="layer"></g><g id="overlay"></g></g>
-</svg>
-<div class="bar" id="head"><h1 id="title"></h1><p id="desc"></p></div>
-<div class="bar" id="tools" role="toolbar" aria-label="Tools">
-  <button data-tool="select" aria-pressed="true" title="Select and move (V)">Select</button>
-  <button data-tool="sticky" title="Sticky note (S)">Sticky</button>
-  <button data-tool="rect" title="Box (R)">Box</button>
-  <button data-tool="text" title="Text (T)">Text</button>
-  <button data-tool="section" title="Section (F)">Section</button>
-  <button data-tool="arrow" title="Arrow: drag from one item to another (A)">Arrow</button>
-  <span class="sep"></span>
-  <button id="undo" title="Undo (⌘Z)" aria-label="Undo">↶</button>
-  <button id="redo" title="Redo (⇧⌘Z)" aria-label="Redo">↷</button>
-</div>
-<div class="bar" id="side"><div id="peers" aria-label="Who's here"></div><span class="sep"></span>
-  <button id="zoomout" aria-label="Zoom out" title="Zoom out (-)">−</button><button id="zoom" title="Fit everything (1)">100%</button><button id="zoomin" aria-label="Zoom in" title="Zoom in (+)">+</button>
-</div>
-<div class="bar" id="style" role="toolbar" aria-label="Selected items">
-  <span id="swatches"></span><span class="sep"></span>
-  <select id="kind" aria-label="Shape"><option value="sticky">Sticky</option><option value="rect">Box</option><option value="rounded">Rounded</option><option value="pill">Pill</option><option value="diamond">Diamond</option><option value="ellipse">Ellipse</option></select>
-  <select id="size" aria-label="Text size"><option value="small">Small</option><option value="body">Body</option><option value="large">Large</option><option value="title">Title</option></select>
-  <span class="sep"></span><button id="front" title="Bring to front">Front</button><button id="back" title="Send to back">Back</button><button id="del" title="Delete (⌫)">Delete</button>
-</div>
-<div id="notice" role="status"></div>
-<div id="banner"></div>
-<textarea id="editor" aria-label="Edit text"></textarea>
-<div class="sr" id="said" aria-live="polite"></div>
+<div id="app" role="application" aria-label="Whiteboard"></div>
+<div id="banner" role="status"></div>
+<p id="fallback">This whiteboard is drawn by the HTML Server that published it: open it there.</p>
 <script type="application/json" id="page-content">{{content}}</script>
 <script>
 (() => {
   'use strict';
   const content = JSON.parse(document.getElementById('page-content').textContent);
-  const $ = (id) => document.getElementById(id);
-  const svg = $('board'), world = $('world'), layer = $('layer'), overlay = $('overlay');
-  const NS = 'http://www.w3.org/2000/svg', XHTML = 'http://www.w3.org/1999/xhtml';
+  document.title = content.title || 'Whiteboard';
+  if (!window.ExcalidrawLib || !window.React || !window.ReactDOM) { document.getElementById('fallback').style.display = 'block'; return; }
+  const { Excalidraw, convertToExcalidrawElements, restoreElements } = window.ExcalidrawLib;
   const hs = window.htmlServer;
   const live = !!hs?.data?.available;
-  $('title').textContent = content.title || 'Whiteboard';
-  $('desc').textContent = content.description || '';
-  if (!content.description) $('desc').remove();
+  const KEY = 'el/';
+  const BATCH = 100;
 
-  // --- colours and sizes -------------------------------------------------------------
-  const FILL = { yellow: '#fde68a', peach: '#fed7aa', pink: '#fbcfe8', green: '#bbf7d0', blue: '#bfdbfe', purple: '#ddd6fe', white: '#ffffff', grey: '#e5e7eb' };
-  const INK = { ink: 'currentColor', terracotta: '#c2410c', blue: '#1d4ed8', green: '#15803d', purple: '#7e22ce' };
-  const SIZE = { small: 14, body: 16, large: 28, title: 48 };
-  const hex = (c) => /^#[0-9a-f]{6}$/i.test(c || '') ? c : null;
-  const fillOf = (el) => hex(el.color) || FILL[el.color] || (el.type === 'section' ? FILL.grey : el.kind === 'sticky' ? FILL.yellow : FILL.green);
-  const inkOf = (el) => hex(el.color) || INK[el.color] || 'currentColor';
-  const PEER_COLORS = ['#e11d48', '#0891b2', '#7c3aed', '#ea580c', '#16a34a', '#db2777', '#2563eb', '#ca8a04'];
-  const peerColor = (id) => PEER_COLORS[[...String(id)].reduce((n, c) => n + c.charCodeAt(0), 0) % PEER_COLORS.length];
-
-  // --- the board -----------------------------------------------------------------------
-  /** id -> { el, rev }: what the board holds, as page data (key el/<id>), each with its revision. */
-  const board = new Map();
-  let seeded = true; // false while showing the content's elements, not yet copied into page data
-  const fromContent = () => (content.elements || []).filter((e) => e && typeof e.id === 'string');
-  const isEl = (e) => e && typeof e === 'object' && ['shape', 'section', 'text', 'arrow'].includes(e.type);
-  const els = () => [...board.values()].map((b) => b.el).filter(isEl);
-  const get = (id) => board.get(id)?.el;
-  const zOf = (e) => (typeof e.z === 'number' ? e.z : e.type === 'section' ? -1000 : 0);
-
-  let canWrite = false;
-  const view = { x: 40, y: 90, k: 1 };
-  let tool = 'select';
-  let selected = new Set();
-  const undoStack = [], redoStack = [];
-  const peers = new Map(); // room id -> { name, cursor, sel, drag, at }
-  let meId = null;
-
-  function notice(text, ms = 3000) {
-    const n = $('notice'); n.textContent = text; n.classList.add('on');
-    clearTimeout(notice.t); notice.t = setTimeout(() => n.classList.remove('on'), ms);
+  function banner(text, ms) {
+    const b = document.getElementById('banner');
+    b.textContent = text || ''; b.classList.toggle('on', !!text);
+    clearTimeout(banner.t); if (text && ms) banner.t = setTimeout(() => b.classList.remove('on'), ms);
   }
-  function banner(text) { const b = $('banner'); b.textContent = text || ''; b.classList.toggle('on', !!text); }
-  const say = (text) => { $('said').textContent = text; };
 
-  // --- text: plain words, with **bold**, *italic*, `code` and - lists, never markup -----
-  function inline(parent, line) {
-    const re = /(\*\*\*([^*]+)\*\*\*|\*\*([^*]+)\*\*|\*([^*]+)\*|`([^`]+)`)/g;
-    let at = 0, m;
-    while ((m = re.exec(line))) {
-      if (m.index > at) parent.append(document.createTextNode(line.slice(at, m.index)));
-      const tag = m[2] ? 'b' : m[3] ? 'b' : m[4] ? 'i' : 'code';
-      const node = document.createElement(tag);
-      if (m[2]) { const i = document.createElement('i'); i.textContent = m[2]; node.append(i); } else node.textContent = m[3] || m[4] || m[5];
-      parent.append(node); at = m.index + m[0].length;
+  // --- elements from the board's data ---------------------------------------------------
+  // A value is a whole Excalidraw element (it has a version), as the board writes them, or a
+  // skeleton an agent wrote ({type: 'rectangle', x, y, width, height, label: {text}}), which
+  // is turned into elements here. A label gets the id <container>-label, so every browser
+  // turning the same skeleton makes the same elements.
+  const isFull = (v) => v && typeof v === 'object' && typeof v.version === 'number' && typeof v.id === 'string';
+  const zOf = new Map(); // id -> its place in the stacking order (z), as the data says
+  const strip = ({ z, ...el }) => el;
+
+  /** Elements for these skeletons; `context`: the board's elements, which arrows may point at. */
+  function fromSkeletons(skeletons, context = []) {
+    if (!skeletons.length) return [];
+    const ids = new Set(skeletons.map((s) => s.id).filter(Boolean));
+    const wanted = new Set();
+    for (const s of skeletons) for (const end of [s.start, s.end]) if (end?.id && !ids.has(end.id)) wanted.add(end.id);
+    const others = context.filter((e) => wanted.has(e.id) && !e.isDeleted);
+    let made;
+    try { made = convertToExcalidrawElements([...skeletons, ...others], { regenerateIds: false }); } catch (err) { console.warn('whiteboard: skipped elements it could not draw', err); return []; }
+    // Labels: a fixed id from their container, and the container told.
+    const rename = new Map();
+    for (const e of made) if (e.type === 'text' && e.containerId && !ids.has(e.id)) rename.set(e.id, `${e.containerId}-label`);
+    const re = (id) => rename.get(id) ?? id;
+    const fixed = made.map((e) => ({
+      ...e, id: re(e.id),
+      boundElements: e.boundElements?.map((b) => ({ ...b, id: re(b.id) })) ?? e.boundElements,
+      ...(e.startBinding ? { startBinding: { ...e.startBinding, elementId: re(e.startBinding.elementId) } } : {}),
+      ...(e.endBinding ? { endBinding: { ...e.endBinding, elementId: re(e.endBinding.elementId) } } : {}),
+    }));
+    // Elements already on the board that a new arrow attaches to: they learn of it, as a new version.
+    const out = fixed.filter((e) => !others.some((o) => o.id === e.id));
+    for (const o of others) {
+      const copy = fixed.find((e) => e.id === o.id);
+      const extra = (copy?.boundElements ?? []).filter((b) => !(o.boundElements ?? []).some((x) => x.id === b.id));
+      if (extra.length) out.push({ ...o, boundElements: [...(o.boundElements ?? []), ...extra], version: o.version + 1, versionNonce: Math.floor(Math.random() * 2 ** 31) });
     }
-    if (at < line.length) parent.append(document.createTextNode(line.slice(at)));
-  }
-  function textNode(text, cls) {
-    const div = document.createElementNS(XHTML, 'div');
-    div.className = cls;
-    let list = null;
-    for (const line of String(text || '').split('\n')) {
-      const item = line.match(/^\s*(?:[-*]|(\d+)\.)\s+(.*)$/);
-      if (item) {
-        const tag = item[1] ? 'ol' : 'ul';
-        if (!list || list.tagName.toLowerCase() !== tag) { list = document.createElement(tag); div.append(list); }
-        const li = document.createElement('li'); inline(li, item[2]); list.append(li);
-      } else { list = null; const p = document.createElement('p'); if (line) inline(p, line); else p.append(document.createElement('br')); div.append(p); }
-    }
-    return div;
-  }
-
-  // A free text's size is its words': measured once per text, size and wrap.
-  const measurer = document.createElement('div');
-  measurer.style.cssText = 'position:absolute;left:-99999px;top:0;visibility:hidden;';
-  document.body.append(measurer);
-  const measured = new Map();
-  // Words are measured in the font they're drawn in: when a web font arrives, measure again.
-  document.fonts?.addEventListener?.('loadingdone', () => { measured.clear(); render(); });
-  function textBox(e) {
-    const key = `${e.size}|${e.wrap}|${e.text}`;
-    if (measured.has(key)) return measured.get(key);
-    const div = textNode(e.text || ' ', 'txt free');
-    div.style.fontSize = `${SIZE[e.size] || 16}px`; div.style.lineHeight = '1.3';
-    if (e.size === 'title' || e.size === 'large') div.style.fontWeight = '600';
-    if (e.wrap) div.style.width = `${e.wrap}px`; else div.style.whiteSpace = 'pre';
-    measurer.replaceChildren(div);
-    const box = { w: Math.ceil(div.offsetWidth) + 2, h: Math.ceil(div.offsetHeight) + 2 };
-    if (measured.size > 2000) measured.clear();
-    measured.set(key, box);
-    return box;
-  }
-
-  /** An element's box on the board, as drawn (with others' live drags). */
-  function bbox(e) {
-    const p = livePos(e);
-    if (e.type === 'text') { const b = textBox(e); return { x: p.x, y: p.y, w: e.wrap || b.w, h: b.h }; }
-    if (e.type === 'arrow') { const r = arrowRoute(e); if (!r) return null; const xs = r.map((q) => q[0]), ys = r.map((q) => q[1]); return { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) }; }
-    return { x: p.x, y: p.y, w: Math.max(10, +e.w || 160), h: Math.max(10, +e.h || 100) };
-  }
-  /** Where to draw an element: where someone is dragging it right now, else where it is. */
-  function livePos(e) {
-    if (drag?.ids?.has(e.id)) return drag.pos.get(e.id);
-    for (const p of peers.values()) if (p.drag && p.drag[e.id]) return { x: p.drag[e.id][0], y: p.drag[e.id][1] };
-    return { x: +e.x || 0, y: +e.y || 0 };
-  }
-
-  // --- arrows: right-angle legs between the facing sides -----------------------------
-  const SIDES = ['top', 'right', 'bottom', 'left'];
-  function sidePoint(b, side) {
-    return side === 'top' ? [b.x + b.w / 2, b.y] : side === 'bottom' ? [b.x + b.w / 2, b.y + b.h] : side === 'left' ? [b.x, b.y + b.h / 2] : [b.x + b.w, b.y + b.h / 2];
-  }
-  function endBox(end) {
-    if (Array.isArray(end)) return { x: +end[0] || 0, y: +end[1] || 0, w: 0, h: 0, point: true };
-    const e = get(end);
-    return e && e.type !== 'arrow' ? bbox(e) : null;
-  }
-  function arrowRoute(a) {
-    const A = endBox(a.from), B = endBox(a.to);
-    if (!A || !B) return null;
-    const ca = [A.x + A.w / 2, A.y + A.h / 2], cb = [B.x + B.w / 2, B.y + B.h / 2];
-    const dx = cb[0] - ca[0], dy = cb[1] - ca[1];
-    const horizontal = Math.abs(dx) >= Math.abs(dy);
-    const fs = SIDES.includes(a.fromSide) ? a.fromSide : horizontal ? (dx >= 0 ? 'right' : 'left') : (dy >= 0 ? 'bottom' : 'top');
-    const ts = SIDES.includes(a.toSide) ? a.toSide : horizontal ? (dx >= 0 ? 'left' : 'right') : (dy >= 0 ? 'top' : 'bottom');
-    const p = A.point ? ca : sidePoint(A, fs), q = B.point ? cb : sidePoint(B, ts);
-    const hA = fs === 'left' || fs === 'right', hB = ts === 'left' || ts === 'right';
-    if (hA && hB) { if (Math.abs(p[1] - q[1]) < 2) return [p, q]; const mx = (p[0] + q[0]) / 2; return [p, [mx, p[1]], [mx, q[1]], q]; }
-    if (!hA && !hB) { if (Math.abs(p[0] - q[0]) < 2) return [p, q]; const my = (p[1] + q[1]) / 2; return [p, [p[0], my], [q[0], my], q]; }
-    return hA ? [p, [q[0], p[1]], q] : [p, [p[0], q[1]], q];
-  }
-
-  // --- drawing ---------------------------------------------------------------------------
-  const svgEl = (tag, attrs = {}) => { const n = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v); return n; };
-  function shapePath(kind, b) {
-    const { x, y, w, h } = b;
-    if (kind === 'ellipse') return svgEl('ellipse', { cx: x + w / 2, cy: y + h / 2, rx: w / 2, ry: h / 2 });
-    if (kind === 'diamond') return svgEl('polygon', { points: `${x + w / 2},${y} ${x + w},${y + h / 2} ${x + w / 2},${y + h} ${x},${y + h / 2}` });
-    const r = kind === 'pill' ? Math.min(w, h) / 2 : kind === 'rounded' ? 14 : kind === 'sticky' ? 3 : 2;
-    return svgEl('rect', { x, y, width: w, height: h, rx: r });
-  }
-  function foreign(b, div, inset = 0) {
-    const fo = svgEl('foreignObject', { x: b.x + inset, y: b.y + inset, width: Math.max(1, b.w - inset * 2), height: Math.max(1, b.h - inset * 2) });
-    fo.append(div);
-    return fo;
-  }
-  let frame = 0;
-  const render = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; draw(); }); };
-  function draw() {
-    world.setAttribute('transform', `translate(${view.x} ${view.y}) scale(${view.k})`);
-    svg.style.backgroundPosition = `${view.x}px ${view.y}px`;
-    svg.style.backgroundSize = `${24 * view.k}px ${24 * view.k}px`;
-    $('zoom').textContent = `${Math.round(view.k * 100)}%`;
-    const all = els().sort((a, b) => (a.type === 'section') - (b.type === 'section') ? (a.type === 'section' ? -1 : 1) : (a.type === 'arrow') - (b.type === 'arrow') || zOf(a) - zOf(b));
-    const nodes = [];
-    for (const e of all) {
-      const b = bbox(e);
-      if (!b) continue;
-      const g = svgEl('g', { 'data-id': e.id });
-      if (e.type === 'section') {
-        const r = svgEl('rect', { x: b.x, y: b.y, width: b.w, height: b.h, rx: 10, fill: fillOf(e), 'fill-opacity': 0.35, stroke: fillOf(e), 'stroke-width': 1.5 });
-        const t = svgEl('text', { x: b.x + 4, y: b.y - 10, class: 'sec-title' }); t.textContent = e.text || '';
-        g.append(r, t);
-      } else if (e.type === 'shape') {
-        const s = shapePath(e.kind, b);
-        s.setAttribute('fill', fillOf(e));
-        s.setAttribute('stroke', e.kind === 'sticky' ? 'rgba(0,0,0,.08)' : 'rgba(0,0,0,.35)');
-        if (e.kind === 'sticky') s.setAttribute('filter', 'drop-shadow(0 1px 2px rgba(0,0,0,.15))');
-        const div = textNode(e.text, 'txt center'); div.style.fontSize = `${SIZE[e.size] || 15}px`;
-        const inset = e.kind === 'diamond' ? Math.min(b.w, b.h) / 5 : e.kind === 'ellipse' ? Math.min(b.w, b.h) / 8 : 0;
-        g.append(s, foreign(b, div, inset));
-      } else if (e.type === 'text') {
-        const div = textNode(e.text, 'txt free');
-        div.style.fontSize = `${SIZE[e.size] || 16}px`; div.style.lineHeight = '1.3'; div.style.color = inkOf(e) === 'currentColor' ? '' : inkOf(e);
-        if (!e.wrap) div.style.whiteSpace = 'pre';
-        if (e.size === 'title' || e.size === 'large') div.style.fontWeight = '600';
-        const fo = foreign({ ...b, w: b.w + 4, h: b.h + 4 }, div);
-        fo.setAttribute('overflow', 'visible');
-        g.append(fo);
-      } else if (e.type === 'arrow') {
-        const pts = arrowRoute(e);
-        const d = `M${pts.map((p) => p.join(' ')).join(' L')}`;
-        const color = inkOf(e);
-        g.append(svgEl('path', { d, fill: 'none', stroke: 'transparent', 'stroke-width': 14 }));
-        const line = svgEl('path', { d, fill: 'none', stroke: color === 'currentColor' ? 'var(--fg)' : color, 'stroke-width': 2, ...(e.dash ? { 'stroke-dasharray': '6 5' } : {}) });
-        if (e.head !== 'none') line.setAttribute('marker-end', 'url(#head)');
-        if (e.head === 'both') line.setAttribute('marker-start', 'url(#head)');
-        g.append(line);
-        if (e.label) {
-          const mid = pts[Math.floor((pts.length - 1) / 2)], nxt = pts[Math.floor((pts.length - 1) / 2) + 1];
-          const at = [(mid[0] + nxt[0]) / 2, (mid[1] + nxt[1]) / 2];
-          const t = svgEl('text', { x: at[0], y: at[1] + 4, 'text-anchor': 'middle', class: 'label' }); t.textContent = e.label;
-          const w = e.label.length * 7 + 10;
-          g.append(svgEl('rect', { x: at[0] - w / 2, y: at[1] - 10, width: w, height: 20, rx: 4, class: 'label-bg' }), t);
-        }
-      }
-      nodes.push(g);
-    }
-    layer.replaceChildren(...nodes);
-    drawOverlay();
-  }
-
-  function drawOverlay() {
-    const out = [];
-    const px = 1 / view.k;
-    for (const id of selected) {
-      const e = get(id); if (!e) continue;
-      const b = bbox(e); if (!b) continue;
-      out.push(svgEl('rect', { x: b.x - 4 * px, y: b.y - 4 * px, width: b.w + 8 * px, height: b.h + 8 * px, fill: 'none', stroke: 'var(--accent)', 'stroke-width': 1.5 * px, rx: 4 * px }));
-      if (selected.size === 1 && canWrite && e.type !== 'arrow') {
-        out.push(svgEl('rect', { x: b.x + b.w - 5 * px, y: b.y + b.h - 5 * px, width: 10 * px, height: 10 * px, fill: 'var(--panel)', stroke: 'var(--accent)', 'stroke-width': 1.5 * px, 'data-handle': 'resize', style: 'cursor:nwse-resize' }));
-      }
-    }
-    for (const [id, p] of peers) {
-      const color = peerColor(id);
-      for (const sid of p.sel || []) {
-        const e = get(sid); const b = e && bbox(e);
-        if (b) out.push(svgEl('rect', { x: b.x - 6 * px, y: b.y - 6 * px, width: b.w + 12 * px, height: b.h + 12 * px, fill: 'none', stroke: color, 'stroke-width': 1.5 * px, 'stroke-dasharray': `${4 * px} ${3 * px}`, rx: 5 * px }));
-      }
-      if (p.cursor) {
-        const [x, y] = p.cursor;
-        const g = svgEl('g', { transform: `translate(${x} ${y}) scale(${px})` });
-        g.append(svgEl('path', { d: 'M0 0 L0 16 L4.5 12 L8 19 L10.5 18 L7 11 L13 11 Z', fill: color, stroke: '#fff', 'stroke-width': 1 }));
-        const name = svgEl('text', { x: 14, y: 26, 'font-size': 12, fill: '#fff', 'font-family': 'system-ui, sans-serif' }); name.textContent = p.name || 'Guest';
-        const w = (p.name || 'Guest').length * 7 + 10;
-        g.append(svgEl('rect', { x: 10, y: 14, width: w, height: 17, rx: 4, fill: color }), name);
-        out.push(g);
-      }
-    }
-    if (marquee) out.push(svgEl('rect', { x: marquee.x, y: marquee.y, width: marquee.w, height: marquee.h, fill: 'var(--sel)', stroke: 'var(--accent)', 'stroke-width': px }));
-    if (connecting) {
-      const from = connecting.fromId ? bbox(get(connecting.fromId)) : null;
-      const p = from ? [from.x + from.w / 2, from.y + from.h / 2] : connecting.start;
-      out.push(svgEl('path', { d: `M${p.join(' ')} L${connecting.at.join(' ')}`, stroke: 'var(--accent)', 'stroke-width': 2 * px, fill: 'none', 'marker-end': 'url(#head)' }));
-    }
-    overlay.replaceChildren(...out);
-    drawStyleBar();
-  }
-
-  // --- the selection's style bar -------------------------------------------------------
-  function drawStyleBar() {
-    const sel = [...selected].map(get).filter(Boolean);
-    $('style').classList.toggle('on', canWrite && sel.length > 0);
-    if (!sel.length) return;
-    const inkOnly = sel.every((e) => e.type === 'text' || e.type === 'arrow');
-    const names = inkOnly ? Object.keys(INK) : Object.keys(FILL);
-    const sw = $('swatches');
-    if (sw.dataset.set !== names.join()) {
-      sw.dataset.set = names.join();
-      sw.replaceChildren(...names.map((c) => {
-        const b = document.createElement('button');
-        b.className = 'swatch'; b.dataset.color = c; b.title = c; b.setAttribute('aria-label', `Colour: ${c}`);
-        b.style.background = inkOnly ? (INK[c] === 'currentColor' ? 'var(--fg)' : INK[c]) : FILL[c];
-        return b;
-      }));
-    }
-    for (const b of sw.children) b.setAttribute('aria-pressed', String(sel.every((e) => e.color === b.dataset.color)));
-    const shapes = sel.filter((e) => e.type === 'shape');
-    $('kind').hidden = !shapes.length;
-    if (shapes.length) $('kind').value = shapes[0].kind || 'rect';
-    const sized = sel.filter((e) => e.type === 'shape' || e.type === 'text');
-    $('size').hidden = !sized.length;
-    if (sized.length) $('size').value = sized[0].size || 'body';
-  }
-  $('swatches').addEventListener('click', (ev) => {
-    const c = ev.target.closest('[data-color]')?.dataset.color;
-    if (c) change([...selected], (e) => ({ ...e, color: c }));
-  });
-  $('kind').addEventListener('change', () => change([...selected].filter((id) => get(id)?.type === 'shape'), (e) => ({ ...e, kind: $('kind').value })));
-  $('size').addEventListener('change', () => change([...selected].filter((id) => ['shape', 'text'].includes(get(id)?.type)), (e) => ({ ...e, size: $('size').value })));
-  $('front').addEventListener('click', () => { let z = Math.max(0, ...els().map(zOf)); change([...selected], (e) => ({ ...e, z: ++z })); });
-  $('back').addEventListener('click', () => { let z = Math.min(0, ...els().filter((e) => e.type !== 'section').map(zOf)); change([...selected], (e) => ({ ...e, z: --z })); });
-  $('del').addEventListener('click', () => removeSelected());
-
-  // --- writing: every change is a patch, sent as page data, and undoable -----------------
-  /** Apply `fn` to each element in `ids` and save the result as one change. */
-  function change(ids, fn) {
-    const patches = [];
-    for (const id of ids) { const before = get(id); if (!before) continue; const after = fn(before); if (JSON.stringify(after) !== JSON.stringify(before)) patches.push({ id, before, after }); }
-    commit(patches);
-  }
-  function commit(patches, { from = 'user' } = {}) {
-    if (!patches.length || !canWrite) return;
-    for (const p of patches) setLocal(p.id, p.after);
-    if (from === 'user') { undoStack.push(patches); if (undoStack.length > 200) undoStack.shift(); redoStack.length = 0; }
-    render();
-    save(patches);
-  }
-  function setLocal(id, el) {
-    if (el) board.set(id, { el: { ...el, id }, rev: board.get(id)?.rev ?? 0 });
-    else { board.delete(id); selected.delete(id); }
-  }
-  let queue = Promise.resolve();
-  function save(patches) { queue = queue.then(() => send(patches)).catch(() => {}); return queue; }
-  /** Copy the content's elements into page data the first time anyone changes the board. */
-  async function seed() {
-    if (seeded) return;
-    const items = fromContent().map((e) => ({ key: `el/${e.id}`, value: e, ifRev: 0 }));
-    for (let i = 0; i < items.length; i += 100) await hs.data.setMany(items.slice(i, i + 100), { scope: 'shared' }).catch((err) => { if (err.status !== 409) throw err; });
-    seeded = true;
-    await reload();
-  }
-  async function send(patches, retried = false) {
-    try {
-      await seed();
-      const items = patches.map((p) => {
-        const rev = board.get(p.id)?.rev ?? revs.get(p.id) ?? 0;
-        return p.after ? { key: `el/${p.id}`, value: stripId(p.after), ifRev: rev } : { key: `el/${p.id}`, delete: true, ifRev: rev || undefined };
-      });
-      for (let i = 0; i < items.length; i += 100) {
-        const done = await hs.data.setMany(items.slice(i, i + 100), { scope: 'shared' });
-        for (const d of done) { const id = d.key.slice(3); if (d.deleted) revs.delete(id); else if (board.has(id)) { board.get(id).rev = d.rev; revs.set(id, d.rev); } }
-      }
-    } catch (err) {
-      if (err.status === 409 && !retried) {
-        // Someone changed one of these since: take theirs, and put ours on top of it, field by field.
-        await reload();
-        const again = patches.map((p) => {
-          const now = get(p.id);
-          if (!p.after) return now ? { id: p.id, before: now, after: null } : null;
-          if (!p.before) return now ? null : { id: p.id, before: null, after: p.after };
-          if (!now) return null; // they removed it: leave it removed
-          const merged = { ...now };
-          for (const k of new Set([...Object.keys(p.before), ...Object.keys(p.after)])) if (JSON.stringify(p.before[k]) !== JSON.stringify(p.after[k])) merged[k] = p.after[k];
-          return { id: p.id, before: now, after: merged };
-        }).filter(Boolean);
-        for (const p of again) setLocal(p.id, p.after);
-        render();
-        if (again.length) return send(again, true);
-        return;
-      }
-      if (err.status === 401 || err.status === 403) { setWritable(false, err.message); await reload(); return; }
-      notice(`Not saved: ${err.message}`);
-      await reload();
-    }
-  }
-  const revs = new Map();
-  const stripId = ({ id, ...rest }) => rest;
-  function undo(stack, other) {
-    const patches = stack.pop();
-    if (!patches) return;
-    const inverse = patches.map((p) => ({ id: p.id, before: get(p.id) ?? null, after: p.before })).reverse();
-    other.push(patches);
-    commit(inverse, { from: 'undo' });
-  }
-  $('undo').addEventListener('click', () => undo(undoStack, redoStack));
-  $('redo').addEventListener('click', () => { const patches = redoStack.pop(); if (patches) { undoStack.push(patches); commit(patches.map((p) => ({ ...p, before: get(p.id) ?? null })), { from: 'undo' }); } });
-
-  const newId = () => `e${Date.now().toString(36).slice(-4)}${Math.random().toString(36).slice(2, 6)}`;
-  const topZ = () => Math.max(0, ...els().map(zOf)) + 1;
-  function add(el) {
-    const id = newId();
-    commit([{ id, before: null, after: { ...el, id, ...(el.type !== 'arrow' && el.type !== 'section' ? { z: topZ() } : {}) } }]);
-    return id;
-  }
-  function removeSelected() {
-    const ids = new Set(selected);
-    // Arrows to or from what goes, go with it.
-    for (const e of els()) if (e.type === 'arrow' && (ids.has(e.from) || ids.has(e.to))) ids.add(e.id);
-    commit([...ids].filter(get).map((id) => ({ id, before: get(id), after: null })));
-    selected.clear(); render();
-  }
-  function duplicate() {
-    const map = new Map();
-    const patches = [];
-    for (const id of selected) { const e = get(id); if (!e || e.type === 'arrow') continue; const nid = newId(); map.set(id, nid); patches.push({ id: nid, before: null, after: { ...e, id: nid, x: (+e.x || 0) + 24, y: (+e.y || 0) + 24, z: topZ() + patches.length } }); }
-    for (const e of els()) if (e.type === 'arrow' && map.has(e.from) && map.has(e.to)) { const nid = newId(); patches.push({ id: nid, before: null, after: { ...e, id: nid, from: map.get(e.from), to: map.get(e.to) } }); }
-    commit(patches);
-    selected = new Set(patches.map((p) => p.id)); render();
-  }
-
-  // --- view: pan and zoom ------------------------------------------------------------------
-  const toWorld = (cx, cy) => { const r = svg.getBoundingClientRect(); return [(cx - r.left - view.x) / view.k, (cy - r.top - view.y) / view.k]; };
-  function zoomAt(k, cx, cy) {
-    const r = svg.getBoundingClientRect();
-    const [wx, wy] = toWorld(cx, cy);
-    view.k = Math.min(4, Math.max(0.1, k));
-    view.x = cx - r.left - wx * view.k; view.y = cy - r.top - wy * view.k;
-    render();
-  }
-  function fit() {
-    const boxes = els().map(bbox).filter(Boolean);
-    const r = svg.getBoundingClientRect();
-    if (!boxes.length) { view.k = 1; view.x = 40; view.y = 90; return render(); }
-    const x0 = Math.min(...boxes.map((b) => b.x)), y0 = Math.min(...boxes.map((b) => b.y)) - 30;
-    const x1 = Math.max(...boxes.map((b) => b.x + b.w)), y1 = Math.max(...boxes.map((b) => b.y + b.h));
-    const top = 70, pad = 40;
-    view.k = Math.min(1, (r.width - pad * 2) / Math.max(1, x1 - x0), (r.height - top - pad) / Math.max(1, y1 - y0));
-    view.x = (r.width - (x1 - x0) * view.k) / 2 - x0 * view.k;
-    view.y = top + (r.height - top - pad - (y1 - y0) * view.k) / 2 - y0 * view.k;
-    render();
-  }
-  $('zoom').addEventListener('click', fit);
-  $('zoomin').addEventListener('click', () => { const r = svg.getBoundingClientRect(); zoomAt(view.k * 1.25, r.left + r.width / 2, r.top + r.height / 2); });
-  $('zoomout').addEventListener('click', () => { const r = svg.getBoundingClientRect(); zoomAt(view.k / 1.25, r.left + r.width / 2, r.top + r.height / 2); });
-  svg.addEventListener('wheel', (ev) => {
-    ev.preventDefault();
-    if (ev.ctrlKey || ev.metaKey) zoomAt(view.k * Math.exp(-ev.deltaY * 0.01), ev.clientX, ev.clientY);
-    else { view.x -= ev.deltaX; view.y -= ev.deltaY; render(); }
-  }, { passive: false });
-  addEventListener('beforeprint', fit);
-  addEventListener('resize', render);
-
-  // --- pointer: select, move, resize, marquee, create, connect, pan -------------------------
-  let drag = null, marquee = null, connecting = null, panning = null, space = false;
-  const hitId = (target) => target.closest?.('[data-id]')?.dataset.id ?? null;
-  function setTool(t) {
-    tool = t;
-    for (const b of document.querySelectorAll('[data-tool]')) b.setAttribute('aria-pressed', String(b.dataset.tool === t));
-    svg.classList.toggle('create', t !== 'select');
-  }
-  document.querySelectorAll('[data-tool]').forEach((b) => b.addEventListener('click', () => { setTool(b.dataset.tool); svg.focus(); }));
-  /** What moves with the given items: a section takes everything inside it. */
-  function moving(ids) {
-    const out = new Set(ids);
-    for (const id of ids) {
-      const s = get(id);
-      if (s?.type !== 'section') continue;
-      const b = bbox(s);
-      for (const e of els()) {
-        if (e.type === 'arrow' || out.has(e.id)) continue;
-        const c = bbox(e);
-        if (c.x >= b.x && c.y >= b.y && c.x + c.w <= b.x + b.w && c.y + c.h <= b.y + b.h) out.add(e.id);
-      }
-    }
-    for (const id of [...out]) if (get(id)?.type === 'arrow') out.delete(id);
     return out;
   }
-  svg.addEventListener('pointerdown', (ev) => {
-    if (editing) finishEdit();
-    svg.focus({ preventScroll: true });
-    const [wx, wy] = toWorld(ev.clientX, ev.clientY);
-    const id = hitId(ev.target);
-    if (ev.button === 1 || space || (!canWrite && !id)) {
-      panning = { x: ev.clientX - view.x, y: ev.clientY - view.y }; svg.classList.add('panning'); svg.setPointerCapture(ev.pointerId); return;
+
+  /**
+   * Values (elements or skeletons, with z) as elements. Bindings are repaired only for a whole
+   * board: given part of one, repairing would drop references to the elements not given.
+   */
+  function toElements(values, context = [], whole = true) {
+    const full = [], skeletons = [];
+    for (const v of values) {
+      if (!v || typeof v !== 'object' || typeof v.type !== 'string') continue;
+      if (typeof v.z === 'number' && v.id) zOf.set(v.id, v.z);
+      (isFull(v) ? full : skeletons).push(strip(v));
     }
-    if (ev.target.dataset.handle === 'resize' && canWrite) {
-      const e = get([...selected][0]);
-      drag = { mode: 'resize', id: e.id, start: [wx, wy], orig: { ...e, ...(e.type === 'text' ? { w: bbox(e).w } : {}) } };
-      svg.setPointerCapture(ev.pointerId); return;
+    const made = fromSkeletons(skeletons, [...context, ...full]);
+    return restoreElements([...full, ...made], null, { repairBindings: whole });
+  }
+
+  /** In stacking order: by z where known; elements without one keep their place after. */
+  const ordered = (els) => els.map((e, i) => [e, i]).sort(([a, i], [b, j]) => (zOf.get(a.id) ?? Infinity) - (zOf.get(b.id) ?? Infinity) || i - j).map(([e]) => e);
+
+  /**
+   * Give every element a z that increases along the scene's order, changing as few as can
+   * be: an element keeps its z unless it's now out of order.
+   */
+  function normalizeZ(els) {
+    let prev = -Infinity;
+    els.forEach((e, i) => {
+      const z = zOf.get(e.id);
+      if (z != null && z > prev) { prev = z; return; }
+      let next = null;
+      for (let j = i + 1; j < els.length; j++) { const n = zOf.get(els[j].id); if (n != null && n > prev) { next = n; break; } }
+      const nz = prev === -Infinity ? (next != null ? next - 1 : 0) : next != null ? (prev + next) / 2 : prev + 1;
+      zOf.set(e.id, nz); prev = nz;
+    });
+  }
+
+  // --- the board in this browser, and what has been written ------------------------------
+  let api = null, canWrite = false, seeded = true, applying = false;
+  const sent = new Map(); // id -> `${version}:${versionNonce}:${z}` last written or read, so only changes are written
+  const sig = (e) => `${e.version}:${e.versionNonce}:${zOf.get(e.id)}`;
+  const remember = (els) => { for (const e of els) sent.set(e.id, sig(e)); };
+
+  /** Put elements on the board without echoing them back as changes. */
+  function show(els) {
+    applying = true;
+    try { api.updateScene({ elements: els }); } finally { applying = false; }
+  }
+
+  let pushTimer = null, pushing = Promise.resolve();
+  function schedulePush() {
+    if (!canWrite || pushTimer) return;
+    pushTimer = setTimeout(() => { pushTimer = null; pushing = pushing.then(push).catch(() => {}); }, 150);
+  }
+  async function push() {
+    const els = api.getSceneElementsIncludingDeleted();
+    normalizeZ(els);
+    // Made and removed here before anyone saw it: nothing to tell.
+    let changed = els.filter((e) => sent.get(e.id) !== sig(e) && !(e.isDeleted && !sent.has(e.id)));
+    if (!changed.length) return;
+    // The first change to a board still showing its published layout writes all of it.
+    if (!seeded) { changed = els.filter((e) => !e.isDeleted); seeded = true; }
+    const items = changed.map((e) => ({ key: KEY + e.id, value: { ...e, z: zOf.get(e.id) } }));
+    for (const e of changed) sent.set(e.id, sig(e));
+    try {
+      for (let i = 0; i < items.length; i += BATCH) await hs.data.setMany(items.slice(i, i + BATCH), { scope: 'shared' });
+    } catch (err) {
+      for (const e of changed) sent.delete(e.id); // tried again with the next change
+      if (err.status === 401 || err.status === 403) { setWritable(false, 'You can no longer change this board.'); return; }
+      banner(`Not saved: ${err.message}`, 5000);
     }
-    if (tool === 'arrow' && canWrite) {
-      connecting = { fromId: id && get(id)?.type !== 'arrow' ? id : null, start: [wx, wy], at: [wx, wy] };
-      svg.setPointerCapture(ev.pointerId); return;
-    }
-    if (tool !== 'select' && canWrite) {
-      const at = { x: Math.round(wx), y: Math.round(wy) };
-      const made = tool === 'sticky' ? add({ type: 'shape', kind: 'sticky', ...at, w: 200, h: 120, color: 'yellow', text: '' })
-        : tool === 'rect' ? add({ type: 'shape', kind: 'rounded', ...at, w: 200, h: 100, color: 'blue', text: '' })
-        : tool === 'text' ? add({ type: 'text', ...at, text: 'Text', size: 'body' })
-        : add({ type: 'section', ...at, w: 480, h: 320, text: 'Section', color: 'grey' });
-      selected = new Set([made]); setTool('select'); render();
-      if (tool !== 'section') requestAnimationFrame(() => startEdit(made));
-      return;
-    }
-    if (id) {
-      if (ev.shiftKey) { if (selected.has(id)) selected.delete(id); else selected.add(id); }
-      else if (!selected.has(id)) selected = new Set([id]);
-      if (canWrite && selected.has(id)) {
-        const ids = moving([...selected]);
-        drag = { mode: 'move', start: [wx, wy], ids, orig: new Map([...ids].map((i) => [i, { x: +get(i).x || 0, y: +get(i).y || 0 }])), pos: new Map(), moved: false };
-        for (const [i, o] of drag.orig) drag.pos.set(i, { ...o });
-        svg.setPointerCapture(ev.pointerId);
+  }
+
+  /** Changes from elsewhere: the newer version of each element wins, the same way in every browser. */
+  function merge(values) {
+    if (!api) return;
+    const before = api.getSceneElementsIncludingDeleted();
+    const current = new Map(before.map((e) => [e.id, e]));
+    const incoming = toElements(values, before, false);
+    let any = false;
+    for (const inc of incoming) {
+      const have = current.get(inc.id);
+      if (!have || inc.version > have.version || (inc.version === have.version && inc.versionNonce < have.versionNonce)) {
+        current.set(inc.id, inc); any = true;
+        if (isFull(values.find((v) => v.id === inc.id))) sent.set(inc.id, sig(inc)); // what the data holds already
       }
-      announce(id);
-    } else {
-      if (!ev.shiftKey) selected.clear();
-      marquee = { x: wx, y: wy, w: 0, h: 0, x0: wx, y0: wy, base: new Set(selected) };
-      svg.setPointerCapture(ev.pointerId);
     }
-    sendPresence(); render();
-  });
-  svg.addEventListener('pointermove', (ev) => {
-    const [wx, wy] = toWorld(ev.clientX, ev.clientY);
-    cursor = [Math.round(wx), Math.round(wy)];
-    if (panning) { view.x = ev.clientX - panning.x; view.y = ev.clientY - panning.y; render(); }
-    else if (drag?.mode === 'move') {
-      const dx = wx - drag.start[0], dy = wy - drag.start[1];
-      if (Math.abs(dx) + Math.abs(dy) > 2) drag.moved = true;
-      for (const [i, o] of drag.orig) drag.pos.set(i, { x: Math.round(o.x + dx), y: Math.round(o.y + dy) });
-      render();
-    } else if (drag?.mode === 'resize') {
-      const o = drag.orig;
-      const w = Math.max(40, Math.round((+o.w || bbox(get(o.id)).w) + wx - drag.start[0])), h = Math.max(30, Math.round((+o.h || 100) + wy - drag.start[1]));
-      setLocal(o.id, o.type === 'text' ? { ...o, wrap: w, w: undefined } : { ...o, w, h });
-      render();
-    } else if (marquee) {
-      Object.assign(marquee, { x: Math.min(marquee.x0, wx), y: Math.min(marquee.y0, wy), w: Math.abs(wx - marquee.x0), h: Math.abs(wy - marquee.y0) });
-      selected = new Set(marquee.base);
-      for (const e of els()) { const b = bbox(e); if (b && b.x >= marquee.x && b.y >= marquee.y && b.x + b.w <= marquee.x + marquee.w && b.y + b.h <= marquee.y + marquee.h) selected.add(e.id); }
-      render();
-    } else if (connecting) { connecting.at = [wx, wy]; render(); }
-    sendPresence();
-  });
-  function endPointer(ev) {
-    const [wx, wy] = toWorld(ev.clientX, ev.clientY);
-    if (panning) { panning = null; svg.classList.remove('panning'); }
-    else if (drag?.mode === 'move') {
-      const d = drag; drag = null;
-      if (d.moved) commit([...d.ids].map((i) => ({ id: i, before: get(i), after: { ...get(i), x: d.pos.get(i).x, y: d.pos.get(i).y } })));
-      else render();
-    } else if (drag?.mode === 'resize') {
-      const o = drag.orig; drag = null;
-      const now = get(o.id);
-      board.set(o.id, { el: o.type === 'text' ? { ...o, w: undefined } : o, rev: board.get(o.id)?.rev ?? 0 });
-      const after = o.type === 'text' ? stripUndef({ ...now }) : now;
-      commit([{ id: o.id, before: get(o.id), after }]);
-    } else if (marquee) { marquee = null; render(); }
-    else if (connecting) {
-      const c = connecting; connecting = null;
-      const target = document.elementFromPoint(ev.clientX, ev.clientY);
-      const to = hitId(target ?? svg);
-      const far = Math.hypot(wx - c.start[0], wy - c.start[1]) > 12;
-      if (far || (to && to !== c.fromId)) {
-        const id = add({ type: 'arrow', from: c.fromId ?? c.start.map(Math.round), to: to && to !== c.fromId && get(to)?.type !== 'arrow' ? to : [Math.round(wx), Math.round(wy)] });
-        selected = new Set([id]);
-      }
-      setTool('select'); render();
-    }
-    sendPresence();
-  }
-  const stripUndef = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
-  svg.addEventListener('pointerup', endPointer);
-  svg.addEventListener('pointercancel', endPointer);
-  svg.addEventListener('dblclick', (ev) => {
-    if (!canWrite) return;
-    const id = hitId(ev.target);
-    if (id) return startEdit(id);
-    const [wx, wy] = toWorld(ev.clientX, ev.clientY);
-    const made = add({ type: 'text', x: Math.round(wx), y: Math.round(wy), text: 'Text', size: 'body' });
-    selected = new Set([made]); requestAnimationFrame(() => startEdit(made));
-  });
-
-  // --- editing words ------------------------------------------------------------------------
-  let editing = null;
-  function startEdit(id) {
-    const e = get(id); if (!e || !canWrite) return;
-    const r = svg.getBoundingClientRect();
-    let b = bbox(e);
-    if (e.type === 'arrow') { const pts = arrowRoute(e); const m = pts[Math.floor((pts.length - 1) / 2)]; b = { x: m[0] - 80, y: m[1] - 16, w: 160, h: 32 }; }
-    if (e.type === 'section') b = { x: b.x, y: b.y - 34, w: Math.max(200, b.w / 2), h: 30 };
-    const ed = $('editor');
-    const field = e.type === 'arrow' ? 'label' : 'text';
-    Object.assign(ed.style, { display: 'block', left: `${r.left + view.x + b.x * view.k}px`, top: `${r.top + view.y + b.y * view.k}px`,
-      width: `${Math.max(120, b.w * view.k)}px`, height: `${Math.max(32, b.h * view.k)}px`, fontSize: `${Math.max(12, (SIZE[e.size] || 15) * view.k)}px` });
-    ed.value = (e.type === 'text' && e.text === 'Text') ? '' : e[field] || '';
-    editing = { id, field };
-    ed.focus(); ed.select();
-  }
-  function finishEdit(keep = true) {
-    if (!editing) return;
-    const { id, field } = editing; editing = null;
-    const ed = $('editor'); ed.style.display = 'none';
-    const e = get(id);
-    if (!keep || !e) return svg.focus();
-    const value = field === 'label' ? ed.value.replace(/\n/g, ' ').trim() : ed.value;
-    if (e.type === 'text' && !value.trim()) commit([{ id, before: e, after: null }]);
-    else if (value !== (e[field] || '')) commit([{ id, before: e, after: { ...e, [field]: value } }]);
-    svg.focus();
-  }
-  $('editor').addEventListener('keydown', (ev) => {
-    if (ev.key === 'Escape') { ev.preventDefault(); finishEdit(false); }
-    else if (ev.key === 'Enter' && (ev.metaKey || ev.ctrlKey || editing?.field === 'label')) { ev.preventDefault(); finishEdit(); }
-  });
-  $('editor').addEventListener('blur', () => finishEdit());
-
-  // --- keyboard -----------------------------------------------------------------------------
-  function announce(id) {
-    const e = get(id); if (!e) return;
-    const what = e.type === 'shape' ? (e.kind === 'sticky' ? 'Sticky note' : 'Box') : e.type === 'section' ? 'Section' : e.type === 'arrow' ? 'Arrow' : 'Text';
-    say(`${what}: ${(e.text || e.label || '').slice(0, 120) || 'empty'}`);
-  }
-  addEventListener('keydown', (ev) => { if (ev.key === ' ' && !editing && document.activeElement === svg) { space = true; svg.classList.add('pan'); ev.preventDefault(); } });
-  addEventListener('keyup', (ev) => { if (ev.key === ' ') { space = false; svg.classList.remove('pan'); } });
-  svg.addEventListener('keydown', (ev) => {
-    if (editing) return;
-    const mod = ev.metaKey || ev.ctrlKey;
-    if (mod && ev.key.toLowerCase() === 'z') { ev.preventDefault(); return ev.shiftKey ? $('redo').click() : undo(undoStack, redoStack); }
-    if (mod && ev.key.toLowerCase() === 'y') { ev.preventDefault(); return $('redo').click(); }
-    if (mod && ev.key.toLowerCase() === 'd') { ev.preventDefault(); return duplicate(); }
-    if (mod && ev.key.toLowerCase() === 'a') { ev.preventDefault(); selected = new Set(els().map((e) => e.id)); return render(); }
-    if (mod) return;
-    if ((ev.key === 'Delete' || ev.key === 'Backspace') && selected.size && canWrite) { ev.preventDefault(); return removeSelected(); }
-    if (ev.key === 'Escape') { selected.clear(); setTool('select'); return render(); }
-    if (ev.key === 'Enter' && selected.size === 1) { ev.preventDefault(); return startEdit([...selected][0]); }
-    if (ev.key === 'Tab') {
-      // Tab and shift-Tab go through the items, top-left first, and say what each is.
-      const order = els().filter((e) => e.type !== 'arrow').sort((a, b) => (+a.y || 0) - (+b.y || 0) || (+a.x || 0) - (+b.x || 0));
-      if (!order.length) return;
-      ev.preventDefault();
-      const at = order.findIndex((e) => selected.has(e.id));
-      const next = order[(at + (ev.shiftKey ? -1 : 1) + order.length) % order.length];
-      selected = new Set([next.id]); announce(next.id);
-      const b = bbox(next), r = svg.getBoundingClientRect();
-      const sx = view.x + b.x * view.k, sy = view.y + b.y * view.k;
-      if (sx < 0 || sy < 60 || sx + b.w * view.k > r.width || sy + b.h * view.k > r.height) { view.x = r.width / 2 - (b.x + b.w / 2) * view.k; view.y = r.height / 2 - (b.y + b.h / 2) * view.k; }
-      sendPresence(); return render();
-    }
-    const step = ev.shiftKey ? 24 : 4;
-    const move = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[ev.key];
-    if (move && selected.size && canWrite) { ev.preventDefault(); const ids = moving([...selected]); return change([...ids], (e) => ({ ...e, x: (+e.x || 0) + move[0], y: (+e.y || 0) + move[1] })); }
-    const tools = { v: 'select', s: 'sticky', r: 'rect', t: 'text', f: 'section', a: 'arrow' };
-    if (tools[ev.key] && canWrite) return setTool(tools[ev.key]);
-    if (ev.key === '1') return fit();
-    if (ev.key === '+' || ev.key === '=') return $('zoomin').click();
-    if (ev.key === '-') return $('zoomout').click();
-  });
-
-  // --- the room: who's here, their cursors, and changes as they land ------------------------
-  let cursor = null, lastSent = 0, presenceTimer = null;
-  function sendPresence() {
-    if (!hs?.room?.available) return;
-    const now = Date.now();
-    clearTimeout(presenceTimer);
-    if (now - lastSent < 50) { presenceTimer = setTimeout(sendPresence, 50); return; }
-    lastSent = now;
-    const dragging = drag?.mode === 'move' && drag.moved ? Object.fromEntries([...drag.pos].slice(0, 40).map(([i, p]) => [i, [p.x, p.y]])) : null;
-    hs.room.send({ c: cursor, s: [...selected].slice(0, 40), d: dragging });
-  }
-  function drawPeers() {
-    const list = hs.room.peers().filter((p) => p.id !== meId);
-    $('peers').replaceChildren(...list.slice(0, 8).map((p) => {
-      const d = document.createElement('span'); d.className = 'peer'; d.style.background = peerColor(p.id);
-      d.textContent = (p.name || 'G').replace(/@.*/, '').slice(0, 2).toUpperCase(); d.title = p.name; return d;
-    }));
-    for (const id of [...peers.keys()]) if (!list.some((p) => p.id === id)) peers.delete(id);
-    for (const p of list) if (!peers.has(p.id)) peers.set(p.id, { name: p.name });
-    render();
-  }
-  function onData({ scope, items, cleared }) {
-    if (scope !== 'shared') return;
-    if (cleared) return reload();
-    for (const it of items) {
-      if (!it.key.startsWith('el/')) continue;
-      const id = it.key.slice(3);
-      if (it.deleted) { board.delete(id); selected.delete(id); revs.delete(id); continue; }
-      const have = board.get(id);
-      if (have && have.rev > it.rev) continue; // ours is newer already
-      board.set(id, { el: { ...it.value, id }, rev: it.rev }); revs.set(id, it.rev);
-      seeded = true;
-    }
-    render();
+    const els = ordered([...current.values()]);
+    if (!any && els.every((e, i) => e === before[i])) return;
+    show(els);
+    schedulePush(); // skeletons turned into elements, or z settled: written back once
   }
 
-  async function reload() {
-    const items = await hs.data.list({ scope: 'shared' });
-    const fresh = items.filter((i) => i.key.startsWith('el/'));
-    board.clear(); revs.clear();
-    if (!fresh.length && fromContent().length) { seeded = false; for (const e of fromContent()) board.set(e.id, { el: e, rev: 0 }); }
-    else { seeded = true; for (const i of fresh) { const id = i.key.slice(3); board.set(id, { el: { ...i.value, id }, rev: i.rev }); revs.set(id, i.rev); } }
-    for (const id of [...selected]) if (!board.has(id)) selected.delete(id);
-    render();
+  function removeKeys(ids) {
+    const gone = new Set(ids);
+    for (const id of ids) { sent.delete(id); zOf.delete(id); }
+    show(api.getSceneElementsIncludingDeleted().filter((e) => !gone.has(e.id)));
   }
+
+  // --- who else is here ------------------------------------------------------------------
+  const COLORS = ['#e11d48', '#0891b2', '#7c3aed', '#ea580c', '#16a34a', '#db2777', '#2563eb', '#ca8a04'];
+  const colorOf = (id) => COLORS[[...String(id)].reduce((n, c) => n + c.charCodeAt(0), 0) % COLORS.length];
+  const collaborators = new Map();
+  const drawPeers = () => api?.updateScene({ collaborators: new Map(collaborators) });
+  function peersChanged(list) {
+    const me = hs.room.me()?.id;
+    list = list.filter((p) => p.id !== me);
+    for (const id of [...collaborators.keys()]) if (!list.some((p) => p.id === id)) collaborators.delete(id);
+    for (const p of list) {
+      const c = collaborators.get(p.id) ?? {};
+      collaborators.set(p.id, { ...c, id: p.id, username: p.name, color: { background: colorOf(p.id), stroke: colorOf(p.id) } });
+    }
+    drawPeers();
+  }
+  let lastPointer = 0, pointerTimer = null, pending = null;
+  function sendPointer(payload) {
+    pending = payload;
+    if (Date.now() - lastPointer < 50) { pointerTimer ??= setTimeout(() => { pointerTimer = null; sendPointer(pending); }, 50); return; }
+    lastPointer = Date.now();
+    hs.room.send(pending);
+  }
+
   function setWritable(yes, why) {
     canWrite = yes;
-    $('tools').style.display = yes ? '' : 'none';
-    banner(yes ? '' : why);
     render();
+    banner(yes ? '' : why);
   }
 
+  // --- drawing it --------------------------------------------------------------------------
+  const dark = matchMedia('(prefers-color-scheme: dark)');
+  let initial = null;
+  const root = ReactDOM.createRoot(document.getElementById('app'));
+  function render() {
+    root.render(React.createElement(Excalidraw, {
+      initialData: initial,
+      excalidrawAPI: (a) => { if (a) api = a; },
+      viewModeEnabled: !canWrite,
+      theme: dark.matches ? 'dark' : 'light',
+      name: content.title || 'Whiteboard',
+      isCollaborating: !!hs?.room?.available,
+      UIOptions: { canvasActions: { loadScene: false, saveToActiveFile: false, clearCanvas: canWrite }, tools: { image: false } },
+      onChange: () => { if (!applying) schedulePush(); },
+      onPointerUpdate: ({ pointer, button }) => {
+        if (!hs?.room?.available || !api) return;
+        sendPointer({ p: [Math.round(pointer.x), Math.round(pointer.y)], b: button, s: Object.keys(api.getAppState().selectedElementIds || {}).slice(0, 50) });
+      },
+    }));
+  }
+  dark.addEventListener?.('change', render);
+  const ready = () => new Promise((r) => { const t = setInterval(() => { if (api) { clearInterval(t); r(); } }, 20); });
+
+  // Labels are wrapped by measuring their text, so Excalidraw's fonts must be loaded before
+  // skeletons are turned into elements (or the measure is the fallback font's).
+  const fontsReady = () => Promise.race([
+    Promise.all(['20px Virgil', '20px Cascadia', '20px Assistant'].map((f) => document.fonts.load(f).catch(() => {}))),
+    new Promise((r) => setTimeout(r, 3000)),
+  ]);
+
   async function start() {
+    await fontsReady();
+    const published = Array.isArray(content.elements) ? content.elements : [];
     if (!live) {
-      // On its own (a share link, ?raw=1, an embed): the layout the page was published with, to look at.
-      for (const e of fromContent()) board.set(e.id, { el: e, rev: 0 });
-      setWritable(false, 'Open this board on its server to see it live and change it.');
-      return requestAnimationFrame(fit);
+      // On its own (a share link, ?raw=1, the gallery): the layout it was published with, to look at.
+      initial = { elements: ordered(toElements(published)), scrollToContent: true };
+      setWritable(false, 'Open this board on its server to change it with others.');
+      return;
     }
-    try { await reload(); } catch (err) { setWritable(false, `Couldn't load the board: ${err.message}`); return; }
-    const viewer = await hs.viewer().catch(() => null);
-    setWritable(!!viewer, 'Sign in to change this board.');
-    requestAnimationFrame(fit);
+    let items;
+    try { items = await hs.data.list({ scope: 'shared' }); } catch (err) {
+      initial = { elements: ordered(toElements(published)), scrollToContent: true };
+      setWritable(false, `Couldn't load the board: ${err.message}`);
+      return;
+    }
+    const valuesOf = (list) => list.filter((i) => i.key.startsWith(KEY) && i.value && typeof i.value === 'object').map((i) => ({ ...i.value, id: i.value.id ?? i.key.slice(KEY.length) }));
+    const values = valuesOf(items);
+    seeded = values.length > 0 || !published.length;
+    initial = { elements: ordered(toElements(seeded ? values : published)), scrollToContent: true };
+    canWrite = !!(await hs.viewer().catch(() => null));
+    render();
+    banner(canWrite ? '' : 'Sign in to change this board.');
+    await ready();
+    // What the data already holds, as it is, needn't be written again; skeletons turned into
+    // elements, and elements without a z, are written back once by someone who may.
+    const els = api.getSceneElementsIncludingDeleted();
+    const stored = new Map(values.filter((v) => isFull(v) && typeof v.z === 'number').map((v) => [v.id, v]));
+    if (seeded) { remember(els.filter((e) => stored.get(e.id)?.version === e.version && stored.get(e.id)?.versionNonce === e.versionNonce)); schedulePush(); }
+    else { normalizeZ(els); remember(els); }
+    if (canWrite) prune(items);
+
     if (hs.room.available) {
-      hs.room.on('open', (me) => { meId = me.id; reload().catch(() => {}); });
-      hs.room.on('peers', drawPeers);
+      hs.room.on('peers', peersChanged);
       hs.room.on('presence', ({ from, data }) => {
-        const p = peers.get(from) || {};
-        peers.set(from, { ...p, cursor: Array.isArray(data?.c) ? data.c : null, sel: Array.isArray(data?.s) ? data.s : [], drag: data?.d && typeof data.d === 'object' ? data.d : null, at: Date.now() });
-        render();
+        const c = collaborators.get(from); if (!c) return;
+        const sel = Array.isArray(data?.s) ? Object.fromEntries(data.s.slice(0, 50).map((id) => [String(id), true])) : {};
+        collaborators.set(from, { ...c, pointer: Array.isArray(data?.p) ? { x: +data.p[0] || 0, y: +data.p[1] || 0, tool: 'pointer' } : undefined, button: data?.b === 'down' ? 'down' : 'up', selectedElementIds: sel });
+        drawPeers();
       });
-      hs.room.on('data', onData);
-      hs.room.on('closed', ({ final }) => { banner(final ? 'You can no longer see this board live.' : 'Reconnecting…'); });
-      hs.room.on('open', () => banner(canWrite ? '' : $('banner').textContent));
+      hs.room.on('data', ({ scope, items: changed, cleared }) => {
+        if (scope !== 'shared') return;
+        if (cleared) return removeKeys(api.getSceneElementsIncludingDeleted().map((e) => e.id));
+        const gone = changed.filter((i) => i.deleted && i.key.startsWith(KEY)).map((i) => i.key.slice(KEY.length));
+        if (gone.length) removeKeys(gone);
+        const incoming = valuesOf(changed.filter((i) => !i.deleted));
+        if (incoming.length) { seeded = true; merge(incoming); }
+      });
+      hs.room.on('closed', ({ final }) => banner(final ? 'You can no longer see this board live.' : 'Reconnecting…'));
+      hs.room.on('open', () => banner(canWrite ? '' : 'Sign in to change this board.'));
     }
   }
-  setTool('select');
+
+  /** Removed elements are kept a day, so everyone sees them go, then their keys are freed (a page keeps up to 1,000). */
+  function prune(items) {
+    const day = Date.now() - 24 * 3600 * 1000;
+    const old = items.filter((i) => i.key.startsWith(KEY) && i.value?.isDeleted && (i.value.updated ?? 0) < day).map((i) => ({ key: i.key, delete: true }));
+    for (let i = 0; i < old.length; i += BATCH) hs.data.setMany(old.slice(i, i + BATCH), { scope: 'shared' }).catch(() => {});
+  }
+
   start();
 })();
 </script>

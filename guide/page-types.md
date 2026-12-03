@@ -16,8 +16,8 @@ and you can [make your own](#make-your-own-type):
 - **`dashboard`**: headline `tiles` (a value, its change, and whether that's good), bar and
   line `charts` (up to four series, each with a table of its values underneath), sortable
   `tables`, `notes`, and the `sources` behind the numbers.
-- **`whiteboard`**: sticky notes, boxes, text, sections and attached arrows that people
-  arrange together, live, seeing each other's cursors. Its content is a title and an optional
+- **`whiteboard`**: an Excalidraw board people draw on together, live, seeing each other's
+  cursors. Its content is a title and an optional
   starting layout. The board itself is [page data](page-data.md), so it changes element by
   element and agents write it with `set_page_data`. See [Whiteboards](whiteboard.md).
 

@@ -1,8 +1,9 @@
 # Whiteboards
 
-A whiteboard is a page people arrange together, live: sticky notes, boxes, text, sections
-and arrows that stay attached to what they connect, with everyone's cursors on screen. It's a
-[page type](page-types.md) named `whiteboard`, so making one takes a title:
+A whiteboard is an [Excalidraw](https://excalidraw.com) board people draw on together, live:
+shapes, sticky notes, text, frames, arrows that stay attached, freehand lines, with everyone's
+cursors and selections on screen. It's a [page type](page-types.md) named `whiteboard`, so
+making one takes a title:
 
 ```sh
 html-server new whiteboard boards/retro.html board.json   # board.json: {"title": "Launch retro"}
@@ -11,49 +12,62 @@ html-server new whiteboard boards/retro.html board.json   # board.json: {"title"
 Everyone who can read the page sees the board and who else is on it. Everyone signed in who
 can read it can change it. Readers who aren't signed in watch.
 
+Excalidraw (MIT) and the React it runs on are served by this server from its own installed
+packages, under `/_static/vendor/`: a board contacts no other site. It is version 0.17.6, the
+last one that runs without a build step, so features added to excalidraw.com since April 2024
+aren't here. Images are turned off, since a board's elements are page data and an image would
+not fit in one.
+
 ## Where the board lives
 
 The page itself holds only the title, a description and, if you like, a starting layout
 (`elements` in its content). The board is [page data](page-data.md): one shared value per
 element, at the key `el/<id>`. That means:
 
-- Each element changes on its own, with its own revision. Two people moving two different
-  notes never clash. Two people changing the same note at once: the second write is refused
-  (409) and the board merges the change field by field, then tries once more.
+- Each element changes on its own. Two people moving two different shapes never clash. When
+  two people change the same shape at once, every browser keeps the same one: the higher
+  Excalidraw `version`, then the lower `versionNonce`.
 - A new version of the page (a new title, say) leaves the board as it is.
 - An agent or a script writes a board with the page data tools (`set_page_data` over MCP,
   `html-server data set`, or `PUT /api/artifacts/<name>/data`). People with the board open see
   each change land as it's made.
-- The starting layout in `elements` shows until someone first changes the board. Then it is
-  copied into page data, and page data is the board from there on. Where the page runs on its
-  own (`?raw=1`, a share link, an embed elsewhere) it draws the starting layout, read-only.
+- The starting layout in `elements` is copied into page data the first time someone who can
+  change the board opens it. Where the page runs on its own (`?raw=1`, a share link, an embed
+  elsewhere) it draws the starting layout, read-only.
+- A removed element is kept for a day, marked `isDeleted`, so everyone sees it go. Then the
+  next editor to open the board frees its key. A board holds up to 1,000 keys (page data's
+  limit), removed ones included.
 
 ## Elements
 
-Every element is a JSON object with a `type`. Coordinates are board units (pixels at 100%),
-`x` and `y` the top-left corner. `z` orders the elements drawn over one another (higher on
-top). Sections are always drawn behind and arrows in front.
+Each value is an Excalidraw element. Write the short form, a **skeleton**, and the board turns
+it into a whole element (with Excalidraw's `version`, `seed`, size of its text and so on) the
+next time someone who can change it has it open, then writes that back under the same key.
+
+A skeleton is an object with a `type` and an `id` (use the id in the key: `el/<id>`):
 
 | type | fields |
 | --- | --- |
-| `shape` | `kind` (`sticky`, `rect`, `rounded`, `pill`, `diamond`, `ellipse`), `x`, `y`, `w`, `h`, `color`, `text`, `size` |
-| `section` | `x`, `y`, `w`, `h`, `text` (its title, drawn above it), `color` |
-| `text` | `x`, `y`, `text`, `size`, `wrap` (a width to wrap at; without it, one line per line), `color` |
-| `arrow` | `from`, `to`, `fromSide`, `toSide`, `label`, `head` (`end`, `both`, `none`), `dash`, `color` |
+| `rectangle`, `ellipse`, `diamond` | `x`, `y`, `width`, `height`; `label: {text}` for words inside, wrapped to fit |
+| `text` | `x`, `y`, `text`; `fontSize` (20 by default) |
+| `arrow`, `line` | `x`, `y` (where it starts), `width`, `height` (towards where it ends); `start: {id}` and `end: {id}` attach it to elements, so it follows them; `label: {text}` |
+| `frame` | `children` (ids of the elements it holds, which it is sized around), `name` |
 
-- **`from` and `to`** are an element's id, so the arrow follows it when it moves, or an
-  `[x, y]` point. `fromSide` and `toSide` (`top`, `right`, `bottom`, `left`) pick the side it
-  leaves or enters. Without them, the sides that face each other are used. Arrows are drawn as
-  right-angle legs.
-- **`color`** is a fill for shapes and sections: `yellow`, `peach`, `pink`, `green`, `blue`,
-  `purple`, `white`, `grey`. For text and arrows it is an ink: `ink`, `terracotta`, `blue`,
-  `green`, `purple`. Either can also be `#rrggbb`.
-- **`size`**: `small`, `body` (the default), `large` or `title`.
-- **`text`** is plain text, never HTML. `**bold**`, `*italic*`, `` `code` `` and lines that
-  start with `- ` or `1. ` are drawn as you'd expect. Everything else is shown as typed.
-- **Moving a section** moves every element wholly inside it.
-- An element the board doesn't understand is skipped, not an error. A board holds up to 800
-  elements (page data allows 1,000 shared keys a page).
+Any of Excalidraw's element fields may be given with them. The useful ones:
+
+- **`backgroundColor`** with **`fillStyle: "solid"`** fills a shape (`#ffec99` yellow,
+  `#ffc9c9` red, `#b2f2bb` green, `#a5d8ff` blue, `#d0bfff` purple are Excalidraw's own);
+  **`strokeColor`** colours its line or text.
+- **`roundness: {"type": 3}`** rounds a rectangle's corners.
+- **`strokeStyle`**: `solid`, `dashed` or `dotted`. **`endArrowhead`** / **`startArrowhead`**:
+  `arrow`, `triangle`, `dot`, `bar` or `null`.
+- **`fontFamily`**: 1 is hand-drawn (the default), 2 plain, 3 code.
+- **`z`**, a number, orders the elements drawn over one another (higher on top). The board
+  keeps it as people bring elements forward or back.
+
+A label's text becomes an element of its own, `<id>-label`. An arrow's `width` and `height`
+should point the way it goes: `0` reads as "not given", so write `1` for a straight vertical
+arrow.
 
 ## Writing a board from an agent
 
@@ -63,31 +77,27 @@ Make the page, then write its elements in one go, all or none, with `items`:
 {
   "name": "boards/retro.html",
   "items": [
-    { "key": "el/s1", "value": { "type": "section", "x": 0, "y": 0, "w": 520, "h": 300, "text": "Went well", "color": "green" } },
-    { "key": "el/n1", "value": { "type": "shape", "kind": "sticky", "x": 24, "y": 40, "w": 220, "h": 120, "text": "Zero rollbacks" } },
-    { "key": "el/n2", "value": { "type": "shape", "kind": "rounded", "x": 24, "y": 380, "w": 260, "h": 90, "color": "blue", "text": "Keep the checklist" } },
-    { "key": "el/a1", "value": { "type": "arrow", "from": "n1", "to": "n2", "label": "so" } }
+    { "key": "el/well", "value": { "id": "well", "type": "frame", "children": ["n1"], "name": "Went well" } },
+    { "key": "el/n1", "value": { "id": "n1", "type": "rectangle", "x": 20, "y": 20, "width": 220, "height": 120, "backgroundColor": "#ffec99", "fillStyle": "solid", "label": { "text": "Zero rollbacks" } } },
+    { "key": "el/n2", "value": { "id": "n2", "type": "rectangle", "roundness": { "type": 3 }, "x": 0, "y": 300, "width": 260, "height": 90, "backgroundColor": "#a5d8ff", "fillStyle": "solid", "label": { "text": "Keep the checklist" } } },
+    { "key": "el/a1", "value": { "id": "a1", "type": "arrow", "x": 130, "y": 145, "width": 1, "height": 150, "start": { "id": "n1" }, "end": { "id": "n2" }, "label": { "text": "so" } } }
   ]
 }
 ```
 
 That is `set_page_data` over MCP. Over HTTP it's the same `items` in the body of
 `PUT /api/artifacts/boards/retro.html/data`. Up to 100 items a call. An item
-`{"key": "el/n1", "delete": true}` removes an element. Give `if_rev` with the revision you
-read, so you don't overwrite a change someone made meanwhile. `get_page_data` reads the
-board back, each element with its `rev`.
+`{"key": "el/n1", "delete": true}` removes an element at once; to remove one so open boards
+see it go, write it back with `"isDeleted": true`. `get_page_data` reads the board back: whole
+elements, each with its `rev`. An arrow may attach to an element already on the board, by its
+id.
+
+To change an element someone may have edited, read it, change the fields you mean to, add 1 to
+its `version`, and write it with `if_rev` set to the `rev` you read.
 
 ## Using it
 
-| | |
-| --- | --- |
-| Add | Pick Sticky, Box, Text or Section (S, R, T, F) and click the board. Double-click empty board for text. |
-| Connect | Pick Arrow (A), then drag from one element to another. |
-| Select | Click, shift-click to add, or drag a box around elements. ⌘A selects everything. |
-| Change | Double-click or press Enter to edit the words. The bar at the bottom sets the colour, shape and size. |
-| Move | Drag, or the arrow keys (shift for bigger steps). Resize from the corner handle. |
-| Look around | Scroll to pan, ⌘-scroll or pinch to zoom, space-drag to pan, 1 to fit everything. |
-| Undo | ⌘Z and ⇧⌘Z undo and redo your own changes. ⌘D duplicates, Delete removes. |
-
-Tab goes through the elements, top-left first, and a screen reader says what each is.
-Printing or saving as PDF fits the whole board on the page.
+It's Excalidraw: the toolbar at the top (or the keys 1 to 9, R, O, A, T and so on) picks a
+tool, the menu at the top left exports a PNG or SVG, and the help button lists every shortcut.
+Undo is your own changes. Where the reader can't change the board, it opens in Excalidraw's
+view mode, where they can still pan, zoom and export.

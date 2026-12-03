@@ -1,12 +1,17 @@
-// The browser's copy of Yjs, for the live note editor (public/edit.js), served from the
-// installed packages without a build step: yjs's ES module and every module it reaches
-// (lib0's, isomorphic.js's), each under /_static/vendor/<package>/<file>, with its bare
-// imports ('lib0/array') rewritten to those addresses. Relative imports work as they are.
+// Browser libraries served from the installed packages, without a build step, under
+// /_static/vendor/<package>/<file>:
 //
-// The browser and the server then run the same Yjs, the one package.json pins. Under Node
-// the files are read from node_modules; on Cloudflare, where there is no node_modules at
-// run time, cloudflare/bundle-files.js packs vendorFiles() in as vendor/<path>.
-import { existsSync, readFileSync } from 'node:fs';
+// - Yjs, for the live note editor (public/edit.js): yjs's ES module and every module it
+//   reaches (lib0's), with their bare imports ('lib0/array') rewritten to those addresses.
+//   The browser and the server then run the same Yjs, the one package.json pins.
+// - Excalidraw, for the whiteboard page type (types/whiteboard.html): its production UMD
+//   build, the fonts and chunks it loads from beside it (EXCALIDRAW_ASSET_PATH), and the
+//   React 18 UMD builds it runs on. Sandboxed pages load these from an opaque origin, so
+//   they're sent with Access-Control-Allow-Origin: * (fonts are fetched with CORS).
+//
+// Under Node the files are read from node_modules; on Cloudflare, where there is no
+// node_modules at run time, cloudflare/bundle-files.js packs them in as vendor/<path>.
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fileBytes } from './files.js';
@@ -20,6 +25,27 @@ const CONDITIONS = new Set(['browser', 'module', 'import', 'default']);
 const PACKAGES = new Set(['yjs', 'lib0', 'isomorphic.js']);
 const IMPORT_RE = /(\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)(['"])([^'"\n]+)\2/g;
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
+
+/** Whole files served as they are: package → the paths in it (a path ending in / is a folder, everything in it). */
+const FILES = {
+  react: ['umd/react.production.min.js'],
+  'react-dom': ['umd/react-dom.production.min.js'],
+  '@excalidraw/excalidraw': ['dist/excalidraw.production.min.js', 'dist/excalidraw-assets/'],
+};
+/**
+ * Left out where the files are packed (the Cloudflare bundle, the static docs site), to keep
+ * them small: the translations (the board is in English). Not the vendor-*.js chunk:
+ * Excalidraw loads it on every start, and throws without it.
+ */
+export const NOT_PACKED = /^@excalidraw\/excalidraw\/dist\/excalidraw-assets\/locales\//;
+const TYPES = { js: 'text/javascript; charset=utf-8', mjs: 'text/javascript; charset=utf-8', woff2: 'font/woff2', json: 'application/json', txt: 'text/plain; charset=utf-8' };
+/** Where the board loads Excalidraw from. */
+export const EXCALIDRAW = {
+  react: `${PREFIX}react/umd/react.production.min.js`,
+  reactDom: `${PREFIX}react-dom/umd/react-dom.production.min.js`,
+  script: `${PREFIX}@excalidraw/excalidraw/dist/excalidraw.production.min.js`,
+  assets: `${PREFIX}@excalidraw/excalidraw/dist/`,
+};
 
 /** The folder of package `name`, as Node finds it from `from`: the nearest node_modules up. */
 function packageDir(name, from) {
@@ -52,11 +78,27 @@ function resolveBare(spec, from) {
   return { pkg, dir, file: join(dir, target) };
 }
 
-/** url path under /_static/vendor/ → rewritten source, for every module Yjs reaches. */
+/** The whole files (FILES), as path under /_static/vendor/ → absolute file. */
+function wholeFiles() {
+  const out = new Map();
+  for (const [pkg, paths] of Object.entries(FILES)) {
+    const dir = packageDir(pkg, ROOT);
+    const walk = (rel) => {
+      const abs = join(dir, rel);
+      if (statSync(abs).isDirectory()) for (const f of readdirSync(abs)) walk(`${rel.replace(/\/$/, '')}/${f}`);
+      else out.set(`${pkg}/${rel}`, abs);
+    };
+    for (const p of paths) walk(p);
+  }
+  return out;
+}
+
+/** path under /_static/vendor/ → its bytes, for everything served there. */
 let cached = null;
 export function vendorFiles() {
   if (cached) return cached;
   const out = new Map();
+  for (const [path, abs] of wholeFiles()) out.set(path, readFileSync(abs));
   const urlOf = (pkg, dir, file) => `${pkg}/${relative(dir, file).split(sep).join('/')}`;
   const start = resolveBare('yjs', ROOT);
   const queue = [start];
@@ -75,17 +117,19 @@ export function vendorFiles() {
       queue.push(found);
       return `${lead}${q}${PREFIX}${urlOf(found.pkg, found.dir, found.file)}${q}`;
     });
-    out.set(urlOf(pkg, dir, file), source);
+    out.set(urlOf(pkg, dir, file), Buffer.from(source));
   }
   return (cached = out);
 }
 
-/** One of those files, by its path under /_static/vendor/, or a 404. */
+/** One of those files, by its path under /_static/vendor/: { body, type }, or a 404. */
 export function vendorFile(path) {
+  const type = TYPES[path.split('.').pop()];
+  if (!type || path.split('/').includes('..')) throw new ApiError(404, 'not found');
   if (globalThis.__HTML_SERVER_FILES__) {
-    try { return fileBytes(`vendor/${path}`); } catch { throw new ApiError(404, 'not found'); }
+    try { return { body: fileBytes(`vendor/${path}`), type }; } catch { throw new ApiError(404, 'not found'); }
   }
-  const text = vendorFiles().get(path);
-  if (text == null) throw new ApiError(404, 'not found');
-  return Buffer.from(text);
+  const body = vendorFiles().get(path);
+  if (body == null) throw new ApiError(404, 'not found');
+  return { body, type };
 }

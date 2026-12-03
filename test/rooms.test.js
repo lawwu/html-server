@@ -117,6 +117,22 @@ test('a room: who is here, presence to the others only, and page data as it chan
   a.ws.close();
 });
 
+test('Excalidraw and React are served from node_modules to sandboxed pages', async () => {
+  for (const path of ['@excalidraw/excalidraw/dist/excalidraw.production.min.js', 'react/umd/react.production.min.js', 'react-dom/umd/react-dom.production.min.js']) {
+    const r = await fetch(`${base}/_static/vendor/${path}`);
+    assert.equal(r.status, 200, path);
+    assert.match(r.headers.get('content-type'), /javascript/);
+    assert.equal(r.headers.get('access-control-allow-origin'), '*'); // an opaque-origin page loads its fonts with CORS
+    assert.ok((await r.arrayBuffer()).byteLength > 10000);
+  }
+  const font = (await fetch(`${base}/_static/vendor/@excalidraw/excalidraw/dist/excalidraw-assets/Virgil.woff2`));
+  assert.equal(font.status, 200);
+  assert.equal(font.headers.get('content-type'), 'font/woff2');
+  for (const bad of ['@excalidraw/excalidraw/package.json', 'react/index.js', 'react/umd/../package.json', '@excalidraw/excalidraw/dist/nope.js']) {
+    assert.equal((await fetch(`${base}/_static/vendor/${bad}`)).status, 404, bad);
+  }
+});
+
 test('tickets: one use, for one page, from this site, for whoever may read it', async () => {
   await publish('b.html');
   await publish('c.html');
@@ -187,21 +203,24 @@ test('batch page data writes are all or none', async () => {
 test('the whiteboard type: its example is valid, its page joins a room, and the board is page data', async () => {
   const type = typeNamed('whiteboard');
   validateContent(type.example, type.schema);
-  assert.throws(() => validateContent({ title: 'x', elements: [{ id: 'e1', type: 'blob' }] }, type.schema), /must be one of shape, section, text, arrow/);
+  // Elements are Excalidraw's, whole or as skeletons: the board checks them, the schema only that each has a type.
+  assert.throws(() => validateContent({ title: 'x', elements: [{ id: 'e1' }] }, type.schema), /type/);
 
   let [s, r] = await req('PUT', '/api/artifacts/boards/retro.html/content', { token: ann, body: { type: 'whiteboard', content: type.example } });
   assert.equal(s, 201, JSON.stringify(r));
   const [, html] = await req('GET', '/boards/retro.html?raw=1', { token: ann });
   assert.match(html, /name="html-server-room"/);
   assert.match(html, /name="html-server-data"/);
-  assert.match(html, /"id":"e8","type":"arrow"/);
+  assert.match(html, /"id":"e5","type":"arrow"/);
+  // Excalidraw and React come from this server, never another site.
+  for (const src of html.matchAll(/<script src="([^"]+)"/g)) assert.match(src[1], /^\/_static\/vendor\//);
 
   const a = await join('boards/retro.html', ann);
   [s] = await req('PUT', '/api/artifacts/boards/retro.html/data', {
     token: ann,
-    body: { scope: 'shared', items: [{ key: 'el/n1', value: { type: 'shape', kind: 'sticky', x: 0, y: 0, w: 200, h: 120, text: 'Hi' }, if_rev: 0 }] },
+    body: { scope: 'shared', items: [{ key: 'el/n1', value: { type: 'rectangle', x: 0, y: 0, width: 200, height: 120, label: { text: 'Hi' } }, if_rev: 0 }] },
   });
   assert.equal(s, 200);
-  assert.deepEqual((await a.next('data')).items[0].value.text, 'Hi');
+  assert.deepEqual((await a.next('data')).items[0].value.label.text, 'Hi');
   a.ws.close();
 });

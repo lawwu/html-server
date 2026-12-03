@@ -38,7 +38,7 @@ HTML Server publishes pages, keeps their versions, and links them into a shared 
 
 **Live draft**: The text of a Markdown note being edited live, kept by the server between versions. Saving it makes the next version.
 
-**Whiteboard**: The built-in page type whose board is page data, one shared value per element (`el/<id>`), arranged together live in the page's room.
+**Whiteboard**: The built-in page type that draws an Excalidraw board whose elements are page data, one shared value per element (`el/<id>`), drawn on together live in the page's room.
 
 **Page delivery**: Preparing a page for a viewer, including its version, presentation mode and permitted surrounding content. Trusted site chrome remains distinct from sandboxed page content.
 

@@ -36,8 +36,8 @@ export function typeNamed(name) {
 
 /**
  * Check content against a type's schema, a subset of JSON Schema: type (or a list of types),
- * enum, required, properties, items, minItems, maxItems, maxLength. Unknown properties are
- * refused: a misspelt one would silently not be drawn. The error names the place.
+ * enum, required, properties, items, minItems, maxItems, maxLength. Where a schema lists
+ * properties, others are refused: a misspelt one would silently not be drawn. The error names the place.
  */
 export function validateContent(value, schema, path = 'content') {
   const kind = Array.isArray(value) ? 'array' : value === null ? 'null' : Number.isInteger(value) ? 'integer' : typeof value;
@@ -52,8 +52,9 @@ export function validateContent(value, schema, path = 'content') {
     if (schema.maxItems != null && value.length > schema.maxItems) throw new ApiError(400, `${path} takes at most ${schema.maxItems}`);
     if (schema.items) value.forEach((v, i) => validateContent(v, schema.items, `${path}[${i}]`));
   }
+  if (kind === 'object') for (const key of schema.required ?? []) if (value[key] === undefined) throw new ApiError(400, `${path}.${key} is required`);
+  // An object schema without properties takes any keys (a whiteboard's Excalidraw elements).
   if (kind === 'object' && schema.properties) {
-    for (const key of schema.required ?? []) if (value[key] === undefined) throw new ApiError(400, `${path}.${key} is required`);
     for (const [key, v] of Object.entries(value)) {
       if (!Object.hasOwn(schema.properties, key)) {
         throw new ApiError(400, `${path}.${key} is not something this type draws; it takes ${Object.keys(schema.properties).join(', ')}`);

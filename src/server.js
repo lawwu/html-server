@@ -99,7 +99,7 @@ export const ROUTES = [
   ['GET', '/api/docs\\.md', 'docsSource', 'anyone', null],
   ['GET', '/_static/(?<file>[\\w.-]+)', 'static', 'anyone', null],
   ['GET', '/_static/fonts/(?<font>[\\w.-]+\\.woff2)', 'font', 'anyone', null],
-  ['GET', '/_static/vendor/(?<file>[\\w.-]+(?:/[\\w.-]+)+)', 'vendor', 'anyone', null],
+  ['GET', '/_static/vendor/(?<file>[\\w.@-]+(?:/[\\w.-]+)+)', 'vendor', 'anyone', null],
   ['GET', '/api/cli/?', 'cliInfo', 'anyone',
     'How to install this server\'s command line from the server itself: `{version, tarball, install}`. No sign-in needed'],
   ['GET', '/api/cli/html-server\\.tgz', 'cliLatest', 'anyone',
@@ -616,10 +616,10 @@ const handlers = {
     try { body = fileBytes(`public/fonts/${font}`); } catch { throw new ApiError(404, 'not found'); }
     c.send(200, 'font/woff2', body, { 'Cache-Control': 'public, max-age=604800' });
   },
-  /** The browser's Yjs (src/vendor.js), for the live note editor. */
+  /** Browser libraries from node_modules (src/vendor.js): Yjs for the note editor, Excalidraw for whiteboards. */
   vendor(c, { file }) {
-    if (file.split('/').includes('..')) throw new ApiError(404, 'not found');
-    c.send(200, STATIC_TYPES.js, vendorFile(file), { 'Cache-Control': 'public, max-age=3600' });
+    const { body, type } = vendorFile(file);
+    c.send(200, type, body, { 'Cache-Control': 'public, max-age=3600', 'Access-Control-Allow-Origin': '*', 'X-Content-Type-Options': 'nosniff' });
   },
   static(c, { file }) {
     const type = STATIC_TYPES[file.split('.').pop()];
