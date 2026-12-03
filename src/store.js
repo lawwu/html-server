@@ -8,13 +8,13 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import {
   API_CALL_RETENTION_DAYS, ASSET_TYPES, BOT_UA_RE, CLAIM_LINK_MINUTES, CLIENT_KINDS, GITHUB_LOGIN_RE, MAX_ASSET_BYTES, MAX_TAGS_PER_PAGE, SEARCH_WEIGHTS, TAG_RE, DEFAULT_EDITING, DEFAULT_USERNAMES, DEFAULT_VISIBILITY, EDITING_MODES, MASK_EMAILS_FOR_ANONYMOUS, MAX_COMMENT_CHARS,
-  DATA_SCOPES, LIST_LIMIT, MAX_DATA_PAGE_BYTES, MAX_DATA_READER_KEYS, MAX_DATA_SHARED_KEYS, MAX_DATA_VALUE_BYTES,
+  DATA_SCOPES, LIST_LIMIT, MAX_DATA_BATCH, MAX_DATA_PAGE_BYTES, MAX_DATA_READER_KEYS, MAX_DATA_SHARED_KEYS, MAX_DATA_VALUE_BYTES,
   PAGE_EXT_RE, POPULAR_WEEKS, SEARCH_SORT, SLUG_HINT, SLUG_RE, SORTS, USERNAME_RULES,
   DEFAULT_TEAM_CREATION, TEAM_CREATION, TEAM_NAME, TEAM_ROLES, VIEW_REPORT_DAYS, VISIBILITIES,
 } from './config.js';
 import { isPagePath, pageUrl, parentPath, validatePath } from './paths.js';
 import { ACTIVE, NONE, PURGED, TRASHED, transition } from './lifecycle.js';
-import { typedContent } from './types.js';
+import { typeDefinition, typedContent } from './types.js';
 import {
   assetPaths, indexFolder, isMarkdown, linkCandidates, pageNameKey, noteAssets, noteLines, noteLinks, noteTags, noteTitle, parseFrontmatter, renderMarkdown,
 } from './markdown.js';
@@ -205,6 +205,22 @@ CREATE TABLE IF NOT EXISTS page_data (
     updated_at REAL NOT NULL,
     PRIMARY KEY (artifact_id, scope, reader, key)
 );
+CREATE TABLE IF NOT EXISTS room_tickets (
+    nonce TEXT PRIMARY KEY,
+    expires_at REAL NOT NULL
+);
+-- A Markdown note being edited live (src/live-notes.js): its Yjs document, the version it
+-- started from, and whether it differs from that version. Kept so a restart or a hibernating
+-- Durable Object loses nothing typed; a version is still made only by saving.
+CREATE TABLE IF NOT EXISTS live_drafts (
+    artifact_id INTEGER PRIMARY KEY REFERENCES artifacts(id) ON DELETE CASCADE,
+    state BLOB NOT NULL,            -- Y.encodeStateAsUpdate
+    gen TEXT NOT NULL,              -- which document this is: a browser holding another starts over
+    base_version INTEGER NOT NULL,
+    unsaved INTEGER NOT NULL DEFAULT 0,
+    updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    updated_at REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS tags (
     artifact_id INTEGER NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
     tag TEXT NOT NULL,
@@ -344,10 +360,14 @@ const ADDED_COLUMNS = {
     // Where a synced note lives in its folder ("features/backlinks.md"), for the explorer
     // and breadcrumbs (0.6.0). Empty for pages uploaded directly.
     ['path', "TEXT NOT NULL DEFAULT ''"],
+    // 1 while the page's latest version is a type page: a user's own page type (see types.js).
+    ['is_type', 'INTEGER NOT NULL DEFAULT 0'],
     ['name_key', "TEXT NOT NULL DEFAULT ''",
       "UPDATE artifacts SET name_key = lower(CASE WHEN slug LIKE '%.markdown' THEN substr(slug, 1, length(slug) - 9) WHEN slug LIKE '%.html' THEN substr(slug, 1, length(slug) - 5) WHEN slug LIKE '%.htm' OR slug LIKE '%.md' THEN substr(slug, 1, length(slug) - (CASE WHEN slug LIKE '%.htm' THEN 4 ELSE 3 END)) ELSE slug END)"],
   ],
   versions: [
+    ['type_artifact_id', 'INTEGER REFERENCES artifacts(id) ON DELETE SET NULL'],
+    ['type_version', 'INTEGER'], // retained after a type is purged to distinguish a broken pin from an unpinned upload
     ['base_path', "TEXT NOT NULL DEFAULT ''", "UPDATE versions SET base_path = (SELECT CASE WHEN path != '' AND (slug LIKE '%.md' OR slug LIKE '%.markdown' OR slug LIKE '%.ipynb') THEN path ELSE slug END FROM artifacts WHERE id = artifact_id)"],
     // Who uploaded each version (0.3.0, for open editing). Versions from before then
     // could only have come from the page's owner, so they're credited to them.
@@ -436,6 +456,8 @@ const COMMENT_SELECT = 'SELECT c.id, c.n AS version, c.parent_id AS parent, u.na
 
 /** Does this HTML page say it keeps data from its readers: <meta name="html-server-data" content="..."> (the content may be empty)? */
 export const keepsData = (html) => /<meta\b[^>]*\bname\s*=\s*["']?html-server-data["'\s>/]/i.test(html);
+/** Whether a page asks for its live room (<meta name="html-server-room">): who's here, their cursors, data as it changes (src/rooms.js). */
+export const keepsRoom = (html) => /<meta\b[^>]*\bname\s*=\s*["']?html-server-room["'\s>/]/i.test(html);
 
 /**
  * May this viewer read page `a`? Their own, always (trashed too); else an active page that
@@ -720,6 +742,13 @@ export class Store {
   changed() {
     this.revision++;
     this.memo.clear();
+    // Whoever keeps something live (src/rooms.js) checks it again: readers, a page's state.
+    for (const fn of this.changeListeners ?? []) fn();
+  }
+
+  /** Tell live rooms (src/rooms.js) that a page's data changed: { artifactId, scope, items, cleared }. */
+  #dataChanged(event) {
+    for (const fn of this.pageDataListeners ?? []) fn(event);
   }
 
   /**
@@ -1380,6 +1409,11 @@ export class Store {
     return c.find((a) => a.state === ACTIVE) ?? c[0] ?? null;
   }
 
+  /** The type pages this viewer can read, by name: users' own page types (see types.js). */
+  typePages(viewerId) {
+    return this.all(`${SELECT} WHERE a.is_type = 1 AND a.state = ? AND ${CAN_READ} ORDER BY a.slug`, ACTIVE, ...viewerArgs(viewerId));
+  }
+
   /** A page by name, for reading: the best one this viewer can see (see pick). */
   readable(name, viewerId) {
     const a = name.includes('/') ? this.address(name) : this.pick(name, (x) => this.sees(x, viewerId));
@@ -1395,6 +1429,25 @@ export class Store {
       if (a) return a;
     }
     return null;
+  }
+
+  /** The server-recorded template for a particular published version. */
+  typePin(a, n) {
+    return this.one('SELECT type_artifact_id AS id, type_version AS version FROM versions WHERE artifact_id = ? AND n = ? AND type_version IS NOT NULL', a.id, n) ?? null;
+  }
+
+  artifactById(id) { return this.one('SELECT * FROM artifacts WHERE id = ?', id); }
+  userName(id) { return this.one('SELECT name FROM users WHERE id = ?', id)?.name ?? null; }
+
+  issueRoomTicket(nonce, expires, nowSeconds) {
+    this.tx(() => {
+      this.run('DELETE FROM room_tickets WHERE expires_at < ?', nowSeconds);
+      this.run('INSERT INTO room_tickets (nonce, expires_at) VALUES (?, ?)', nonce, expires);
+    });
+  }
+
+  consumeRoomTicket(nonce, nowSeconds) {
+    return this.run('DELETE FROM room_tickets WHERE nonce = ? AND expires_at >= ?', nonce, nowSeconds).changes > 0;
   }
 
   /** A page by name, whoever can see it: for tests and scripts. */
@@ -1439,7 +1492,7 @@ export class Store {
    * `renameFrom`: the uploader's page that this is, renamed in case only (sync sends it).
    * `create`: refuse if a page of this name exists (duplicate or typed-page creation).
    */
-  putVersion(userId, slug, doc, { title, note = '', visibility, team, newVisibility, base, source, nameKey, path, renameFrom, basePath, bundle, restoreFilesFrom, create = false } = {}) {
+  putVersion(userId, slug, doc, { title, note = '', visibility, team, newVisibility, base, source, nameKey, path, renameFrom, basePath, bundle, restoreFilesFrom, typePin, draft, create = false } = {}) {
     validatePath(slug);
     if (this.oldAddress(slug)) throw new ApiError(409, 'this address has moved; fetch the current page address before publishing');
     if (visibility != null && !VISIBILITIES.includes(visibility)) {
@@ -1452,6 +1505,10 @@ export class Store {
     const t = now();
     this.tx(() => {
       let a = this.one(`${SELECT} WHERE a.slug = ?`, slug);
+      if (draft && (a?.id !== draft.id || a.state !== ACTIVE || a.source || !isMarkdown(a.slug)
+          || !this.one('SELECT 1 AS ok FROM live_drafts WHERE artifact_id = ? AND gen = ?', a.id, draft.gen))) {
+        throw new ApiError(409, 'this note or its draft has been replaced');
+      }
       if (!a && renameFrom != null) { // the same page, renamed in case only (what sync sends when a file is)
         const old = this.owned(renameFrom, userId);
         if (!this.sameName(old.slug, slug)) throw new ApiError(400, `'${old.slug}' can only be renamed in case, e.g. to '${old.slug.toLowerCase()}'`);
@@ -1528,8 +1585,9 @@ export class Store {
         title, state, vis, teamId, n, t, description, category, id);
         if (fewerReaders(a, vis, teamId)) this.replaceShare(id);
       }
-      this.run('INSERT INTO versions (artifact_id, n, html, sha256, size, note, created_at, author_id, base_path) VALUES (?,?,?,?,?,?,?,?,?)',
-        id, n, doc, sha256(doc), doc.length, note, t, userId, authoredPath);
+      this.run('INSERT INTO versions (artifact_id, n, html, sha256, size, note, created_at, author_id, base_path, type_artifact_id, type_version) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+        id, n, doc, sha256(doc), doc.length, note, t, userId, authoredPath, typePin?.id ?? null, typePin?.version ?? null);
+      if (draft) this.saveLiveDraft(id, { state: draft.state, gen: draft.gen, base: n, unsaved: false, by: userId });
       if (bundle) {
         for (const [file, bytes] of bundle) {
           // The entry already lives in versions.html for source, review and search.
@@ -1545,6 +1603,9 @@ export class Store {
       this.run('DELETE FROM aliases WHERE artifact_id = ?', id);
       for (const al of meta.aliases ?? []) this.run('INSERT OR IGNORE INTO aliases (artifact_id, alias) VALUES (?, ?)', id, al);
       if (source != null) this.run('UPDATE artifacts SET source = ? WHERE id = ?', source, id);
+      // A type page is a page type for as long as its latest version is one.
+      const isType = meta.kind === 'html' && typeDefinition(doc) ? 1 : 0;
+      if (isType !== (a?.is_type ?? 0)) this.run('UPDATE artifacts SET is_type = ? WHERE id = ?', isType, id);
       if (path != null) this.run('UPDATE artifacts SET path = ? WHERE id = ?', path, id);
       // The bare name [[wikilinks]] find it by: what sync says, else the name without its
       // extension. Kept when not given, so a version from `put` or a restore keeps sync's.
@@ -1586,7 +1647,7 @@ export class Store {
     const n = a.latest_version, doc = this.version(a, n);
     const files = this.all('SELECT path, data FROM bundle_files WHERE artifact_id = ? AND n = ?', a.id, n);
     const bundle = files.length ? new Map(files.map((f) => [f.path, f.path === 'index.html' ? doc : Buffer.from(f.data)])) : null;
-    return this.putVersion(userId, to, doc, { note: `copied from ${a.slug} v${n}`, visibility: 'private', bundle, create: true });
+    return this.putVersion(userId, to, doc, { note: `copied from ${a.slug} v${n}`, visibility: 'private', bundle, typePin: this.typePin(a, n), create: true });
   }
 
   /** All moves are atomic, including a bulk selection. Old addresses remain reserved. */
@@ -1743,7 +1804,7 @@ export class Store {
   /** Make version n current again by appending a copy of it; history is never rewritten. */
   restoreVersion(userId, slug, n) {
     const a = this.editable(slug, userId);
-    return this.putVersion(userId, a.slug, this.version(a, n), { note: `restored from v${n}`, basePath: this.versionBase(a, n), restoreFilesFrom: n });
+    return this.putVersion(userId, a.slug, this.version(a, n), { note: `restored from v${n}`, basePath: this.versionBase(a, n), restoreFilesFrom: n, typePin: this.typePin(a, n) });
   }
 
   // --- reads -----------------------------------------------------------------------
@@ -2395,7 +2456,12 @@ export class Store {
     const lines = of === 'source' ? (d) => d.split(/\r?\n/) : isMarkdown(a.slug) ? noteLines
       : isNotebook(a.slug) ? (d) => noteLines(notebookMarkdown(parseNotebook(d)))  // a notebook: its cells, read as Markdown
       // A page made from a type draws its content with a script: what changed is its content, as JSON, a value to a line.
-      : (d) => { const typed = typedContent(d); return typed ? JSON.stringify(typed.content, null, 2).split('\n') : extractLines(d); };
+      // A type page: what changed is what it asks of content and how it draws it, not its example as drawn.
+      : (d) => {
+        const typed = typedContent(d), type = typed ? null : typeDefinition(d);
+        if (type) { const { template, ...definition } = type; return [...JSON.stringify(definition, null, 2).split('\n'), ...template.split(/\r?\n/)]; }
+        return typed ? JSON.stringify(typed.content, null, 2).split('\n') : extractLines(d);
+      };
     const documents = [oldDoc, newDoc].map(lines);
     for (const [i, version] of [fromN, toN].entries()) {
       const files = this.all("SELECT path, sha256 FROM bundle_files WHERE artifact_id = ? AND n = ? AND path != 'index.html' ORDER BY path", a.id, version);
@@ -2455,32 +2521,87 @@ export class Store {
    */
   setPageData(slug, viewerId, scope, key, value, { anon, ifRev } = {}) {
     const { a, reader } = this.#dataAccess(slug, viewerId, scope, anon, true);
+    const row = this.tx(() => this.#setOne(a, reader, viewerId, scope, { key, value, ifRev }));
+    this.#dataChanged({ artifactId: a.id, scope, items: [this.#eventItem(row)] });
+    return this.#dataItem(row, reader, viewerId);
+  }
+
+  // --- live drafts (src/live-notes.js) ------------------------------------------------
+  /** A note's live draft: { state, gen, base_version, unsaved, updated_by, updated_at }, or null. */
+  liveDraft(artifactId) {
+    const row = this.one('SELECT state, gen, base_version, unsaved, updated_by, updated_at FROM live_drafts WHERE artifact_id = ?', artifactId);
+    return row ? { ...row, state: Buffer.from(row.state), unsaved: !!row.unsaved } : null;
+  }
+  createLiveDraft(id, state, gen, base) {
+    this.run('INSERT INTO live_drafts (artifact_id, state, gen, base_version, updated_at) VALUES (?, ?, ?, ?, ?)',
+      id, Buffer.from(state), gen, base, now());
+  }
+  saveLiveDraft(id, { state, gen, base, unsaved, by }) {
+    this.run('UPDATE live_drafts SET state = ?, base_version = ?, unsaved = ?, updated_by = ?, updated_at = ? WHERE artifact_id = ? AND gen = ?',
+      Buffer.from(state), base, unsaved ? 1 : 0, by ?? null, now(), id, gen);
+  }
+
+  /**
+   * Several values at once, all or none: `items` is [{ key, value, if_rev }] (`delete: true`
+   * removes the key, if_rev checked as for a set). For a board laying out many things at once.
+   */
+  setPageDataBatch(slug, viewerId, scope, items, { anon } = {}) {
+    if (!Array.isArray(items) || !items.length) throw new ApiError(400, 'items must be a list of {key, value} (or {key, delete: true})');
+    if (items.length > MAX_DATA_BATCH) throw new ApiError(413, `at most ${MAX_DATA_BATCH} items at once`);
+    const { a, reader } = this.#dataAccess(slug, viewerId, scope, anon, true);
+    const rows = this.tx(() => items.map((item, i) => {
+      if (item === null || typeof item !== 'object' || Array.isArray(item)) throw new ApiError(400, `items[${i}] must be {key, value} or {key, delete: true}`);
+      const ifRev = item.if_rev ?? item.ifRev;
+      try {
+        return item.delete === true ? this.#deleteOne(a, reader, scope, item.key, ifRev) : this.#setOne(a, reader, viewerId, scope, { key: item.key, value: item.value, ifRev });
+      } catch (e) { if (e instanceof ApiError) throw new ApiError(e.status, `items[${i}]: ${e.message}`); throw e; }
+    }));
+    const done = rows.filter(Boolean);
+    if (done.length) this.#dataChanged({ artifactId: a.id, scope, items: done.map((r) => this.#eventItem(r)) });
+    return rows.map((r, i) => (r?.deleted ? { key: items[i].key, deleted: true } : r ? this.#dataItem(r, reader, viewerId) : { key: items[i].key, deleted: false }));
+  }
+
+  #eventItem(r) {
+    return r.deleted ? { key: r.key, reader: r.reader, deleted: true, rev: r.rev ?? null, updated_at: now() }
+      : { key: r.key, reader: r.reader, value: JSON.parse(r.value), rev: r.rev, updated_at: r.updated_at, author: r.author };
+  }
+
+  /** One set, inside a transaction; returns the row as stored. */
+  #setOne(a, reader, viewerId, scope, { key, value, ifRev }) {
     if (typeof key !== 'string' || !/^[\w.:/-]{1,200}$/.test(key)) throw new ApiError(400, 'a key is 1-200 letters, digits or _ . : / -');
     if (value === undefined) throw new ApiError(400, 'give a value (any JSON)');
     if (ifRev != null && !Number.isSafeInteger(ifRev)) throw new ApiError(400, 'if_rev must be a whole number');
     const json = JSON.stringify(value);
     const bytes = Buffer.byteLength(json);
     if (bytes > MAX_DATA_VALUE_BYTES) throw new ApiError(413, `a value is at most ${MAX_DATA_VALUE_BYTES / 1024} KB as JSON`);
-    return this.tx(() => {
-      const where = 'artifact_id = ? AND scope = ? AND reader = ? AND key = ?', at = [a.id, scope, reader, key];
-      const old = this.one(`SELECT rev, value FROM page_data WHERE ${where}`, ...at);
-      if (ifRev != null && (old?.rev ?? 0) !== ifRev) {
-        throw new ApiError(409, old ? `'${key}' is at rev ${old.rev} now, but you read rev ${ifRev}; read it again` : `'${key}' is no longer there; read it again`);
-      }
-      if (!old) {
-        const keys = this.one('SELECT COUNT(*) AS n FROM page_data WHERE artifact_id = ? AND scope = ? AND reader = ?', a.id, scope, reader).n;
-        const most = scope === 'shared' ? MAX_DATA_SHARED_KEYS : MAX_DATA_READER_KEYS;
-        if (keys >= most) throw new ApiError(413, `this page keeps at most ${most} ${scope === 'shared' ? 'shared keys' : 'keys for each reader'}`);
-      }
-      const size = this.one('SELECT COALESCE(SUM(octet_length(value)), 0) AS n FROM page_data WHERE artifact_id = ?', a.id).n;
-      if (Number(size) - (old ? Buffer.byteLength(old.value) : 0) + bytes > MAX_DATA_PAGE_BYTES) throw new ApiError(413, `this page's data is full (${MAX_DATA_PAGE_BYTES / 1024 / 1024} MB)`);
-      const rev = (old?.rev ?? 0) + 1, t = now();
-      if (old) this.run(`UPDATE page_data SET value = ?, rev = ?, author_id = ?, updated_at = ? WHERE ${where}`, json, rev, viewerId, t, ...at);
-      else this.run('INSERT INTO page_data (artifact_id, scope, reader, key, value, rev, author_id, updated_at) VALUES (?,?,?,?,?,?,?,?)', ...at, json, rev, viewerId, t);
-      const row = this.one('SELECT d.scope, d.reader, d.key, d.value, d.rev, d.updated_at, u.name AS author FROM page_data d'
-        + ` LEFT JOIN users u ON u.id = d.author_id WHERE d.${where.replace(/ AND /g, ' AND d.')}`, ...at);
-      return this.#dataItem(row, reader, viewerId);
-    });
+    const where = 'artifact_id = ? AND scope = ? AND reader = ? AND key = ?', at = [a.id, scope, reader, key];
+    const old = this.one(`SELECT rev, value FROM page_data WHERE ${where}`, ...at);
+    if (ifRev != null && (old?.rev ?? 0) !== ifRev) {
+      throw new ApiError(409, old ? `'${key}' is at rev ${old.rev} now, but you read rev ${ifRev}; read it again` : `'${key}' is no longer there; read it again`);
+    }
+    if (!old) {
+      const keys = this.one('SELECT COUNT(*) AS n FROM page_data WHERE artifact_id = ? AND scope = ? AND reader = ?', a.id, scope, reader).n;
+      const most = scope === 'shared' ? MAX_DATA_SHARED_KEYS : MAX_DATA_READER_KEYS;
+      if (keys >= most) throw new ApiError(413, `this page keeps at most ${most} ${scope === 'shared' ? 'shared keys' : 'keys for each reader'}`);
+    }
+    const size = this.one('SELECT COALESCE(SUM(octet_length(value)), 0) AS n FROM page_data WHERE artifact_id = ?', a.id).n;
+    if (Number(size) - (old ? Buffer.byteLength(old.value) : 0) + bytes > MAX_DATA_PAGE_BYTES) throw new ApiError(413, `this page's data is full (${MAX_DATA_PAGE_BYTES / 1024 / 1024} MB)`);
+    const rev = (old?.rev ?? 0) + 1, t = now();
+    if (old) this.run(`UPDATE page_data SET value = ?, rev = ?, author_id = ?, updated_at = ? WHERE ${where}`, json, rev, viewerId, t, ...at);
+    else this.run('INSERT INTO page_data (artifact_id, scope, reader, key, value, rev, author_id, updated_at) VALUES (?,?,?,?,?,?,?,?)', ...at, json, rev, viewerId, t);
+    return this.one('SELECT d.scope, d.reader, d.key, d.value, d.rev, d.updated_at, u.name AS author FROM page_data d'
+      + ` LEFT JOIN users u ON u.id = d.author_id WHERE d.${where.replace(/ AND /g, ' AND d.')}`, ...at);
+  }
+
+  /** One delete, inside a transaction; returns { key, reader, deleted: true } or null if it wasn't there. */
+  #deleteOne(a, reader, scope, key, ifRev) {
+    if (typeof key !== 'string' || !key.length) throw new ApiError(400, 'give a key');
+    const where = 'FROM page_data WHERE artifact_id = ? AND scope = ? AND reader = ? AND key = ?', at = [a.id, scope, reader, key];
+    const old = this.one(`SELECT rev ${where}`, ...at);
+    if (ifRev != null && (old?.rev ?? 0) !== ifRev) throw new ApiError(409, old ? `'${key}' is at rev ${old.rev} now, but you read rev ${ifRev}; read it again` : `'${key}' is no longer there; read it again`);
+    if (!old) return null;
+    this.run(`DELETE ${where}`, ...at);
+    return { key, reader, deleted: true, rev: old.rev };
   }
 
   /**
@@ -2492,10 +2613,13 @@ export class Store {
     if (key == null) {
       if (!owner) throw new ApiError(403, `only ${a.owner} can empty this page's data; give a key to delete your own`);
       const where = 'FROM page_data WHERE artifact_id = ? AND scope = ?';
-      return this.tx(() => { const { n } = this.one(`SELECT COUNT(*) AS n ${where}`, a.id, scope); this.run(`DELETE ${where}`, a.id, scope); return Number(n); });
+      const n = this.tx(() => { const { n } = this.one(`SELECT COUNT(*) AS n ${where}`, a.id, scope); this.run(`DELETE ${where}`, a.id, scope); return Number(n); });
+      if (n) this.#dataChanged({ artifactId: a.id, scope, cleared: true });
+      return n;
     }
-    const where = 'FROM page_data WHERE artifact_id = ? AND scope = ? AND reader = ? AND key = ?', at = [a.id, scope, reader, key];
-    return this.tx(() => { const { n } = this.one(`SELECT COUNT(*) AS n ${where}`, ...at); this.run(`DELETE ${where}`, ...at); return Number(n); });
+    const gone = this.tx(() => this.#deleteOne(a, reader, scope, key));
+    if (gone) this.#dataChanged({ artifactId: a.id, scope, items: [this.#eventItem(gone)] });
+    return gone ? 1 : 0;
   }
 
   // --- comments --------------------------------------------------------------------

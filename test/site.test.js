@@ -122,11 +122,18 @@ test('the gallery: every example, its card, and the copy the card previews', () 
   assert.match(gallery, /<span class="tag">Featured<\/span>/); // a label: there's no filtered page to link to
   for (const e of all) {
     assert.ok(gallery.includes(`<a class="thumb" href="${e.slug}" tabindex="-1" aria-hidden="true"><iframe src="preview/${e.slug}"`), e.slug);
-    const raw = exampleHtml(e.slug).toString('utf8'); // a file in gallery/, or a page type's example drawn by its template
+    // A file in gallery/, or a page type's example drawn by its template; the libraries it
+    // loads from the server (the whiteboard's Excalidraw) are files of the site beside it.
+    const raw = exampleHtml(e.slug).toString('utf8').replace(/(<script src=")\/_static\//g, '$1../../_static/');
     assert.equal(read(`gallery/preview/${e.slug}`), raw); // as ?preview=1 serves it
     assert.ok(read(`gallery/${e.slug}`).startsWith(raw.slice(0, 200)), e.slug); // the page, with its contents sidebar when it has headings
   }
   assert.match(read('gallery/anscombes-quartet-notebook.html'), /data-artifact-toc-script/);
+  // The whiteboard's Excalidraw, with the fonts and chunk it loads, and no translations.
+  for (const f of ['react/umd/react.production.min.js', '@excalidraw/excalidraw/dist/excalidraw.production.min.js', '@excalidraw/excalidraw/dist/excalidraw-assets/Virgil.woff2']) {
+    assert.ok(existsSync(join(site, '_static/vendor', f)), f);
+  }
+  assert.ok(!existsSync(join(site, '_static/vendor/@excalidraw/excalidraw/dist/excalidraw-assets/locales')));
 });
 
 test('a rebuild empties the last build; a folder with other files in it is left alone', async () => {

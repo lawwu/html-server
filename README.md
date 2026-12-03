@@ -44,6 +44,8 @@ contents list for each.
 - [Versions, history and review](guide/versions.md): every upload is a version; diff, restore, comment, and open editing.
 - [Page types](guide/page-types.md): slide decks and dashboards published as a small JSON document.
 - [Page data](guide/page-data.md): pages that keep what their readers do: votes, sign-ups, checklists.
+- [Agent traces](guide/traces.md): a coding agent's session, from its transcript, as a page to read and share.
+- [Whiteboards](guide/whiteboard.md): Excalidraw boards people draw on together, live; agents write them as page data.
 - [Syncing a folder or Quartz repo](guide/sync.md): keep a notes folder published on every git commit.
 - [Managing pages](guide/managing-pages.md): trash, share links, downloads, assets, comments and visibility from the CLI and MCP.
 

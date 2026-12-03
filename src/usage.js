@@ -42,12 +42,21 @@ Use a running server:
                                         A new page can take its team from the folder.
                                         --base N: refuse if someone added a version after vN
                                         pass a folder with index.html to publish one version of a static site
-  types [TYPE]                          page types (slides, dashboard): ready-made pages that draw a JSON document;
-                                        with TYPE, an example of its content (--json: with its schema)
+  types [TYPE]                          page types (slides, dashboard, trace, whiteboard, and your server's type pages): ready-made pages
+                                        that draw a JSON document; with TYPE, an example of its content (--json: with its schema)
+  types put NAME TEMPLATE.html TYPE.json [NOTE] [--private | [--team NAME] [--team-only]] [--base N]
+                                        publish a page type of your own as a type page; TYPE.json holds its title,
+                                        description, schema and example
+  types get NAME [--output DIR] [--version N]
+                                        write a type's template.html and type.json, to change and put back
   new TYPE NAME CONTENT.json [NOTE] [--private | [--team NAME] [--team-only]]
                                         make a page from a type; only the content is yours to write
-  content get NAME | content put NAME CONTENT.json [NOTE] [--base N]
-                                        read a typed page's content, or give it new content as its next version
+  new trace NAME --from SESSION.jsonl [NOTE] [--title TEXT] [--private | [--team NAME] [--team-only]]
+                                        an agent trace page from a Claude Code transcript (~/.claude/projects/...)
+  trace SESSION.jsonl [--title TEXT]    print a transcript's trace content, to read or trim before new trace
+  content get NAME | content put NAME CONTENT.json [NOTE] [--base N] [--upgrade]
+                                        read a typed page's content, or give it new content as its next version;
+                                        --upgrade moves a page made from a type page to the type's newest version
   get NAME [--output FILE] [--version N] [--json]
                                         download exact source; output files must not already exist
   trash ls | trash restore NAME        list your trash or recover a page without adding a version

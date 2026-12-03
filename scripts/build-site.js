@@ -21,6 +21,7 @@ import { safeDecode } from '../src/markdown.js';
 import { withStaticSite } from '../src/pages.js';
 import { handleRequest } from '../src/server.js';
 import { Store } from '../src/store.js';
+import { NOT_PACKED, vendorFiles } from '../src/vendor.js';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const GUIDE = 'guide';
@@ -76,6 +77,13 @@ export function linker(from, site, used) {
     // from outside its folder) and /pages/NAME (a link inside a hover preview, found by file name).
     const note = path.match(/^\/pages\/(?:guide\/)?([\w.-]+\.md)$/)?.[1];
     if (note && site.has(`/${GUIDE}/${note}`)) return site.get(`/${GUIDE}/${note}`);
+    // A browser library (src/vendor.js): the whole of its package's files go with it, since
+    // it loads more of them (Excalidraw: its fonts and chunks) from beside itself.
+    const lib = path.match(/^\/_static\/(vendor\/.+)$/)?.[1];
+    if (lib && vendorFiles().has(lib.slice('vendor/'.length))) {
+      used.add(lib);
+      return `_static/${lib}`;
+    }
     const file = path.match(/^\/_static\/((?:fonts\/)?[\w.-]+)$/)?.[1];
     if (file && existsSync(join(ROOT, 'public', file))) {
       used.add(file);
@@ -121,7 +129,9 @@ export function linker(from, site, used) {
   const page = (html) => html.split(/(<script\b[^>]*>[\s\S]*?<\/script>)/i).map((part, i) => {
     if (i % 2 === 0) return markup(part);
     const [, id, json] = part.match(/^<script id="(site-graph|page-previews)" type="application\/json">([\s\S]*)<\/script>$/) || [];
-    if (!id) return part; // code, and the note's own source (its copy button): left as they are
+    // A script loaded from the server (a page type's library) is a link; code, and the note's
+    // own source (its copy button), are left as they are.
+    if (!id) return /^<script\b[^>]*\ssrc=/i.test(part) ? markup(part) : part;
     const data = JSON.parse(json);
     const out = id === 'site-graph'
       ? { ...data, nodes: data.nodes.map(([n, title, url]) => [n, title, to(url)]) }
@@ -170,7 +180,13 @@ export async function buildSite(out) {
     store.close();
   }
   // The styles and fonts the pages use; a stylesheet's fonts are its links too.
+  const libs = [...used].filter((f) => f.startsWith('vendor/')).map((f) => f.slice('vendor/'.length));
+  for (const [path, body] of vendorFiles()) {
+    const pkg = path.startsWith('@') ? path.split('/').slice(0, 2).join('/') : path.split('/')[0];
+    if (!NOT_PACKED.test(path) && libs.some((l) => l.startsWith(`${pkg}/`))) write(out, `_static/vendor/${path}`, body);
+  }
   for (const file of used) {
+    if (file.startsWith('vendor/')) continue;
     const body = readFileSync(join(ROOT, 'public', file));
     write(out, `_static/${file}`, file.endsWith('.css') ? linker(`_static/${file}`, site, used).markup(body.toString('utf8')) : body);
   }

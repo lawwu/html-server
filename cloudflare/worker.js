@@ -12,6 +12,7 @@ import { DurableObject } from 'cloudflare:workers';
 import { setGitHubSignIn, setPublicUrl, setSso, setUploadLimits } from '../src/config.js';
 import { handleRequest } from '../src/server.js';
 import { readBody } from './body.js';
+import { cloudflareRooms } from './rooms.js';
 import { openWorkerStore } from './sqlite.js';
 
 const ROW_LIMIT = Math.floor(1.9 * 1024 * 1024); // under the 2 MB row limit, leaving room for the row's other columns
@@ -25,9 +26,16 @@ export class HtmlServer extends DurableObject {
     setSso(env); // OIDC_ISSUER, OIDC_CLIENT_ID, OIDC_CLIENT_SECRET…: single sign-on
     setPublicUrl(env); // HTML_SERVER_PUBLIC_URL: the address people use, if a proxy in front changes it
     this.store = openWorkerStore(ctx.storage, env);
+    this.rooms = cloudflareRooms(this.store, ctx); // live rooms: WebSockets the object holds itself
   }
 
+  webSocketMessage(ws, message) { this.rooms.message(ws, message); }
+  webSocketClose(ws) { this.rooms.close(ws); }
+  webSocketError(ws) { this.rooms.close(ws); }
+
   async fetch(request) {
+    const room = this.rooms.upgrade(request);
+    if (room) return room;
     const url = new URL(request.url);
     const body = await readBody(request, ROW_LIMIT);
     if (!body) return Response.json({ error: TOO_BIG }, { status: 413 });

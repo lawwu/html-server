@@ -595,7 +595,7 @@ const previewData = (previews) => `<script id="page-previews" type="application/
  * sized to the window so its own scrolling, sticky headers and full-height layouts work.
  * Below it, its local graph and backlinks. ?raw=1 is the page alone.
  */
-export function htmlFramePage({ page, n, pinned = false, canEmbed = false, data = false, backlinks, explorer, graph, previews = {} }) {
+export function htmlFramePage({ page, n, pinned = false, canEmbed = false, data = false, room = false, backlinks, explorer, graph, previews = {} }) {
   const S = encodePath(page.slug);
   const old = n !== page.latest_version;
   const src = `/pages/${S}${pinned || old ? `?v=${n}` : ''}`;
@@ -610,7 +610,7 @@ export function htmlFramePage({ page, n, pinned = false, canEmbed = false, data 
   · <a href="${src}${pinned || old ? '&amp;' : '?'}raw=1">full page ↗</a></p>
 <p class="page-actions"><button type="button" class="copy-source" data-src="/api/artifacts/${S}/versions/${n}">${COPY_ICON}<span>Copy HTML</span></button> ${canEmbed ? embedControl(page.slug, n, page.title, pinned) : ''} <a href="/review/${S}?move=1">Move…</a></p>
 </div>${page.tags.length ? `<ul class="note-tags">${page.tags.map((t) => `<li><a class="tag-link" href="/?category=${encodeURIComponent(t)}">${esc(t)}</a></li>`).join('')}</ul>` : ''}</header>
-<iframe class="page-frame auto" src="${esc(embed)}" title="${esc(page.title)}"${data ? ` data-keeps-data="${esc(page.slug)}"` : ''}></iframe>
+<iframe class="page-frame auto" src="${esc(embed)}" title="${esc(page.title)}"${data ? ` data-keeps-data="${esc(page.slug)}"` : ''}${room ? ' data-keeps-room="1"' : ''}></iframe>
 <div class="frame-foot">${graph ? localGraph(graph, page.slug) : ''}${backlinksSection(backlinks)}</div>
 </main>${previewData(previews)}${inlined().popover}${inlined().copy}${FRAME_SCRIPT}`, { scripts: data ? ['data-bridge.js'] : [] });
 }
@@ -628,14 +628,14 @@ const BAR_ICONS = {
  * are public/page-bar.js; what the viewer may not do stays hidden until the API says they
  * may. ?raw=1 is the page with nothing of the site's; ?frame=1 puts it in the site's frame.
  */
-export function barPage({ page, n, pinned = false, query = new URLSearchParams(), data = false }) {
+export function barPage({ page, n, pinned = false, query = new URLSearchParams(), data = false, room = false }) {
   const S = encodePath(page.slug);
   const old = n !== page.latest_version;
   const v = pinned || old ? `v=${n}&amp;` : '';
   const embed = new URLSearchParams(query);
   for (const key of ['bar', 'frame', 'raw', 'preview', 'embed']) embed.delete(key);
   embed.set('embed', 'bar');
-  const iframe = `<iframe class="page-frame" src="/pages/${S}?${esc(embed.toString())}" title="${esc(page.title)}"${data ? ` data-keeps-data="${esc(page.slug)}"` : ''}></iframe>`;
+  const iframe = `<iframe class="page-frame" src="/pages/${S}?${esc(embed.toString())}" title="${esc(page.title)}"${data ? ` data-keeps-data="${esc(page.slug)}"` : ''}${room ? ' data-keeps-room="1"' : ''}></iframe>`;
   const item = (attrs, label) => `<li role="none"><${attrs.startsWith('href') ? 'a' : 'button type="button"'} role="menuitem" ${attrs}>${label}</${attrs.startsWith('href') ? 'a' : 'button'}></li>`;
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -717,9 +717,8 @@ export function exampleFramePage(e, { explorer } = {}) {
 // opens in the tab: an http(s) link, only just after the viewer clicked or pressed a key (a
 // click in the page activates this window too), so the page can't send the tab anywhere by
 // itself, as its sandbox wouldn't let it.
-const FRAME_SCRIPT = `<script>(()=>{const f=document.querySelector('.page-frame');if(!f)return;
-const native=CSS.supports('frame-sizing','content-height');
-addEventListener('message',(e)=>{if(e.source!==f.contentWindow)return;const d=e.data||{};
+const FRAME_SCRIPT = `<script>(()=>{const native=CSS.supports('frame-sizing','content-height');
+addEventListener('message',(e)=>{const f=document.querySelector('.page-frame');if(!f||e.source!==f.contentWindow)return;const d=e.data||{};
 if(d.htmlServer==='go'){let u;try{u=new URL(d.href)}catch{return}
 if(/^https?:$/.test(u.protocol)&&navigator.userActivation?.isActive===true)location.assign(u.href);return}
 if(d.htmlServer!=='size')return;
@@ -833,14 +832,17 @@ export function reviewPage(slug) {
  */
 export function editPage(slug) {
   return shell('Edit', `${topBar(null, { sidebar: false })}<main class="edit-main"><div class="bar"><h1>Edit <span id="title"></span></h1>
-<span id="status" class="meta" role="status"></span>
+<span id="status" class="meta" role="status"></span><span id="who" class="who-list" aria-label="Also editing" hidden></span>
 <input id="note" placeholder="What changed (optional)" aria-label="What changed" maxlength="200">
 <button id="save" disabled>Save as new version</button> <a id="cancel" href="/pages/${encodePath(slug)}">Cancel</a></div>
 <p id="problem" class="edit-problem" role="alert" hidden></p>
+<details id="local-draft" class="edit-signin" hidden><summary>Recover this tab’s unsaved draft</summary>
+<textarea id="local-text" aria-label="Unsaved tab draft" readonly></textarea>
+<button type="button" id="use-draft">Use this text</button> <button type="button" id="discard-draft">Discard tab draft</button></details>
 <details id="signin" class="edit-signin" hidden><summary>Sign in to edit</summary>
 <p class="meta">Paste your token (ask the admin for one). It is saved in this browser only.</p>
 <input id="tok" type="password" autocomplete="off" aria-label="Token"> <button type="button" id="save-token">Save</button></details>
-<div class="edit"><textarea id="source" spellcheck="true" aria-label="Markdown source" disabled></textarea>
+<div class="edit"><div class="edit-source"><textarea id="source" spellcheck="true" aria-label="Markdown source" disabled></textarea><div id="carets" aria-hidden="true"></div></div>
 <div class="edit-preview"><iframe id="preview" title="Preview" sandbox=""></iframe></div></div></main>`,
   { scripts: ['edit.js'], bodyAttrs: `data-slug="${esc(slug)}" class="edit-body"`, frame: false, search: true });
 }
@@ -1185,9 +1187,11 @@ curl -X DELETE -H "$H" "$A/api/artifacts/trip-plan.html?purge=1"
   what its readers do: \`mine\` (a reader's own), \`each\` (every reader's own, read by all: votes, sign-ups) and \`shared\`
   (one value for everyone). \`/api/artifacts/<name>/data\` reads and writes it from outside the page; it works under the page bar
   and in the site's frame, where the site's page asks the API for the sandboxed one.
-- **Page types** (\`GET /api/types\`: slides, dashboard) are ready-made pages that draw a JSON document, their content.
+- **Page types** (\`GET /api/types\`: slides, dashboard, trace, whiteboard) are ready-made pages that draw a JSON document, their content.
   \`PUT /api/artifacts/<name>/content\` with \`{"type": "slides", "content": {...}}\` makes the page; the same without
   \`type\` gives it new content as its next version. Content a type doesn't draw is refused, naming the place.
+  \`PUT /api/types/<name>\` with \`{"template": "...", "definition": {...}}\` publishes a type of your own as a type page;
+  pages made from it keep the version they were made with until sent with \`"type_version": "latest"\`.
 - **Duplicate** a page you can read into a private page of your own (\`POST /api/artifacts/<name>/duplicate\`, \`html-server cp\`,
   \`duplicate_page\`): v1 is its latest version; history, comments and views stay with the original.
 - **Gallery:** a page's \`<meta name="description">\` and \`<meta name="category">\` become its card text and

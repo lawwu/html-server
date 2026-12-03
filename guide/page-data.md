@@ -34,6 +34,8 @@ of every reader's); `data.list({ scope })` every key; `data.set(key, value, { sc
 takes any JSON; `data.delete(key, { scope })` removes your own. For a `shared` value that
 several people change, pass `{ ifRev: item.rev }` (`0`: only if it isn't there) and the write
 is refused if someone changed it since, so nobody's addition is lost.
+`data.setMany(items, { scope })` writes several at once, all or none: up to 100 of
+`{ key, value, ifRev }` or `{ key, delete: true }`.
 `htmlServer.viewer()` gives `{ name }` for a signed-in reader, else null.
 
 ## Who may write
@@ -71,7 +73,36 @@ html-server data rm rsvp.html --scope each           # the owner empties a scope
 ```
 
 Over MCP: `get_page_data`, `set_page_data` and `delete_page_data`; over HTTP, `GET`, `PUT`
-and `DELETE /api/artifacts/<name>/data`.
+and `DELETE /api/artifacts/<name>/data`. Both take `items` to write several keys at once.
+
+## Live pages: rooms
+
+A page that should change while it's open, as others use it, says so with a second tag and
+gets `window.htmlServer.room`:
+
+```html
+<meta name="html-server-data" content="">
+<meta name="html-server-room" content="">
+<script>
+const { data, room } = window.htmlServer;
+room.on('data', ({ scope, items }) => draw(items));            // a change from anyone, anywhere
+room.on('peers', () => showWho(room.peers()));                  // [{ id, name }] who has it open
+room.on('presence', ({ from, data }) => moveCursor(from, data)); // what another sent
+addEventListener('pointermove', (e) => room.send({ c: [e.clientX, e.clientY] }));
+</script>
+```
+
+- **`data` events** come for every change to the page's data, whoever made it: another
+  browser, `html-server data set`, an agent over MCP. Each has its `scope`, and `items` with
+  `{ key, value, rev, by }` (or `deleted: true`). A `mine` change goes only to its reader.
+- **Presence** (`room.send`) is relayed to the others in the room and never stored: cursors,
+  selections, "typing…". Up to 4 KB a message and 30 a second.
+- `room.on('open', (me) => …)` and `room.on('closed', ({ final }) => …)` say when the page
+  joins and leaves. A dropped connection comes back by itself; `final` means it won't (the
+  reader can no longer read the page).
+- Everyone who can read the page joins its room, signed in or not, up to 50 at once.
+
+The [whiteboard](whiteboard.md) page type is built this way.
 
 **An example to start from:** `/gallery/page-data-team-lunch.html` uses all three scopes in
 one page: a poll (`each`), a list everyone adds to (`shared`, with `ifRev`) and a checklist

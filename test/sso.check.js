@@ -191,3 +191,16 @@ test('SSO: note and notebook scripts never receive another viewer\'s private pre
   await page.goto(base);
   assert.equal(await page.getByRole('link', { name: 'PRIVATE_TITLE_CANARY', exact: true }).count() > 0, true);
 });
+
+test('a signed-in reader opens the sandboxed whiteboard with its packaged libraries', async () => {
+  const { renderTyped } = await import('../src/types.js');
+  store.putVersion(store.userForToken(author).id, 'planning.html', renderTyped('whiteboard', { title: 'Planning' }));
+  const context = await browser.newContext();
+  try {
+    const page = await context.newPage();
+    idp.st.next = { sub: 'board_reader', email: 'board@example.com', email_verified: true };
+    await page.goto(base + '/pages/planning.html');
+    await page.frameLocator('.page-frame').locator('canvas').first().waitFor({ timeout: 12000 });
+    assert.equal(await page.frameLocator('.page-frame').locator('#fallback').isVisible(), false);
+  } finally { await context.close(); }
+});

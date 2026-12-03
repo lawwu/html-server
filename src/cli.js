@@ -16,7 +16,9 @@ import { MAX_BUNDLE_FILES } from './bundle.js';
 import { MAX_BODY_BYTES, VERSION, githubSignIn, publicOrigin, setGitHubSignIn, setPublicUrl, setSso, sso } from './config.js';
 import { noteSlug } from './markdown.js';
 import { encodePath } from './paths.js';
-import { listTrash, restorePage, sharePage, readPage, restoreVersion, listAssets, putAsset, deleteAsset, resolveComment, listTypes, pageContent, putContent, pageData, setPageData, deletePageData, openComments } from './manage.js';
+import { isBuiltInName } from './types.js';
+import { traceFromTranscript } from './trace.js';
+import { listTrash, restorePage, sharePage, readPage, restoreVersion, listAssets, putAsset, deleteAsset, resolveComment, listTypes, getType, publishType, pageContent, putContent, pageData, setPageData, deletePageData, openComments } from './manage.js';
 import { usage } from './usage.js';
 import { BACKUP_DIR, CREDENTIALS_FILE, DEFAULT_DB, DEFAULT_HOST, DEFAULT_PORT, FALLBACK_URL, HOME_DIR } from './config.js';
 
@@ -378,6 +380,28 @@ const printTeam = (t) => {
   for (const m of t.members) console.log(`  ${m.name}${m.role === 'maintainer' ? '  (maintainer)' : ''}`);
   if (!t.members.length) console.log('  (no members yet: team add ' + t.name + ' USER)');
 };
+/** `types put NAME TEMPLATE.html TYPE.json [NOTE]`: publish a page type of your own. */
+async function putTypeCommand([name, template, file, note = '', ...extra], opts) {
+  if (!name || !template || !file || extra.length || !existsSync(template) || !existsSync(file)) {
+    fail('usage: types put NAME TEMPLATE.html TYPE.json [NOTE] [--private | [--team NAME] [--team-only]] [--base N]');
+  }
+  const a = await publishType(name, { template: readFileSync(template, 'utf8'), definition: readJson(file), note, base: opts.base, ...accessOptions(opts) });
+  if (opts.json) return printJson(a);
+  console.log(`${SERVER}${a.url} (page type, v${a.latest_version})`);
+  console.log(`make a page from it: html-server new ${a.slug} NAME CONTENT.json`);
+}
+/** `types get NAME`: a type's template.html and type.json, written into --output (default: here). */
+async function getTypeCommand([name, ...extra], opts) {
+  if (!name || extra.length) fail('usage: types get NAME [--output DIR] [--version N]');
+  const { template, name: _, version, latest_version: _l, owner, builtin, url, ...definition } = await getType(name, { version: opts.version, template: true });
+  const dir = opts.output ?? '.';
+  const files = [[join(dir, 'template.html'), template], [join(dir, 'type.json'), `${JSON.stringify(definition, null, 2)}\n`]];
+  for (const [f] of files) if (existsSync(f)) fail(`${f} exists already; pick another --output folder`);
+  mkdirSync(dir, { recursive: true });
+  for (const [f, text] of files) writeFileSync(f, text);
+  if (opts.json) return printJson({ name, version, files: files.map(([f]) => f) });
+  console.log(`${files.map(([f]) => f).join(' and ')} (v${version} of ${name})`);
+}
 function readJson(file) {
   try { return JSON.parse(readFileSync(file, 'utf8')); } catch (e) { return fail(`${file} is not JSON: ${e.message}`); }
 }
@@ -501,34 +525,48 @@ const clientCommands = {
     else printTeam(result);
   },
   async teams(args, opts) { return clientCommands.team(['ls', ...args], opts); },
-  async types([name, ...extra], opts) {
-    if (extra.length) fail('usage: types [TYPE] [--json]');
+  async types([name, ...rest], opts) {
+    if (name === 'put') return putTypeCommand(rest, opts);
+    if (name === 'get') return getTypeCommand(rest, opts);
+    if (rest.length) fail('usage: types [TYPE] [--json] | types put NAME TEMPLATE.html TYPE.json [NOTE] | types get NAME [--output DIR]');
     const all = await listTypes();
-    const one = name ? all.find((t) => t.name === name) : null;
+    const one = name ? all.find((t) => t.name === name) ?? await getType(name).catch(() => null) : null;
     if (name && !one) fail(`no page type is named '${name}'; there are: ${all.map((t) => t.name).join(', ')}`);
     if (opts.json) return printJson(one ?? all);
     // One type: its example, ready to save, change and publish with `new`.
     if (one) return printJson(one.example);
-    for (const t of all) console.log(`${t.name.padEnd(12)}${t.description}`);
+    const width = Math.max(12, ...all.map((t) => t.name.length + 2));
+    for (const t of all) console.log(`${t.name.padEnd(width)}${t.builtin === false ? `${t.title} (${t.owner}, v${t.version})${t.description ? `: ${t.description}` : ''}` : t.description}`);
     console.log('\n`types TYPE` prints an example of its content; `types TYPE --json` adds the schema.');
   },
-  async new([type, name, file, note = ''], opts) {
-    if (!type || !name || !file || !existsSync(file)) fail('usage: new TYPE NAME CONTENT.json [NOTE] [--private | [--team NAME] [--team-only]]');
-    const a = await putContent(name, { type, content: readJson(file), note, ...accessOptions(opts) });
+  async new([type, name, ...rest], opts) {
+    // --from: content made from another file; for a trace, an agent's transcript.
+    if (opts.from && type !== 'trace') fail('--from reads a Claude Code transcript, for `new trace NAME --from SESSION.jsonl`');
+    const [file, note = ''] = opts.from ? [opts.from, ...rest.slice(0, 1)] : rest;
+    if (!type || !name || !file || !existsSync(file) || rest.length > (opts.from ? 1 : 2)) {
+      fail('usage: new TYPE NAME CONTENT.json [NOTE] | new trace NAME --from SESSION.jsonl [NOTE] [--private | [--team NAME] [--team-only]]');
+    }
+    const content = opts.from ? traceFromTranscript(readFileSync(file, 'utf8'), { title: opts.title }) : readJson(file);
+    const a = await putContent(name, { type, content, note, ...accessOptions(opts) });
     if (a.latest_version !== 1) console.log(`'${a.slug}' was there already: this is its v${a.latest_version}`);
     console.log(`${SERVER}${a.url} (${a.type}, v${a.latest_version})`);
     if (a.visibility !== 'public') console.log(`share link: ${SERVER}${a.share_url}`);
   },
+  /** `trace SESSION.jsonl`: a transcript's trace content, printed, to read (or trim) before publishing it. */
+  async trace([file, ...extra], opts) {
+    if (!file || !existsSync(file) || extra.length) fail('usage: trace SESSION.jsonl [--title TEXT]  (then: new trace NAME CONTENT.json, or new trace NAME --from SESSION.jsonl)');
+    printJson(traceFromTranscript(readFileSync(file, 'utf8'), { title: opts.title }));
+  },
   async content([op, name, file, note = ''], opts) {
     if (!['get', 'put'].includes(op) || !name || (op === 'put' ? !file || !existsSync(file) : file)) {
-      fail('usage: content get NAME [--json] | content put NAME CONTENT.json [NOTE] [--base N]');
+      fail('usage: content get NAME [--json] | content put NAME CONTENT.json [NOTE] [--base N] [--upgrade]');
     }
     if (op === 'get') {
       const page = await pageContent(name);
       return printJson(opts.json ? page : page.content);
     }
-    const a = await putContent(name, { content: readJson(file), note, base: opts.base });
-    console.log(`${SERVER}${a.url} (${a.type}, v${a.latest_version})`);
+    const a = await putContent(name, { content: readJson(file), note, base: opts.base, upgrade: opts.upgrade });
+    console.log(`${SERVER}${a.url} (${a.type}${isBuiltInName(a.type) ? '' : ` v${a.type_version}`}, v${a.latest_version})`);
   },
   async cp([from, to]) {
     if (!from || !to) fail('usage: cp FROM TO (a full page path, or a folder ending in /)');
@@ -803,7 +841,10 @@ export async function main(argv) {
     preview: { type: 'boolean', default: false },
     'replace-telemetry': { type: 'boolean', default: false },
     output: { type: 'string' },
+    from: { type: 'string' },
+    title: { type: 'string' },
     rotate: { type: 'boolean', default: false },
+    upgrade: { type: 'boolean', default: false },
     json: { type: 'boolean', default: false },
     url: { type: 'string' },
     token: { type: 'string' },
@@ -821,12 +862,14 @@ export async function main(argv) {
     const key = arg.replace(/^-+/, '').split('=')[0];
     if (options[key]?.type === 'string' && !arg.includes('=')) i++;
   }
-  if (command === 'get') options.version = { type: 'string', short: 'v' };
+  // `types get NAME --version N` reads one too.
+  const sub = command === 'types' ? argv.slice(argv.indexOf('types') + 1).find((x) => !x.startsWith('-')) : null;
+  if (command === 'get' || sub === 'get') options.version = { type: 'string', short: 'v' };
   const { values: opts, positionals } = parseArgs({ args: argv, allowPositionals: true, options });
   opts.dbGiven = opts.db != null;
   opts.db ??= DEFAULT_DB;
   const [cmd, ...args] = positionals;
-  if ((opts.version && cmd !== 'get') || cmd === 'version') return console.log(VERSION);
+  if ((opts.version && cmd !== 'get' && !(cmd === 'types' && args[0] === 'get')) || cmd === 'version') return console.log(VERSION);
   const run = serverCommands[cmd] || deployCommands[cmd] || accountCommands[cmd] || mcpCommands[cmd] || clientCommands[cmd];
   if (cmd === 'help' && args[0]) return console.log(commandHelp(args[0]));
   if (run && opts.help) return console.log(commandHelp(cmd));

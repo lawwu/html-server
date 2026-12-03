@@ -7,7 +7,7 @@
 // A new page defaults to team visibility with a team, or private without one. Only
 // public: true puts it in the public gallery. Later versions keep the page’s visibility.
 import { SERVER, api, withClient } from './client.js';
-import { listTrash, restorePage, sharePage, readPage, restoreVersion, listAssets, putAsset, deleteAsset, resolveComment, listTypes, pageContent, putContent, pageData, setPageData, deletePageData, openComments } from './manage.js';
+import { listTrash, restorePage, sharePage, readPage, restoreVersion, listAssets, putAsset, deleteAsset, resolveComment, listTypes, getType, publishType, pageContent, putContent, pageData, setPageData, setPageDataMany, deletePageData, openComments } from './manage.js';
 import { MAX_ASSET_BYTES, VERSION } from './config.js';
 
 const PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05']; // newest first
@@ -137,7 +137,7 @@ export const TOOLS = [
   {
     name: 'set_page_data',
     title: 'Write a page\'s data',
-    description: 'Set one value in a page\'s data, as yourself: any JSON, up to 64 KB. Use scope "shared" (the default) to give a page something to show all its readers without publishing a new version: the numbers behind a live dashboard, the items of a queue, the options of a poll. Pass if_rev (the rev you read, or 0 for "only if it isn\'t there") so a change made meanwhile isn\'t lost. A page\'s owner may always write; others only where the page allows it.',
+    description: 'Set a value in a page\'s data, as yourself: any JSON, up to 64 KB. Use scope "shared" (the default) to give a page something to show all its readers without publishing a new version: the numbers behind a live dashboard, the items of a queue, the options of a poll, the elements of a whiteboard (keys el/<id>, see the whiteboard type). Pass if_rev (the rev you read, or 0 for "only if it isn\'t there") so a change made meanwhile isn\'t lost. To write several at once, all or none, send items instead of key and value: up to 100 of {key, value, if_rev} or {key, delete: true}. Readers with the page open see the change at once. A page\'s owner may always write; others only where the page allows it.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -145,11 +145,22 @@ export const TOOLS = [
         value: { description: 'Any JSON value' },
         scope: { type: 'string', enum: ['shared', 'each', 'mine'] },
         if_rev: { type: 'integer', description: 'Refuse if the value is no longer at this rev (0: if it exists)' },
+        items: {
+          type: 'array', maxItems: 100, description: 'Instead of key and value: several writes in one go, all or none',
+          items: {
+            type: 'object', required: ['key'],
+            properties: { key: { type: 'string' }, value: { description: 'Any JSON value' }, if_rev: { type: 'integer' }, delete: { type: 'boolean', description: 'Remove this key' } },
+          },
+        },
       },
-      required: ['name', 'key', 'value'],
+      required: ['name'],
     },
     annotations: { destructiveHint: true, idempotentHint: true },
-    async run({ name, key, value, scope, if_rev: ifRev }) { return setPageData(name, key, value, { scope, ifRev }); },
+    async run({ name, key, value, scope, if_rev: ifRev, items }) {
+      if (items !== undefined) return setPageDataMany(name, items, { scope });
+      if (key === undefined || value === undefined) throw new Error('give key and value, or items');
+      return setPageData(name, key, value, { scope, ifRev });
+    },
   },
   {
     name: 'delete_page_data',
@@ -166,7 +177,7 @@ export const TOOLS = [
   {
     name: 'list_page_types',
     title: 'List page types',
-    description: 'Page types are ready-made pages that draw a small JSON document, their content: a slide deck (slides), a dashboard of numbers, charts and tables (dashboard). Returns each type with the schema its content must follow and an example. Prefer a type to writing HTML when one fits: it is a fraction of the output, looks consistent, and later changes send only the content. Call this before create_from_type.',
+    description: 'Page types are ready-made pages that draw a small JSON document, their content: the server\'s own (builtin: true), a slide deck (slides), a dashboard of numbers, charts and tables (dashboard), an agent\'s session as a readable timeline of messages, thinking and tool calls with their results, times and tokens (trace), and an Excalidraw whiteboard people draw on together live (whiteboard: its content is a starting layout; the board itself is page data, written with set_page_data items, keys el/<id>, each an Excalidraw element skeleton such as {id, type: "rectangle", x, y, width, height, label: {text}}, format in the docs page Whiteboards); and type pages people on this server have published, named by their path (e.g. templates/weekly-report.html) with their owner. Returns each type with the schema its content must follow and an example. Prefer a type to writing HTML when one fits: it is a fraction of the output, looks consistent, and later changes send only the content. Call this before create_from_type.',
     inputSchema: { type: 'object', properties: {}, required: [] },
     annotations: { readOnlyHint: true },
     async run() { return listTypes(); },
@@ -178,7 +189,7 @@ export const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        type: { type: 'string', description: 'The type\'s name, e.g. "slides" or "dashboard"' },
+        type: { type: 'string', description: 'The type\'s name from list_page_types: "slides", "dashboard", "trace", "whiteboard", or a type page\'s path such as "templates/weekly-report.html". A type page\'s template was written by another user of this server' },
         name: { type: 'string', description: 'Path to publish as, ending in .html, e.g. "decks/q3-review.html"' },
         content: { type: 'object', description: 'The content, following the type\'s schema' },
         note: { type: 'string', description: 'One line on what this is' },
@@ -205,7 +216,7 @@ export const TOOLS = [
   {
     name: 'update_page_content',
     title: 'Change a typed page\'s content',
-    description: 'Give a page made from a page type new content, as its next version. Send the whole content, not a patch: get_page_content, change what is needed, send it back with base_version set to the version read, so two editors can\'t silently overwrite each other. The page keeps its type and visibility.',
+    description: 'Give a page made from a page type new content, as its next version. Send the whole content, not a patch: get_page_content, change what is needed, send it back with base_version set to the version read, so two editors can\'t silently overwrite each other. The page keeps its type and visibility. A page made from a type page also keeps the version of that type it was made with (type_version in get_page_content); upgrade: true moves it to the type\'s newest version, whose schema the content must then follow.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -213,14 +224,54 @@ export const TOOLS = [
         content: { type: 'object', description: 'The whole new content, following the type\'s schema' },
         note: { type: 'string', description: 'One line on what changed in this version' },
         base_version: { type: 'integer', description: 'The version you started from; refused if someone has added a newer one since' },
+        upgrade: { type: 'boolean', description: 'For a page made from a type page: draw it with the type\'s newest version instead of the one it was made with' },
       },
       required: ['name', 'content'],
     },
     annotations: { destructiveHint: false, idempotentHint: false },
-    async run({ name, content, note = '', base_version: base }) {
+    async run({ name, content, note = '', base_version: base, upgrade = false }) {
       await pageContent(name); // a page that isn't typed, or isn't there, says so before anything is written
-      const a = await putContent(name, { content, note, base });
-      return { published: `v${a.latest_version} of ${a.slug}`, type: a.type, visibility: a.visibility, url: `${SERVER}${a.url}` };
+      const a = await putContent(name, { content, note, base, upgrade });
+      return { published: `v${a.latest_version} of ${a.slug}`, type: a.type, type_version: a.type_version, visibility: a.visibility, url: `${SERVER}${a.url}` };
+    },
+  },
+  {
+    name: 'get_page_type',
+    title: 'Read a page type',
+    description: 'One page type, by a built-in\'s name or a type page\'s path: its schema and example, and with template: true its template. Read a type page this way before publish_page_type to change it.',
+    inputSchema: {
+      type: 'object',
+      properties: { name: { type: 'string', description: 'A built-in\'s name ("slides") or a type page\'s path' }, version: { type: 'integer', description: 'An old version of a type page (default: latest)' }, template: { type: 'boolean', description: 'Include the template' } },
+      required: ['name'],
+    },
+    annotations: { readOnlyHint: true },
+    async run({ name, version, template = false }) { return getType(name, { version, template }); },
+  },
+  {
+    name: 'publish_page_type',
+    title: 'Publish a page type',
+    description: 'Publish a page type of your own, so you and others can make pages from it with create_from_type by sending only content. It is stored as a type page at name (ending in .html), which shows the example and has versions like any page; publishing to the same name again makes its next version. Pages made from it keep the version they were made with until updated with upgrade: true.'
+      + ' template is one whole HTML page that reads its content with JSON.parse(document.getElementById(\'page-content\').textContent) and draws it; it must hold <script type="application/json" id="page-content">{{content}}</script> and, in its head, <meta name="html-server-type" content="{{type}}">; {{title}}, {{description}} and {{category}} are filled in too.'
+      + ' Draw every value with textContent, never as markup: content is written by whoever makes a page. The template runs sandboxed like any page, so it holds its styles and scripts inline.'
+      + ' definition is {title, description, schema, example}: schema is the subset of JSON Schema the server checks (type, enum, required, properties, items, minItems, maxItems, maxLength; a property the schema does not name is refused), with type "object" at the top; example follows it.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: 'Path of the type page, ending in .html, e.g. "templates/weekly-report.html"' },
+        template: { type: 'string', description: 'The template: one whole HTML page' },
+        definition: { type: 'object', description: '{title, description, schema, example}' },
+        note: { type: 'string', description: 'One line on what this version changes' },
+        public: { type: 'boolean', description: 'True lets everyone on the server read the type page and make pages from it. With no named team, false keeps a new type private to you' },
+        team: { type: 'string', description: 'A team you are in: its members can then read the type and make pages from it' },
+        base_version: { type: 'integer', description: 'The version you started from; refused if someone has published a newer one since' },
+      },
+      required: ['name', 'template', 'definition'],
+    },
+    annotations: { destructiveHint: false, idempotentHint: false },
+    async run({ name, template, definition, note = '', public: isPublic, team, base_version: base }) {
+      const a = await publishType(name, { template, definition, note, team, base, ...publishAccess(isPublic, team) });
+      return { published: `v${a.latest_version} of ${a.slug}`, type: a.slug, visibility: a.visibility, url: `${SERVER}${a.url}`,
+        ...(a.visibility !== 'public' ? { share_url: `${SERVER}${a.share_url}` } : {}) };
     },
   },
   {

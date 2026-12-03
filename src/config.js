@@ -269,6 +269,8 @@ export const MAX_COMMENT_CHARS = 10_000;
 // Page data (what a page keeps of what its readers do): a value at most this big as JSON,
 // this many keys of everyone's and of each reader's, and this much in all, per page.
 export const MAX_DATA_VALUE_BYTES = 64 * 1024;
+/** The most page data values one request sets or deletes, all or none (a board laid out at once). */
+export const MAX_DATA_BATCH = 100;
 export const MAX_DATA_SHARED_KEYS = 1000;
 export const MAX_DATA_READER_KEYS = 100;
 export const MAX_DATA_PAGE_BYTES = 5 * 1024 * 1024;

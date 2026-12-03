@@ -9,7 +9,7 @@ import { exampleHtml, examples } from './examples.js';
 import { ASSET_RE, renderMarkdown, safeDecode } from './markdown.js';
 import { encodePath, isPagePath, pageUrl, parentPath } from './paths.js';
 import { isNote, isNotebook, parseNotebook, renderNotebook } from './notebook.js';
-import { keepsData, pageMeta, summary } from './store.js';
+import { keepsData, keepsRoom, pageMeta, summary } from './store.js';
 import { ApiError, decodeEntities, escapeHtml, extractText, metaContent } from './text.js';
 
 export class PageDelivery {
@@ -233,7 +233,7 @@ export class PageDelivery {
     const source = this.#store.version(a, n);
     const backlinks = this.#store.backlinks(a, viewer);
     const frame = htmlFramePage({
-      page: this.#store.summarize(a, viewer), n, backlinks, pinned: this.#query.has('v'), canEmbed: a.visibility === 'public' && !this.#sso, data: keepsData(source.toString('utf8')),
+      page: this.#store.summarize(a, viewer), n, backlinks, pinned: this.#query.has('v'), canEmbed: a.visibility === 'public' && !this.#sso, ...live(source),
       explorer: this.#store.explorer(viewer), graph: this.#store.graph(viewer, { views: false }),
       previews: this.#previews(backlinks.map((b) => b.slug), viewer),
     });
@@ -250,7 +250,7 @@ export class PageDelivery {
     const viewer = this.#viewer();
     const n = this.#int('v') ?? a.latest_version;
     const source = this.#store.version(a, n);
-    const bar = barPage({ page: this.#store.summarize(a, viewer), n, pinned: this.#query.has('v'), query: this.#query, data: keepsData(source.toString('utf8')) });
+    const bar = barPage({ page: this.#store.summarize(a, viewer), n, pinned: this.#query.has('v'), query: this.#query, ...live(source) });
     return { kind: 'site', body: this.#richLink(bar, a, n, source) };
   }
 
@@ -283,7 +283,10 @@ export class PageDelivery {
     // A page that keeps data gets the script it asks through, wherever it's shown (its own
     // scripts count on it). Only under the page bar or in the site's frame is there anyone
     // to ask: the trusted page around it (data-bridge.js).
-    if (page && !note && keepsData(body.toString('utf8'))) body = withPageData(body, !this.#preview() && ['1', 'bar'].includes(this.#query.get('embed')));
+    if (page && !note) {
+      const { data, room } = live(body);
+      if (data || room) body = withPageData(body, !this.#preview() && ['1', 'bar'].includes(this.#query.get('embed')), room);
+    }
     if (this.#preview()) return body;
     if (this.#query.get('embed') === 'external') return based ? withInPageLinks(body) : body;
     // Under the page bar the page has the window's height and scrolls itself, so it keeps
@@ -389,9 +392,15 @@ function withAssetLinks(doc, shareId) {
  * window.htmlServer.data for a page that keeps data (public/page-data.js). In the <head>, so
  * the page's own scripts find it there. `bridge`: is the page going into one of the site's frames?
  */
-function withPageData(doc, bridge) {
+function withPageData(doc, bridge, room = false) {
   const code = PAGE_DATA_SCRIPT.replace(/<\/script/gi, '<\\/script');
-  return Buffer.from(inHead(doc.toString('utf8'), `<script data-html-server-data="${bridge ? 1 : 0}">${code}</script>`));
+  return Buffer.from(inHead(doc.toString('utf8'), `<script data-html-server-data="${bridge ? 1 : 0}"${room ? ` data-html-server-room="${bridge ? 1 : 0}"` : ''}>${code}</script>`));
+}
+
+/** What a page asks of the site around it: page data (`data`), its live room (`room`). The bridge serves both. */
+function live(source) {
+  const html = source.toString('utf8'), room = keepsRoom(html);
+  return { data: keepsData(html) || room, room };
 }
 
 /** Keep links to a place on the page (#section) on the page: public/in-page-links.js. */

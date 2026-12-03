@@ -20,7 +20,9 @@ import { Store } from './store.js';
 import { TOOLS as MCP_TOOLS } from './mcp.js';
 import { PageDelivery } from './page-delivery.js';
 import { ApiError, unifiedDiff } from './text.js';
-import { renderTyped, typeInfo, typedContent, types } from './types.js';
+import { attachRooms, roomHub } from './rooms.js';
+import { vendorFile } from './vendor.js';
+import { buildTypePage, renderTemplate, typeDefinition, typeInfo, typeNamed, typedContent, types } from './types.js';
 
 const FILE = '(?<slug>[\\p{L}\\p{N}][\\p{L}\\p{N}\\p{M}_.-]*)'; // a page or asset name (see SLUG_RE)
 const SLUG = '(?<slug>[\\p{L}\\p{N}][\\p{L}\\p{N}\\p{M}_./-]*)'; // a page or asset name (see SLUG_RE)
@@ -40,16 +42,27 @@ export const ROUTES = [
     + ' or `mine` (yours alone); `&key=` for one key. Each item has `key`, `value`, `rev`, `updated_at` and `by`'],
   ['PUT', `/api/artifacts/${SLUG}/data`, 'setData', 'anyone*',
     'Set a value: body `{"scope": "shared", "key": "agenda", "value": <any JSON>}`; `"if_rev": n` refuses (409) if it has changed since rev n (0: if it exists).'
+    + ' Or several, all or none: `{"scope": "shared", "items": [{"key", "value", "if_rev"} or {"key", "delete": true}, …]}`, up to 100.'
     + ' The owner always may. Others only on a page with `<meta name="html-server-data">`: `mine` anyone, `each` and `shared` when signed in'
     + ' (`content="shared-write=anyone"` opens them to all, `shared-write=owner` keeps `shared` to the owner)'],
+  ['POST', `/api/artifacts/${SLUG}/room-ticket`, 'roomTicket', 'anyone*',
+    'A ticket to the page\'s live room, for whoever may read it: `{ticket, expires_at, url}`. Open a WebSocket to `url?ticket=` within 30 seconds; the ticket opens one connection.'
+    + ' The room carries who is there and their presence (`{"t": "presence", "data": ...}`, relayed, never stored), page data as it is written (`{"t": "data", ...}`) and, for a Markdown note, its live edits'],
   ['DELETE', `/api/artifacts/${SLUG}/data`, 'deleteData', 'anyone*', 'Delete your value: `?scope=&key=`. With no key, the owner empties the scope, every reader\'s values included'],
-  ['GET', '/api/types', 'types', 'anyone',
-    'Page types: ready-made pages (slides, dashboard) that draw a small JSON document, their content. Each with its `schema` and an `example`'],
+  ['GET', '/api/types', 'types', 'anyone*',
+    'Page types: ready-made pages that draw a small JSON document, their content. The server\'s own (slides, dashboard, trace, whiteboard; `builtin: true`) and the type pages you can read,'
+    + ' named by their path, with their `owner`. Each with its `schema` and an `example`'],
+  ['GET', `/api/types/${SLUG}`, 'type', 'anyone*', 'One page type, by a built-in\'s name or a type page\'s path. `?v=n` for an old version of a type page, `?template=1` to include its template'],
+  ['PUT', `/api/types/${SLUG}`, 'putType', 'token',
+    'Publish a page type of your own as a type page, or its next version: body `{"template": "<!doctype html>...", "definition": {"title", "description", "schema", "example"}}`.'
+    + ' The template is one HTML page holding `<script type="application/json" id="page-content">{{content}}</script>` and `<meta name="html-server-type" content="{{type}}">`.'
+    + ' The page shows the example, and whoever can read it can make pages from it. Accepts `?note=`, `?visibility=`, `?team=` and `?base=n` as a page upload does'],
   ['GET', `/api/artifacts/${SLUG}/content`, 'content', 'anyone*', 'The content of a page made from a type, as JSON: `{type, version, content}`. `?v=n` for an old version'],
   ['POST', `/api/artifacts/${SLUG}/content`, 'putContent', 'token', 'Create a typed page at a new name. Accepts the same content as PUT and returns 409 if the name is taken'],
   ['PUT', `/api/artifacts/${SLUG}/content`, 'putContent', 'token',
-    'Make a page from a type, or give it new content as its next version: body `{"type": "slides", "content": {...}}` (`type` only for a new page).'
-    + ' The server writes the page from the type\'s template. Accepts `?note=`, `?visibility=` and `?base=n` as a page upload does'],
+    'Make a page from a type, or give it new content as its next version: body `{"type": "slides", "content": {...}}` (`type` only for a new page; a type page\'s path for a type of your server\'s).'
+    + ' The server writes the page from the type\'s template. A page made from a type page keeps the version of the type it was made with; `"type_version": "latest"` moves it to the newest.'
+    + ' Accepts `?note=`, `?visibility=` and `?base=n` as a page upload does'],
   ['POST', '/api/moves', 'movePages', 'owner', 'Move pages atomically: `{"moves":[{"from":"report.html","to":"research/report.html"}]}`. History and share links survive; old addresses redirect'],
   ['GET', '/api/folders', 'folders', 'anyone*', 'Folder choices visible to the viewer'],
   ['POST', '/api/folders/team', 'folderTeam', 'admin, or a maintainer of the team',
@@ -86,6 +99,7 @@ export const ROUTES = [
   ['GET', '/api/docs\\.md', 'docsSource', 'anyone', null],
   ['GET', '/_static/(?<file>[\\w.-]+)', 'static', 'anyone', null],
   ['GET', '/_static/fonts/(?<font>[\\w.-]+\\.woff2)', 'font', 'anyone', null],
+  ['GET', '/_static/vendor/(?<file>[\\w.@-]+(?:/[\\w.-]+)+)', 'vendor', 'anyone', null],
   ['GET', '/api/cli/?', 'cliInfo', 'anyone',
     'How to install this server\'s command line from the server itself: `{version, tarball, install}`. No sign-in needed'],
   ['GET', '/api/cli/html-server\\.tgz', 'cliLatest', 'anyone',
@@ -209,7 +223,7 @@ const CLAIMS_OK = new Set(['me', 'rotateOwnToken', 'claimLink']);
 // the files the sign-in pages need, claim links (they carry their own proof), and the
 // command line's package (npm can't sign in), and bundle files whose scoped,
 // revocable version key is validated by Store before returning any bytes.
-const OPEN_WITH_SSO = new Set(['oidcLogin', 'oidcCallback', 'oidcLogout', 'health', 'static', 'font', 'notFound',
+const OPEN_WITH_SSO = new Set(['oidcLogin', 'oidcCallback', 'oidcLogout', 'health', 'static', 'font', 'vendor', 'notFound',
   'bundleFile', 'claimPage', 'claim', 'claimCallback', 'cliInfo', 'cliLatest', 'cliTarball']);
 
 /**
@@ -261,6 +275,32 @@ async function githubUser(gh, code, redirectUri) {
   }
 }
 const COMPRESSIBLE = /^(text\/|application\/json|image\/svg)/;
+/** What the API says of a type page `a` at version `n`, with its definition: a user's own page type. */
+const typeSummary = (a, n, { template, ...definition }) => ({ name: a.slug, ...definition, version: n, latest_version: a.latest_version, owner: a.owner, builtin: false, url: pageUrl(a.slug) });
+
+/**
+ * A page type by name, ready to draw content (renderTemplate): one of the server's own, or
+ * a type page this viewer can read. A trusted pin grants continued use of its exact version.
+ */
+function resolveType(c, name, viewerId, { version, pin, upgrade = false } = {}) {
+  if (types().some((t) => t.name === name)) return { ...typeNamed(name), category: name, builtin: true };
+  const lost = () => new ApiError(404, `no page type is named '${name}'; there are ${types().map((t) => t.name).join(', ')}, and the type pages GET /api/types lists`);
+  if (pin) {
+    const source = pin.id == null ? null : c.store.artifactById(pin.id);
+    if (!source) throw new ApiError(409, `this page was made with v${pin.version} of the '${name}' type, which is gone: upload the page's HTML instead`);
+    if (upgrade) return resolveType(c, source.slug, viewerId);
+    const definition = typeDefinition(c.store.version(source, pin.version));
+    if (!definition) throw lost();
+    return { ...definition, name, version: pin.version, pin, category: definition.title };
+  }
+  let a;
+  try { a = c.store.readable(name, viewerId); } catch (e) { if (e.status === 404) throw lost(); throw e; }
+  const n = version ?? a.latest_version;
+  const d = typeDefinition(c.store.version(a, n));
+  if (!d) throw a.is_type ? new ApiError(404, `v${n} of '${a.slug}' is not a page type`) : lost();
+  return { ...typeSummary(a, n, d), template: d.template, category: d.title, pin: { id: a.id, version: n } };
+}
+
 const STATIC_TYPES = { css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8', svg: 'image/svg+xml' };
 
 class Ctx {
@@ -575,6 +615,11 @@ const handlers = {
     let body;
     try { body = fileBytes(`public/fonts/${font}`); } catch { throw new ApiError(404, 'not found'); }
     c.send(200, 'font/woff2', body, { 'Cache-Control': 'public, max-age=604800' });
+  },
+  /** Browser libraries from node_modules (src/vendor.js): Yjs for the note editor, Excalidraw for whiteboards. */
+  vendor(c, { file }) {
+    const { body, type } = vendorFile(file);
+    c.send(200, type, body, { 'Cache-Control': 'public, max-age=3600', 'Access-Control-Allow-Origin': '*', 'X-Content-Type-Options': 'nosniff' });
   },
   static(c, { file }) {
     const type = STATIC_TYPES[file.split('.').pop()];
@@ -892,14 +937,44 @@ const handlers = {
   },
   async setData(c, { slug }) {
     const viewer = c.viewerId();
-    const { scope = 'shared', key, value, if_rev: ifRev } = await c.jsonBody();
+    const { scope = 'shared', key, value, if_rev: ifRev, items } = await c.jsonBody();
+    if (items !== undefined) return c.json(200, { scope, items: c.store.setPageDataBatch(slug, viewer, scope, items, { anon: c.req.headers['x-reader'] }) });
     c.json(200, c.store.setPageData(slug, viewer, scope, key, value, { anon: c.req.headers['x-reader'], ifRev }));
+  },
+  roomTicket(c, { slug }) {
+    c.json(200, roomHub(c.store).ticket(slug, c.viewerId(), c.req.headers['x-reader'] ?? undefined));
   },
   deleteData(c, { slug }) {
     const scope = c.query.get('scope') || 'shared';
     c.json(200, { scope, deleted: c.store.deletePageData(slug, c.viewerId(), scope, c.query.get('key') ?? undefined, { anon: c.req.headers['x-reader'] }) });
   },
-  types(c) { c.json(200, types().map(typeInfo)); },
+  types(c) {
+    const viewer = c.viewerId();
+    const own = c.store.typePages(viewer).flatMap((a) => {
+      const d = typeDefinition(c.store.version(a, a.latest_version));
+      return d ? [typeSummary(a, a.latest_version, d)] : [];
+    });
+    c.json(200, [...types().map((t) => ({ ...typeInfo(t), builtin: true })), ...own]);
+  },
+  type(c, { slug }) {
+    const { template, category, pin, ...info } = resolveType(c, slug, c.viewerId(), { version: c.int('v') ?? undefined });
+    c.json(200, c.query.get('template') ? { ...info, template } : info);
+  },
+  async putType(c, { slug }) {
+    const u = c.user();
+    const body = await c.jsonBody();
+    if (!/\.html?$/i.test(slug)) throw new ApiError(400, 'a page type is an HTML page: give it a name ending in .html');
+    let a = null;
+    try { a = c.store.exact(slug, u.id); } catch (e) { if (e.status !== 404) throw e; }
+    // A page that isn't a type page is someone's work: a type isn't published over it.
+    if (a && !typeDefinition(c.store.version(a, a.latest_version))) throw new ApiError(409, `'${slug}' is a page already, not a page type; pick another name`);
+    const res = c.store.putVersion(u.id, slug, buildTypePage(body), {
+      note: c.query.get('note') || c.req.headers['x-note'] || '',
+      ...c.uploadAccess(),
+      base: c.int('base'),
+    });
+    c.json(res.latest_version === 1 ? 201 : 200, { ...res, type: res.slug, type_version: res.latest_version });
+  },
   content(c, { slug }) {
     const a = c.store.readable(slug, c.viewerId());
     const n = c.int('v') ?? a.latest_version;
@@ -911,23 +986,29 @@ const handlers = {
     const u = c.user();
     const body = await c.jsonBody();
     if (!/\.html?$/i.test(slug)) throw new ApiError(400, 'a page made from a type is an HTML page: give it a name ending in .html');
+    if (body.type_version != null && body.type_version !== 'latest') throw new ApiError(400, 'type_version can only be "latest": move the page to the newest version of its type');
     let a = null;
     try { a = c.store.exact(slug, u.id); } catch (e) { if (e.status !== 404) throw e; }
-    let type = body.type;
+    let type;
     if (a) {
       // New content for a page keeps its type: the old versions were written for it.
       const now = typedContent(c.store.version(a, a.latest_version));
       if (!now) throw new ApiError(409, `'${slug}' was not made from a page type; upload its HTML instead`);
-      if (type != null && type !== now.type) throw new ApiError(409, `'${slug}' is a ${now.type} page; make a new page for another type`);
-      type = now.type;
-    } else if (typeof type !== 'string') throw new ApiError(400, `say which type the new page is: {"type": "${types()[0]?.name}", "content": {...}} (GET /api/types lists them)`);
-    const res = c.store.putVersion(u.id, slug, renderTyped(type, body.content), {
+      if (body.type != null && body.type !== now.type) throw new ApiError(409, `'${slug}' is a ${now.type} page; make a new page for another type`);
+      // And the version of a type page it was made with, until asked to move: someone else's
+      // change to a template shouldn't redraw this page, or refuse its content, unasked.
+      const upgrade = body.type_version === 'latest';
+      type = resolveType(c, now.type, u.id, { pin: c.store.typePin(a, a.latest_version), upgrade, version: upgrade ? undefined : now.type_version });
+    } else if (typeof body.type !== 'string') throw new ApiError(400, `say which type the new page is: {"type": "${types()[0]?.name}", "content": {...}} (GET /api/types lists them)`);
+    else type = resolveType(c, body.type, u.id);
+    const res = c.store.putVersion(u.id, slug, renderTemplate(type, body.content), {
+      typePin: type.pin,
       create: c.req.method === 'POST',
       note: c.query.get('note') || c.req.headers['x-note'] || '',
       ...c.uploadAccess(),
       base: c.int('base'),
     });
-    c.json(res.latest_version === 1 ? 201 : 200, { ...res, type });
+    c.json(res.latest_version === 1 ? 201 : 200, { ...res, type: type.name, type_version: type.version });
   },
   async duplicate(c, { slug }) {
     const u = c.user();
@@ -978,13 +1059,15 @@ const handlers = {
  */
 export function makeServer(store, { sandboxAllow = [] } = {}) {
   const csp = renderCsp(sandboxAllow);
-  return createServer((req, res) => {
+  const server = createServer((req, res) => {
     handleRequest(store, req, res, { csp }).catch((e) => {
       console.error(e);
       if (!res.headersSent) res.writeHead(500, { 'Content-Type': 'application/json', 'X-Content-Type-Options': 'nosniff' }).end('{"error":"internal error"}');
       else res.destroy();
     });
   });
+  attachRooms(server, store, { allowedOrigins: () => [publicOrigin()] }); // live rooms: WebSocket upgrades (src/rooms.js)
+  return server;
 }
 
 /**

@@ -943,3 +943,39 @@ test('team: make one, add members, publish to it', async () => {
   assert.equal(store.find('team-page.html').visibility, 'private');
   assert.match((await cli(['team', 'bogus'], ann)).err, /usage: team ls/);
 });
+
+test('page types of your own: types put, types get, new and content put --upgrade', async () => {
+  const { REPORT_DEFINITION, REPORT_DEFINITION_V2, REPORT_TEMPLATE, REPORT_TEMPLATE_V2 } = await import('./type-fixture.js');
+  const env = { HTML_SERVER_TOKEN: store.createUser('editor') };
+  const files = (name, template, definition) => {
+    const t = join(dir, `${name}.html`), d = join(dir, `${name}.json`);
+    writeFileSync(t, template); writeFileSync(d, JSON.stringify(definition));
+    return [t, d];
+  };
+  let r = await cli(['types', 'put', 'templates/report.html', ...files('v1', REPORT_TEMPLATE, REPORT_DEFINITION), 'first', '--private'], env);
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /\/templates\/report\.html \(page type, v1\)\nmake a page from it: html-server new templates\/report\.html NAME CONTENT\.json/);
+  r = await cli(['types'], env);
+  assert.match(r.out, /\ntemplates\/report\.html\s+Weekly report \(editor, v1\): What shipped/);
+  assert.deepEqual(JSON.parse((await cli(['types', 'templates/report.html'], env)).out), REPORT_DEFINITION.example);
+  const out = join(dir, 'got');
+  r = await cli(['types', 'get', 'templates/report.html', '--output', out], env);
+  assert.equal(r.code, 0, r.err);
+  assert.equal(readFileSync(join(out, 'template.html'), 'utf8'), REPORT_TEMPLATE);
+  assert.deepEqual(JSON.parse(readFileSync(join(out, 'type.json'), 'utf8')), REPORT_DEFINITION);
+  assert.match((await cli(['types', 'get', 'templates/report.html', '--output', out], env)).err, /exists already/);
+
+  const content = join(dir, 'week.json');
+  writeFileSync(content, JSON.stringify(REPORT_DEFINITION.example));
+  r = await cli(['new', 'templates/report.html', 'w47.html', content], env);
+  assert.match(r.out, /\/w47\.html \(templates\/report\.html, v1\)/, r.err);
+  r = await cli(['types', 'put', 'templates/report.html', ...files('v2', REPORT_TEMPLATE_V2, REPORT_DEFINITION_V2), '--base', '1'], env);
+  assert.match(r.out, /\(page type, v2\)/, r.err);
+  assert.match((await cli(['types', 'get', 'templates/report.html', '--output', join(dir, 'old'), '--version', '1'], env)).out, /v1 of templates\/report\.html/);
+  writeFileSync(content, JSON.stringify(REPORT_DEFINITION_V2.example));
+  assert.match((await cli(['content', 'put', 'w47.html', content], env)).err, /content\.items\[0\] must be string/); // still v1 of the type
+  writeFileSync(content, JSON.stringify({ title: 'Week 47', items: ['one more'] }));
+  assert.match((await cli(['content', 'put', 'w47.html', content], env)).out, /\(templates\/report\.html v1, v2\)/);
+  writeFileSync(content, JSON.stringify(REPORT_DEFINITION_V2.example));
+  assert.match((await cli(['content', 'put', 'w47.html', content, '--upgrade'], env)).out, /\(templates\/report\.html v2, v3\)/);
+});

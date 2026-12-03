@@ -83,6 +83,10 @@ Content-Security-Policy: sandbox allow-scripts allow-forms allow-popups allow-po
   token is saved) or call the API as the viewer, and pages can't reach each other.
   A page that keeps [page data](page-data.md) asks the site's page around it, which reads
   and writes that one page's data for it and nothing else.
+- **A live page's room goes through the same frame.** The page can't open a WebSocket as
+  the viewer. The site's frame around it asks for a one-use ticket to that page's room
+  alone and relays what the room says. The room takes a connection only from this site's
+  origin, and closes it when the viewer can no longer read the page.
 - **Notes and notebooks receive public surrounding content.** Their navigation, graph,
   backlinks and hover previews exclude the viewer's private pages, since scripts in the
   document could read them. Embedded assets require access through the page itself or a
@@ -137,6 +141,9 @@ ones change:
 | `src/notebook.js` | Jupyter notebooks: parsing, rendering cells and outputs |
 | `src/highlight.js` | Syntax highlighting for code in notes and notebooks |
 | `src/mcp.js` | The MCP server and its tools |
+| `src/rooms.js` | Rooms, the live channel of a page: tickets, presence, page data changes as they land; on Node through `ws`, on Cloudflare through `cloudflare/rooms.js` |
+| `src/live-notes.js` | Markdown notes edited by several people at once: the Yjs document in a note's room, its draft, saving it as a version |
+| `src/vendor.js` | Serves browser libraries from `node_modules` (`/_static/vendor/`): Yjs, its imports rewritten, for the note editor (`public/edit.js`); Excalidraw's UMD build, its fonts and chunks, and React 18, for the whiteboard type. Sent with `Access-Control-Allow-Origin: *`, since sandboxed pages load them from an opaque origin |
 | `src/client.js` | How the CLI and MCP reach a server: saved login, one request helper |
 | `src/sync.js`, `src/sync-remote.js` | Folder reconciliation and its HTTP adapter; structured results/events keep output and exit status in the CLI |
 | `public/signin.js`, `public/session.js` | Shared browser sign-in and its top bar presentation |

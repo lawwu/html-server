@@ -37,6 +37,10 @@ export async function pageData(name, { scope = 'shared', key } = {}) {
 export const setPageData = (name, key, value, { scope = 'shared', ifRev } = {}) => api('PUT', `/api/artifacts/${enc(name)}/data`, {
   body: JSON.stringify({ scope, key, value, ...(ifRev != null ? { if_rev: ifRev } : {}) }), auth: 'required', json: true,
 });
+/** Several values at once, all or none: items `{key, value, if_rev}` or `{key, delete: true}`. */
+export const setPageDataMany = (name, items, { scope = 'shared' } = {}) => api('PUT', `/api/artifacts/${enc(name)}/data`, {
+  body: JSON.stringify({ scope, items }), auth: 'required', json: true,
+});
 export async function deletePageData(name, key, { scope = 'shared' } = {}) {
   const q = new URLSearchParams({ scope });
   if (key != null) q.set('key', key);
@@ -45,14 +49,31 @@ export async function deletePageData(name, key, { scope = 'shared' } = {}) {
 export const listTypes = () => api('GET', '/api/types');
 export const pageContent = (name, version) => api('GET', `/api/artifacts/${enc(name)}/content${version != null ? `?v=${versionNumber(version)}` : ''}`);
 /** Make a page from a type (`type` given) or give one new content. `visibility`: 'public' | 'team' | 'private' | undefined to keep; `team`: a team you're in. */
-export function putContent(name, { type, content, note, visibility, team, newVisibility, base, create = false } = {}) {
+export function putContent(name, { type, content, note, visibility, team, newVisibility, base, upgrade = false, create = false } = {}) {
   const q = new URLSearchParams();
   if (note) q.set('note', note);
   if (visibility) q.set('visibility', visibility);
   if (newVisibility) q.set('new_visibility', newVisibility);
   if (team) q.set('team', team);
   if (base != null) q.set('base', String(versionNumber(base)));
-  return api(create ? 'POST' : 'PUT', `/api/artifacts/${enc(name)}/content?${q}`, { body: JSON.stringify({ ...(type ? { type } : {}), content }), auth: 'required', json: true });
+  return api(create ? 'POST' : 'PUT', `/api/artifacts/${enc(name)}/content?${q}`, { body: JSON.stringify({ ...(type ? { type } : {}), ...(upgrade ? { type_version: 'latest' } : {}), content }), auth: 'required', json: true });
+}
+/** One page type: a built-in's name or a type page's path; `template`: include its template. */
+export function getType(name, { version, template = false } = {}) {
+  const q = new URLSearchParams();
+  if (version != null) q.set('v', String(versionNumber(version)));
+  if (template) q.set('template', '1');
+  return api('GET', `/api/types/${enc(name)}?${q}`);
+}
+/** Publish a page type of your own (a type page) from its template and definition `{ title, description, schema, example }`. */
+export function publishType(name, { template, definition, note, visibility, team, newVisibility, base } = {}) {
+  const q = new URLSearchParams();
+  if (note) q.set('note', note);
+  if (visibility) q.set('visibility', visibility);
+  if (newVisibility) q.set('new_visibility', newVisibility);
+  if (team) q.set('team', team);
+  if (base != null) q.set('base', String(versionNumber(base)));
+  return api('PUT', `/api/types/${enc(name)}?${q}`, { body: JSON.stringify({ template, definition }), auth: 'required', json: true });
 }
 export const restoreVersion = (name, version) => api('POST', `/api/artifacts/${enc(name)}/versions/${versionNumber(version)}/restore`, { auth: 'required' });
 export const listAssets = () => api('GET', '/api/assets', { auth: 'required' });

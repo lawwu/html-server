@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { makeServer } from '../src/server.js';
 import { onPostgres, sqliteOnly, testDatabase } from './fixture.js';
+import { REPORT_DEFINITION, REPORT_TEMPLATE } from './type-fixture.js';
 
 let dir, db, store, server, base, admin, alice, bob, carol;
 
@@ -506,4 +507,18 @@ test('new folder claims require an active page and sole ownership, while existin
   assert.deepEqual(await assign('empty', alice, true), [200, { folder: 'empty', team: 'docs', team_only: true }]);
   const [status, page] = await put('empty/first.md', '# First', bob);
   assert.deepEqual([status, page.team, page.visibility], [201, 'docs', 'team']);
+});
+
+test('a team\'s page type is its members\' to make pages from', async () => {
+  await docsTeam();
+  const body = JSON.stringify({ template: REPORT_TEMPLATE, definition: REPORT_DEFINITION });
+  const [s, t] = await req('PUT', '/api/types/docs-report.html?team=docs&visibility=team', { token: alice, body });
+  assert.deepEqual([s, t.team, t.visibility], [201, 'docs', 'team']);
+  const make = (token, name) => req('PUT', `/api/artifacts/${name}/content`, { token, body: JSON.stringify({ type: 'docs-report.html', content: REPORT_DEFINITION.example }) });
+  for (const token of [alice, bob, admin]) assert.ok((await req('GET', '/api/types', { token }))[1].some((x) => x.name === 'docs-report.html'));
+  assert.equal((await req('GET', '/api/types', { token: carol }))[1].some((x) => x.name === 'docs-report.html'), false);
+  assert.equal((await make(bob, 'bob-report.html'))[0], 201);
+  assert.equal((await make(carol, 'carol-report.html'))[0], 404);
+  // A member adds its next version, as with any team page.
+  assert.equal((await req('PUT', '/api/types/docs-report.html', { token: bob, body }))[1].latest_version, 2);
 });

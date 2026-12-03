@@ -180,11 +180,17 @@ test('MCP reads and writes a page\'s data', async () => {
   assert.deepEqual(labels.items.map((i) => [i.value, i.mine]), [['good', true]]);
   assert.deepEqual(data(await call('delete_page_data', { name: 'mcp-queue.html', key: 'items' })), { scope: 'shared', deleted: 1 });
   assert.equal((await call('get_page_data', { name: 'mcp-queue.html', scope: 'everyone' })).isError, true);
+  // Several at once, all or none: a whiteboard's elements, say.
+  const many = data(await call('set_page_data', { name: 'mcp-queue.html', items: [{ key: 'el/a', value: { type: 'text', x: 0, y: 0, text: 'A' } }, { key: 'el/b', value: { type: 'arrow', from: 'a', to: [100, 0] }, if_rev: 0 }] }));
+  assert.deepEqual(many.items.map((i) => [i.key, i.rev]), [['el/a', 1], ['el/b', 1]]);
+  assert.equal((await call('set_page_data', { name: 'mcp-queue.html', items: [{ key: 'el/c', value: 1 }, { key: 'el/a', value: 2, if_rev: 0 }] })).isError, true);
+  assert.deepEqual(data(await call('get_page_data', { name: 'mcp-queue.html' })).items.map((i) => i.key), ['el/a', 'el/b']);
+  assert.equal((await call('set_page_data', { name: 'mcp-queue.html', key: 'only-a-key' })).isError, true);
 });
 
 test('MCP makes a page from a type, reads its content and changes it', async () => {
   const types = data(await call('list_page_types', {}));
-  assert.deepEqual(types.map((t) => t.name), ['dashboard', 'slides']);
+  assert.deepEqual(types.map((t) => t.name), ['dashboard', 'slides', 'trace', 'whiteboard']);
   const content = { title: 'Weekly numbers', tiles: [{ label: 'Signups', value: 120 }] };
   const made = data(await call('create_from_type', { type: 'dashboard', name: 'mcp-dash.html', content }));
   assert.deepEqual([made.published, made.type, made.visibility], ['v1 of mcp-dash.html', 'dashboard', 'private']);
@@ -341,4 +347,20 @@ test('publish_page accepts a complete folder from an agent and keeps new pages p
   ] }));
   assert.equal(result.visibility, 'private');
   assert.match(await (await fetch(result.share_url)).text(), /<base href="\/_bundle\//);
+});
+
+test('MCP publishes a page type of its own, makes a page from it and upgrades it', async () => {
+  const { REPORT_DEFINITION, REPORT_DEFINITION_V2, REPORT_TEMPLATE, REPORT_TEMPLATE_V2 } = await import('./type-fixture.js');
+  const made = data(await call('publish_page_type', { name: 'types/report.html', template: REPORT_TEMPLATE, definition: REPORT_DEFINITION }));
+  assert.deepEqual([made.published, made.type, made.visibility], ['v1 of types/report.html', 'types/report.html', 'private']);
+  assert.deepEqual(data(await call('list_page_types', {})).map((t) => t.name), ['dashboard', 'slides', 'trace', 'whiteboard', 'types/report.html']);
+  assert.equal(data(await call('get_page_type', { name: 'types/report.html', template: true })).template, REPORT_TEMPLATE);
+  const page = data(await call('create_from_type', { type: 'types/report.html', name: 'mcp-week.html', content: REPORT_DEFINITION.example }));
+  assert.equal(page.type, 'types/report.html');
+  assert.equal(data(await call('publish_page_type', { name: 'types/report.html', template: REPORT_TEMPLATE_V2, definition: REPORT_DEFINITION_V2, base_version: 1 })).published, 'v2 of types/report.html');
+  assert.equal(data(await call('get_page_content', { name: 'mcp-week.html' })).type_version, 1);
+  const up = data(await call('update_page_content', { name: 'mcp-week.html', content: REPORT_DEFINITION_V2.example, upgrade: true }));
+  assert.deepEqual([up.published, up.type_version], ['v2 of mcp-week.html', 2]);
+  const wrong = await call('publish_page_type', { name: 'types/bad.html', template: '<p>no slots</p>', definition: REPORT_DEFINITION });
+  assert.match(wrong.content[0].text, /must hold the content/);
 });
