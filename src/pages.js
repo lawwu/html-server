@@ -1,7 +1,7 @@
 // Server-rendered pages: your pages at /, the example gallery at /gallery, history,
 // the API docs, the review shell, and the side-by-side diff. Browser behaviour lives in public/*.js; shared styles in public/style.css.
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { CLI_FROM_GITHUB, CLAIM_LINK_MINUTES, MAX_BODY_BYTES, POPULAR_CHOICES, RELEASE_URL, REPO_URL, RESERVED_SLUGS, SEARCH_SORT, SORTS, VERSION } from './config.js';
+import { CLI_FROM_GITHUB, CLAIM_LINK_MINUTES, DEFAULT_TEAM_CREATION, MAX_BODY_BYTES, POPULAR_CHOICES, RELEASE_URL, REPO_URL, RESERVED_SLUGS, SEARCH_SORT, SORTS, VERSION } from './config.js';
 import { MAX_BUNDLE_FILES } from './bundle.js';
 import { fileBytes, fileText } from './files.js';
 import { barList, columnChart, heroTile, sparkline, stackedColumnChart } from './charts.js';
@@ -915,7 +915,7 @@ ${plural(mins, 'minute')}. If you already have a token, the new one replaces it.
 /** The command to install the command line: from this server when it offers its package, else from GitHub. */
 export const cliInstall = (server, cli) => (cli ? `npm install -g ${server}/api/cli/html-server.tgz` : CLI_FROM_GITHUB);
 
-export function accountPage({ user = null, sso = null, server = '', cli = false, users = null, teams = [], trackPeople = false }) {
+export function accountPage({ user = null, sso = null, server = '', cli = false, users = null, teams = [], teamCreation = DEFAULT_TEAM_CREATION, trackPeople = false }) {
   const bar = topBar(null, { sidebar: false });
   if (!sso) {
     return shell('Account · HTML Server', `${bar}<main class="wrap claim"><h1>Your account</h1>
@@ -927,6 +927,9 @@ replace it with <code>POST /api/me/token</code>, or ask an admin to (<code>html-
     ? ` It stops working if you don't sign in here for ${plural(sso.tokenIdleDays, 'day')}, and works again when you do.` : '';
   const rows = (users || []).map((u) => `<tr><td>${esc(u.name)}</td><td>${u.is_admin ? 'admin' : u.claims_only ? 'claims-only' : 'user'}</td>
 <td>${u.sso ? 'yes' : 'no'}</td><td>${esc(when(u.last_sso_at))}</td></tr>`).join('');
+  const teamHelp = user.is_admin ? 'Teams you create with the CLI start empty. You can manage any team.'
+    : teamCreation === 'anyone' ? 'You can create a team and become its first maintainer.'
+      : 'Ask an admin to create a team on this server.';
   return shell('Account · HTML Server', `${bar}<main class="wrap claim account">
 <h1>Your account</h1>
 <dl class="account-facts"><dt>Username</dt><dd>${esc(user.name)}</dd>
@@ -951,7 +954,7 @@ ${teams.length ? `<table class="users"><thead><tr><th>Team</th><th>Your role</th
     teams.map((t) => `<tr><td><a href="/?team=${encodeURIComponent(t.name)}">${esc(t.name)}</a></td><td>${esc(t.role ?? 'not a member')}</td><td>${t.members}</td><td>${t.pages}</td></tr>`).join('')}</tbody></table>`
     : '<p>You aren\'t in a team.</p>'}
 <p class="meta">A page given to a team can be edited by its members, and read only by them and admins if it's set so.
-Make a team and change its members with <code>html-server team</code> or the API (<code>/api/teams</code>); whoever makes one is its first maintainer.</p>
+${teamHelp} Maintainers manage their team with <code>html-server team</code> or <code>/api/teams</code>.</p>
 ${users ? `<h2>Users</h2><table class="users"><thead><tr><th>Name</th><th>Role</th><th>SSO</th><th>Last sign-in</th></tr></thead><tbody>${rows}</tbody></table>
 <p class="meta">Change roles or delete users with the API (<code>DELETE /api/users/NAME</code>) or <code>html-server</code> on the server.</p>` : ''}
 <form method="post" action="/api/oidc/logout"><button type="submit">Sign out</button></form>
@@ -1164,8 +1167,9 @@ curl -X DELETE -H "$H" "$A/api/artifacts/trip-plan.html?purge=1"
   outputs. Images and PDFs that notes embed are assets (\`/api/assets\`).
 - **Everything is public** unless uploaded with \`X-Visibility: private\`. **anyone\*** below means anyone for
   public pages, and only the owner (by token) for private or trashed ones.
-- **Teams** are groups of users (\`/api/teams\`, \`html-server team\`): anyone signed in makes one (admins only
-  with \`html-server config teams admin\`) and is its first maintainer; maintainers add members.
+- **Teams** are groups of users (\`/api/teams\`, \`html-server team\`). By default, a regular user can create
+  a team and becomes its first maintainer. An admin can create a team in either mode and chooses its members.
+  With \`html-server config teams admin\`, only admins can create teams.
   Upload with \`?team=NAME\` (a team you're in) and its members can add versions to the page; add
   \`X-Visibility: team\` and only they (and admins) can read it, which **anyone\*** then means for that page. Members get such a page's
   \`share_url\`, since a browser tab sends no token. Only the owner changes a page's team or visibility.

@@ -8,7 +8,8 @@ couldn't be migrated would be a major version.
 
 ## Unreleased
 
-- **Anyone can make a team.** `html-server team create NAME` (and `POST /api/teams`) now works for any signed-in user, who becomes the team's first maintainer; a maintainer can also delete their team. This changes the default: on 0.23.0 only admins made and deleted teams. To keep it that way, run `html-server config teams admin` on the server (`config teams anyone` turns it back, and `config` shows the setting). Where anyone can make a team, a maintainer can give their team a folder only if it already has pages, all of them its members'; an empty or unused folder is an admin's to assign. Admins are unchanged: they make, delete and manage any team.
+- **Team creation is open by default on upgrade.** A regular user who creates a team becomes its first maintainer. An admin's `team create` starts with no members. To keep creation admin-only, run `html-server config teams admin` on the server or set the Cloudflare Worker binding `HTML_SERVER_TEAM_CREATION` to `admin` before upgrading. **Maintainers can delete their teams in either mode**, including teams created before the upgrade.
+- **Admins assign folders with multiple publishers.** A maintainer can claim a folder when they own every page in its subtree. In the default `anyone` mode, the folder must contain at least one active page for a maintainer to claim it. In `admin` mode a maintainer may still claim an empty folder. Maintainers can change the visibility default on folders already assigned to their team.
 
 ## 0.23.0 (2026-12-02)
 

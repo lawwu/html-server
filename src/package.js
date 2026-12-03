@@ -9,7 +9,8 @@ import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 
-const ROOT = new URL('..', import.meta.url);
+// Resolve disk paths only when building a tarball. Workers have no filesystem module URL.
+const packageUrl = (rel) => new URL(`../${rel}`, import.meta.url);
 /** What goes in, as package.json's "files" says (test/package.test.js checks it against `npm pack`). */
 export const INCLUDE = ['src', 'public', 'gallery', 'types', 'wrangler.toml', 'package.json', 'README.md', 'guide', 'CHANGELOG.md', 'GLOSSARY.md', 'STATE-MACHINES.md', 'LICENSE'];
 const SKIP = [/(^|\/)\./, /^cloudflare\/files\.generated\.js$/];
@@ -21,13 +22,13 @@ const EXECUTABLE = new Set(['src/cli.js']); // the `html-server` bin
 export function packageFiles() {
   const out = [];
   const walk = (rel) => {
-    if (SKIP.some((re) => re.test(rel)) || !existsSync(new URL(rel, ROOT))) return;
-    if (statSync(new URL(rel, ROOT)).isDirectory()) return readdirSync(new URL(`${rel}/`, ROOT)).forEach((f) => walk(`${rel}/${f}`));
+    if (SKIP.some((re) => re.test(rel)) || !existsSync(packageUrl(rel))) return;
+    if (statSync(packageUrl(rel)).isDirectory()) return readdirSync(packageUrl(rel)).forEach((f) => walk(`${rel}/${f}`));
     out.push(rel);
   };
   INCLUDE.forEach(walk);
-  if (existsSync(new URL('cloudflare/', ROOT))) {
-    readdirSync(new URL('cloudflare/', ROOT)).map((f) => `cloudflare/${f}`).filter((rel) => CLOUDFLARE.test(rel)).forEach(walk);
+  if (existsSync(packageUrl('cloudflare/'))) {
+    readdirSync(packageUrl('cloudflare/')).map((f) => `cloudflare/${f}`).filter((rel) => CLOUDFLARE.test(rel)).forEach(walk);
   }
   return out.sort();
 }
@@ -89,8 +90,8 @@ export function cliPackage() {
   if (!cached) {
     const files = packageFiles();
     if (!files.includes('package.json') || !files.includes('src/cli.js')) return null;
-    const manifest = JSON.parse(readFileSync(new URL('package.json', ROOT), 'utf8'));
-    const bytes = (rel) => (rel === 'package.json' ? Buffer.from(`${JSON.stringify(forTheCli(manifest), null, 2)}\n`) : readFileSync(new URL(rel, ROOT)));
+    const manifest = JSON.parse(readFileSync(packageUrl('package.json'), 'utf8'));
+    const bytes = (rel) => (rel === 'package.json' ? Buffer.from(`${JSON.stringify(forTheCli(manifest), null, 2)}\n`) : readFileSync(packageUrl(rel)));
     const data = tarball(files.map((rel) => [`package/${rel}`, bytes(rel), EXECUTABLE.has(rel) ? 0o755 : 0o644]));
     const { version } = manifest;
     cached = { data, version, sha256: createHash('sha256').update(data).digest('hex') };

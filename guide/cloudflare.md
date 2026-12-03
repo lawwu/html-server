@@ -20,6 +20,21 @@ second, separate server. Everything else (the CLI,
 MCP, the API, `sync`) works the same against the `https://….workers.dev` URL; on another
 machine, `html-server login --url URL`.
 
+## Team creation
+
+To restrict team creation to admins, include this binding in the `wrangler.toml` used
+to deploy the Worker. Set it before upgrading if you want to keep admin-only creation.
+
+```toml
+[vars]
+HTML_SERVER_TEAM_CREATION = "admin"
+```
+
+The Worker saves the setting in its Durable Object database. Set the binding to
+`"anyone"` and redeploy to reopen creation. A fresh database defaults to `"anyone"`.
+Redeploying without the binding keeps the database's current setting. Maintainers can
+delete their teams in either mode.
+
 ## Storage and runtime
 
 How it fits: a Worker hands every request to one Durable Object that keeps the whole

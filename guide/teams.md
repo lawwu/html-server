@@ -5,7 +5,7 @@ the page, and a page can be set so that only they and admins read it. A page sti
 and belongs to at most one team.
 
 ```bash
-html-server team create docs                     # anyone signed in; you become its first maintainer
+html-server team create docs                     # as a regular user on a server with open team creation
 html-server team add docs alice --maintainer     # a maintainer also adds and removes members
 html-server team add docs bob                    # alice can run this too
 html-server put runbook.html --team docs --team-only   # only the team (and admins) read it; its members edit it
@@ -17,13 +17,15 @@ html-server teams                                # the teams you're in; `team sh
 
 ## Page visibility and permissions
 
-**Who makes a team.** Anyone signed in, by default: whoever makes one is its first
-maintainer, and adds the rest. A team does nothing by existing; it reaches only the pages
-its own members give it. To keep making teams to admins, run this on the server:
+**Who makes a team.** By default, a regular user can create a team and becomes its first
+maintainer. To restrict creation to admins on a Node server, run the following command.
 
 ```bash
 html-server config teams admin      # `config teams anyone` turns it back; `config` shows the setting
 ```
+
+On Cloudflare, set the Worker binding `HTML_SERVER_TEAM_CREATION` to `admin`
+before deploying. See the [Cloudflare guide](cloudflare.md#team-creation).
 
 Team names are first come, first served, like page names, so a refused name tells you a
 team of that name exists. An admin's own `team create` starts with no members, since
@@ -90,11 +92,13 @@ html-server team folder handbook none            # take the folder back
   readers: pages already there are untouched, and a page moved in or out keeps its team
   and visibility. `team adopt` gives the team your own pages in the folder that have no
   team, wherever that folder’s team governs. Their visibility stays the same.
-- **Who gives a folder to a team:** an admin; or a maintainer of the team, when nobody
-  outside the team has pages in the folder. Where anyone can make a team (the default),
-  the folder must also have a page in it already: a team takes the folder its members
-  publish in, and a name nobody has used yet is an admin's to hand out. Replacing another team’s assignment or
-  assigning a folder inside another team’s folder also requires maintaining that team.
+- **Claiming a folder.** A maintainer can assign a folder to their team when they own every
+  page in its subtree, including pages in the trash. If another publisher owns a page there,
+  ask an admin to assign the folder. With open team creation the folder must also contain at
+  least one active page. With admin-only creation a maintainer may claim an empty folder.
+  A maintainer can change the default visibility on a folder already assigned to their team,
+  even before its first upload. Replacing another team's assignment or assigning a folder
+  inside another team's folder also requires maintaining that team. Admins can assign any folder.
 - The folder's page says whose it is, and `team show` lists a team's folders. Over HTTP:
   `POST /api/folders/team?folder=handbook&to=docs` (`&team_only=1`; `&to=` takes it back)
   and `POST /api/folders/adopt?folder=handbook`.

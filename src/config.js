@@ -152,8 +152,7 @@ export const DEFAULT_VISIBILITY = 'public'; // everything visible unless an uplo
 export const TEAM_NAME = { re: /^[a-z0-9][a-z0-9-]{0,39}$/, hint: 'lowercase letters, digits and dashes (up to 40)' };
 export const TEAM_ROLES = ['member', 'maintainer'];
 // Who may make a team, per deployment (`config teams admin`): "anyone" signed in (the
-// default; whoever makes one is its first maintainer), or admins only. A team does nothing
-// by existing: it reaches only the pages its own members give it.
+// default), or admins only. A regular user becomes the team's first maintainer.
 export const TEAM_CREATION = ['anyone', 'admin'];
 export const DEFAULT_TEAM_CREATION = 'anyone';
 

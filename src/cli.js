@@ -494,7 +494,7 @@ const clientCommands = {
               : await api('DELETE', `${at}/members/${enc(who)}`, { auth: 'required' });
     if (opts.json) return printJson(result);
     if (op === 'ls') {
-      if (!result.length) return console.log("(no teams: make one with 'team create NAME')");
+      if (!result.length) return console.log('(no teams)');
       for (const t of result) console.log(`${t.name.padEnd(24)} ${String(t.members).padStart(3)} ${t.members === 1 ? 'member ' : 'members'} ${String(t.pages).padStart(4)} ${t.pages === 1 ? 'page ' : 'pages'}  ${t.role ?? '(not a member)'}`);
     } else if (op === 'delete') console.log(`deleted team ${result.deleted}`);
     else if (op === 'remove') console.log(`${result.removed} is no longer in ${result.team}`);

@@ -894,6 +894,7 @@ test('team: make one, add members, publish to it', async () => {
   assert.match(await ok(['team', 'delete', 'cli-own'], ann), /deleted team cli-own/);
   assert.match((await cli(['config', 'teams', 'admin'])).out, /^teams: {5}admin \(only admins make teams\)$/m);
   store.setTeamCreation('admin'); // the same setting, on the server under test (config wrote the CLI's own database)
+  assert.equal((await ok(['teams'], ann)).trim(), '(no teams)');
   assert.match((await cli(['team', 'create', 'cli-docs'], ann)).err, /only an admin makes teams on this server/);
   assert.match(await ok(['team', 'create', 'cli-docs'], boss), /no members yet/);
   await ok(['team', 'add', 'cli-docs', 'team-ann', '--maintainer'], boss);

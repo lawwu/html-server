@@ -317,10 +317,10 @@ test('a folder can be a team\'s: its members make pages there, which start as th
   await put('handbook/old.html', '<p>from before</p>', alice);
   await put('handbook/carols.html', '<p>carol was here first</p>', carol);
 
-  // Who may give a folder to a team: an admin, or a maintainer of it when nobody outside the team has pages there.
+  // A maintainer needs an admin to assign a folder that has another publisher's pages.
   assert.equal((await give('handbook', 'docs', bob))[0], 403); // a member, not a maintainer
   assert.equal((await give('handbook', 'docs', carol))[0], 404); // not her team
-  assert.match((await give('handbook', 'docs', alice))[1].error, /has 1 page of people outside docs/);
+  assert.deepEqual(await give('handbook', 'docs', alice), [409, { error: 'ask an admin to assign this folder' }]);
   assert.equal((await give('', 'docs', admin))[0], 400);
   assert.equal((await req('POST', '/api/folders/team?folder=handbook', { token: admin }))[0], 400);
   assert.deepEqual((await give('handbook', 'docs', admin))[1], { folder: 'handbook', team: 'docs', team_only: false });
@@ -432,14 +432,15 @@ test('folder assignments respect enclosing maintainers, empty folders and visibi
 });
 
 test('folder decisions use the database’s comparison for Unicode names', async () => {
+  store.setTeamCreation('admin'); // an unmatched (empty) path would be allowed
   await docsTeam();
   const boss = store.userForToken(admin), owner = store.userForToken(alice);
   const first = '𠀀-Café', equivalent = '𠀀-CAFE\u0301';
   const page = first + '/notes.md';
   store.putVersion(store.userForToken(carol).id, page, '# notes');
-  assert.throws(() => store.setFolderTeam(owner, first, 'docs'), /outside docs/);
+  assert.throws(() => store.setFolderTeam(owner, first, 'docs'), /ask an admin to assign/);
   if (onPostgres) {
-    assert.throws(() => store.setFolderTeam(owner, equivalent, 'docs'), /outside docs/);
+    assert.throws(() => store.setFolderTeam(owner, equivalent, 'docs'), /ask an admin to assign/);
     store.setFolderTeam(boss, equivalent, 'docs');
     const mine = store.putVersion(owner.id, first + '/own.md', '# notes', { team: '' });
     assert.deepEqual(store.adoptFolder(owner.id, equivalent).pages, [mine.slug]);
@@ -463,10 +464,9 @@ test('anyone makes a team unless the server says admins only; its maker maintain
   [, t] = await req('POST', '/api/teams', { token: admin, body: '{"name":"ops"}' });
   assert.deepEqual([t.role, t.members], [null, []]);
 
-  // A team takes the folder its members already publish in; a name nobody has used is an admin's to hand out.
+  // A maintainer gives the team a folder they publish in.
   const give = (folder, to, token) => req('POST', `/api/folders/team?folder=${folder}&to=${to}`, { token });
-  assert.match((await give('drafts', 'writers', alice))[1].error, /'drafts\/' has no pages yet: publish one there first, or an admin can give writers the folder/);
-  await put('drafts/outline.html', '<p>x</p>', bob);
+  await put('drafts/outline.html', '<p>x</p>', alice);
   assert.deepEqual((await give('drafts', 'writers', alice))[1], { folder: 'drafts', team: 'writers', team_only: false });
   assert.equal((await give('unused', 'writers', admin))[0], 200);
 
@@ -483,5 +483,27 @@ test('anyone makes a team unless the server says admins only; its maker maintain
   assert.equal((await req('POST', '/api/teams', { token: alice, body: '{"name":"again"}' }))[0], 403);
   assert.equal((await req('POST', '/api/teams', { token: admin, body: '{"name":"again","maintainers":["alice"]}' }))[0], 201);
   assert.equal((await give('nothing-here', 'again', alice))[0], 200); // an admin's team: its maintainer may take an empty folder
+  assert.equal((await req('DELETE', '/api/teams/again', { token: alice }))[0], 200);
   assert.throws(() => store.setTeamCreation('everyone'), /teams must be one of anyone, admin/);
+});
+
+test('new folder claims require an active page and sole ownership, while existing assignments can be updated', async () => {
+  await docsTeam(); // Alice maintains docs, Bob is a member, and Carol is outside it.
+  const assign = (folder, token, teamOnly = false) => req('POST',
+    `/api/folders/team?folder=${folder}&to=docs&team_only=${Number(teamOnly)}`, { token });
+  await put('shared/outline.md', '# Outline', alice);
+  await put('shared/notes/bob.md', '# Notes', bob, '?visibility=private');
+  await put('personal/notes.md', '# Notes', carol, '?visibility=private');
+  await put('archive/old.md', '# Old', alice);
+  assert.equal((await req('DELETE', '/api/artifacts/archive/old.md', { token: alice }))[0], 200);
+
+  for (const folder of ['empty', 'archive', 'personal', 'shared']) {
+    assert.deepEqual(await assign(folder, alice), [409, { error: 'ask an admin to assign this folder' }]);
+    assert.equal(store.folderInfo(folder), null);
+  }
+  assert.equal((await assign('shared', admin))[0], 200);
+  assert.equal((await assign('empty', admin))[0], 200);
+  assert.deepEqual(await assign('empty', alice, true), [200, { folder: 'empty', team: 'docs', team_only: true }]);
+  const [status, page] = await put('empty/first.md', '# First', bob);
+  assert.deepEqual([status, page.team, page.visibility], [201, 'docs', 'team']);
 });

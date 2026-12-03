@@ -4,6 +4,7 @@
 // rather than BEGIN/COMMIT. BLOBs come back as ArrayBuffers here; they're turned into
 // Buffers, as node:sqlite returns them.
 import { Buffer } from 'node:buffer';
+import { Store } from '../src/store.js';
 
 const fixRow = (row) => {
   for (const k in row) if (row[k] instanceof ArrayBuffer) row[k] = Buffer.from(row[k]);
@@ -37,4 +38,16 @@ export class DurableSqlite {
   }
 
   transaction(fn) { return this.storage.transactionSync(fn); }
+}
+
+/** Open the Worker's database and apply the deployment bindings before serving requests. */
+export function openWorkerStore(storage, env) {
+  const store = new Store(new DurableSqlite(storage));
+  if (env.HTML_SERVER_TEAM_CREATION != null && env.HTML_SERVER_TEAM_CREATION !== store.teamCreation) {
+    store.setTeamCreation(env.HTML_SERVER_TEAM_CREATION);
+  }
+  if (env.ADMIN_TOKEN && !store.one('SELECT 1 AS x FROM users LIMIT 1')) {
+    store.createUser(env.ADMIN_NAME || 'admin', true, { token: env.ADMIN_TOKEN });
+  }
+  return store;
 }

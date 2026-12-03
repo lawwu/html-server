@@ -1005,8 +1005,8 @@ export class Store {
    * Give a folder to a team ('' takes it back): from then on only the team's members make
    * pages in it or move pages into it, and a page made there starts as the team's (and with
    * `teamOnly`, as its alone). Pages already there are untouched (see adoptFolder). An admin
-   * may; so may a maintainer of the team, of a folder nobody outside the team has pages in,
-   * and which isn't inside another team's folder unless they maintain that team too.
+   * may assign any folder. A maintainer claiming one must own every page in the subtree
+   * and, where anyone makes teams, have an active page there. Enclosing assignments still apply.
    */
   setFolderTeam(user, folder, team, { teamOnly = false } = {}) {
     validatePath(folder, { folder: true });
@@ -1030,14 +1030,15 @@ export class Store {
         if (t.role !== 'maintainer') throw new ApiError(403, `only a maintainer of '${t.name}' or an admin gives it a folder`);
         if (own && own.team_id !== t.id) requireMaintainer(own);
         if (parent && parent.team_id !== t.id) requireMaintainer(parent);
-        const [where, args] = this.#folderFilter(folder);
-        const others = this.one(`SELECT COUNT(*) AS n FROM artifacts a WHERE ${where}`
-          + ' AND a.owner_id NOT IN (SELECT m.user_id FROM team_members m WHERE m.team_id = ?)', ...args, t.id).n;
-        if (others) throw new ApiError(409, `'${folder}/' has ${others} ${others === 1 ? 'page' : 'pages'} of people outside ${t.name}: an admin can give it the folder`);
-        // Where anyone makes a team, a team takes the folder its members already publish in:
-        // a name nobody has used yet is an admin's to hand out, not the first team's to reserve.
-        if (this.teamCreation === 'anyone' && !this.one(`SELECT 1 AS ok FROM artifacts a WHERE ${where} LIMIT 1`, ...args)) {
-          throw new ApiError(409, `'${folder}/' has no pages yet: publish one there first, or an admin can give ${t.name} the folder`);
+        if (own?.team_id !== t.id) {
+          const [where, args] = this.#folderFilter(folder);
+          const pages = this.one('SELECT MAX(CASE WHEN a.owner_id <> ? THEN 1 ELSE 0 END) AS other_owner,'
+            + ` MAX(CASE WHEN a.state = ? THEN 1 ELSE 0 END) AS has_active FROM artifacts a WHERE ${where}`, user.id, ACTIVE, ...args);
+          // A maintainer chooses the team's members. Only the publisher or an admin can
+          // approve a claim over their pages, including ones they can restore from trash.
+          if (pages.other_owner || (!pages.has_active && this.teamCreation === 'anyone')) {
+            throw new ApiError(409, 'ask an admin to assign this folder');
+          }
         }
       }
       this.run('INSERT INTO folder_teams (path, team_id, team_only, created_at) VALUES (?,?,?,?)'

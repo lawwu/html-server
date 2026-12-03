@@ -68,8 +68,9 @@ Use a running server:
                                         make a folder a team's (an admin, or a maintainer of the team): only its
                                         members add pages there, and a new page is the team's (--team-only: and
                                         theirs alone to read). adopt: give that team your pages already in it
-  team create TEAM | team delete TEAM   make a team (you become its first maintainer; admins only where
-                                        config teams admin says so), or delete one (a maintainer or an admin)
+  team create TEAM                       regular users become the first maintainer. An admin's team starts empty.
+                                        Only admins can create teams when config teams is set to admin.
+  team delete TEAM                       delete a team you maintain (admins can delete any team)
   team add TEAM USER [--maintainer] | team remove TEAM USER
                                         (a maintainer of the team, or an admin) its members; --maintainer: may do this too
   pin NAME | unpin NAME                 feature a page at the top of the home page (owner or admin)
