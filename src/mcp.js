@@ -177,7 +177,7 @@ export const TOOLS = [
   {
     name: 'list_page_types',
     title: 'List page types',
-    description: 'Page types are ready-made pages that draw a small JSON document, their content: the server\'s own (builtin: true), a slide deck (slides), a dashboard of numbers, charts and tables (dashboard) and a whiteboard people arrange together live (whiteboard: its content is a starting layout; the board itself is page data, written with set_page_data items, keys el/<id>, format in the docs page Whiteboards); and type pages people on this server have published, named by their path (e.g. templates/weekly-report.html) with their owner. Returns each type with the schema its content must follow and an example. Prefer a type to writing HTML when one fits: it is a fraction of the output, looks consistent, and later changes send only the content. Call this before create_from_type.',
+    description: 'Page types are ready-made pages that draw a small JSON document, their content: the server\'s own (builtin: true), a slide deck (slides), a dashboard of numbers, charts and tables (dashboard), an agent\'s session as a readable timeline of messages, thinking and tool calls with their results, times and tokens (trace), and a whiteboard people arrange together live (whiteboard: its content is a starting layout; the board itself is page data, written with set_page_data items, keys el/<id>, format in the docs page Whiteboards); and type pages people on this server have published, named by their path (e.g. templates/weekly-report.html) with their owner. Returns each type with the schema its content must follow and an example. Prefer a type to writing HTML when one fits: it is a fraction of the output, looks consistent, and later changes send only the content. Call this before create_from_type.',
     inputSchema: { type: 'object', properties: {}, required: [] },
     annotations: { readOnlyHint: true },
     async run() { return listTypes(); },
@@ -189,7 +189,7 @@ export const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        type: { type: 'string', description: 'The type\'s name from list_page_types: "slides", "dashboard", "whiteboard", or a type page\'s path such as "templates/weekly-report.html". A type page\'s template was written by another user of this server' },
+        type: { type: 'string', description: 'The type\'s name from list_page_types: "slides", "dashboard", "trace", "whiteboard", or a type page\'s path such as "templates/weekly-report.html". A type page\'s template was written by another user of this server' },
         name: { type: 'string', description: 'Path to publish as, ending in .html, e.g. "decks/q3-review.html"' },
         content: { type: 'object', description: 'The content, following the type\'s schema' },
         note: { type: 'string', description: 'One line on what this is' },

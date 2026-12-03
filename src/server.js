@@ -50,7 +50,7 @@ export const ROUTES = [
     + ' The room carries who is there and their presence (`{"t": "presence", "data": ...}`, relayed, never stored), page data as it is written (`{"t": "data", ...}`) and, for a Markdown note, its live edits'],
   ['DELETE', `/api/artifacts/${SLUG}/data`, 'deleteData', 'anyone*', 'Delete your value: `?scope=&key=`. With no key, the owner empties the scope, every reader\'s values included'],
   ['GET', '/api/types', 'types', 'anyone*',
-    'Page types: ready-made pages that draw a small JSON document, their content. The server\'s own (slides, dashboard, whiteboard; `builtin: true`) and the type pages you can read,'
+    'Page types: ready-made pages that draw a small JSON document, their content. The server\'s own (slides, dashboard, trace, whiteboard; `builtin: true`) and the type pages you can read,'
     + ' named by their path, with their `owner`. Each with its `schema` and an `example`'],
   ['GET', `/api/types/${SLUG}`, 'type', 'anyone*', 'One page type, by a built-in\'s name or a type page\'s path. `?v=n` for an old version of a type page, `?template=1` to include its template'],
   ['PUT', `/api/types/${SLUG}`, 'putType', 'token',

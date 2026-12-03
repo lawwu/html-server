@@ -190,7 +190,7 @@ test('MCP reads and writes a page\'s data', async () => {
 
 test('MCP makes a page from a type, reads its content and changes it', async () => {
   const types = data(await call('list_page_types', {}));
-  assert.deepEqual(types.map((t) => t.name), ['dashboard', 'slides', 'whiteboard']);
+  assert.deepEqual(types.map((t) => t.name), ['dashboard', 'slides', 'trace', 'whiteboard']);
   const content = { title: 'Weekly numbers', tiles: [{ label: 'Signups', value: 120 }] };
   const made = data(await call('create_from_type', { type: 'dashboard', name: 'mcp-dash.html', content }));
   assert.deepEqual([made.published, made.type, made.visibility], ['v1 of mcp-dash.html', 'dashboard', 'private']);
@@ -353,7 +353,7 @@ test('MCP publishes a page type of its own, makes a page from it and upgrades it
   const { REPORT_DEFINITION, REPORT_DEFINITION_V2, REPORT_TEMPLATE, REPORT_TEMPLATE_V2 } = await import('./type-fixture.js');
   const made = data(await call('publish_page_type', { name: 'types/report.html', template: REPORT_TEMPLATE, definition: REPORT_DEFINITION }));
   assert.deepEqual([made.published, made.type, made.visibility], ['v1 of types/report.html', 'types/report.html', 'private']);
-  assert.deepEqual(data(await call('list_page_types', {})).map((t) => t.name), ['dashboard', 'slides', 'whiteboard', 'types/report.html']);
+  assert.deepEqual(data(await call('list_page_types', {})).map((t) => t.name), ['dashboard', 'slides', 'trace', 'whiteboard', 'types/report.html']);
   assert.equal(data(await call('get_page_type', { name: 'types/report.html', template: true })).template, REPORT_TEMPLATE);
   const page = data(await call('create_from_type', { type: 'types/report.html', name: 'mcp-week.html', content: REPORT_DEFINITION.example }));
   assert.equal(page.type, 'types/report.html');

@@ -1185,7 +1185,7 @@ curl -X DELETE -H "$H" "$A/api/artifacts/trip-plan.html?purge=1"
   what its readers do: \`mine\` (a reader's own), \`each\` (every reader's own, read by all: votes, sign-ups) and \`shared\`
   (one value for everyone). \`/api/artifacts/<name>/data\` reads and writes it from outside the page; it works under the page bar
   and in the site's frame, where the site's page asks the API for the sandboxed one.
-- **Page types** (\`GET /api/types\`: slides, dashboard, whiteboard) are ready-made pages that draw a JSON document, their content.
+- **Page types** (\`GET /api/types\`: slides, dashboard, trace, whiteboard) are ready-made pages that draw a JSON document, their content.
   \`PUT /api/artifacts/<name>/content\` with \`{"type": "slides", "content": {...}}\` makes the page; the same without
   \`type\` gives it new content as its next version. Content a type doesn't draw is refused, naming the place.
   \`PUT /api/types/<name>\` with \`{"template": "...", "definition": {...}}\` publishes a type of your own as a type page;
