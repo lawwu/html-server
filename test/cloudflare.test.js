@@ -99,3 +99,45 @@ test("deploy reads the Worker's secrets in full or not at all: a guess would rep
     assert.equal(secretNames(r), null, JSON.stringify(r));
   }
 });
+
+test('rooms on a Durable Object: a live note survives the object hibernating', async () => {
+  const { cloudflareRooms } = await import('../cloudflare/rooms.js');
+  const { roomHub } = await import('../src/rooms.js');
+  const { attachLiveNotes, SYNC1, SYNC2, UPDATE } = await import('../src/live-notes.js');
+  const Y = await import('yjs');
+  const env = { ADMIN_NAME: 'ann', ADMIN_TOKEN: 'ak_given' };
+  const storage = fakeStorage();
+  let store = openWorkerStore(storage, env);
+  const ann = store.userForToken('ak_given');
+  store.putVersion(ann.id, 'n.md', Buffer.from('hello'));
+
+  // Stand-ins for the Durable Object's sockets: each remembers what it was sent and its attachment.
+  const socket = () => ({ sent: [], att: null, send(d) { this.sent.push(d); }, close() {}, serializeAttachment(a) { this.att = structuredClone(a); }, deserializeAttachment() { return this.att; } });
+  class Pair { constructor() { return { 0: socket(), 1: socket() }; } }
+  const ctx = { sockets: [], acceptWebSocket(ws) { this.sockets.push(ws); }, getWebSockets() { return this.sockets; } };
+  const open = (s) => { const rooms = cloudflareRooms(s, ctx, { Pair, respond: (client) => ({ status: 101, client }) }); attachLiveNotes(roomHub(s), { draftMs: 5 }); return rooms; };
+  const frame = (kind, bytes) => { const out = new Uint8Array(bytes.length + 1); out[0] = kind; out.set(bytes, 1); return out.buffer; };
+  const binary = (ws, kind) => ws.sent.filter((d) => typeof d !== 'string' && d[0] === kind).map((d) => new Uint8Array(d).subarray(1));
+
+  let rooms = open(store);
+  const t = roomHub(store).ticket('n.md', ann.id);
+  const res = rooms.upgrade(new Request(`https://x.test${t.url}?ticket=${encodeURIComponent(t.ticket)}`, { headers: { upgrade: 'websocket', host: 'x.test', origin: 'https://x.test' } }));
+  assert.equal(res.status, 101);
+  const ws = ctx.sockets[0];
+  assert.equal(JSON.parse(ws.sent.find((d) => typeof d === 'string' && d.includes('"note"'))).editor, true);
+  const doc = new Y.Doc();
+  Y.applyUpdate(doc, binary(ws, SYNC2)[0]);
+  assert.equal(doc.getText('source').toString(), 'hello');
+  doc.on('update', (u) => rooms.message(ws, frame(UPDATE, u)));
+  doc.getText('source').insert(5, ' world');
+  await new Promise((r) => setTimeout(r, 30)); // the draft is written
+
+  // Hibernation: memory goes, the storage and the sockets stay.
+  store = openWorkerStore(storage, env);
+  rooms = open(store);
+  ws.sent.length = 0;
+  rooms.message(ws, frame(SYNC1, Y.encodeStateVector(new Y.Doc())));
+  const back = new Y.Doc();
+  Y.applyUpdate(back, binary(ws, SYNC2)[0]);
+  assert.equal(back.getText('source').toString(), 'hello world');
+});

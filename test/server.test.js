@@ -11,6 +11,7 @@ import { ROUTES, makeServer } from '../src/server.js';
 import { SKILLS, SKILLS_REPO, examples } from '../src/examples.js';
 import { normalizeTag } from '../src/store.js';
 import { onPostgres, sqliteOnly, testDatabase } from './fixture.js';
+import { REPORT_DEFINITION, REPORT_DEFINITION_V2, REPORT_TEMPLATE, REPORT_TEMPLATE_V2 } from './type-fixture.js';
 
 const BROWSER = 'Mozilla/5.0 test';
 let dir, db, store, server, base, admin;
@@ -915,7 +916,7 @@ test('home shows the page count; header links to GitHub with the version', async
   assert.match(page, /<div class="cards" data-count="2 pages · 1 featured">/); // what live search shows when the box is cleared
   assert.match((await req('GET', '/?q=one'))[1], /<p id="count"[^>]*>1 match<\/p>/);
   assert.doesNotMatch(page, /class="gh"|github\.com\/lawwu\/html-server"/); // no repository link in the top bar (the footer names the release)
-  assert.match((await req('GET', '/gallery'))[1], /<p id="count" class="meta">37 example pages<\/p>/);
+  assert.match((await req('GET', '/gallery'))[1], /<p id="count" class="meta">38 example pages<\/p>/);
   // The featured essay, then the three maps of content, lead the gallery and its filters.
   assert.deepEqual(examples().slice(0, 4).map((e) => e.category), ['featured', 'moc', 'moc', 'moc']);
   assert.match((await req('GET', '/gallery'))[1], /Featured <span>1<\/span>[^]*?Maps of content <span>3<\/span>[^]*?Architecture/);
@@ -1356,7 +1357,7 @@ test('page data: the page gets its script only when it asks, and its frame the b
 
 test('page types: a page made from content alone, changed by sending new content, and read back', async () => {
   const [, list] = await req('GET', '/api/types');
-  assert.deepEqual(list.map((t) => t.name), ['dashboard', 'slides']);
+  assert.deepEqual(list.map((t) => t.name), ['dashboard', 'slides', 'whiteboard']);
   for (const t of list) assert.deepEqual([typeof t.description, t.version, t.schema.type, typeof t.example.title, t.template], ['string', 1, 'object', 'string', undefined]);
   const deck = { title: 'Q3 <review>', subtitle: 'What shipped and what slipped', slides: [{ title: 'Latency fell by a third', bullets: ['p95 down </script><script>window.pwned=1</script>'], notes: 'Pause here' }] };
   const send = (name, body, token = admin, query = '') => req('PUT', `/api/artifacts/${name}/content${query}`, { token, body: JSON.stringify(body) });
@@ -1405,6 +1406,70 @@ test('page types: a page made from content alone, changed by sending new content
   const [, example, h] = await req('GET', '/gallery/type-dashboard.html?raw=1');
   assert.match(example, /<title>Signups, week 47<\/title>/);
   assert.match(h.get('content-security-policy'), /sandbox/);
+});
+
+test('page types of your own: a type page, pages made from it pinned to its version, and upgraded on request', async () => {
+  const bob = (await req('POST', '/api/users', { body: JSON.stringify({ name: 'bob' }), token: admin }))[1].token;
+  const publish = (name, template, definition, token = admin, query = '') => req('PUT', `/api/types/${name}${query}`, { token, body: JSON.stringify({ template, definition }) });
+  const send = (name, body, token = admin, query = '') => req('PUT', `/api/artifacts/${name}/content${query}`, { token, body: JSON.stringify(body) });
+  const T = 'templates/report.html';
+  assert.equal((await publish(T, REPORT_TEMPLATE, REPORT_DEFINITION, null))[0], 401);
+  let [s, t] = await publish(T, REPORT_TEMPLATE, REPORT_DEFINITION, admin, '?note=first');
+  assert.deepEqual([s, t.slug, t.type, t.type_version, t.title, t.tags, t.visibility], [201, T, T, 1, 'Weekly report', ['page-type'], 'public']);
+  // The type page is a page: it shows its example, and is listed as a type with its owner.
+  assert.match((await req('GET', `/api/artifacts/${T}/versions/1`))[1], /<li>|Search is fuzzy now/);
+  let [, list] = await req('GET', '/api/types');
+  assert.deepEqual(list.map((x) => [x.name, x.builtin]), [['dashboard', true], ['slides', true], ['whiteboard', true], [T, false]]);
+  assert.deepEqual([list[3].title, list[3].version, list[3].owner, list[3].template], ['Weekly report', 1, 'admin', undefined]);
+  assert.equal((await req('GET', `/api/types/${T}`))[1].template, undefined);
+  assert.equal((await req('GET', `/api/types/${T}?template=1`))[1].template, REPORT_TEMPLATE);
+  assert.equal((await req('GET', '/api/types/slides'))[1].builtin, true);
+  assert.match((await req('GET', '/api/types/nothing.html'))[1].error, /no page type is named 'nothing\.html'/);
+  // A page that isn't a type page isn't one, and a type isn't published over it.
+  await put('plain.html', '<title>Plain</title><p>p</p>');
+  assert.equal((await req('GET', '/api/types/plain.html'))[0], 404);
+  assert.match((await publish('plain.html', REPORT_TEMPLATE, REPORT_DEFINITION))[1].error, /is a page already/);
+  assert.match((await publish('report.md', REPORT_TEMPLATE, REPORT_DEFINITION))[1].error, /ending in \.html/);
+
+  // Bob makes a page from it; it records the type page's path and version.
+  const week = { title: 'Week 49', items: ['Types of your own'] };
+  [s, t] = await send('bob/w49.html', { type: T, content: week }, bob);
+  assert.deepEqual([s, t.type, t.type_version, t.title, t.tags], [201, T, 1, 'Week 49', ['weekly-report']]);
+  assert.deepEqual((await req('GET', '/api/artifacts/bob/w49.html/content', { token: bob }))[1], { name: 'bob/w49.html', version: 1, latest_version: 1, type: T, type_version: 1, content: week });
+  assert.match((await send('bob/bad.html', { type: T, content: { title: 'x' } }, bob))[1].error, /content\.items is required/);
+
+  // A new version of the type doesn't move the page: it stays on v1, and v1 content still fits.
+  [s, t] = await publish(T, REPORT_TEMPLATE_V2, REPORT_DEFINITION_V2, admin, '?base=1');
+  assert.deepEqual([s, t.type_version], [200, 2]);
+  assert.equal((await publish(T, REPORT_TEMPLATE_V2, REPORT_DEFINITION_V2, admin, '?base=1'))[0], 409);
+  assert.match((await req('GET', `/api/artifacts/${T}/diff`))[1], /"what"/); // what changed is the definition and template
+  [s, t] = await send('bob/w49.html', { content: { ...week, items: ['Types of your own', 'Pinning'] } }, bob);
+  assert.deepEqual([s, t.latest_version, t.type_version], [200, 2, 1]);
+  // Upgrading draws it with v2, whose schema the content must then follow.
+  assert.match((await send('bob/w49.html', { content: week, type_version: 'latest' }, bob))[1].error, /content\.items\[0\] must be object/);
+  assert.match((await send('bob/w49.html', { content: week, type_version: 3 }, bob))[1].error, /type_version can only be "latest"/);
+  [s, t] = await send('bob/w49.html', { content: { title: 'Week 49', items: [{ what: 'Pinning', who: 'bob' }] }, type_version: 'latest' }, bob);
+  assert.deepEqual([s, t.latest_version, t.type_version], [200, 3, 2]);
+  assert.match((await req('GET', '/api/artifacts/bob/w49.html/versions/3', { token: bob }))[1], /content="templates\/report\.html@2"/);
+  // New pages get the newest version.
+  assert.equal((await send('bob/w50.html', { type: T, content: REPORT_DEFINITION_V2.example }, bob))[1].type_version, 2);
+
+  // A private type is its owner's alone: not listed for others, and they can't make pages from it.
+  await publish('mine/secret.html', REPORT_TEMPLATE, REPORT_DEFINITION, admin, '?visibility=private');
+  assert.deepEqual((await req('GET', '/api/types', { token: bob }))[1].map((x) => x.name), ['dashboard', 'slides', 'whiteboard', T]);
+  assert.deepEqual((await req('GET', '/api/types', { token: admin }))[1].map((x) => x.name), ['dashboard', 'slides', 'whiteboard', 'mine/secret.html', T]);
+  assert.equal((await req('GET', '/api/types/mine/secret.html', { token: bob }))[0], 404);
+  assert.match((await send('bob/s.html', { type: 'mine/secret.html', content: week }, bob))[1].error, /no page type is named 'mine\/secret\.html'/);
+
+  // A trashed type page is no longer offered, but pages already made from it keep drawing with the version they hold.
+  await req('DELETE', `/api/artifacts/${T}`, { token: admin });
+  assert.deepEqual((await req('GET', '/api/types', { token: bob }))[1].map((x) => x.name), ['dashboard', 'slides', 'whiteboard']);
+  assert.match((await send('bob/w51.html', { type: T, content: week }, bob))[1].error, /no page type is named/);
+  [s, t] = await send('bob/w50.html', { content: { title: 'Week 50', items: [] } }, bob);
+  assert.deepEqual([s, t.type_version], [200, 2]);
+  // Gone for good, a pinned page says how to go on.
+  await req('DELETE', `/api/artifacts/${T}?purge=1`, { token: admin });
+  assert.match((await send('bob/w50.html', { content: { title: 'Week 50', items: [] } }, bob))[1].error, /v2 of the 'templates\/report\.html' type, which is gone: upload the page's HTML/);
 });
 
 test('duplicate: a private copy of a page you can read, at v1, with its files; download saves the source', async () => {

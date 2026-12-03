@@ -1,11 +1,12 @@
 # Page types
 
-## Slides and dashboards
+## Slides, dashboards and whiteboards
 
 A page type is a ready-made page that draws a small JSON document, its **content**. You
 (or an agent) write only the content; the server writes the page from the type's template.
 A deck or a dashboard is then a few kilobytes of JSON instead of a whole HTML page, every
-one looks the same, and changing it sends only the new content. Two ship with HTML Server:
+one looks the same, and changing it sends only the new content. Three ship with HTML Server,
+and you can [make your own](#make-your-own-type):
 
 - **`slides`**: a deck shown one slide at a time, scaled to the window. ← → (or space, or a
   swipe) to move, **N** for speaker notes, `#3` in the address for slide 3, and one slide
@@ -15,6 +16,10 @@ one looks the same, and changing it sends only the new content. Two ship with HT
 - **`dashboard`**: headline `tiles` (a value, its change, and whether that's good), bar and
   line `charts` (up to four series, each with a table of its values underneath), sortable
   `tables`, `notes`, and the `sources` behind the numbers.
+- **`whiteboard`**: sticky notes, boxes, text, sections and attached arrows that people
+  arrange together, live, seeing each other's cursors. Its content is a title and an optional
+  starting layout. The board itself is [page data](page-data.md), so it changes element by
+  element and agents write it with `set_page_data`. See [Whiteboards](whiteboard.md).
 
 ## Create and update a typed page
 
@@ -38,3 +43,65 @@ the content is ever drawn as markup. A page keeps its type; `title`, `descriptio
 `update_page_content`; over HTTP, `GET /api/types` and `/api/artifacts/<name>/content`.
 Use `GET` to read, `POST` to create only if the name is free, and `PUT` to publish or update. Each type's example is in the gallery
 (`/gallery/type-slides.html`, `/gallery/type-dashboard.html`).
+
+## Make your own type
+
+A type of your own is a **type page**: an HTML page at a path you choose, such as
+`templates/weekly-report.html`, that holds a template and what its content may be. It
+shows its own example, and it has versions, visibility, a team, a share link and trash like
+any page. Whoever can read it can make pages from it, so a team type (`--team NAME
+--team-only`) is the team's, and a private one is yours.
+
+It takes two files. `template.html` is one whole HTML page that reads its content and draws
+it. It must hold these two lines, which the server fills in:
+
+```html
+<meta name="html-server-type" content="{{type}}">      <!-- in the head -->
+<script type="application/json" id="page-content">{{content}}</script>
+```
+
+and may use `{{title}}`, `{{description}}` and `{{category}}`. Its script reads the content
+with `JSON.parse(document.getElementById('page-content').textContent)`. Set every value with
+`textContent`, never as markup: whoever makes a page writes its content, and the server only
+promises that for the types it ships. The page runs in the [sandbox](design.md#the-sandbox),
+so keep its styles and scripts inline.
+
+`type.json` says what the content may be:
+
+```json
+{
+  "title": "Weekly report",
+  "description": "What shipped this week, one line each.",
+  "schema": {
+    "type": "object", "required": ["title", "items"],
+    "properties": {
+      "title": { "type": "string", "maxLength": 200 },
+      "items": { "type": "array", "items": { "type": "string" } }
+    }
+  },
+  "example": { "title": "Week 47", "items": ["Search is fuzzy now"] }
+}
+```
+
+The schema is the same subset of JSON Schema the built-in types use: `type`, `enum`,
+`required`, `properties`, `items`, `minItems`, `maxItems` and `maxLength`, with a property
+the schema doesn't name refused. The example must follow it.
+
+```bash
+html-server types put templates/weekly-report.html template.html type.json "first cut" --team docs --team-only
+html-server new templates/weekly-report.html reports/week-47.html week.json
+html-server types get templates/weekly-report.html --output report-type/   # template.html and type.json, to change
+html-server types put templates/weekly-report.html report-type/template.html report-type/type.json "add owners" --base 1
+```
+
+**A page keeps the version of the type it was made with.** Changing the template doesn't
+redraw pages already made from it, and new content for them is checked against the schema
+they were made with, so a change to a type can't break someone else's page or refuse their
+next edit. `content put --upgrade` (MCP: `upgrade: true`; HTTP: `"type_version": "latest"`)
+draws the page with the type's newest version, whose schema its content must then follow.
+A page made from a type page you can no longer read, or that is in the trash, still takes
+new content with the version it holds; once that type page is purged, the page can only
+take new HTML.
+
+Over MCP: `publish_page_type` and `get_page_type`; over HTTP, `PUT` and `GET
+/api/types/<name>` (`?template=1` includes the template, `?v=n` an old version).

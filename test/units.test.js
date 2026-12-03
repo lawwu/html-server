@@ -157,3 +157,36 @@ test('browser uploads suggest a name the server takes (public/upload.js)', async
   assert.equal(long, `${'a'.repeat(95)}.html`); // shortened, keeping its extension
   assert.match(long, SLUG_RE);
 });
+
+test('type pages: built from a template and definition, read back, and refused when pages could not be made from them', async () => {
+  const { buildTypePage, typeDefinition, typedContent, renderTemplate, isBuiltInName } = await import('../src/types.js');
+  const { REPORT_TEMPLATE, REPORT_DEFINITION } = await import('./type-fixture.js');
+  const page = buildTypePage({ template: REPORT_TEMPLATE, definition: { ...REPORT_DEFINITION, description: 'a </script> in it' } }).toString('utf8');
+  // The page shows its example, unmarked as a typed page, and carries its definition.
+  assert.match(page, /<title>Weekly report<\/title>[^]*<meta name="description" content="a &lt;\/script&gt; in it">[^]*<meta name="category" content="page-type">/);
+  assert.match(page, /"title":"Week 47"/); // the example it draws
+  assert.match(page, /<meta name="html-server-type" content="">/);
+  assert.equal(typedContent(page), null);
+  const d = typeDefinition(page);
+  assert.deepEqual([d.title, d.description, d.schema, d.example, d.template], ['Weekly report', 'a </script> in it', REPORT_DEFINITION.schema, REPORT_DEFINITION.example, REPORT_TEMPLATE]);
+  assert.equal(typeDefinition('<title>plain</title>'), null);
+  assert.deepEqual([isBuiltInName('slides'), isBuiltInName('templates/report.html')], [true, false]);
+
+  // A page drawn from it names the type page's path and version, and reads back.
+  const typed = renderTemplate({ name: 'teams/a&b/report.html', version: 3, schema: d.schema, template: d.template }, { title: 'W1', items: ['x'] });
+  assert.match(typed.toString(), /content="teams\/a&amp;b\/report\.html@3"/);
+  assert.deepEqual(typedContent(typed), { type: 'teams/a&b/report.html', type_version: 3, content: { title: 'W1', items: ['x'] } });
+
+  const refused = (template, definition) => { try { buildTypePage({ template, definition }); } catch (e) { return [e.status, e.message]; } return null; };
+  const ok = REPORT_DEFINITION;
+  assert.match(refused('', ok)[1], /needs a template/);
+  assert.match(refused(REPORT_TEMPLATE, null)[1], /needs a definition/);
+  assert.match(refused(REPORT_TEMPLATE, { ...ok, title: '' })[1], /definition\.title is required/);
+  assert.match(refused(REPORT_TEMPLATE, { ...ok, schema: { type: 'array' } })[1], /must describe an object/);
+  assert.match(refused(REPORT_TEMPLATE, { ...ok, example: undefined })[1], /example is required/);
+  assert.deepEqual(refused(REPORT_TEMPLATE, { ...ok, example: { title: 'x' } }), [400, "the example doesn't follow the schema: example.items is required"]);
+  assert.match(refused(REPORT_TEMPLATE.replace('{{content}}', ''), ok)[1], /must hold the content/);
+  assert.match(refused(REPORT_TEMPLATE.replace('content="{{type}}"', 'content=""'), ok)[1], /must say which type/);
+  assert.match(refused(REPORT_TEMPLATE.replace('</head>', ''), ok)[1], /<\/head>/);
+  assert.match(refused(page, ok)[1], /is a type page already/);
+});

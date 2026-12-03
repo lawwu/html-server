@@ -1,0 +1,51 @@
+{
+  "title": "Whiteboard",
+  "description": "A whiteboard people arrange together, live: sticky notes, boxes, text, sections and arrows that stay attached, with everyone's cursors. Each element is page data (key el/<id>), so agents write boards with set_page_data.",
+  "version": 1,
+  "schema": {
+    "type": "object",
+    "required": ["title"],
+    "properties": {
+      "title": { "type": "string", "maxLength": 200 },
+      "description": { "type": "string", "maxLength": 400 },
+      "category": { "type": "string", "maxLength": 60 },
+      "elements": {
+        "type": "array", "maxItems": 800,
+        "items": {
+          "type": "object", "required": ["id", "type"],
+          "properties": {
+            "id": { "type": "string", "maxLength": 40 },
+            "type": { "type": "string", "enum": ["shape", "section", "text", "arrow"] },
+            "kind": { "type": "string", "enum": ["sticky", "rect", "rounded", "pill", "diamond", "ellipse"] },
+            "x": { "type": "number" }, "y": { "type": "number" }, "w": { "type": "number" }, "h": { "type": "number" }, "z": { "type": "number" },
+            "color": { "type": "string", "maxLength": 20 },
+            "text": { "type": "string", "maxLength": 4000 },
+            "size": { "type": "string", "enum": ["small", "body", "large", "title"] },
+            "wrap": { "type": "number" },
+            "from": { "type": ["string", "array"] }, "to": { "type": ["string", "array"] },
+            "fromSide": { "type": "string", "enum": ["top", "right", "bottom", "left"] },
+            "toSide": { "type": "string", "enum": ["top", "right", "bottom", "left"] },
+            "label": { "type": "string", "maxLength": 200 },
+            "head": { "type": "string", "enum": ["end", "both", "none"] },
+            "dash": { "type": "boolean" }
+          }
+        }
+      }
+    }
+  },
+  "example": {
+    "title": "Launch retro",
+    "description": "What went well, what didn't, and what we'll change for the next launch.",
+    "category": "page-types",
+    "elements": [
+      { "id": "e1", "type": "text", "x": 0, "y": -90, "text": "Launch retro", "size": "title" },
+      { "id": "e2", "type": "section", "x": 0, "y": 0, "w": 520, "h": 300, "text": "Went well", "color": "green" },
+      { "id": "e3", "type": "shape", "kind": "sticky", "x": 24, "y": 40, "w": 220, "h": 120, "color": "yellow", "text": "Docs were ready **before** the announcement" },
+      { "id": "e4", "type": "shape", "kind": "sticky", "x": 268, "y": 40, "w": 220, "h": 120, "color": "yellow", "text": "Zero rollbacks" },
+      { "id": "e5", "type": "section", "x": 580, "y": 0, "w": 520, "h": 300, "text": "Didn't", "color": "pink" },
+      { "id": "e6", "type": "shape", "kind": "sticky", "x": 604, "y": 40, "w": 220, "h": 120, "color": "peach", "text": "Load test ran on last month's traffic" },
+      { "id": "e7", "type": "shape", "kind": "rounded", "x": 604, "y": 380, "w": 260, "h": 90, "color": "blue", "text": "Action: replay last week's traffic before each launch" },
+      { "id": "e8", "type": "arrow", "from": "e6", "to": "e7", "label": "so" }
+    ]
+  }
+}

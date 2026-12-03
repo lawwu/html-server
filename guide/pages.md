@@ -184,12 +184,21 @@ linking here, Markdown or HTML).
   follow the note, and tags you add by hand stay.
 - **Edit** (beside Copy markdown, on the current version) opens the note's Markdown beside
   a preview that follows what you type, drawn by the server as the saved note would be.
-  **Save as new version** (or ⌘S) takes a line on what changed. It never overwrites: if
-  someone saved while you were editing, the save is refused, your text stays where it is,
-  and **Load the current version** lets you carry your changes over by hand. What you typed
-  survives a reload of that tab. Whoever may add versions may edit: the owner, or anyone
-  signed in under [open editing](versions.md#open-editing). A note kept in step with a folder by
-  `sync` is edited in its folder, and a notebook in Jupyter, so neither has the link.
+  Everyone with the editor open edits the same text at once: you see each other's typing
+  as it happens, a caret with a name for each of the others, and who's there in the header.
+  Until someone saves, the changes are a draft the server keeps, so closing the tab, losing
+  the connection or restarting the server loses nothing; typing done offline is sent when
+  the connection comes back.
+  **Save as new version** (or ⌘S) makes the next version of everyone's changes, with a line
+  on what changed. A draft nobody has touched for two minutes is saved as a version on its
+  own, noted "autosaved". If a version is made some other way meanwhile (an upload, `put`,
+  an agent), a draft with no changes takes it in; one with changes says so and offers to
+  start from it, and saving over it is refused, as an upload from an older version is.
+  Whoever may add versions may edit: the owner, a member of the page's team, or anyone
+  signed in under [open editing](versions.md#open-editing); others who can read the note
+  watch. A note kept in step with a folder by `sync` is edited in its folder, and a
+  notebook in Jupyter, so neither has the link. If the server can't be reached live (a
+  proxy that drops WebSockets), the editor works on your text alone, as before.
 
 ## Jupyter notebooks
 
