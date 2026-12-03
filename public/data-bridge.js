@@ -6,7 +6,7 @@
 import { browserSignIn } from './signin.js';
 
 const auth = browserSignIn();
-const frame = document.querySelector('iframe.page-frame[data-keeps-data]');
+let frame = document.querySelector('iframe.page-frame[data-keeps-data]');
 const READER = 'page_data_reader';
 
 /** A browser that isn't signed in keeps an id of its own, so its "mine" values are its own. */
@@ -52,9 +52,12 @@ async function call(slug, { op, scope = 'mine', key, value, ifRev, items }) {
 function liveRoom(slug, toPage) {
   let socket = null, wanted = false, tries = 0, timer = null;
   const FINAL = new Set([4403, 4404]); // no longer theirs to read, or gone: don't knock again
+  let attempt = 0, opening = false;
   async function open() {
     clearTimeout(timer);
-    if (!wanted || socket) return;
+    if (!wanted || socket || opening) return;
+    opening = true;
+    const current = ++attempt;
     let ticket;
     try {
       const reader = auth.signedIn ? null : readerId();
@@ -62,10 +65,14 @@ function liveRoom(slug, toPage) {
       ticket = await r.json();
       if (!r.ok) throw Object.assign(new Error(ticket?.error || r.statusText), { status: r.status });
     } catch (err) {
+      if (current !== attempt) return;
+      opening = false;
       toPage({ t: 'closed', code: err.status ?? 0, reason: err.message, final: [401, 403, 404].includes(err.status) });
       if (![401, 403, 404].includes(err.status)) retry();
       return;
     }
+    if (current !== attempt) return;
+    opening = false;
     const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${ticket.url}?ticket=${encodeURIComponent(ticket.ticket)}`);
     socket = ws;
     ws.onopen = () => { tries = 0; };
@@ -81,8 +88,16 @@ function liveRoom(slug, toPage) {
   // Back off: 1 s, 2 s, 4 s ... up to 30 s between tries.
   const retry = () => { clearTimeout(timer); timer = setTimeout(open, Math.min(30000, 1000 * 2 ** tries++)); };
   // Another sign-in is another viewer: their own room.
-  auth.subscribe?.(() => { if (socket) { const s = socket; socket = null; s.close(1000, 'signed in as someone else'); } open(); });
+  function disconnect() {
+    attempt++; opening = false;
+    clearTimeout(timer);
+    const old = socket;
+    socket = null;
+    if (old) { old.onmessage = null; old.close(); }
+  }
+  const unsubscribe = auth.subscribe(() => { disconnect(); open(); });
   return {
+    close() { wanted = false; unsubscribe(); disconnect(); },
     open() { wanted = true; open(); },
     send(data) {
       if (socket?.readyState !== WebSocket.OPEN) return;
@@ -94,21 +109,42 @@ function liveRoom(slug, toPage) {
 
 if (frame) {
   const slug = frame.dataset.keepsData;
-  const heard = new Set(); // a question the page repeats (see below) is answered once
-  const room = frame.dataset.keepsRoom ? liveRoom(slug, (msg) => frame.contentWindow?.postMessage({ htmlServer: 'room-event', msg }, '*')) : null;
-  addEventListener('message', async (e) => {
-    // Only our own frame, and only while it holds a sandboxed page (origin "null"): had the
-    // page sent its frame to another site, that site gets nothing of the viewer's.
-    const d = e.data;
-    if (e.source !== frame.contentWindow || e.origin !== 'null') return;
-    if (d?.htmlServer === 'room' && room) { if (d.op === 'open') room.open(); else if (d.op === 'send') room.send(d.data); return; }
-    if (d?.htmlServer !== 'data' || typeof d.id !== 'string' || heard.has(d.id)) return;
-    heard.add(d.id);
-    let reply;
-    try { reply = { ok: true, result: await call(slug, d) }; } catch (err) { reply = { ok: false, error: err.message, status: err.status ?? 0 }; }
-    // An opaque origin can only be addressed as "*"; the window is the one that asked.
-    e.source.postMessage({ htmlServer: 'data-result', id: d.id, ...reply }, '*');
+  // A WindowProxy survives navigation. A transferred port belongs to the document
+  // that offered it. Bind once so a later document cannot take over this page's bridge.
+  let documentId = null, closeBridge = null;
+  addEventListener('message', (e) => {
+    const port = e.ports[0];
+    if (e.source !== frame.contentWindow || e.origin !== 'null' || e.data?.htmlServer !== 'connect' || typeof e.data.load !== 'string' || !port) return;
+    if (documentId !== null) {
+      port.close();
+      if (documentId !== e.data.load) {
+        // A reloaded iframe needs a new bridge. Reopen the original embed in a fresh
+        // browsing context before granting one to the document that loads there.
+        closeBridge();
+        const embed = frame.cloneNode(false);
+        frame.replaceWith(embed);
+        frame = embed;
+        documentId = null;
+      }
+      return;
+    }
+    documentId = e.data.load;
+    const room = frame.dataset.keepsRoom ? liveRoom(slug, (msg) => port.postMessage({ htmlServer: 'room-event', msg })) : null;
+    const close = closeBridge = () => { port.onclose = null; room?.close(); port.close(); };
+    port.onclose = close;
+    port.onmessage = async ({ data: d }) => {
+      if (d?.htmlServer === 'disconnect') return close();
+      if (d?.htmlServer === 'room' && room) {
+        if (d.op === 'open') room.open();
+        else if (d.op === 'send') room.send(d.data);
+        return;
+      }
+      if (d?.htmlServer !== 'data' || typeof d.id !== 'string') return;
+      let reply;
+      try { reply = { ok: true, result: await call(slug, d) }; } catch (err) { reply = { ok: false, error: err.message, status: err.status ?? 0 }; }
+      port.postMessage({ htmlServer: 'data-result', id: d.id, ...reply });
+    };
+    port.postMessage({ htmlServer: 'connected' });
   });
-  // The page may have loaded, and asked, before this script ran: tell it to ask again.
   frame.contentWindow?.postMessage({ htmlServer: 'data-ready' }, '*');
 }

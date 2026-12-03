@@ -39,7 +39,7 @@ async function json(r) {
 }
 
 async function preview() {
-  if (!meta) return;
+  if (!meta || src.readOnly) return;
   const request = previewing.start();
   try {
     const r = await auth.request(`${api(meta.slug)}/preview`, { method: 'POST', body: src.value, signal: request.signal });
@@ -60,24 +60,35 @@ function readingUrl(page) {
 const live = {
   ws: null, doc: null, text: null, gen: null, state: null, me: null, peers: new Map(), retry: 0, retryTimer: null, opened: false, lastSaved: '',
 
+  epoch: 0,
   /** Join the room, again after a drop. Resolves true once the note's text has arrived. */
   async connect() {
+    const epoch = this.epoch;
     clearTimeout(this.retryTimer);
     const r = await auth.request(`${api(meta.slug)}/room-ticket`, { method: 'POST' });
     const t = await json(r);
+    if (epoch !== this.epoch) return false;
     const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${t.url}?ticket=${encodeURIComponent(t.ticket)}`);
     ws.binaryType = 'arraybuffer';
     this.ws = ws;
     return new Promise((resolve) => {
       let settled = false;
       const settle = (ok) => { if (!settled) { settled = true; resolve(ok); } };
-      ws.onmessage = (e) => { if (typeof e.data === 'string') this.json(JSON.parse(e.data), settle); else this.bytes(new Uint8Array(e.data)); };
+      ws.onmessage = (e) => {
+        if (this.ws !== ws) return;
+        if (typeof e.data === 'string') this.json(JSON.parse(e.data));
+        else {
+          const data = new Uint8Array(e.data);
+          this.bytes(data);
+          if (data[0] === SYNC2) settle(true);
+        }
+      };
       ws.onclose = (e) => { settle(false); if (this.ws === ws) this.closed(e); };
       ws.onerror = () => {};
     });
   },
 
-  json(msg, settle) {
+  json(msg) {
     if (msg.t === 'welcome') { this.me = msg.you; this.peers = new Map(msg.peers.map((p) => [p.id, p])); who(); }
     else if (msg.t === 'join') { this.peers.set(msg.peer.id, msg.peer); who(); }
     else if (msg.t === 'leave') { this.peers.delete(msg.id); carets.delete(msg.id); who(); drawCarets(); }
@@ -85,15 +96,17 @@ const live = {
     else if (msg.t === 'note') {
       if (msg.gen !== this.gen) this.fresh(msg.gen);
       this.state = msg; this.retry = 0; this.opened = true;
-      src.readOnly = !msg.editor;
-      status(); settle?.(true);
+      setEditor(msg.editor);
+      status();
       if (msg.latest > msg.base && msg.unsaved) newer(msg.latest);
+      else if ($('problem').dataset.keep === 'conflict') { delete $('problem').dataset.keep; problem(''); }
       else if (!$('problem').dataset.keep) problem('');
     } else if (msg.t === 'saved') {
       if (this.state) Object.assign(this.state, { base: msg.version, latest: msg.version, unsaved: false });
       this.lastSaved = `Saved as v${msg.version}${msg.by && msg.by !== this.me?.name ? ` by ${msg.by}` : ''}${msg.note === 'autosaved' ? ' (autosaved)' : ''}`;
       status();
       $('note').value = '';
+      if (!$('local-draft').hidden && $('local-text').value === src.value) confirmRecoverySaved(msg.version);
       delete $('problem').dataset.keep; problem('');
     } else if (msg.t === 'newer') newer(msg.version);
     else if (msg.t === 'error') {
@@ -126,7 +139,7 @@ const live = {
     const kind = data[0], body = data.subarray(1);
     if (kind === SYNC1) {
       const missing = Y.encodeStateAsUpdate(this.doc, body); // what this page typed while away
-      if (missing.length > 2) this.send(UPDATE, missing);
+      if (this.state?.editor && missing.length > 2) this.send(UPDATE, missing);
     } else if (kind === SYNC2 || kind === UPDATE) {
       keepCaret(() => Y.applyUpdate(this.doc, body, 'remote'));
     }
@@ -150,6 +163,13 @@ const live = {
   },
 };
 
+function setEditor(allowed) {
+  src.readOnly = !allowed;
+  src.closest('.edit').classList.toggle('watching', !allowed);
+  $('note').disabled = !allowed;
+  if (!allowed) { $('save').disabled = true; $('local-draft').hidden = true; }
+}
+
 function status() {
   const s = live.state;
   if (!s) return;
@@ -165,7 +185,7 @@ function newer(version) {
     label: `Start from v${version}`,
     run: () => { if (confirm(`Drop the unsaved changes, everyone's, and start from v${version}? Copy anything you want to keep first.`)) live.sendJson({ t: 'reset' }); },
   });
-  $('problem').dataset.keep = '1';
+  $('problem').dataset.keep = 'conflict';
 }
 
 // Who else is here: names in the header.
@@ -201,6 +221,7 @@ function keepCaret(apply) {
 
 // What was typed, as the smallest change to the shared text: one delete and one insert.
 src.addEventListener('input', () => {
+  if (src.readOnly || src.disabled) return;
   if (!live.state) return classic.input();
   const before = live.text.toString(), after = src.value;
   if (before === after) return;
@@ -273,7 +294,7 @@ function drawCarets() {
 // --- classic: no room, as before ---------------------------------------------------------
 const classic = {
   original: '', baseVersion: null,
-  dirty() { return meta != null && src.value !== this.original; },
+  dirty() { return meta?.can_edit && !src.disabled && !src.readOnly && src.value !== this.original; },
   sync() { $('save').disabled = saving.pending || !this.dirty(); },
   input() {
     this.sync(); say('Unsaved changes'); previewSoon();
@@ -285,9 +306,17 @@ const classic = {
     try { saved = JSON.parse(sessionStorage.getItem(DRAFT)); } catch { /* none */ }
     if (saved?.text != null && saved.text !== text) {
       src.value = saved.text; this.baseVersion = saved.base;
-      say(this.baseVersion === meta.latest_version ? 'Unsaved changes from before were put back' : `Your draft started from v${this.baseVersion}`);
+      if (this.baseVersion === meta.latest_version) say('Unsaved changes from before were put back');
+      else this.conflict(`Your draft started from v${this.baseVersion}. The note is now at v${meta.latest_version}.`);
     } else say(`v${meta.latest_version}`);
     this.sync();
+  },
+  conflict(message) {
+    problem(message, { label: 'Load the current version', run() {
+      if (!confirm('Replace your text with the current version? Copy anything you want to keep first.')) return;
+      clearLocalDraft();
+      load();
+    } });
   },
   async save() {
     const text = src.value, q = new URLSearchParams({ base: String(this.baseVersion) });
@@ -298,7 +327,8 @@ const classic = {
       this.original = text;
       location.href = readingUrl(next);
     } catch (e) {
-      problem(e.status === 409 ? `${e.message}. Your text is still here: copy what you changed, then reload.` : e.message);
+      if (e.status === 409) this.conflict(e.message);
+      else problem(e.message);
     }
   },
 };
@@ -309,10 +339,55 @@ $('save').onclick = () => saving.run(async () => {
   if (classic.dirty()) await classic.save();
 });
 
+// A private tab draft may predate live editing or come from a period without WebSockets.
+function clearLocalDraft() {
+  try { sessionStorage.removeItem(DRAFT); } catch { /* storage unavailable */ }
+  $('local-draft').hidden = true;
+}
+async function confirmRecoverySaved(version) {
+  const page = meta, text = $('local-text').value;
+  try {
+    const r = await auth.request(`${api(page.slug)}/versions/${version}`);
+    if (r.ok && await r.text() === text && meta === page && $('local-text').value === text) clearLocalDraft();
+  } catch { /* keep the recovery copy until its saved version can be confirmed */ }
+}
+function offerLocalDraft() {
+  let saved;
+  try { saved = JSON.parse(sessionStorage.getItem(DRAFT)); } catch { return; }
+  if (typeof saved?.text !== 'string' || !live.state?.editor) return;
+  $('local-text').value = saved.text;
+  $('local-draft').hidden = false;
+  $('use-draft').onclick = () => {
+    if (!live.state?.editor || src.readOnly || live.ws?.readyState !== WebSocket.OPEN) return;
+    if (src.value !== saved.text && !confirm('Replace the shared draft with this tab’s text?')) return;
+    src.value = saved.text;
+    src.dispatchEvent(new Event('input'));
+    $('local-draft').open = false;
+    // Keep the recovery copy until the user saves the restored text or discards it.
+  };
+  $('discard-draft').onclick = () => { if (confirm('Discard this tab’s saved copy?')) clearLocalDraft(); };
+}
+
+function disconnect() {
+  live.epoch++;
+  clearTimeout(live.retryTimer);
+  live.opened = false;
+  const ws = live.ws;
+  live.ws = null;
+  ws?.close();
+}
+
 /** Load the note: its details, then its room (or, failing that, its text as classic). */
 async function load() {
   const request = loading.start();
-  problem('');
+  disconnect();
+  previewing.cancel(); clearTimeout(timer);
+  live.doc?.destroy();
+  Object.assign(live, { state: null, gen: null, doc: null, text: null, lastSaved: '' });
+  live.peers.clear(); carets.clear();
+  meta = null; src.disabled = true; src.value = ''; $('save').disabled = true;
+  $('local-draft').hidden = true; $('local-text').value = ''; $('preview').srcdoc = '';
+  delete $('problem').dataset.keep; problem('');
   $('signin').hidden = auth.signedIn;
   try {
     const next = await json(await auth.request(api(SLUG), { signal: request.signal }));
@@ -323,26 +398,27 @@ async function load() {
     $('cancel').href = readingUrl(meta);
     const stop = !/\.(md|markdown)$/i.test(meta.slug) ? 'Only Markdown notes are edited here. Upload a new version of this page instead.'
       : meta.synced ? 'This note is kept in step with a folder by sync: edit the file there, or the next sync replaces what you save here.'
-        : !auth.signedIn ? 'Sign in to edit this note.' : !meta.can_edit ? `Only ${meta.owner} can edit this note.` : '';
-    if (stop) {
-      const r = await auth.request(`${api(meta.slug)}/versions/${meta.latest_version}`);
-      src.value = r.ok ? await r.text() : '';
-      src.disabled = true; problem(stop); $('preview').srcdoc = ''; meta = null;
-      return;
+        : '';
+    if (!stop) {
+      const timeout = new Promise((r) => setTimeout(() => r(false), 6000));
+      const ok = await Promise.race([live.connect().catch(() => false), timeout]);
+      if (!request.current) return;
+      if (ok) {
+        src.disabled = false;
+        offerLocalDraft(); preview(); src.focus();
+        return;
+      }
     }
-    src.disabled = false;
-    if (live.ws) { live.opened = false; live.ws.close(); live.ws = null; }
-    const ok = await Promise.race([live.connect().catch(() => false), new Promise((r) => setTimeout(() => r(false), 6000))]);
+    disconnect();
+    live.state = null;
+    const r = await auth.request(`${api(meta.slug)}/versions/${meta.latest_version}`, { signal: request.signal });
+    if (!r.ok) throw new Error(r.statusText);
+    const text = await r.text();
     if (!request.current) return;
-    if (ok) { try { sessionStorage.removeItem(DRAFT); } catch { /* none */ } }
-    else {
-      // No room: edit as before, this text alone.
-      live.ws?.close(); live.ws = null; live.state = null;
-      const r = await auth.request(`${api(meta.slug)}/versions/${meta.latest_version}`);
-      if (!r.ok) throw new Error(r.statusText);
-      src.value = await r.text();
-      classic.start(src.value);
-    }
+    src.value = text; src.disabled = false;
+    setEditor(!stop && meta.can_edit);
+    if (stop || !meta.can_edit) { problem(stop || 'Read only'); return; }
+    classic.start(text);
     preview();
     src.focus();
   } catch (e) { if (request.current) problem(e.status === 404 ? 'No such note, or it is private: sign in as its owner.' : e.message); }

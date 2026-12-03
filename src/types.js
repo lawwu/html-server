@@ -75,7 +75,7 @@ const DEFINITION_RE = /<script type="application\/json" id="page-type">([\s\S]*?
 const BUILT_IN_RE = /^[a-z][a-z0-9-]*$/;
 const unescapeHtml = (s) => s.replace(/&(amp|lt|gt|quot|#39);/g, (_, e) => ({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" })[e]);
 // JSON for a script element: "<" written so nothing in it can end the script.
-const scriptJson = (value) => JSON.stringify(value).replace(/</g, '\\u003c');
+export const scriptJson = (value) => JSON.stringify(value).replace(/</g, '\\u003c');
 
 /** Whether a type name is one of the server's own (slides) and not a type page's path (templates/report.html). */
 export const isBuiltInName = (name) => BUILT_IN_RE.test(String(name));
@@ -158,6 +158,8 @@ export function typeDefinition(html) {
   if (!kept) return null;
   try {
     const d = JSON.parse(kept[1]);
-    return isObject(d) && isObject(d.schema) && typeof d.template === 'string' ? d : null;
+    if (!isObject(d) || !isObject(d.schema) || typeof d.template !== 'string') return null;
+    const { title, description, schema, example, template } = d;
+    return { title, description, schema, example, template };
   } catch { return null; }
 }

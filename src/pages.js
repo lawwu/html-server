@@ -717,9 +717,8 @@ export function exampleFramePage(e, { explorer } = {}) {
 // opens in the tab: an http(s) link, only just after the viewer clicked or pressed a key (a
 // click in the page activates this window too), so the page can't send the tab anywhere by
 // itself, as its sandbox wouldn't let it.
-const FRAME_SCRIPT = `<script>(()=>{const f=document.querySelector('.page-frame');if(!f)return;
-const native=CSS.supports('frame-sizing','content-height');
-addEventListener('message',(e)=>{if(e.source!==f.contentWindow)return;const d=e.data||{};
+const FRAME_SCRIPT = `<script>(()=>{const native=CSS.supports('frame-sizing','content-height');
+addEventListener('message',(e)=>{const f=document.querySelector('.page-frame');if(!f||e.source!==f.contentWindow)return;const d=e.data||{};
 if(d.htmlServer==='go'){let u;try{u=new URL(d.href)}catch{return}
 if(/^https?:$/.test(u.protocol)&&navigator.userActivation?.isActive===true)location.assign(u.href);return}
 if(d.htmlServer!=='size')return;
@@ -837,6 +836,9 @@ export function editPage(slug) {
 <input id="note" placeholder="What changed (optional)" aria-label="What changed" maxlength="200">
 <button id="save" disabled>Save as new version</button> <a id="cancel" href="/pages/${encodePath(slug)}">Cancel</a></div>
 <p id="problem" class="edit-problem" role="alert" hidden></p>
+<details id="local-draft" class="edit-signin" hidden><summary>Recover this tab’s unsaved draft</summary>
+<textarea id="local-text" aria-label="Unsaved tab draft" readonly></textarea>
+<button type="button" id="use-draft">Use this text</button> <button type="button" id="discard-draft">Discard tab draft</button></details>
 <details id="signin" class="edit-signin" hidden><summary>Sign in to edit</summary>
 <p class="meta">Paste your token (ask the admin for one). It is saved in this browser only.</p>
 <input id="tok" type="password" autocomplete="off" aria-label="Token"> <button type="button" id="save-token">Save</button></details>

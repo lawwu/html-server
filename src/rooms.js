@@ -45,7 +45,6 @@ export class RoomHub {
     this.store = store;
     this.now = now;
     this.rooms = new Map(); // artifact id -> { id, conns: Set, note? }
-    this.used = new Map(); //  ticket nonce -> its expiry, so a ticket opens one connection
     this.nextId = 1;
     this.handlers = new Map(); // what live notes add (src/live-notes.js): join, binary, json, changed, leave
     store.pageDataListeners ??= [];
@@ -61,7 +60,9 @@ export class RoomHub {
     if (a.state !== ACTIVE) throw new ApiError(404, 'no such artifact');
     if (anon != null && !/^[A-Za-z0-9_-]{16,64}$/.test(anon)) throw new ApiError(400, 'bad reader id');
     const expires = Math.floor(this.now() / 1000) + TICKET_SECONDS;
-    const body = Buffer.from(JSON.stringify({ p: a.id, v: viewerId ?? null, a: viewerId == null ? anon ?? null : null, e: expires, n: randomBytes(9).toString('base64url') })).toString('base64url');
+    const nonce = randomBytes(9).toString('base64url');
+    this.store.issueRoomTicket(nonce, expires, this.now() / 1000);
+    const body = Buffer.from(JSON.stringify({ p: a.id, v: viewerId ?? null, a: viewerId == null ? anon ?? null : null, e: expires, n: nonce })).toString('base64url');
     return { ticket: `${body}.${this.#sign(body)}`, expires_at: expires, url: `/api/artifacts/${encodeURIComponent(a.slug)}/room` };
   }
 
@@ -79,16 +80,13 @@ export class RoomHub {
     const t = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
     const nowS = this.now() / 1000;
     if (t.e < nowS) throw new ApiError(403, 'this ticket has expired: ask for another');
-    for (const [n, e] of this.used) if (e < nowS) this.used.delete(n);
-    if (this.used.has(t.n)) throw new ApiError(403, 'this ticket has been used: ask for another');
-    const a = this.#page(t.p);
+    const a = this.store.artifactById(t.p);
     if (!a || a.state !== ACTIVE || (slug != null && !this.store.sameName(a.slug, slug) && this.store.address(slug)?.id !== a.id)) throw new ApiError(403, 'this ticket is for another page');
     if (!this.store.sees(a, t.v)) throw new ApiError(403, 'you can no longer read this page');
-    this.used.set(t.n, t.e);
+    if (!this.store.consumeRoomTicket(t.n, nowS)) throw new ApiError(403, 'this ticket has been used: ask for another');
     return { artifactId: a.id, viewerId: t.v, anon: t.a };
   }
 
-  #page(id) { return this.store.one('SELECT a.id, a.slug, a.owner_id, a.state, a.visibility, a.team_id, a.latest_version FROM artifacts a WHERE a.id = ?', id) ?? null; }
 
   // --- connections -------------------------------------------------------------------
   /**
@@ -97,15 +95,15 @@ export class RoomHub {
    * after hibernating). Returns the connection, or null if it was turned away.
    */
   join({ artifactId, viewerId, anon }, socket, { restore } = {}) {
-    const a = this.#page(artifactId);
+    const a = this.store.artifactById(artifactId);
     if (!a || a.state !== ACTIVE) { socket.close(CLOSE.gone, 'no such page'); return null; }
+    if (!this.store.sees(a, viewerId)) { socket.close(CLOSE.lostAccess, 'you can no longer read this page'); return null; }
     let room = this.rooms.get(artifactId);
     if (!room) { room = { id: artifactId, conns: new Set() }; this.rooms.set(artifactId, room); }
     if (room.conns.size >= ROOM_MAX_CONNECTIONS && !restore) { socket.close(CLOSE.full, 'this room is full'); return null; }
-    const user = viewerId != null ? this.store.one('SELECT name FROM users WHERE id = ?', viewerId) : null;
     const conn = {
       id: restore?.id ?? `c${this.nextId++}`, room, socket, viewerId: viewerId ?? null, anon: anon ?? null,
-      name: user?.name ?? null, canEdit: viewerId != null && this.store.canEdit(this.store.one('SELECT * FROM artifacts WHERE id = ?', artifactId), viewerId),
+      name: viewerId == null ? null : this.store.userName(viewerId), canEdit: this.store.canEdit(a, viewerId),
       budget: MESSAGES_PER_SECOND, refilled: this.now(),
     };
     if (restore) this.nextId = Math.max(this.nextId, Number(String(restore.id).slice(1)) + 1);
@@ -205,7 +203,7 @@ export class RoomHub {
   /** Close the connections whose viewer can no longer read their page, or whose page has gone. */
   recheck() {
     for (const room of [...this.rooms.values()]) {
-      const a = this.#page(room.id);
+      const a = this.store.artifactById(room.id);
       for (const conn of [...room.conns]) {
         if (!a || a.state !== ACTIVE) this.#drop(conn, CLOSE.gone, 'this page has gone');
         else if (!this.store.sees(a, conn.viewerId)) this.#drop(conn, CLOSE.lostAccess, 'you can no longer read this page');

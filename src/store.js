@@ -205,6 +205,10 @@ CREATE TABLE IF NOT EXISTS page_data (
     updated_at REAL NOT NULL,
     PRIMARY KEY (artifact_id, scope, reader, key)
 );
+CREATE TABLE IF NOT EXISTS room_tickets (
+    nonce TEXT PRIMARY KEY,
+    expires_at REAL NOT NULL
+);
 -- A Markdown note being edited live (src/live-notes.js): its Yjs document, the version it
 -- started from, and whether it differs from that version. Kept so a restart or a hibernating
 -- Durable Object loses nothing typed; a version is still made only by saving.
@@ -362,6 +366,8 @@ const ADDED_COLUMNS = {
       "UPDATE artifacts SET name_key = lower(CASE WHEN slug LIKE '%.markdown' THEN substr(slug, 1, length(slug) - 9) WHEN slug LIKE '%.html' THEN substr(slug, 1, length(slug) - 5) WHEN slug LIKE '%.htm' OR slug LIKE '%.md' THEN substr(slug, 1, length(slug) - (CASE WHEN slug LIKE '%.htm' THEN 4 ELSE 3 END)) ELSE slug END)"],
   ],
   versions: [
+    ['type_artifact_id', 'INTEGER REFERENCES artifacts(id) ON DELETE SET NULL'],
+    ['type_version', 'INTEGER'], // retained after a type is purged to distinguish a broken pin from an unpinned upload
     ['base_path', "TEXT NOT NULL DEFAULT ''", "UPDATE versions SET base_path = (SELECT CASE WHEN path != '' AND (slug LIKE '%.md' OR slug LIKE '%.markdown' OR slug LIKE '%.ipynb') THEN path ELSE slug END FROM artifacts WHERE id = artifact_id)"],
     // Who uploaded each version (0.3.0, for open editing). Versions from before then
     // could only have come from the page's owner, so they're credited to them.
@@ -1425,14 +1431,23 @@ export class Store {
     return null;
   }
 
-  /**
-   * A version of the page at this address (its old ones too), whoever asks and whatever its
-   * state, or null: for drawing a typed page again with the type version it already holds.
-   */
-  pinnedVersion(name, n) {
-    const a = this.address(name);
-    const row = a && this.one('SELECT html FROM versions WHERE artifact_id = ? AND n = ?', a.id, n);
-    return row ? Buffer.from(row.html) : null;
+  /** The server-recorded template for a particular published version. */
+  typePin(a, n) {
+    return this.one('SELECT type_artifact_id AS id, type_version AS version FROM versions WHERE artifact_id = ? AND n = ? AND type_version IS NOT NULL', a.id, n) ?? null;
+  }
+
+  artifactById(id) { return this.one('SELECT * FROM artifacts WHERE id = ?', id); }
+  userName(id) { return this.one('SELECT name FROM users WHERE id = ?', id)?.name ?? null; }
+
+  issueRoomTicket(nonce, expires, nowSeconds) {
+    this.tx(() => {
+      this.run('DELETE FROM room_tickets WHERE expires_at < ?', nowSeconds);
+      this.run('INSERT INTO room_tickets (nonce, expires_at) VALUES (?, ?)', nonce, expires);
+    });
+  }
+
+  consumeRoomTicket(nonce, nowSeconds) {
+    return this.run('DELETE FROM room_tickets WHERE nonce = ? AND expires_at >= ?', nonce, nowSeconds).changes > 0;
   }
 
   /** A page by name, whoever can see it: for tests and scripts. */
@@ -1477,7 +1492,7 @@ export class Store {
    * `renameFrom`: the uploader's page that this is, renamed in case only (sync sends it).
    * `create`: refuse if a page of this name exists (duplicate or typed-page creation).
    */
-  putVersion(userId, slug, doc, { title, note = '', visibility, team, newVisibility, base, source, nameKey, path, renameFrom, basePath, bundle, restoreFilesFrom, create = false } = {}) {
+  putVersion(userId, slug, doc, { title, note = '', visibility, team, newVisibility, base, source, nameKey, path, renameFrom, basePath, bundle, restoreFilesFrom, typePin, draft, create = false } = {}) {
     validatePath(slug);
     if (this.oldAddress(slug)) throw new ApiError(409, 'this address has moved; fetch the current page address before publishing');
     if (visibility != null && !VISIBILITIES.includes(visibility)) {
@@ -1490,6 +1505,10 @@ export class Store {
     const t = now();
     this.tx(() => {
       let a = this.one(`${SELECT} WHERE a.slug = ?`, slug);
+      if (draft && (a?.id !== draft.id || a.state !== ACTIVE || a.source || !isMarkdown(a.slug)
+          || !this.one('SELECT 1 AS ok FROM live_drafts WHERE artifact_id = ? AND gen = ?', a.id, draft.gen))) {
+        throw new ApiError(409, 'this note or its draft has been replaced');
+      }
       if (!a && renameFrom != null) { // the same page, renamed in case only (what sync sends when a file is)
         const old = this.owned(renameFrom, userId);
         if (!this.sameName(old.slug, slug)) throw new ApiError(400, `'${old.slug}' can only be renamed in case, e.g. to '${old.slug.toLowerCase()}'`);
@@ -1566,8 +1585,9 @@ export class Store {
         title, state, vis, teamId, n, t, description, category, id);
         if (fewerReaders(a, vis, teamId)) this.replaceShare(id);
       }
-      this.run('INSERT INTO versions (artifact_id, n, html, sha256, size, note, created_at, author_id, base_path) VALUES (?,?,?,?,?,?,?,?,?)',
-        id, n, doc, sha256(doc), doc.length, note, t, userId, authoredPath);
+      this.run('INSERT INTO versions (artifact_id, n, html, sha256, size, note, created_at, author_id, base_path, type_artifact_id, type_version) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+        id, n, doc, sha256(doc), doc.length, note, t, userId, authoredPath, typePin?.id ?? null, typePin?.version ?? null);
+      if (draft) this.saveLiveDraft(id, { state: draft.state, gen: draft.gen, base: n, unsaved: false, by: userId });
       if (bundle) {
         for (const [file, bytes] of bundle) {
           // The entry already lives in versions.html for source, review and search.
@@ -1627,7 +1647,7 @@ export class Store {
     const n = a.latest_version, doc = this.version(a, n);
     const files = this.all('SELECT path, data FROM bundle_files WHERE artifact_id = ? AND n = ?', a.id, n);
     const bundle = files.length ? new Map(files.map((f) => [f.path, f.path === 'index.html' ? doc : Buffer.from(f.data)])) : null;
-    return this.putVersion(userId, to, doc, { note: `copied from ${a.slug} v${n}`, visibility: 'private', bundle, create: true });
+    return this.putVersion(userId, to, doc, { note: `copied from ${a.slug} v${n}`, visibility: 'private', bundle, typePin: this.typePin(a, n), create: true });
   }
 
   /** All moves are atomic, including a bulk selection. Old addresses remain reserved. */
@@ -1784,7 +1804,7 @@ export class Store {
   /** Make version n current again by appending a copy of it; history is never rewritten. */
   restoreVersion(userId, slug, n) {
     const a = this.editable(slug, userId);
-    return this.putVersion(userId, a.slug, this.version(a, n), { note: `restored from v${n}`, basePath: this.versionBase(a, n), restoreFilesFrom: n });
+    return this.putVersion(userId, a.slug, this.version(a, n), { note: `restored from v${n}`, basePath: this.versionBase(a, n), restoreFilesFrom: n, typePin: this.typePin(a, n) });
   }
 
   // --- reads -----------------------------------------------------------------------
@@ -2512,13 +2532,14 @@ export class Store {
     const row = this.one('SELECT state, gen, base_version, unsaved, updated_by, updated_at FROM live_drafts WHERE artifact_id = ?', artifactId);
     return row ? { ...row, state: Buffer.from(row.state), unsaved: !!row.unsaved } : null;
   }
-  saveLiveDraft(artifactId, { state, gen, base, unsaved, by }) {
-    this.run(`INSERT INTO live_drafts (artifact_id, state, gen, base_version, unsaved, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT (artifact_id) DO UPDATE SET state = excluded.state, gen = excluded.gen, base_version = excluded.base_version,
-      unsaved = excluded.unsaved, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
-    artifactId, Buffer.from(state), gen, base, unsaved ? 1 : 0, by ?? null, now());
+  createLiveDraft(id, state, gen, base) {
+    this.run('INSERT INTO live_drafts (artifact_id, state, gen, base_version, updated_at) VALUES (?, ?, ?, ?, ?)',
+      id, Buffer.from(state), gen, base, now());
   }
-  deleteLiveDraft(artifactId) { this.run('DELETE FROM live_drafts WHERE artifact_id = ?', artifactId); }
+  saveLiveDraft(id, { state, gen, base, unsaved, by }) {
+    this.run('UPDATE live_drafts SET state = ?, base_version = ?, unsaved = ?, updated_by = ?, updated_at = ? WHERE artifact_id = ? AND gen = ?',
+      Buffer.from(state), base, unsaved ? 1 : 0, by ?? null, now(), id, gen);
+  }
 
   /**
    * Several values at once, all or none: `items` is [{ key, value, if_rev }] (`delete: true`

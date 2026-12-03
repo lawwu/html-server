@@ -292,6 +292,8 @@ window.probe = () => D.get('seen', { scope: 'mine', slug: 'private.md' });
 });
 
 test('editing a note: type, see the preview, save a version; a second tab is told instead of overwriting', async () => {
+  // Exercise the classic editor used behind proxies that do not support rooms.
+  await page.route('**/room-ticket', (route) => route.abort());
   const owner = store.userForToken(token).id;
   store.putVersion(owner, 'editable.md', Buffer.from('# Editable\n\nFirst text'));
   await page.goto(base + '/docs');
@@ -347,8 +349,8 @@ test('editing a note: type, see the preview, save a version; a second tab is tol
   const guest = await context.browser().newContext();
   const other = await guest.newPage();
   await other.goto(base + '/review/editable.md?edit=1');
-  await other.locator('#problem', { hasText: 'Sign in to edit this note.' }).waitFor();
-  assert.equal(await other.locator('#source').isDisabled(), true);
+  await other.locator('#status', { hasText: 'Read only' }).waitFor();
+  assert.equal(await other.locator('#source').evaluate((el) => el.readOnly), true);
   await guest.close();
 });
 
@@ -1185,4 +1187,110 @@ test('a browser folder upload and copied embed load the selected version’s mod
   await page.goto(`http://127.0.0.1:${host.address().port}/report`);
   await page.frameLocator('iframe').first().getByText('First', { exact: true }).waitFor();
   await page.frameLocator('iframe').last().getByText('Second', { exact: true }).waitFor();
+});
+
+test('a tab draft can be recovered into a live note while a reader watches', async () => {
+  const slug = 'live-recovery.md', path = `/review/${slug}?edit=1`;
+  store.putVersion(store.userForToken(token).id, slug, Buffer.from('Published'));
+  await page.goto(base + '/docs');
+  await page.evaluate(({ token, slug }) => {
+    localStorage.setItem('artifact_token', token);
+    sessionStorage.setItem('edit:' + slug, JSON.stringify({ base: 1, text: 'Recovered' }));
+  }, { token, slug });
+  await page.goto(base + path);
+  await page.locator('#local-draft summary').click();
+  assert.equal(await page.locator('#local-text').inputValue(), 'Recovered');
+  assert.equal(await page.locator('#source').inputValue(), 'Published');
+
+  const guest = await browser.newContext();
+  try {
+    const watcher = await guest.newPage();
+    await watcher.goto(base + path);
+    await watcher.locator('#status', { hasText: 'Read only' }).waitFor();
+    page.once('dialog', (d) => d.accept());
+    await page.getByRole('button', { name: 'Use this text' }).click();
+    await watcher.waitForFunction(() => document.querySelector('#source').value === 'Recovered');
+    assert.equal(await watcher.locator('#source').evaluate((el) => el.readOnly), true);
+    assert.equal(await watcher.locator('#save').isDisabled(), true);
+    await page.locator('#save').click();
+    await page.locator('#status', { hasText: 'Saved as v2' }).waitFor();
+    await page.waitForFunction((s) => sessionStorage.getItem('edit:' + s) === null, slug);
+    await page.reload();
+    await page.waitForFunction(() => document.querySelector('#source').value === 'Recovered');
+  } finally { await guest.close(); }
+});
+
+test('a whiteboard reconciles a conflicting move and fetches changes missed during reconnect', async () => {
+  const { renderTyped } = await import('../src/types.js');
+  const { roomHub } = await import('../src/rooms.js');
+  const owner = store.userForToken(token).id, slug = 'shared-board.html';
+  store.putVersion(owner, slug, renderTyped('whiteboard', { title: 'Planning' }));
+  store.setPageData(slug, owner, 'shared', 'el/shape', { id: 'shape', type: 'rectangle', x: 0, y: 0, width: 60, height: 60 });
+  // Capture the documented Excalidraw API passed to the component so two edits can be timed precisely.
+  await page.route('**/react/umd/react.production.min.js', async (route) => {
+    const response = await route.fetch();
+    const hook = `;{const create = React.createElement; React.createElement = (type, props, ...children) => {
+      if (props?.excalidrawAPI) { const fn = props.excalidrawAPI; props = { ...props, excalidrawAPI(api) { window.boardAPI = api; fn(api); } }; }
+      return create(type, props, ...children);
+    };}`;
+    await route.fulfill({ response, body: (await response.text()) + hook });
+  });
+  await page.goto(base + '/docs');
+  await page.evaluate((t) => localStorage.setItem('artifact_token', t), token);
+  await page.goto(base + '/pages/' + slug);
+  await page.frameLocator('.page-frame').locator('canvas').first().waitFor();
+  const frame = page.frames().find((f) => f.url().includes('embed='));
+  async function until(check, description) {
+    const end = Date.now() + 8000;
+    while (!check()) {
+      if (Date.now() >= end) assert.fail(description);
+      await new Promise((r) => setTimeout(r, 20));
+    }
+  }
+  const row = () => store.pageData(slug, owner, 'shared', { key: 'el/shape' })[0];
+  await frame.waitForFunction(() => !!window.htmlServer.room.me());
+  await until(() => row()?.value.version > 0, 'the skeleton was not stored as a whole element');
+  const before = row();
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  await page.route('**/data', async (route) => {
+    if (route.request().method() === 'PUT') await gate;
+    await route.continue();
+  });
+  const put = page.waitForRequest((r) => r.method() === 'PUT' && r.url().endsWith('/data'));
+  await frame.evaluate(() => {
+    const elements = window.boardAPI.getSceneElements().map((e) => ({ ...e, x: 80, version: e.version + 1, versionNonce: 10 }));
+    window.boardAPI.updateScene({ elements });
+  });
+  const write = await put;
+  assert.equal(write.postDataJSON().items[0].if_rev, before.rev);
+  store.setPageData(slug, owner, 'shared', 'el/shape', { ...before.value, x: 40, version: before.value.version + 1, versionNonce: 20 });
+  release();
+  await until(() => row()?.value.x === 80, 'the winning move did not reach storage');
+  assert.equal(row().value.versionNonce, 10);
+
+  // Keep the next join waiting until two ordinary page data writes have landed.
+  let resume;
+  const reconnect = new Promise((r) => { resume = r; });
+  await page.route('**/room-ticket', async (route) => { await reconnect; await route.continue(); });
+  const ticket = page.waitForRequest('**/room-ticket');
+  const id = store.find(slug).id, hub = roomHub(store);
+  hub.connections(id)[0].socket.close(1012, 'restarting');
+  await ticket;
+  const other = { ...row().value, id: 'other', x: 120 };
+  store.setPageDataBatch(slug, owner, 'shared', [{ key: 'el/shape', delete: true }, { key: 'el/other', value: other }]);
+  resume();
+  await frame.waitForFunction(() => window.boardAPI.getSceneElements().map((e) => e.id).join() === 'other');
+  const embed = frame.url();
+  await Promise.all([
+    page.waitForEvent('framedetached', (f) => f === frame),
+    frame.evaluate(() => { setTimeout(() => location.reload(), 0); }),
+  ]);
+  const board = page.frameLocator('.page-frame');
+  await board.locator('canvas').first().waitFor();
+  await until(() => hub.connections(id).length === 1, 'the reloaded board did not join');
+  const current = page.frames().find((f) => f.url() === embed);
+  await current.waitForFunction(() => window.htmlServer.room.me() && window.boardAPI?.getSceneElements().some((e) => e.id === 'other'));
+  await current.goto(base + '/docs');
+  await until(() => !hub.connections(id).length, 'room stayed open after the board left');
 });

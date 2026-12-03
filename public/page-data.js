@@ -34,33 +34,47 @@
     else if (msg?.t === 'data') emit('data', { scope: msg.scope, items: msg.items ?? [], cleared: !!msg.cleared });
     else if (msg?.t === 'closed') { peers = new Map(); emit('peers', []); emit('closed', { code: msg.code, reason: msg.reason, final: msg.final }); }
   }
+  let bridge = null;
+  function connectBridge() {
+    if (!available || bridge) return;
+    const { port1, port2 } = new MessageChannel();
+    port1.onmessage = ({ data }) => {
+      if (data?.htmlServer === 'connected') {
+        bridge = port1;
+        for (const w of waiting.values()) bridge.postMessage(w.message);
+        if (roomAsked) bridge.postMessage({ htmlServer: 'room', op: 'open' });
+      } else if (port1 === bridge) receive(data);
+    };
+    parent.postMessage({ htmlServer: 'connect', load }, '*', [port2]);
+  }
   addEventListener('message', (e) => {
-    const d = e.data;
-    if (e.source !== parent) return;
-    // The bridge has just started listening: what was asked before then may have gone unheard.
-    if (d?.htmlServer === 'data-ready') {
-      for (const w of waiting.values()) parent.postMessage(w.message, '*');
-      if (roomAsked) parent.postMessage({ htmlServer: 'room', op: 'open' }, '*');
-      return;
-    }
+    if (e.source === parent && e.data?.htmlServer === 'data-ready') connectBridge();
+  });
+  addEventListener('pagehide', (event) => {
+    if (event.persisted) return;
+    bridge?.postMessage({ htmlServer: 'disconnect' });
+    bridge?.close();
+  });
+  function receive(d) {
     if (d?.htmlServer === 'room-event') return onRoom(d.msg);
     if (d?.htmlServer !== 'data-result' || !waiting.has(d.id)) return;
     const { resolve, reject, timer } = waiting.get(d.id);
     waiting.delete(d.id); clearTimeout(timer);
     if (d.ok) resolve(d.result); else reject(Object.assign(new Error(d.error), { status: d.status }));
-  });
+  }
   const ask = (op, args = {}) => new Promise((resolve, reject) => {
     if (!available) return reject(Object.assign(new Error('page data is not available here: open the page on its server'), { status: 0 }));
     const id = `${load}:${next++}`, message = { htmlServer: 'data', id, op, ...args };
     const timer = setTimeout(() => { waiting.delete(id); reject(Object.assign(new Error('page data did not answer'), { status: 0 })); }, 15000);
     waiting.set(id, { resolve, reject, timer, message });
-    parent.postMessage(message, '*');
+    bridge?.postMessage(message);
   });
   const openRoom = () => {
     if (!roomAvailable || roomAsked) return;
     roomAsked = true;
-    parent.postMessage({ htmlServer: 'room', op: 'open' }, '*');
+    bridge?.postMessage({ htmlServer: 'room', op: 'open' });
   };
+  connectBridge();
   window.htmlServer = Object.freeze({
     data: Object.freeze({
       available,
@@ -83,7 +97,7 @@
       send(data) {
         if (!roomAvailable) return false;
         openRoom();
-        parent.postMessage({ htmlServer: 'room', op: 'send', data }, '*');
+        bridge?.postMessage({ htmlServer: 'room', op: 'send', data });
         return true;
       },
       peers: () => peerList(),

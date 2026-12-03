@@ -24,7 +24,6 @@ const PREFIX = '/_static/vendor/';
 const CONDITIONS = new Set(['browser', 'module', 'import', 'default']);
 const PACKAGES = new Set(['yjs', 'lib0', 'isomorphic.js']);
 const IMPORT_RE = /(\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)(['"])([^'"\n]+)\2/g;
-const ROOT = fileURLToPath(new URL('..', import.meta.url));
 
 /** Whole files served as they are: package → the paths in it (a path ending in / is a folder, everything in it). */
 const FILES = {
@@ -79,10 +78,10 @@ function resolveBare(spec, from) {
 }
 
 /** The whole files (FILES), as path under /_static/vendor/ → absolute file. */
-function wholeFiles() {
+function wholeFiles(root) {
   const out = new Map();
   for (const [pkg, paths] of Object.entries(FILES)) {
-    const dir = packageDir(pkg, ROOT);
+    const dir = packageDir(pkg, root);
     const walk = (rel) => {
       const abs = join(dir, rel);
       if (statSync(abs).isDirectory()) for (const f of readdirSync(abs)) walk(`${rel.replace(/\/$/, '')}/${f}`);
@@ -98,9 +97,10 @@ let cached = null;
 export function vendorFiles() {
   if (cached) return cached;
   const out = new Map();
-  for (const [path, abs] of wholeFiles()) out.set(path, readFileSync(abs));
+  const root = fileURLToPath(new URL('..', import.meta.url));
+  for (const [path, abs] of wholeFiles(root)) out.set(path, readFileSync(abs));
   const urlOf = (pkg, dir, file) => `${pkg}/${relative(dir, file).split(sep).join('/')}`;
-  const start = resolveBare('yjs', ROOT);
+  const start = resolveBare('yjs', root);
   const queue = [start];
   const seen = new Set();
   while (queue.length) {

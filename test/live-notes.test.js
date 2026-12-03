@@ -57,22 +57,25 @@ const until = async (check, what = 'the condition', ms = 3000) => {
 const frame = (kind, bytes) => { const out = new Uint8Array(bytes.length + 1); out[0] = kind; out.set(bytes, 1); return out; };
 
 /** An editor in a note's room, as the browser's is: its own Yjs document, kept in step. */
-async function open(slug, token) {
+async function open(slug, token, doc = new Y.Doc()) {
   const [s, t] = await req('POST', `/api/artifacts/${slug}/room-ticket`, { token });
   assert.equal(s, 200, JSON.stringify(t));
   const ws = new WebSocket(`${base.replace('http', 'ws')}${t.url}?ticket=${encodeURIComponent(t.ticket)}`, { origin: base });
-  const c = { ws, doc: new Y.Doc(), msgs: [], state: null };
+  const c = { ws, doc, msgs: [], state: null, synced: false };
   c.text = () => c.doc.getText('source').toString();
   c.doc.on('update', (u, origin) => { if (origin !== 'remote' && ws.readyState === 1) ws.send(frame(UPDATE, u)); });
   ws.on('message', (d, binary) => {
     if (!binary) { const m = JSON.parse(d); c.msgs.push(m); if (m.t === 'note') c.state = m; return; }
     const bytes = new Uint8Array(d), body = bytes.subarray(1);
     if (bytes[0] === SYNC1) { const missing = Y.encodeStateAsUpdate(c.doc, body); if (missing.length > 2) ws.send(frame(UPDATE, missing)); }
-    else if (bytes[0] === SYNC2 || bytes[0] === UPDATE) Y.applyUpdate(c.doc, body, 'remote');
+    else if (bytes[0] === SYNC2 || bytes[0] === UPDATE) {
+      Y.applyUpdate(c.doc, body, 'remote');
+      if (bytes[0] === SYNC2) c.synced = true;
+    }
   });
   clients.push(c); // closed after the test, whatever happens to it
   await new Promise((r, j) => { ws.on('open', r); ws.on('error', j); });
-  await until(() => c.state, 'the note');
+  await until(() => c.state && c.synced, 'the note');
   return c;
 }
 const typeAt = (c, at, s) => c.doc.getText('source').insert(at, s);
@@ -171,6 +174,47 @@ test('unsaved changes outlive the server, and are autosaved as a version', async
   assert.equal(await versionText('plan.md', 2), '> draft kept');
   assert.equal(store.one("SELECT note FROM versions v JOIN artifacts a ON a.id = v.artifact_id WHERE a.slug = 'plan.md' AND n = 2").note, 'autosaved');
   await until(() => c.msgs.some((m) => m.t === 'saved' && m.note === 'autosaved'), 'the room to hear it');
+});
+
+test('the last editor can reconnect to the same generation and autosave the latest draft', async () => {
+  attachLiveNotes(roomHub(store), { draftMs: 10, autosaveMs: 500 });
+  await req('PUT', '/api/artifacts/reconnect.md', { token: ann, body: 'A' });
+  const leave = (c) => new Promise((resolve) => { c.ws.once('close', resolve); c.ws.close(); });
+  const a = await open('reconnect.md', ann);
+  await leave(a);
+  typeAt(a, 1, 'B'); // offline in the original document
+  const b = await open('reconnect.md', ann, a.doc);
+  assert.equal(b.state.gen, a.state.gen);
+  await until(() => b.state.unsaved && b.text() === 'AB');
+  await leave(b);
+  const c = await open('reconnect.md', ann);
+  typeAt(c, 2, 'C');
+  await until(() => store.liveDraft(store.find('reconnect.md').id)?.unsaved && c.text() === 'ABC');
+  await leave(c);
+  await until(() => latest('reconnect.md') === 2, 'the final autosave');
+  assert.equal(await versionText('reconnect.md', 2), 'ABC');
+});
+
+test('a pending draft save follows a move and expires with its original page', async () => {
+  const id = store.userForToken(ann).id;
+  attachLiveNotes(roomHub(store), { draftMs: 10, autosaveMs: 200 });
+  for (const name of ['move.md', 'remove.md']) {
+    store.putVersion(id, name, Buffer.from('A'));
+    const c = await open(name, ann);
+    typeAt(c, 1, 'B');
+    await until(() => c.state.unsaved);
+    const closed = new Promise((r) => c.ws.once('close', r));
+    c.ws.close(); await closed;
+  }
+  store.movePages(id, [{ from: 'move.md', to: 'moved.md' }]);
+  store.apply(id, 'remove.md', 'trash');
+  store.apply(id, 'remove.md', 'purge');
+  store.putVersion(id, 'remove.md', Buffer.from('New page'));
+  await until(() => latest('moved.md') === 2);
+  await new Promise((r) => setTimeout(r, 250));
+  assert.equal(await versionText('moved.md', 2), 'AB');
+  assert.equal(latest('remove.md'), 1);
+  assert.equal(store.liveDraft(store.find('remove.md').id), null);
 });
 
 test('only Markdown notes take edits; a synced note and an HTML page refuse them', async () => {

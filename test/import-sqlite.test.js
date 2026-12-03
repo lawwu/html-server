@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { after, afterEach, before, beforeEach, test } from 'node:test';
 import { destinationState, importSqlite } from '../src/import-sqlite.js';
 import { Store } from '../src/store.js';
+import * as Y from 'yjs';
 import { onPostgres, testDatabase } from './fixture.js';
 
 const CLI = new URL('../src/cli.js', import.meta.url).pathname;
@@ -42,6 +43,12 @@ function makeSource(file) {
   s.addComment(a, 'plan.html', 'Yes', null, c.id);
   s.setPageData('plan.html', a, 'shared', 'agenda', ['Lisbon', 'Porto']);
   s.setPageData('plan.html', a, 'mine', 'packed', true);
+  const note = s.find('notes/Café.md'), draft = new Y.Doc();
+  draft.getText('source').insert(0, s.version(note, 1).toString());
+  s.createLiveDraft(note.id, Y.encodeStateAsUpdate(draft), 'draft-gen', 1);
+  draft.getText('source').insert(0, 'Unsaved edits\n');
+  s.saveLiveDraft(note.id, { state: Y.encodeStateAsUpdate(draft), gen: 'draft-gen', base: 1, unsaved: true, by: b });
+  draft.destroy();
   s.setTrackPeople('on');
   s.countView(s.find('plan.html'), 2, ['1.2.3.4', 'Mozilla/5.0'], 'url', b); // bob, signed in
   s.recordApiCall({ client: 'cli', name: 'put', method: 'PUT', route: '/api/artifacts/<slug>', status: 200, userId: a });
@@ -71,7 +78,7 @@ test('a preview checks both sides and imports nothing', { skip: live }, () => {
   const before = fileSha(source);
   const r = importSqlite(source, dest);
   assert.deepEqual([r.applied, r.problems], [false, []]);
-  assert.match(r.report[0], /^source: users 2, teams 1, team_members 2, folder_teams 1, artifacts 5, page_addresses 1, moves 1, versions 6, bundle_files 2, views 1, api_calls 1, api_calls_daily 1, api_calls_user_daily 1, comments 2, page_data 2, tags 1, aliases 1, assets 1, asset_grants 1, meta 3$/);
+  assert.match(r.report[0], /^source: users 2, teams 1, team_members 2, folder_teams 1, artifacts 5, page_addresses 1, moves 1, versions 6, bundle_files 2, views 1, api_calls 1, api_calls_daily 1, api_calls_user_daily 1, comments 2, live_drafts 1, page_data 2, tags 1, aliases 1, assets 1, asset_grants 1, meta 3$/);
   assert.deepEqual(destinationState(dest), { content: {}, settings: [], telemetry: {} });
   assert.equal(fileSha(source), before); // the source is only ever read
 });
@@ -95,6 +102,7 @@ test('--apply keeps everything: users and tokens, ids, addresses, history, bytes
       'SELECT path, team_id, team_only FROM folder_teams ORDER BY path']) {
       assert.deepEqual(rows(dest, sql), rows(src, sql), sql);
     }
+    assert.deepEqual(dest.liveDraft(dest.find('notes/Café.md').id), src.liveDraft(src.find('notes/Café.md').id));
     assert.ok(dest.version(dest.find('raw.html'), 1).equals(RAW)); // byte for byte
     assert.ok(Buffer.from(dest.asset('pic.png').data).equals(PNG));
     assert.ok(dest.canReadAsset(dest.asset('pic.png', { data: false }), null)); // its grant came too: a public note shows it

@@ -624,6 +624,9 @@ body.edit-body { display: flex; flex-direction: column; height: 100vh; height: 1
 .edit-caret span { position: absolute; left: 0; bottom: 100%; background: var(--who); color: #fff; font: 600 11px/1.4 system-ui, sans-serif; padding: 0 4px; border-radius: 3px 3px 3px 0; white-space: nowrap; }
 .edit-mirror { position: absolute; left: -99999px; top: 0; visibility: hidden; white-space: pre-wrap; overflow-wrap: break-word; word-wrap: break-word; }
 .who-list { display: inline-flex; gap: 2px; } .who { width: 24px; height: 24px; border-radius: 50%; color: #fff; display: inline-grid; place-items: center; font: 600 10px system-ui, sans-serif; }
+.edit.watching { grid-template: 1fr / 1fr; }
+.edit.watching .edit-preview { display: none; }
+#local-text { display: block; width: 100%; }
 .edit-preview { min-height: 0; display: flex; } .edit-preview iframe { flex: 1; border: 0; background: var(--bg); }
 .edit-problem { margin: 0; padding: .6rem 1rem; background: color-mix(in srgb, #d14343 12%, var(--bg)); border-bottom: 1px solid var(--line); color: var(--fg); }
 .edit-signin { padding: .6rem 1rem; border-bottom: 1px solid var(--line); }

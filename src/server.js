@@ -22,7 +22,7 @@ import { PageDelivery } from './page-delivery.js';
 import { ApiError, unifiedDiff } from './text.js';
 import { attachRooms, roomHub } from './rooms.js';
 import { vendorFile } from './vendor.js';
-import { buildTypePage, isBuiltInName, renderTemplate, typeDefinition, typeInfo, typeNamed, typedContent, types } from './types.js';
+import { buildTypePage, renderTemplate, typeDefinition, typeInfo, typeNamed, typedContent, types } from './types.js';
 
 const FILE = '(?<slug>[\\p{L}\\p{N}][\\p{L}\\p{N}\\p{M}_.-]*)'; // a page or asset name (see SLUG_RE)
 const SLUG = '(?<slug>[\\p{L}\\p{N}][\\p{L}\\p{N}\\p{M}_./-]*)'; // a page or asset name (see SLUG_RE)
@@ -223,7 +223,7 @@ const CLAIMS_OK = new Set(['me', 'rotateOwnToken', 'claimLink']);
 // the files the sign-in pages need, claim links (they carry their own proof), and the
 // command line's package (npm can't sign in), and bundle files whose scoped,
 // revocable version key is validated by Store before returning any bytes.
-const OPEN_WITH_SSO = new Set(['oidcLogin', 'oidcCallback', 'oidcLogout', 'health', 'static', 'font', 'notFound',
+const OPEN_WITH_SSO = new Set(['oidcLogin', 'oidcCallback', 'oidcLogout', 'health', 'static', 'font', 'vendor', 'notFound',
   'bundleFile', 'claimPage', 'claim', 'claimCallback', 'cliInfo', 'cliLatest', 'cliTarball']);
 
 /**
@@ -280,25 +280,25 @@ const typeSummary = (a, n, { template, ...definition }) => ({ name: a.slug, ...d
 
 /**
  * A page type by name, ready to draw content (renderTemplate): one of the server's own, or
- * a type page this viewer can read, at `version` (default its latest). `pinned`: that
- * version of the page at that address whoever asks, for a page that already holds it.
+ * a type page this viewer can read. A trusted pin grants continued use of its exact version.
  */
-function resolveType(c, name, viewerId, { version, pinned = false } = {}) {
+function resolveType(c, name, viewerId, { version, pin, upgrade = false } = {}) {
   if (types().some((t) => t.name === name)) return { ...typeNamed(name), category: name, builtin: true };
   const lost = () => new ApiError(404, `no page type is named '${name}'; there are ${types().map((t) => t.name).join(', ')}, and the type pages GET /api/types lists`);
-  if (pinned) {
-    const d = typeDefinition(c.store.pinnedVersion(name, version) ?? '');
-    if (!d) {
-      throw new ApiError(409, `this page was made with v${version} of the '${name}' type, which is gone: upload the page's HTML instead`);
-    }
-    return { name, version, category: d.title, ...d };
+  if (pin) {
+    const source = pin.id == null ? null : c.store.artifactById(pin.id);
+    if (!source) throw new ApiError(409, `this page was made with v${pin.version} of the '${name}' type, which is gone: upload the page's HTML instead`);
+    if (upgrade) return resolveType(c, source.slug, viewerId);
+    const definition = typeDefinition(c.store.version(source, pin.version));
+    if (!definition) throw lost();
+    return { ...definition, name, version: pin.version, pin, category: definition.title };
   }
   let a;
   try { a = c.store.readable(name, viewerId); } catch (e) { if (e.status === 404) throw lost(); throw e; }
   const n = version ?? a.latest_version;
   const d = typeDefinition(c.store.version(a, n));
   if (!d) throw a.is_type ? new ApiError(404, `v${n} of '${a.slug}' is not a page type`) : lost();
-  return { ...typeSummary(a, n, d), template: d.template, category: d.title };
+  return { ...typeSummary(a, n, d), template: d.template, category: d.title, pin: { id: a.id, version: n } };
 }
 
 const STATIC_TYPES = { css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8', svg: 'image/svg+xml' };
@@ -957,7 +957,7 @@ const handlers = {
     c.json(200, [...types().map((t) => ({ ...typeInfo(t), builtin: true })), ...own]);
   },
   type(c, { slug }) {
-    const { template, category, ...info } = resolveType(c, slug, c.viewerId(), { version: c.int('v') ?? undefined });
+    const { template, category, pin, ...info } = resolveType(c, slug, c.viewerId(), { version: c.int('v') ?? undefined });
     c.json(200, c.query.get('template') ? { ...info, template } : info);
   },
   async putType(c, { slug }) {
@@ -997,11 +997,12 @@ const handlers = {
       if (body.type != null && body.type !== now.type) throw new ApiError(409, `'${slug}' is a ${now.type} page; make a new page for another type`);
       // And the version of a type page it was made with, until asked to move: someone else's
       // change to a template shouldn't redraw this page, or refuse its content, unasked.
-      type = isBuiltInName(now.type) || body.type_version === 'latest' ? resolveType(c, now.type, u.id)
-        : resolveType(c, now.type, u.id, { version: now.type_version, pinned: true });
+      const upgrade = body.type_version === 'latest';
+      type = resolveType(c, now.type, u.id, { pin: c.store.typePin(a, a.latest_version), upgrade, version: upgrade ? undefined : now.type_version });
     } else if (typeof body.type !== 'string') throw new ApiError(400, `say which type the new page is: {"type": "${types()[0]?.name}", "content": {...}} (GET /api/types lists them)`);
     else type = resolveType(c, body.type, u.id);
     const res = c.store.putVersion(u.id, slug, renderTemplate(type, body.content), {
+      typePin: type.pin,
       create: c.req.method === 'POST',
       note: c.query.get('note') || c.req.headers['x-note'] || '',
       ...c.uploadAccess(),

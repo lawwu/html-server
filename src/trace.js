@@ -5,9 +5,8 @@
 // written ~, and anything the session kept for itself (API request copies, file snapshots,
 // hook bookkeeping, subagents' own turns) is left out.
 import { homedir } from 'node:os';
-import { MAX_CONTENT_BYTES } from './types.js';
+import { MAX_CONTENT_BYTES, scriptJson, typeNamed } from './types.js';
 
-const BUDGET = MAX_CONTENT_BYTES - 64 * 1024; // room for the page's own JSON escaping
 const TEXT_MAX = 60000; // the schema's maxLength for text and results
 
 const clip = (s, n) => (s.length <= n ? s : `${s.slice(0, n)}\n… (${(s.length - n).toLocaleString('en-US')} more characters)`);
@@ -136,7 +135,8 @@ export function traceFromTranscript(jsonl, { title, home = homedir(), limit = 40
     for (const k of ['text', 'summary', 'input', 'result']) if (e[k] != null) e[k] = tilde(e[k]);
   }
 
-  const named = title ?? customTitle ?? oneLine(firstPrompt ?? 'Agent session', 120);
+  firstPrompt = tilde(firstPrompt);
+  const named = tilde(title ?? customTitle) ?? oneLine(firstPrompt ?? 'Agent session', 120);
   const content = {
     title: oneLine(named, 200),
     ...(firstPrompt && named !== firstPrompt ? { subtitle: oneLine(firstPrompt, 300) } : {}),
@@ -157,7 +157,17 @@ export function traceFromTranscript(jsonl, { title, home = homedir(), limit = 40
 
 /** Shorten tool output, then inputs and thinking, until the content fits in a page. */
 function fit(content, limit) {
-  const size = () => Buffer.byteLength(JSON.stringify(content));
+  const schema = typeNamed('trace').schema;
+  const eventSchema = schema.properties.events;
+  // Apply the same field limits as the renderer, including optional transcript metadata.
+  function fitStrings(record, properties) {
+    for (const [key, value] of Object.entries(record)) {
+      const max = properties[key]?.maxLength;
+      if (max && typeof value === 'string' && value.length > max) record[key] = value.slice(0, max - 1) + '…';
+    }
+  }
+  fitStrings(content.session, schema.properties.session.properties);
+  const size = () => Buffer.byteLength(scriptJson(content));
   const cut = (n, thinking = false) => {
     for (const e of content.events) {
       for (const k of ['result', 'input', ...(thinking && e.kind === 'thinking' ? ['text'] : [])]) {
@@ -165,15 +175,26 @@ function fit(content, limit) {
       }
     }
   };
+  limit = Math.max(0, Math.min(limit, 64000));
   cut(limit);
   for (const e of content.events) if (e.text?.length > TEXT_MAX) { e.text = clip(e.text, TEXT_MAX - 100); e.truncated = true; }
+  for (const e of content.events) fitStrings(e, eventSchema.items.properties);
   // Thinking is cut only once tool output is down to a few lines.
-  for (let n = limit; size() > BUDGET && n > 200; n = Math.floor(n / 2)) cut(n, n <= 1000);
+  for (let n = limit; size() > MAX_CONTENT_BYTES && n > 200; n = Math.floor(n / 2)) cut(n, n <= 1000);
   // Still too big: keep the most recent events, saying so.
-  if (size() > BUDGET) {
-    const dropped = [];
-    while (size() > BUDGET && content.events.length > 1) dropped.push(content.events.shift());
-    content.events.unshift({ kind: 'note', text: `The first ${dropped.length} events are left out: the whole session is too long for one page.` });
+  if (content.events.length > eventSchema.maxItems || size() > MAX_CONTENT_BYTES) {
+    const events = content.events;
+    const omission = (count) => ({ kind: 'note', text: `The first ${count} events are left out: the whole session is too long for one page.` });
+    // Reserve the longest possible omission notice and keep the largest suffix that fits.
+    content.events = [omission(events.length)];
+    let bytes = size(), first = events.length;
+    while (first > 0 && events.length - first + 1 < eventSchema.maxItems) {
+      const next = Buffer.byteLength(scriptJson(events[first - 1])) + 1;
+      if (bytes + next > MAX_CONTENT_BYTES) break;
+      bytes += next;
+      first--;
+    }
+    content.events = [omission(first), ...events.slice(first)];
   }
   return content;
 }

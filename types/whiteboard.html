@@ -97,7 +97,7 @@ window.EXCALIDRAW_ASSET_PATH = new URL('../../@excalidraw/excalidraw/dist/', doc
     const full = [], skeletons = [];
     for (const v of values) {
       if (!v || typeof v !== 'object' || typeof v.type !== 'string') continue;
-      if (typeof v.z === 'number' && v.id) zOf.set(v.id, v.z);
+      if (whole && typeof v.z === 'number' && v.id) zOf.set(v.id, v.z);
       (isFull(v) ? full : skeletons).push(strip(v));
     }
     const made = fromSkeletons(skeletons, [...context, ...full]);
@@ -125,7 +125,8 @@ window.EXCALIDRAW_ASSET_PATH = new URL('../../@excalidraw/excalidraw/dist/', doc
 
   // --- the board in this browser, and what has been written ------------------------------
   let api = null, canWrite = false, seeded = true, applying = false;
-  const sent = new Map(); // id -> `${version}:${versionNonce}:${z}` last written or read, so only changes are written
+  const stored = new Map(); // element id -> last known page-data row
+  const sent = new Map(); // signature of the element as stored (or in the initial layout)
   const sig = (e) => `${e.version}:${e.versionNonce}:${zOf.get(e.id)}`;
   const remember = (els) => { for (const e of els) sent.set(e.id, sig(e)); };
 
@@ -135,12 +136,13 @@ window.EXCALIDRAW_ASSET_PATH = new URL('../../@excalidraw/excalidraw/dist/', doc
     try { api.updateScene({ elements: els }); } finally { applying = false; }
   }
 
-  let pushTimer = null, pushing = Promise.resolve();
+  let pushTimer = null, pushing = Promise.resolve(), buffered = null;
   function schedulePush() {
-    if (!canWrite || pushTimer) return;
+    if (!canWrite || buffered || pushTimer) return;
     pushTimer = setTimeout(() => { pushTimer = null; pushing = pushing.then(push).catch(() => {}); }, 150);
   }
   async function push() {
+    if (!canWrite || buffered || !api) return;
     const els = api.getSceneElementsIncludingDeleted();
     normalizeZ(els);
     // Made and removed here before anyone saw it: nothing to tell.
@@ -148,12 +150,18 @@ window.EXCALIDRAW_ASSET_PATH = new URL('../../@excalidraw/excalidraw/dist/', doc
     if (!changed.length) return;
     // The first change to a board still showing its published layout writes all of it.
     if (!seeded) { changed = els.filter((e) => !e.isDeleted); seeded = true; }
-    const items = changed.map((e) => ({ key: KEY + e.id, value: { ...e, z: zOf.get(e.id) } }));
-    for (const e of changed) sent.set(e.id, sig(e));
+    const items = changed.map((e) => ({ key: KEY + e.id, value: { ...e, z: zOf.get(e.id) }, ifRev: stored.get(e.id)?.rev ?? 0 }));
     try {
-      for (let i = 0; i < items.length; i += BATCH) await hs.data.setMany(items.slice(i, i + BATCH), { scope: 'shared' });
+      for (let i = 0; i < items.length; i += BATCH) {
+        const batch = items.slice(i, i + BATCH);
+        const rows = await hs.data.setMany(batch, { scope: 'shared' });
+        // The room may already have delivered this write or a subsequent edit.
+        for (const [j, row] of rows.entries()) {
+          if ((stored.get(row.value.id)?.rev ?? 0) === batch[j].ifRev) record(row);
+        }
+      }
     } catch (err) {
-      for (const e of changed) sent.delete(e.id); // tried again with the next change
+      if (err.status === 409) { await refresh(); return; }
       if (err.status === 401 || err.status === 403) { setWritable(false, 'You can no longer change this board.'); return; }
       banner(`Not saved: ${err.message}`, 5000);
     }
@@ -165,24 +173,73 @@ window.EXCALIDRAW_ASSET_PATH = new URL('../../@excalidraw/excalidraw/dist/', doc
     const before = api.getSceneElementsIncludingDeleted();
     const current = new Map(before.map((e) => [e.id, e]));
     const incoming = toElements(values, before, false);
+    const raw = new Map(values.map((v) => [v.id, v]));
     let any = false;
     for (const inc of incoming) {
       const have = current.get(inc.id);
+      const value = raw.get(inc.id);
+      if (have?.version === inc.version && have.versionNonce === inc.versionNonce && typeof value?.z === 'number') zOf.set(inc.id, value.z);
       if (!have || inc.version > have.version || (inc.version === have.version && inc.versionNonce < have.versionNonce)) {
         current.set(inc.id, inc); any = true;
-        if (isFull(values.find((v) => v.id === inc.id))) sent.set(inc.id, sig(inc)); // what the data holds already
+        if (typeof value?.z === 'number') zOf.set(inc.id, value.z);
       }
     }
     const els = ordered([...current.values()]);
-    if (!any && els.every((e, i) => e === before[i])) return;
-    show(els);
+    if (any || els.some((e, i) => e !== before[i])) show(els);
     schedulePush(); // skeletons turned into elements, or z settled: written back once
   }
 
   function removeKeys(ids) {
     const gone = new Set(ids);
-    for (const id of ids) { sent.delete(id); zOf.delete(id); }
+    for (const id of ids) { sent.delete(id); zOf.delete(id); stored.delete(id); }
     show(api.getSceneElementsIncludingDeleted().filter((e) => !gone.has(e.id)));
+  }
+
+  const elementRows = (rows) => rows.filter((r) => r.key.startsWith(KEY) && r.value && typeof r.value === 'object');
+  function record(row) {
+    const id = row.key.slice(KEY.length), v = row.value;
+    stored.set(id, row);
+    if (isFull(v) && typeof v.z === 'number') sent.set(id, `${v.version}:${v.versionNonce}:${v.z}`);
+    else sent.delete(id);
+    return { ...v, id };
+  }
+
+  function applyData({ items, cleared }) {
+    if (cleared) return removeKeys(api.getSceneElementsIncludingDeleted().map((e) => e.id));
+    // A batch can address the same key more than once. Apply its final state.
+    const latest = [...new Map(items.map((r) => [r.key, r])).values()];
+    const gone = latest.filter((r) => r.deleted && r.key.startsWith(KEY)).map((r) => r.key.slice(KEY.length));
+    if (gone.length) removeKeys(gone);
+    const rows = elementRows(latest).filter((r) => r.rev !== stored.get(r.key.slice(KEY.length))?.rev);
+    if (rows.length) { seeded = true; merge(rows.map(record)); }
+  }
+
+  // Subscribe first, then reconcile a snapshot with events that arrive while it is in flight.
+  async function refresh() {
+    const events = buffered = [];
+    let ok = false;
+    try {
+      const rows = elementRows(await hs.data.list({ scope: 'shared' }));
+      if (buffered !== events) return;
+      const ids = new Set(rows.map((row) => row.key.slice(KEY.length)));
+      const gone = [...stored.keys()].filter((id) => !ids.has(id));
+      if (gone.length) removeKeys(gone);
+      // A deleted and recreated key can have the same revision but a different value.
+      const changed = rows.filter((r) => {
+        const previous = stored.get(r.key.slice(KEY.length));
+        return previous?.rev !== r.rev || JSON.stringify(previous.value) !== JSON.stringify(r.value);
+      });
+      if (changed.length) { seeded = true; merge(changed.map(record)); }
+      ok = true;
+    } catch (err) {
+      if (buffered === events) banner(`Couldn't refresh the board: ${err.message}`);
+    } finally {
+      if (buffered === events) {
+        buffered = null;
+        for (const event of events) applyData(event);
+        if (ok) schedulePush();
+      }
+    }
   }
 
   // --- who else is here ------------------------------------------------------------------
@@ -259,8 +316,7 @@ window.EXCALIDRAW_ASSET_PATH = new URL('../../@excalidraw/excalidraw/dist/', doc
       setWritable(false, `Couldn't load the board: ${err.message}`);
       return;
     }
-    const valuesOf = (list) => list.filter((i) => i.key.startsWith(KEY) && i.value && typeof i.value === 'object').map((i) => ({ ...i.value, id: i.value.id ?? i.key.slice(KEY.length) }));
-    const values = valuesOf(items);
+    const values = elementRows(items).map(record);
     seeded = values.length > 0 || !published.length;
     initial = { elements: ordered(toElements(seeded ? values : published)), scrollToContent: true };
     canWrite = !!(await hs.viewer().catch(() => null));
@@ -270,8 +326,7 @@ window.EXCALIDRAW_ASSET_PATH = new URL('../../@excalidraw/excalidraw/dist/', doc
     // What the data already holds, as it is, needn't be written again; skeletons turned into
     // elements, and elements without a z, are written back once by someone who may.
     const els = api.getSceneElementsIncludingDeleted();
-    const stored = new Map(values.filter((v) => isFull(v) && typeof v.z === 'number').map((v) => [v.id, v]));
-    if (seeded) { remember(els.filter((e) => stored.get(e.id)?.version === e.version && stored.get(e.id)?.versionNonce === e.versionNonce)); schedulePush(); }
+    if (seeded) schedulePush();
     else { normalizeZ(els); remember(els); }
     if (canWrite) prune(items);
 
@@ -283,23 +338,20 @@ window.EXCALIDRAW_ASSET_PATH = new URL('../../@excalidraw/excalidraw/dist/', doc
         collaborators.set(from, { ...c, pointer: Array.isArray(data?.p) ? { x: +data.p[0] || 0, y: +data.p[1] || 0, tool: 'pointer' } : undefined, button: data?.b === 'down' ? 'down' : 'up', selectedElementIds: sel });
         drawPeers();
       });
-      hs.room.on('data', ({ scope, items: changed, cleared }) => {
-        if (scope !== 'shared') return;
-        if (cleared) return removeKeys(api.getSceneElementsIncludingDeleted().map((e) => e.id));
-        const gone = changed.filter((i) => i.deleted && i.key.startsWith(KEY)).map((i) => i.key.slice(KEY.length));
-        if (gone.length) removeKeys(gone);
-        const incoming = valuesOf(changed.filter((i) => !i.deleted));
-        if (incoming.length) { seeded = true; merge(incoming); }
+      hs.room.on('data', (event) => {
+        if (event.scope !== 'shared') return;
+        if (buffered) buffered.push(event);
+        else applyData(event);
       });
       hs.room.on('closed', ({ final }) => banner(final ? 'You can no longer see this board live.' : 'Reconnecting…'));
-      hs.room.on('open', () => banner(canWrite ? '' : 'Sign in to change this board.'));
+      hs.room.on('open', () => { banner(canWrite ? '' : 'Sign in to change this board.'); refresh(); });
     }
   }
 
   /** Removed elements are kept a day, so everyone sees them go, then their keys are freed (a page keeps up to 1,000). */
   function prune(items) {
     const day = Date.now() - 24 * 3600 * 1000;
-    const old = items.filter((i) => i.key.startsWith(KEY) && i.value?.isDeleted && (i.value.updated ?? 0) < day).map((i) => ({ key: i.key, delete: true }));
+    const old = items.filter((i) => i.key.startsWith(KEY) && i.value?.isDeleted && (i.value.updated ?? 0) < day).map((i) => ({ key: i.key, delete: true, ifRev: i.rev }));
     for (let i = 0; i < old.length; i += BATCH) hs.data.setMany(old.slice(i, i + BATCH), { scope: 'shared' }).catch(() => {});
   }
 

@@ -135,6 +135,7 @@ test('rooms on a Durable Object: a live note survives the object hibernating', a
   // Hibernation: memory goes, the storage and the sockets stay.
   store = openWorkerStore(storage, env);
   rooms = open(store);
+  assert.throws(() => roomHub(store).redeem(t.ticket, 'n.md'), /has been used/);
   ws.sent.length = 0;
   rooms.message(ws, frame(SYNC1, Y.encodeStateVector(new Y.Doc())));
   const back = new Y.Doc();

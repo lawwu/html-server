@@ -1467,6 +1467,17 @@ test('page types of your own: a type page, pages made from it pinned to its vers
   assert.match((await send('bob/w51.html', { type: T, content: week }, bob))[1].error, /no page type is named/);
   [s, t] = await send('bob/w50.html', { content: { title: 'Week 50', items: [] } }, bob);
   assert.deepEqual([s, t.type_version], [200, 2]);
+  // Server-made copies and restores keep the verified pin. A plain upload has no grant.
+  const editor = store.userForToken(bob).id;
+  store.duplicate(editor, 'bob/w50.html', 'bob/copy.html');
+  const copy = store.find('bob/copy.html');
+  assert.deepEqual({ ...store.typePin(copy, 1) }, { ...store.typePin(store.find('bob/w50.html'), 1) });
+  const original = store.version(copy, 1);
+  store.putVersion(editor, copy.slug, original);
+  assert.equal(store.typePin(copy, 2), null);
+  assert.equal((await send(copy.slug, { content: { title: 'copy', items: [] } }, bob))[0], 404);
+  store.restoreVersion(editor, copy.slug, 1);
+  assert.equal((await send(copy.slug, { content: { title: 'restored', items: [] } }, bob))[0], 200);
   // Gone for good, a pinned page says how to go on.
   await req('DELETE', `/api/artifacts/${T}?purge=1`, { token: admin });
   assert.match((await send('bob/w50.html', { content: { title: 'Week 50', items: [] } }, bob))[1].error, /v2 of the 'templates\/report\.html' type, which is gone: upload the page's HTML/);

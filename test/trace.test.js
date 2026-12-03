@@ -30,6 +30,7 @@ const TRANSCRIPT = [
 test('a Claude Code transcript becomes trace content', () => {
   const c = traceFromTranscript(TRANSCRIPT, { home: '/home/me' });
   assert.equal(c.title, 'Fix the test');
+  assert.doesNotMatch(JSON.stringify(c), /\/home\/me/);
   assert.deepEqual(c.session, { agent: 'Claude Code 2.1.0', model: 'claude-opus-5-5', project: '~/app', branch: 'fix/x', started: at(1), ended: at(10), id: 'abc' });
   assert.deepEqual(c.totals, { input: 15, output: 300, cache_read: 3000, cache_write: 600, tool_calls: 2, turns: 1, cost_usd: 0.46 });
   assert.deepEqual(c.events.map((e) => e.kind), ['user', 'thinking', 'tool', 'tool', 'assistant', 'note']);
@@ -60,4 +61,16 @@ test('a session too long for a page is shortened to fit', () => {
   validateContent(c, typeNamed('trace').schema);
   assert.equal(typeNamed('trace').example.events.length > 5, true);
   validateContent(typeNamed('trace').example, typeNamed('trace').schema);
+});
+
+test('HTML-heavy transcripts and long sessions publish within the trace schema', () => {
+  const html = Array.from({ length: 8 }, () => user(1, '<'.repeat(57000))).join('\n');
+  const many = Array.from({ length: 5001 }, (_, i) => user(1, String(i))).join('\n');
+  for (const transcript of [html, many]) {
+    const content = traceFromTranscript(transcript);
+    const published = typedContent(renderTyped('trace', content)).content;
+    assert.match(published.events[0].text, /events are left out/);
+    assert.equal(published.events.at(-1).kind, 'user');
+  }
+  assert.equal(traceFromTranscript(user(1, '/home/me/a'), { home: '/home/me' }).title, '~/a');
 });
