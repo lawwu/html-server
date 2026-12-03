@@ -1,11 +1,11 @@
 # Page types
 
-## Slides, dashboards and whiteboards
+## Slides, dashboards, traces and whiteboards
 
 A page type is a ready-made page that draws a small JSON document, its **content**. You
 (or an agent) write only the content; the server writes the page from the type's template.
 A deck or a dashboard is then a few kilobytes of JSON instead of a whole HTML page, every
-one looks the same, and changing it sends only the new content. Three ship with HTML Server,
+one looks the same, and changing it sends only the new content. Four ship with HTML Server,
 and you can [make your own](#make-your-own-type):
 
 - **`slides`**: a deck shown one slide at a time, scaled to the window. ← → (or space, or a
@@ -16,6 +16,10 @@ and you can [make your own](#make-your-own-type):
 - **`dashboard`**: headline `tiles` (a value, its change, and whether that's good), bar and
   line `charts` (up to four series, each with a table of its values underneath), sortable
   `tables`, `notes`, and the `sources` behind the numbers.
+- **`trace`**: a coding agent's session: the person's messages, the agent's replies and
+  `thinking`, and `tool` calls that open to their input and result, with times, tokens and
+  cost. `html-server new trace NAME --from SESSION.jsonl` makes one from a Claude Code
+  transcript. See [Agent traces](traces.md).
 - **`whiteboard`**: an Excalidraw board people draw on together, live, seeing each other's
   cursors. Its content is a title and an optional
   starting layout. The board itself is [page data](page-data.md), so it changes element by
@@ -42,7 +46,7 @@ the content is ever drawn as markup. A page keeps its type; `title`, `descriptio
 1 MB. Over MCP: `list_page_types`, `create_from_type`, `get_page_content` and
 `update_page_content`; over HTTP, `GET /api/types` and `/api/artifacts/<name>/content`.
 Use `GET` to read, `POST` to create only if the name is free, and `PUT` to publish or update. Each type's example is in the gallery
-(`/gallery/type-slides.html`, `/gallery/type-dashboard.html`).
+(`/gallery/type-slides.html`, `/gallery/type-dashboard.html`, `/gallery/type-trace.html`).
 
 ## Make your own type
 
