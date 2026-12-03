@@ -5,7 +5,7 @@ the page, and a page can be set so that only they and admins read it. A page sti
 and belongs to at most one team.
 
 ```bash
-html-server team create docs                     # an admin makes the team
+html-server team create docs                     # as a regular user on a server with open team creation
 html-server team add docs alice --maintainer     # a maintainer also adds and removes members
 html-server team add docs bob                    # alice can run this too
 html-server put runbook.html --team docs --team-only   # only the team (and admins) read it; its members edit it
@@ -16,6 +16,21 @@ html-server teams                                # the teams you're in; `team sh
 ```
 
 ## Page visibility and permissions
+
+**Who makes a team.** By default, a regular user can create a team and becomes its first
+maintainer. To restrict creation to admins on a Node server, run the following command.
+
+```bash
+html-server config teams admin      # `config teams anyone` turns it back; `config` shows the setting
+```
+
+On Cloudflare, set the Worker binding `HTML_SERVER_TEAM_CREATION` to `admin`
+before deploying. See the [Cloudflare guide](cloudflare.md#team-creation).
+
+Team names are first come, first served, like page names, so a refused name tells you a
+team of that name exists. An admin's own `team create` starts with no members, since
+admins make teams for other people. A team is deleted by one of its maintainers or an
+admin (`team delete docs`).
 
 | Visibility | Who reads the page | Who adds versions |
 | --- | --- | --- |
@@ -42,8 +57,8 @@ html-server teams                                # the teams you're in; `team sh
   and for every `team` page of a team that someone leaves or is removed from, or whose
   member's account is deleted (an admin's account: every `team` page).
 - **Leaving and deleting.** A team can't be called `none`. A member can leave (`team remove docs bob`, as bob); pages
-  they own stay the team's until they take them back. Deleting a team (`team delete`, an
-  admin) keeps its pages: the `team` ones become private, the rest lose their team.
+  they own stay the team's until they take them back. Deleting a team (`team delete`, one of
+  its maintainers or an admin) keeps its pages: the `team` ones become private, the rest lose their team.
 - **Files.** A `team` page shows its owner's images and PDFs to the team's members, as a
   public page shows them to everyone.
 - **Sync and import:** `sync DIR --team docs [--team-only]` and `import` set the team on
@@ -77,9 +92,13 @@ html-server team folder handbook none            # take the folder back
   readers: pages already there are untouched, and a page moved in or out keeps its team
   and visibility. `team adopt` gives the team your own pages in the folder that have no
   team, wherever that folder’s team governs. Their visibility stays the same.
-- **Who gives a folder to a team:** an admin; or a maintainer of the team, when nobody
-  outside the team has pages in the folder. Replacing another team’s assignment or
-  assigning a folder inside another team’s folder also requires maintaining that team.
+- **Claiming a folder.** A maintainer can assign a folder to their team when they own every
+  page in its subtree, including pages in the trash. If another publisher owns a page there,
+  ask an admin to assign the folder. With open team creation the folder must also contain at
+  least one active page. With admin-only creation a maintainer may claim an empty folder.
+  A maintainer can change the default visibility on a folder already assigned to their team,
+  even before its first upload. Replacing another team's assignment or assigning a folder
+  inside another team's folder also requires maintaining that team. Admins can assign any folder.
 - The folder's page says whose it is, and `team show` lists a team's folders. Over HTTP:
   `POST /api/folders/team?folder=handbook&to=docs` (`&team_only=1`; `&to=` takes it back)
   and `POST /api/folders/adopt?folder=handbook`.

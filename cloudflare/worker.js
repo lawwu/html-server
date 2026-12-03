@@ -11,9 +11,8 @@ import { Readable } from 'node:stream';
 import { DurableObject } from 'cloudflare:workers';
 import { setGitHubSignIn, setPublicUrl, setSso, setUploadLimits } from '../src/config.js';
 import { handleRequest } from '../src/server.js';
-import { Store } from '../src/store.js';
 import { readBody } from './body.js';
-import { DurableSqlite } from './sqlite.js';
+import { openWorkerStore } from './sqlite.js';
 
 const ROW_LIMIT = Math.floor(1.9 * 1024 * 1024); // under the 2 MB row limit, leaving room for the row's other columns
 setUploadLimits({ body: ROW_LIMIT, asset: ROW_LIMIT });
@@ -22,15 +21,10 @@ const TOO_BIG = `too big: this server takes up to ${+(ROW_LIMIT / 1024 / 1024).t
 export class HtmlServer extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
-    this.store = new Store(new DurableSqlite(ctx.storage));
     setGitHubSignIn(env); // the Worker's GitHub OAuth app secrets: GitHub sign-in for claim links
     setSso(env); // OIDC_ISSUER, OIDC_CLIENT_ID, OIDC_CLIENT_SECRET…: single sign-on
     setPublicUrl(env); // HTML_SERVER_PUBLIC_URL: the address people use, if a proxy in front changes it
-    // The first admin: on a new deployment, the user named ADMIN_NAME (default "admin")
-    // gets the token in the ADMIN_TOKEN secret (`html-server deploy cloudflare` sets both).
-    if (env.ADMIN_TOKEN && !this.store.one('SELECT 1 AS x FROM users LIMIT 1')) {
-      this.store.createUser(env.ADMIN_NAME || 'admin', true, { token: env.ADMIN_TOKEN });
-    }
+    this.store = openWorkerStore(ctx.storage, env);
   }
 
   async fetch(request) {

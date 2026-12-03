@@ -7,9 +7,8 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { readBody } from '../cloudflare/body.js';
-import { DurableSqlite } from '../cloudflare/sqlite.js';
+import { openWorkerStore } from '../cloudflare/sqlite.js';
 import { secretNames } from '../src/deploy.js';
-import { Store } from '../src/store.js';
 
 function fakeStorage() {
   const db = new DatabaseSync(':memory:');
@@ -36,9 +35,7 @@ function fakeStorage() {
 }
 
 test('the store runs on a Durable Object-shaped database', () => {
-  const store = new Store(new DurableSqlite(fakeStorage()));
-  const token = store.createUser('ann', true, { token: 'ak_given' });
-  assert.equal(token, 'ak_given');
+  const store = openWorkerStore(fakeStorage(), { ADMIN_NAME: 'ann', ADMIN_TOKEN: 'ak_given' });
   const ann = store.userForToken('ak_given');
   assert.equal(ann.name, 'ann');
 
@@ -59,6 +56,22 @@ test('the store runs on a Durable Object-shaped database', () => {
   store.apply(ann.id, 'trip.html', 'trash');
   store.apply(ann.id, 'trip.html', 'purge'); // versions cascade away
   assert.equal(store.one('SELECT COUNT(*) AS n FROM versions WHERE artifact_id NOT IN (SELECT id FROM artifacts)').n, 0);
+});
+
+test('Worker team creation policy applies to existing users and survives a restart', () => {
+  const storage = fakeStorage();
+  const initial = openWorkerStore(storage, {});
+  assert.equal(initial.teamCreation, 'anyone');
+  const user = initial.userForToken(initial.createUser('ann'));
+
+  const restricted = openWorkerStore(storage, { HTML_SERVER_TEAM_CREATION: 'admin' });
+  assert.throws(() => restricted.createTeam(user, 'docs'), /only an admin makes teams/);
+  assert.equal(openWorkerStore(storage, {}).teamCreation, 'admin');
+  assert.throws(() => openWorkerStore(storage, { HTML_SERVER_TEAM_CREATION: 'invalid' }), /teams must be one of/);
+  assert.equal(openWorkerStore(storage, {}).teamCreation, 'admin');
+
+  const reopened = openWorkerStore(storage, { HTML_SERVER_TEAM_CREATION: 'anyone' });
+  assert.equal(reopened.createTeam(user, 'docs').role, 'maintainer');
 });
 
 test('a request over the upload limit is refused before it is read, with or without a Content-Length', async () => {

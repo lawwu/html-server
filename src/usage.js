@@ -14,9 +14,10 @@ Run the server (on this machine, straight to the database):
   reset-token NAME [--save]              new token for a user who lost theirs; pages are kept
   backup [PATH] [--keep N]               snapshot the database (safe while serving); default: ${backupDir}
                                         --keep N: then delete all but the newest N backups there
-  config [usernames name|email] [editing owner|open] [email-domains DOMAIN,...|any]
-                                        show or change this deployment's settings; email-domains: where
-                                        email usernames may be (any: anywhere)
+  config [usernames name|email] [editing owner|open] [teams anyone|admin] [email-domains DOMAIN,...|any]
+                                        show or change this deployment's settings; teams: who makes teams
+                                        (anyone signed in, or admins only); email-domains: where email
+                                        usernames may be (any: anywhere)
   import-sqlite PATH [--apply] [--replace-telemetry]
                                         move a SQLite database into the PostgreSQL DATABASE_URL names:
                                         a preview unless --apply; never into a database already in use
@@ -67,7 +68,9 @@ Use a running server:
                                         make a folder a team's (an admin, or a maintainer of the team): only its
                                         members add pages there, and a new page is the team's (--team-only: and
                                         theirs alone to read). adopt: give that team your pages already in it
-  team create TEAM | team delete TEAM   (admin) make or delete a team
+  team create TEAM                       regular users become the first maintainer. An admin's team starts empty.
+                                        Only admins can create teams when config teams is set to admin.
+  team delete TEAM                       delete a team you maintain (admins can delete any team)
   team add TEAM USER [--maintainer] | team remove TEAM USER
                                         (a maintainer of the team, or an admin) its members; --maintainer: may do this too
   pin NAME | unpin NAME                 feature a page at the top of the home page (owner or admin)

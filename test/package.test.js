@@ -42,6 +42,13 @@ function unpack(data, name) {
   return join(out, 'package');
 }
 
+test('the Worker can load the CLI package module without a filesystem URL', async () => {
+  const source = readFileSync(join(ROOT, 'src', 'package.js'));
+  // A data URL, like the Worker module URL, cannot resolve a relative filesystem path.
+  const workerModule = await import(`data:text/javascript;base64,${source.toString('base64')}`);
+  assert.equal(typeof workerModule.cliPackage, 'function');
+});
+
 test('the tarball holds what `npm pack` would, under package/, with the bin executable and no PostgreSQL driver', () => {
   const packed = JSON.parse(execFileSync('npm', ['pack', '--dry-run', '--json', '--ignore-scripts'], { cwd: ROOT, encoding: 'utf8' }));
   assert.deepEqual(packageFiles(), packed[0].files.map((f) => f.path).sort());

@@ -10,7 +10,7 @@ import {
   API_CALL_RETENTION_DAYS, ASSET_TYPES, BOT_UA_RE, CLAIM_LINK_MINUTES, CLIENT_KINDS, GITHUB_LOGIN_RE, MAX_ASSET_BYTES, MAX_TAGS_PER_PAGE, SEARCH_WEIGHTS, TAG_RE, DEFAULT_EDITING, DEFAULT_USERNAMES, DEFAULT_VISIBILITY, EDITING_MODES, MASK_EMAILS_FOR_ANONYMOUS, MAX_COMMENT_CHARS,
   DATA_SCOPES, LIST_LIMIT, MAX_DATA_PAGE_BYTES, MAX_DATA_READER_KEYS, MAX_DATA_SHARED_KEYS, MAX_DATA_VALUE_BYTES,
   PAGE_EXT_RE, POPULAR_WEEKS, SEARCH_SORT, SLUG_HINT, SLUG_RE, SORTS, USERNAME_RULES,
-  TEAM_NAME, TEAM_ROLES, VIEW_REPORT_DAYS, VISIBILITIES,
+  DEFAULT_TEAM_CREATION, TEAM_CREATION, TEAM_NAME, TEAM_ROLES, VIEW_REPORT_DAYS, VISIBILITIES,
 } from './config.js';
 import { isPagePath, pageUrl, parentPath, validatePath } from './paths.js';
 import { ACTIVE, NONE, PURGED, TRASHED, transition } from './lifecycle.js';
@@ -788,6 +788,13 @@ export class Store {
     this.setSetting('editing', mode);
   }
 
+  /** Who makes teams (`config teams anyone|admin`): anyone signed in, or admins only. */
+  get teamCreation() { return this.setting('team_creation', DEFAULT_TEAM_CREATION); }
+  setTeamCreation(mode) {
+    if (!TEAM_CREATION.includes(mode)) throw new ApiError(400, `teams must be one of ${TEAM_CREATION.join(', ')}`);
+    this.setSetting('team_creation', mode);
+  }
+
   /**
    * Whether the People stats are being gathered (`config track-people on|off`, off unless
    * turned on): who viewed each page while signed in, and each user's API totals once the
@@ -863,17 +870,26 @@ export class Store {
     for (const { id } of this.all("SELECT id FROM artifacts WHERE team_id = ? AND visibility = 'team'", teamId)) this.replaceShare(id);
   }
 
-  /** Make a team (admins). It starts with no members. */
+  /**
+   * Make a team: anyone signed in, or admins only where the deployment says so (teamCreation).
+   * Whoever makes it is its first maintainer; an admin's starts with no members, since they
+   * make teams for other people.
+   */
   createTeam(user, name) {
-    if (!user.is_admin) throw new ApiError(403, 'admin only');
+    if (!user.is_admin && this.teamCreation !== 'anyone') throw new ApiError(403, 'only an admin makes teams on this server');
     const n = String(name ?? '').trim().toLowerCase();
     if (!TEAM_NAME.re.test(n)) throw new ApiError(400, `a team's name must be ${TEAM_NAME.hint}`);
     if (n === 'none') throw new ApiError(400, "'none' means no team (team page PAGE none): pick another name");
+    let id;
     try {
-      this.run('INSERT INTO teams (name, created_at) VALUES (?, ?)', n, now());
+      id = Number(this.run('INSERT INTO teams (name, created_at) VALUES (?, ?)', n, now()).lastInsertRowid);
     } catch (e) {
       if (/UNIQUE/.test(e.message) || e.sqlState === '23505') throw new ApiError(409, `team '${n}' already exists`);
       throw e;
+    }
+    if (!user.is_admin) {
+      this.run("INSERT INTO team_members (team_id, user_id, role, added_at) VALUES (?,?,'maintainer',?)", id, user.id, now());
+      this.changed();
     }
     return this.team(user, n);
   }
@@ -934,10 +950,13 @@ export class Store {
     return { team: t.name, removed: String(name).trim().toLowerCase() };
   }
 
-  /** Delete a team (admins). Its pages stay their owners'; the ones only the team could read become private. */
+  /**
+   * Delete a team: one of its maintainers, or an admin. Its pages stay their owners'; the ones
+   * only the team could read become private, so deleting only ever narrows who reads what.
+   */
   deleteTeam(user, name) {
-    if (!user.is_admin) throw new ApiError(403, 'admin only');
     const t = this.#team(user, name);
+    if (!user.is_admin && t.role !== 'maintainer') throw new ApiError(403, `only a maintainer of '${t.name}' or an admin deletes it`);
     this.tx(() => {
       this.#replaceTeamShares(t.id);
       this.run("UPDATE artifacts SET visibility = 'private' WHERE team_id = ? AND visibility = 'team'", t.id);
@@ -986,8 +1005,8 @@ export class Store {
    * Give a folder to a team ('' takes it back): from then on only the team's members make
    * pages in it or move pages into it, and a page made there starts as the team's (and with
    * `teamOnly`, as its alone). Pages already there are untouched (see adoptFolder). An admin
-   * may; so may a maintainer of the team, of a folder nobody outside the team has pages in,
-   * and which isn't inside another team's folder unless they maintain that team too.
+   * may assign any folder. A maintainer claiming one must own every page in the subtree
+   * and, where anyone makes teams, have an active page there. Enclosing assignments still apply.
    */
   setFolderTeam(user, folder, team, { teamOnly = false } = {}) {
     validatePath(folder, { folder: true });
@@ -1011,10 +1030,16 @@ export class Store {
         if (t.role !== 'maintainer') throw new ApiError(403, `only a maintainer of '${t.name}' or an admin gives it a folder`);
         if (own && own.team_id !== t.id) requireMaintainer(own);
         if (parent && parent.team_id !== t.id) requireMaintainer(parent);
-        const [where, args] = this.#folderFilter(folder);
-        const others = this.one(`SELECT COUNT(*) AS n FROM artifacts a WHERE ${where}`
-          + ' AND a.owner_id NOT IN (SELECT m.user_id FROM team_members m WHERE m.team_id = ?)', ...args, t.id).n;
-        if (others) throw new ApiError(409, `'${folder}/' has ${others} ${others === 1 ? 'page' : 'pages'} of people outside ${t.name}: an admin can give it the folder`);
+        if (own?.team_id !== t.id) {
+          const [where, args] = this.#folderFilter(folder);
+          const pages = this.one('SELECT MAX(CASE WHEN a.owner_id <> ? THEN 1 ELSE 0 END) AS other_owner,'
+            + ` MAX(CASE WHEN a.state = ? THEN 1 ELSE 0 END) AS has_active FROM artifacts a WHERE ${where}`, user.id, ACTIVE, ...args);
+          // A maintainer chooses the team's members. Only the publisher or an admin can
+          // approve a claim over their pages, including ones they can restore from trash.
+          if (pages.other_owner || (!pages.has_active && this.teamCreation === 'anyone')) {
+            throw new ApiError(409, 'ask an admin to assign this folder');
+          }
+        }
       }
       this.run('INSERT INTO folder_teams (path, team_id, team_only, created_at) VALUES (?,?,?,?)'
         + ' ON CONFLICT(path) DO UPDATE SET team_id = excluded.team_id, team_only = excluded.team_only', folder, t.id, teamOnly ? 1 : 0, now());

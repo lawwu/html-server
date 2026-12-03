@@ -52,12 +52,12 @@ export const TABLES = [
   // Which files each page's owner let it show, history included: who may see a private
   // file. Not worked out again from the pages, since an editor's mention isn't a grant.
   { name: 'asset_grants', key: ['artifact_id', 'name:text'] },
-  { name: 'meta', key: ['key:text'], where: "key IN ('visitor_secret', 'usernames', 'editing', 'track_people')" },
+  { name: 'meta', key: ['key:text'], where: "key IN ('visitor_secret', 'usernames', 'editing', 'team_creation', 'track_people')" },
 ];
 /** Rebuilt from the pages, whatever markers the source has (the search index's table too). */
 const DERIVED = ['links', 'link_targets', 'link_names', 'asset_refs', 'artifacts_fts'];
 /** Settings someone chose: a destination with either already has a configuration of its own. */
-const SETTINGS = ['usernames', 'editing', 'track_people'];
+const SETTINGS = ['usernames', 'editing', 'team_creation', 'track_people'];
 /** What visitors and API calls leave behind: the only rows an unused destination may hold. */
 const TELEMETRY = ['views', 'api_calls', 'api_calls_daily'];
 /** Tables with an identity id, whose sequence must move past the imported ids. */

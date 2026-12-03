@@ -246,15 +246,17 @@ const serverCommands = {
     });
   },
   async config([key, value], opts) {
-    if (key && !(['usernames', 'editing', 'email-domains', 'track-people'].includes(key) && value)) fail('usage: config [usernames name|email] [editing owner|open] [email-domains DOMAIN,...|any] [track-people on|off]');
+    if (key && !(['usernames', 'editing', 'teams', 'email-domains', 'track-people'].includes(key) && value)) fail('usage: config [usernames name|email] [editing owner|open] [teams anyone|admin] [email-domains DOMAIN,...|any] [track-people on|off]');
     await withStore(opts, (store) => {
       if (key === 'usernames') store.setUsernames(value);
       else if (key === 'editing') store.setEditing(value);
+      else if (key === 'teams') store.setTeamCreation(value);
       else if (key === 'email-domains') store.setEmailDomains(value === 'any' ? '' : value);
       else if (key === 'track-people') store.setTrackPeople(value);
       console.log(`usernames: ${store.usernames}`);
       console.log(`email-domains: ${store.emailDomains.join(', ') || 'any'}${store.usernames === 'email' ? '' : ' (applies with email usernames)'}`);
       console.log(`editing:   ${store.editing}${store.editing === 'open' ? ' (any signed-in user can add versions to public pages)' : ' (only a page\'s owner adds versions)'}`);
+      console.log(`teams:     ${store.teamCreation}${store.teamCreation === 'anyone' ? ' (any signed-in user can make a team)' : ' (only admins make teams)'}`);
       console.log(`track-people: ${store.trackPeople ? 'on (admins see who viewed which pages while signed in, kept as long as the views)' : 'off'}`);
     });
   },
@@ -492,7 +494,7 @@ const clientCommands = {
               : await api('DELETE', `${at}/members/${enc(who)}`, { auth: 'required' });
     if (opts.json) return printJson(result);
     if (op === 'ls') {
-      if (!result.length) return console.log("(no teams: an admin makes one with 'team create NAME')");
+      if (!result.length) return console.log('(no teams)');
       for (const t of result) console.log(`${t.name.padEnd(24)} ${String(t.members).padStart(3)} ${t.members === 1 ? 'member ' : 'members'} ${String(t.pages).padStart(4)} ${t.pages === 1 ? 'page ' : 'pages'}  ${t.role ?? '(not a member)'}`);
     } else if (op === 'delete') console.log(`deleted team ${result.deleted}`);
     else if (op === 'remove') console.log(`${result.removed} is no longer in ${result.team}`);

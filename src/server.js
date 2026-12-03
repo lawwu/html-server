@@ -55,7 +55,7 @@ export const ROUTES = [
   ['POST', '/api/folders/team', 'folderTeam', 'admin, or a maintainer of the team',
     'Give a folder to a team: `?folder=handbook&to=NAME`. Only its members then make pages in it or move pages into it, and a page made there starts as the team\'s'
     + ' (`&team_only=1`: and readable by the team alone). Folders inside follow it; pages already there are untouched. `?to=` (empty) takes it back.'
-    + ' A maintainer may when nobody outside the team has pages in the folder'],
+    + ' To claim a folder, a maintainer must own every page in its subtree. Where anyone can create teams, at least one page must be active. An admin can assign any folder.'],
   ['POST', '/api/folders/adopt', 'adoptFolder', 'member of the folder\'s team',
     'Give the folder\'s team your pages in it that have no team yet: `?folder=handbook`. Who reads each page stays as it was'],
   ['GET', '/', 'gallery', 'anyone', 'Your pages: browse, filter by `?category=` or `?team=` (a team\'s pages, as you may read them), search (`?q=`, titles rank first, whatever the sort); `?sort=updated|created|views|title` (featured pages stay on top); `?view=list` for the list layout'],
@@ -173,9 +173,9 @@ export const ROUTES = [
   ['POST', '/api/users/(?<name>[^/]+)/claim', 'claimLink', 'admin, or a claims-only token',
     'A one-time link that shows the user a new token in their browser, making the user if there is none. Returns `claim_path`, `claim_url` and `expires_at`, never the token, so it can run in a CI log (guide: Users and admins). A new link replaces an unused one; the old token works until the link is used. With GitHub sign-in on, NAME is a GitHub login, and only someone signed in to GitHub as it gets the token'],
   ['GET', '/api/teams', 'listTeams', 'token', 'The teams you are in, with your role, and how many members and pages each has (an admin: every team, `role` null where they are not a member)'],
-  ['POST', '/api/teams', 'createTeam', 'admin', 'Make a team: body `{"name": "docs"}`, and optionally `"members": ["alice"]`, `"maintainers": ["bob"]`'],
+  ['POST', '/api/teams', 'createTeam', 'token (admin on restricted servers)', 'Create a team with body `{"name": "docs"}` and optional `"members": ["alice"]`, `"maintainers": ["bob"]`. A regular user becomes the first maintainer. For an admin, only the users listed in the request join the team.'],
   ['GET', '/api/teams/(?<team>[^/]+)', 'team', 'member or admin', 'One team: its members and their roles'],
-  ['DELETE', '/api/teams/(?<team>[^/]+)', 'deleteTeam', 'admin', 'Delete a team. Its pages stay their owners\'; those only the team could read become private'],
+  ['DELETE', '/api/teams/(?<team>[^/]+)', 'deleteTeam', 'maintainer or admin', 'Delete a team. Its pages stay their owners\'; those only the team could read become private'],
   ['PUT', '/api/teams/(?<team>[^/]+)/members/(?<name>[^/]+)', 'setTeamMember', 'maintainer or admin',
     'Add someone to a team, or change their role: `?role=member` (the default) or `?role=maintainer`, who also adds and removes members'],
   ['DELETE', '/api/teams/(?<team>[^/]+)/members/(?<name>[^/]+)', 'removeTeamMember', 'maintainer, admin or yourself',
@@ -727,18 +727,20 @@ const handlers = {
   listTeams(c) { c.json(200, c.store.listTeams(c.user())); },
   team(c, { team }) { c.json(200, c.store.team(c.user(), team)); },
   async createTeam(c) {
-    const u = c.user({ admin: true });
+    const u = c.user(); // who may is the deployment's setting (Store.createTeam)
     const data = await c.jsonBody();
     const lists = [[data.members, 'member'], [data.maintainers, 'maintainer']];
     for (const [list] of lists) if (list != null && (!Array.isArray(list) || list.some((n) => typeof n !== 'string'))) throw new ApiError(400, 'members and maintainers are lists of user names');
     const t = c.store.tx(() => {
       const made = c.store.createTeam(u, data.name);
-      for (const [list, role] of lists) for (const name of list ?? []) c.store.setTeamMember(u, made.name, name, role);
+      // Whoever made it is its maintainer already: naming themself among the members doesn't change that.
+      const self = (name) => made.role === 'maintainer' && name.trim().toLowerCase() === u.name;
+      for (const [list, role] of lists) for (const name of list ?? []) if (!self(name)) c.store.setTeamMember(u, made.name, name, role);
       return c.store.team(u, made.name);
     });
     c.json(201, t);
   },
-  deleteTeam(c, { team }) { c.json(200, c.store.deleteTeam(c.user({ admin: true }), team)); },
+  deleteTeam(c, { team }) { c.json(200, c.store.deleteTeam(c.user(), team)); },
   setTeamMember(c, { team, name }) { c.json(200, c.store.setTeamMember(c.user(), team, name, c.query.get('role') || 'member')); },
   removeTeamMember(c, { team, name }) { c.json(200, c.store.removeTeamMember(c.user(), team, name)); },
   rotateOwnToken(c) {
@@ -817,7 +819,8 @@ const handlers = {
     const s = sso();
     if (!s) return c.html(accountPage({ sso: null }));
     const u = c.user();
-    c.html(accountPage({ user: u, sso: s, server: c.origin(), cli: !!cliPackage(), users: u.is_admin ? c.store.listUsers() : null, teams: c.store.listTeams(u), trackPeople: c.store.trackPeople }));
+    c.html(accountPage({ user: u, sso: s, server: c.origin(), cli: !!cliPackage(), users: u.is_admin ? c.store.listUsers() : null,
+      teams: c.store.listTeams(u), teamCreation: c.store.teamCreation, trackPeople: c.store.trackPeople }));
   },
 
   /** Back from GitHub: who signed in, checked against the link, then the token, once. */

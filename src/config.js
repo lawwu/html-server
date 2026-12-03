@@ -151,6 +151,10 @@ export const DEFAULT_VISIBILITY = 'public'; // everything visible unless an uplo
 // and read the ones only the team can see. A maintainer also adds and removes members.
 export const TEAM_NAME = { re: /^[a-z0-9][a-z0-9-]{0,39}$/, hint: 'lowercase letters, digits and dashes (up to 40)' };
 export const TEAM_ROLES = ['member', 'maintainer'];
+// Who may make a team, per deployment (`config teams admin`): "anyone" signed in (the
+// default), or admins only. A regular user becomes the team's first maintainer.
+export const TEAM_CREATION = ['anyone', 'admin'];
+export const DEFAULT_TEAM_CREATION = 'anyone';
 
 // Rendered artifacts run in an opaque origin: scripts and forms work, but they
 // cannot read this origin's storage or call the API as the viewer.

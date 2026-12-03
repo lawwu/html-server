@@ -170,6 +170,11 @@ test('SSO: the account page makes your one API token; it works for the CLI, and 
   const page = await (await get('/account', { ...PAGE, cookie: session })).text();
   assert.match(page, /<dt>Username<\/dt><dd>ann<\/dd>[^]*stops working if you don't sign in here for 30 days[^]*Make a new token/);
   assert.doesNotMatch(page, /<h2>Users<\/h2>/); // not an admin
+  assert.match(page, /You can create a team and become its first maintainer/);
+  store.setTeamCreation('admin');
+  const restricted = await (await get('/account', { ...PAGE, cookie: session })).text();
+  assert.match(restricted, /Ask an admin to create a team/);
+  assert.doesNotMatch(restricted, /become its first maintainer/);
   assert.ok(page.includes(`value="npm install -g ${base}/api/cli/html-server.tgz"`)); // the command line, from this server
   const made = await post('/api/me/token', { ...OWN, Origin: base, cookie: session });
   assert.equal(made.status, 200);
@@ -221,6 +226,7 @@ test('SSO: admins from the provider, decided once; and accounts follow the provi
   const { session } = await signIn({ sub: 'boss', email: 'boss@example.com', email_verified: true });
   const page = await (await get('/account', { ...PAGE, cookie: session })).text();
   assert.match(page, /<h2>Users<\/h2>[^]*<td>bob<\/td><td>user<\/td>[^]*<td>boss<\/td><td>admin<\/td>/);
+  assert.match(page, /Teams you create with the CLI start empty/);
   // Email usernames: the provider's verified email; an unverified one can't sign in.
   store.setUsernames('email');
   await signIn({ sub: 'e1', email: 'Eve@Example.com', email_verified: true });
