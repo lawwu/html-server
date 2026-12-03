@@ -6,8 +6,8 @@ stores only its hash.
 | Who | Can |
 | --- | --- |
 | Anyone (no token) | Browse, search and read public pages, their history and their comments |
-| User | Upload pages, then change, trash or delete **their own**; comment; rotate their own token. Add versions to the pages of the [teams](teams.md) they're in, and read the ones only those teams can. Under open editing, also add versions to anyone's public pages |
-| Admin | Everything a user can, plus create, list and delete users and reset their tokens, and make and delete teams and change their members. An admin can read every team's own pages, in the team or not, but not edit them, and can't read anyone's private pages |
+| User | Upload pages, then change, trash or delete **their own**; comment; rotate their own token. Make [teams](teams.md); add versions to the pages of the teams they're in, and read the ones only those teams can. Under open editing, also add versions to anyone's public pages |
+| Admin | Everything a user can, plus create, list and delete users and reset their tokens, and delete any team and change its members (with `config teams admin`, only admins make teams). An admin can read every team's own pages, in the team or not, but not edit them, and can't read anyone's private pages |
 | Claims-only | Make [claim links](#tokens-from-a-github-workflow) for new and ordinary users, and replace its own token. Nothing else: no pages, no reading, no user management, and no links for admins or other claims-only users. For CI: `create-user ci-bot --claims-only`, or `"claims_only": true` |
 | Shell access to the server | `html-server create-user NAME [--admin]` and `reset-token NAME`, with no token needed: how the first admin is made, and how a lost admin token is recovered |
 

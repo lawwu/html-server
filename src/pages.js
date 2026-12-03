@@ -951,7 +951,7 @@ ${teams.length ? `<table class="users"><thead><tr><th>Team</th><th>Your role</th
     teams.map((t) => `<tr><td><a href="/?team=${encodeURIComponent(t.name)}">${esc(t.name)}</a></td><td>${esc(t.role ?? 'not a member')}</td><td>${t.members}</td><td>${t.pages}</td></tr>`).join('')}</tbody></table>`
     : '<p>You aren\'t in a team.</p>'}
 <p class="meta">A page given to a team can be edited by its members, and read only by them and admins if it's set so.
-${user.is_admin ? 'Make teams and change their members with <code>html-server team</code> or the API (<code>/api/teams</code>).' : 'An admin makes teams; a team\'s maintainers add and remove its members (<code>html-server team</code>).'}</p>
+Make a team and change its members with <code>html-server team</code> or the API (<code>/api/teams</code>); whoever makes one is its first maintainer.</p>
 ${users ? `<h2>Users</h2><table class="users"><thead><tr><th>Name</th><th>Role</th><th>SSO</th><th>Last sign-in</th></tr></thead><tbody>${rows}</tbody></table>
 <p class="meta">Change roles or delete users with the API (<code>DELETE /api/users/NAME</code>) or <code>html-server</code> on the server.</p>` : ''}
 <form method="post" action="/api/oidc/logout"><button type="submit">Sign out</button></form>
@@ -1164,7 +1164,8 @@ curl -X DELETE -H "$H" "$A/api/artifacts/trip-plan.html?purge=1"
   outputs. Images and PDFs that notes embed are assets (\`/api/assets\`).
 - **Everything is public** unless uploaded with \`X-Visibility: private\`. **anyone\*** below means anyone for
   public pages, and only the owner (by token) for private or trashed ones.
-- **Teams** are groups of users (\`/api/teams\`, \`html-server team\`): an admin makes one, its maintainers add members.
+- **Teams** are groups of users (\`/api/teams\`, \`html-server team\`): anyone signed in makes one (admins only
+  with \`html-server config teams admin\`) and is its first maintainer; maintainers add members.
   Upload with \`?team=NAME\` (a team you're in) and its members can add versions to the page; add
   \`X-Visibility: team\` and only they (and admins) can read it, which **anyone\*** then means for that page. Members get such a page's
   \`share_url\`, since a browser tab sends no token. Only the owner changes a page's team or visibility.

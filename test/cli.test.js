@@ -889,7 +889,12 @@ test('team: make one, add members, publish to it', async () => {
   const boss = { HTML_SERVER_TOKEN: store.createUser('team-admin', true) };
   const ann = { HTML_SERVER_TOKEN: store.createUser('team-ann') }, ben = { HTML_SERVER_TOKEN: store.createUser('team-ben') };
   const ok = async (args, env) => { const r = await cli(args, env); assert.equal(r.code, 0, r.err); return r.out; };
-  assert.notEqual((await cli(['team', 'create', 'cli-docs'], ann)).code, 0); // admins make teams
+  // Anyone makes a team, and is its first maintainer, unless the server keeps that to admins.
+  assert.match(await ok(['team', 'create', 'cli-own'], ann), /^cli-own {2}0 pages\n {2}team-ann {2}\(maintainer\)$/m);
+  assert.match(await ok(['team', 'delete', 'cli-own'], ann), /deleted team cli-own/);
+  assert.match((await cli(['config', 'teams', 'admin'])).out, /^teams: {5}admin \(only admins make teams\)$/m);
+  store.setTeamCreation('admin'); // the same setting, on the server under test (config wrote the CLI's own database)
+  assert.match((await cli(['team', 'create', 'cli-docs'], ann)).err, /only an admin makes teams on this server/);
   assert.match(await ok(['team', 'create', 'cli-docs'], boss), /no members yet/);
   await ok(['team', 'add', 'cli-docs', 'team-ann', '--maintainer'], boss);
   assert.match(await ok(['team', 'add', 'cli-docs', 'team-ben'], ann), /team-ann {2}\(maintainer\)\n {2}team-ben\n/); // a maintainer adds members
