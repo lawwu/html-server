@@ -8,6 +8,8 @@ couldn't be migrated would be a major version.
 
 ## Unreleased
 
+## 0.24.0 (2026-12-02)
+
 - **Team creation is open by default on upgrade.** A regular user who creates a team becomes its first maintainer. An admin's `team create` starts with no members. To keep creation admin-only, run `html-server config teams admin` on the server or set the Cloudflare Worker binding `HTML_SERVER_TEAM_CREATION` to `admin` before upgrading. **Maintainers can delete their teams in either mode**, including teams created before the upgrade.
 - **Admins assign folders with multiple publishers.** A maintainer can claim a folder when they own every page in its subtree. In the default `anyone` mode, the folder must contain at least one active page for a maintainer to claim it. In `admin` mode a maintainer may still claim an empty folder. Maintainers can change the visibility default on folders already assigned to their team.
 
