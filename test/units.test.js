@@ -5,6 +5,7 @@ import { ACTIVE, EVENTS, InvalidTransition, NONE, PURGED, TRANSITIONS, TRASHED, 
 import {
   closeMatches, excerpts, expansions, extractLines, extractText, ftsMatch, ftsQuery, lcsSteps, myersSteps, opcodes, queryWords, scriptText, searchName, similarity, snippet, unifiedDiff,
 } from '../src/text.js';
+import { RateLimiter, clientAddress, isPrivateAddress } from '../src/rate-limit.js';
 
 test('lifecycle happy path', () => {
   let s = transition(NONE, 'create');
@@ -229,4 +230,41 @@ test('type pages: built from a template and definition, read back, and refused w
   assert.match(refused(REPORT_TEMPLATE.replace('content="{{type}}"', 'content=""'), ok)[1], /must say which type/);
   assert.match(refused(REPORT_TEMPLATE.replace('</head>', ''), ok)[1], /<\/head>/);
   assert.match(refused(page, ok)[1], /is a type page already/);
+});
+
+test('rate limit: a burst up to the limit, then one more as each comes back, per client', () => {
+  let now = 1000;
+  const limiter = new RateLimiter({ now: () => now });
+  for (let i = 0; i < 60; i++) assert.equal(limiter.take('a', 60), 0);
+  assert.equal(limiter.take('a', 60), 1); // one a second comes back at 60 a minute
+  assert.equal(limiter.take('b', 60), 0); // another client is counted apart
+  now += 0.5;
+  assert.equal(limiter.take('a', 60), 1);
+  now += 0.5;
+  assert.deepEqual([limiter.take('a', 60), limiter.take('a', 60)], [0, 1]);
+  now += 3600; // a long quiet gives back the limit and no more
+  for (let i = 0; i < 60; i++) assert.equal(limiter.take('a', 60), 0);
+  assert.equal(limiter.take('a', 60), 1);
+  const slow = new RateLimiter({ now: () => now });
+  for (let i = 0; i < 6; i++) slow.take('a', 6);
+  assert.equal(slow.take('a', 6), 10); // six a minute: the next in ten seconds
+});
+
+test('rate limit: the address a request counts under, behind a proxy and not', () => {
+  const address = (remoteAddress, forwarded) => clientAddress({ socket: { remoteAddress }, headers: forwarded == null ? {} : { 'x-forwarded-for': forwarded } });
+  for (const a of ['127.0.0.1', '10.1.2.3', '172.16.0.1', '172.31.9.9', '192.168.1.5', '169.254.1.1', '::1', 'fd00::1', 'fe80::1', '::ffff:10.0.0.1']) assert.ok(isPrivateAddress(a), a);
+  for (const a of ['203.0.113.7', '172.32.0.1', '11.0.0.1', '2001:db8::1', '::ffff:203.0.113.7', '']) assert.ok(!isPrivateAddress(a), a);
+  // Reached directly: the socket's address, whatever the header claims.
+  assert.equal(address('203.0.113.7', '198.51.100.1'), '203.0.113.7');
+  assert.equal(address('::ffff:203.0.113.7'), '203.0.113.7');
+  // Behind a proxy: the last address a proxy added that isn't another proxy's.
+  assert.equal(address('127.0.0.1', '203.0.113.7'), '203.0.113.7');
+  assert.equal(address('10.0.0.2', 'made-up, 198.51.100.1, 203.0.113.7, 10.0.0.9'), '203.0.113.7');
+  assert.equal(address('127.0.0.1', '192.168.1.20, 10.0.0.9'), '192.168.1.20'); // a client on the proxy's own network
+  assert.equal(address('127.0.0.1'), '127.0.0.1');
+  assert.equal(address('127.0.0.1', ' , '), '127.0.0.1');
+  // IPv6 counts by its /64.
+  assert.equal(address('2001:db8:0:1:aaaa:bbbb:cccc:dddd'), '2001:db8:0:1');
+  assert.equal(address('2001:0db8::1'), '2001:db8:0:0');
+  assert.equal(address('::1', '2001:db8:5::9'), '2001:db8:5:0');
 });

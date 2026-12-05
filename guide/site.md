@@ -44,6 +44,7 @@ the SIL Open Font License, licences in `public/fonts`) and its three-column layo
   lists under `expanded` the words it matched through a typo or another form, and with
   `&excerpts=N` gives up to five longer passages from each page around what matched, for
   reading the answer without opening the page; `search_pages` over MCP takes the same.
+  One client gets so many searches a minute (see [Behind a reverse proxy](operations.md#behind-a-reverse-proxy)).
 - **Hover previews:** point at a link to another page here to see it: a note or notebook
   rendered, an HTML page as its title, tags and opening text.
 - **Graph view:** on notes and pages, a live local graph of the pages linked to or from

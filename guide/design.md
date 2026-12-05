@@ -141,6 +141,7 @@ ones change:
 | `src/notebook.js` | Jupyter notebooks: parsing, rendering cells and outputs |
 | `src/highlight.js` | Syntax highlighting for code in notes and notebooks |
 | `src/mcp.js` | The MCP server and its tools |
+| `src/rate-limit.js` | How many requests a minute one client may make (`/api/search`), and which address a request counts under behind a proxy |
 | `src/rooms.js` | Rooms, the live channel of a page: tickets, presence, page data changes as they land; on Node through `ws`, on Cloudflare through `cloudflare/rooms.js` |
 | `src/live-notes.js` | Markdown notes edited by several people at once: the Yjs document in a note's room, its draft, saving it as a version |
 | `src/vendor.js` | Serves browser libraries from `node_modules` (`/_static/vendor/`): Yjs, its imports rewritten, for the note editor (`public/edit.js`); Excalidraw's UMD build, its fonts and chunks, and React 18, for the whiteboard type. Sent with `Access-Control-Allow-Origin: *`, since sandboxed pages load them from an opaque origin |
