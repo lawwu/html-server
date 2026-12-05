@@ -96,9 +96,13 @@ Use a running server:
   cp FROM TO                            copy a page you can read into a new private page of your own
   ls [--folder FOLDER] [--team NAME] [--sort updated|created|views|title]
                                         your pages, your teams' and everyone's public ones, featured first
-  search WORDS... [--folder FOLDER] [--tag T] [--sort S] [--json]
+  search WORDS... [--folder FOLDER] [--tag T] [--owner USER] [--team NAME] [--sort S] [--any]
+         [--limit N] [--offset N] [--excerpts N] [--json]
                                         search titles, file names and text; best matches first
-                                        (--sort: updated, created, views or title instead)
+                                        (--sort: updated, created, views or title instead).
+                                        'trip "packing list" -draft': quoted words match together, and
+                                        -word leaves pages out; --any: pages with any of the words;
+                                        --excerpts N: up to N longer passages from each page
   find WORDS...                         the same as search
   open NAME | review NAME               open the page, or its review page, in a browser
   diff NAME [FROM TO] [--source]        what changed (default: previous vs latest)

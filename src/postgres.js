@@ -15,7 +15,7 @@
 // writer, so run one server process per database. Nothing here makes several replicas safe.
 import { Buffer } from 'node:buffer';
 import { createRequire } from 'node:module';
-import { ApiError, foldWord } from './text.js';
+import { ApiError, foldWord, termMatcher } from './text.js';
 
 // --- assumptions, in one place ------------------------------------------------------
 /** Seconds to wait for a connection, added to DATABASE_URL only when it sets none itself. */
@@ -450,29 +450,36 @@ function term(word, { prefix = false, weight = '' } = {}) {
   }).join(' <-> ');
 }
 
+const WORD = /[\p{L}\p{N}\p{Co}]+/gu;
 /**
- * The words of a search (queryWords) as a tsquery: every word must match, as a prefix or
- * as one of its alternatives. `exact`: the words as typed only; `weight` 'A': in titles.
- * Null when no word has anything to look for.
+ * The words of a search (queryWords) as a tsquery: every word must match (with `any`, at
+ * least one), as a prefix or as one of its alternatives; a phrase's words whole and in
+ * order; and no page with a term marked `not`. `exact`: the words as typed only; `weight`
+ * 'A': in titles; `positive`: without the `not` terms. Null when no word has anything to
+ * look for.
  */
-export function tsQuery(words, { exact = false, weight = '' } = {}) {
-  const groups = [];
-  for (const { word, also } of words) {
-    const alts = [term(word, { prefix: true, weight }), ...(exact ? [] : also.map((w) => term(w, { weight })))].filter(Boolean);
-    if (!alts.length) return null;
-    groups.push(`(${alts.join(' | ')})`);
+export function tsQuery(words, { exact = false, weight = '', any = false, positive = false } = {}) {
+  const phrase = (w) => { const parts = w.phrase.map((p) => term(p, { weight })); return parts.every(Boolean) ? parts.join(' <-> ') : null; };
+  const groups = [], without = [];
+  for (const w of words) {
+    if (w.not) {
+      const t = w.phrase ? phrase(w) : term(w.word);
+      if (t && !positive) without.push(`!(${t})`);
+      continue;
+    }
+    const alts = w.phrase ? [phrase(w)] : [term(w.word, { prefix: true, weight }), ...(exact ? [] : w.also.map((a) => term(a, { weight })))];
+    if (!alts.filter(Boolean).length) { if (any) continue; return null; }
+    groups.push(`(${alts.filter(Boolean).join(' | ')})`);
   }
-  return groups.length ? groups.join(' & ') : null;
+  if (!groups.length) return null;
+  const want = groups.join(any ? ' | ' : ' & ');
+  return without.length ? `(${want}) & ${without.join(' & ')}` : want;
 }
 
-const WORD = /[\p{L}\p{N}\p{Co}]+/gu;
 /** A title with the words a search matched between \u0001 and \u0002, as FTS5's highlight() marks them. */
 export function highlightTitle(title, words) {
-  const want = words.map(({ word, also }) => ({ word: foldWord(word), also: also.map(foldWord) }));
-  return String(title).replace(WORD, (tok) => {
-    const t = foldWord(tok);
-    return want.some(({ word, also }) => t.startsWith(word) || also.includes(t)) ? `\u0001${tok}\u0002` : tok;
-  });
+  const match = termMatcher(words);
+  return String(title).replace(WORD, (tok) => (match(foldWord(tok)) >= 0 ? `\u0001${tok}\u0002` : tok));
 }
 
 /**
@@ -506,20 +513,22 @@ export const postgresSearch = {
   },
   terms(s) { return s.db.raw("SELECT word AS term FROM ts_stat('SELECT doc FROM artifacts_fts')").map((r) => r.term); },
   /** Search rows (Store.list's columns `cols`, plus title_hits), filtered by `where`/`args` (Store's SQL, translated). */
-  search(s, { cols, where, args, words, q, ranked, order, limit, offset }) {
-    const all = tsQuery(words);
+  search(s, { cols, where, args, words, any = false, q, ranked, order, limit, offset }) {
+    const all = tsQuery(words, { any });
     if (!all) return [];
-    const exact = tsQuery(words, { exact: true });
-    const titled = tsQuery(words, { exact: true, weight: 'A' });
+    const exact = tsQuery(words, { exact: true, positive: true });
+    const titled = tsQuery(words, { exact: true, weight: 'A', positive: true });
     const near = words.some((w) => w.also.length);
+    // With `any`, a page need only have one of the words: those with all of them still come first.
+    const first = [...(near ? [exact] : []), ...(any ? [tsQuery(words, { positive: true })] : [])].filter(Boolean);
     const rows = s.all(`SELECT ${cols} FROM artifacts_fts f JOIN artifacts a ON a.id = f.id JOIN users u ON u.id = a.owner_id`
-      + ` WHERE f.doc @@ ?::tsquery AND ${where} ORDER BY strpos(lower(a.title), lower(?)) > 0 DESC, (f.doc @@ ?::tsquery) DESC, `
-      + (ranked ? `${near ? '(f.doc @@ ?::tsquery) DESC, ' : ''}ts_rank(${RANK_WEIGHTS}, f.doc, ?::tsquery) DESC, a.id` : order) + ' LIMIT ? OFFSET ?',
-    all, ...args, q.trim(), titled, ...(ranked ? [...(near ? [exact] : []), all] : []), limit, offset);
+      + ` WHERE f.doc @@ ?::tsquery AND ${where} ORDER BY strpos(lower(a.title), lower(?)) > 0 DESC, ${titled ? '(f.doc @@ ?::tsquery) DESC, ' : ''}`
+      + (ranked ? `${first.map(() => '(f.doc @@ ?::tsquery) DESC, ').join('')}ts_rank(${RANK_WEIGHTS}, f.doc, ?::tsquery) DESC, a.id` : order) + ' LIMIT ? OFFSET ?',
+    all, ...args, q.trim(), ...(titled ? [titled] : []), ...(ranked ? [...first, all] : []), limit, offset);
     return rows.map((r) => ({ ...r, title_hits: highlightTitle(r.title, words) }));
   },
-  count(s, { where, args, words }) {
-    const all = tsQuery(words);
+  count(s, { where, args, words, any = false }) {
+    const all = tsQuery(words, { any });
     if (!all) return 0;
     return s.one('SELECT COUNT(*) AS n FROM artifacts_fts f JOIN artifacts a ON a.id = f.id JOIN users u ON u.id = a.owner_id'
       + ` WHERE f.doc @@ ?::tsquery AND ${where}`, all, ...args).n;

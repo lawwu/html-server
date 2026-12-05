@@ -27,7 +27,7 @@
 - **Search** indexes each page's latest version (title; file name, aliases and tags;
   description, visible text and the prose in its scripts; for notebooks, cells and short
   outputs) in SQLite's FTS5 (or PostgreSQL's full-text search), ranked with title and file-name hits weighted above body
-  text, and fuzzy: every word must match, as a prefix (`ube` finds "uber"), as another
+  text, and fuzzy: every word must match (or, when no page has them all, any of them), as a prefix (`ube` finds "uber"), as another
   form of it that a page uses (`studies` finds "study"), or as a close misspelling of an
   indexed word (`sheling` finds "shelling"). Pages whose title holds the whole query come
   first, then pages whose title has every word, in any sort; ranked by best match, pages

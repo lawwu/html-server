@@ -36,7 +36,7 @@ that says `did you mean 'trip-plan.html'?`, and uploading a new `trip-plan` whil
 | Page types | `curl $A/api/types` · make or change: `curl -X PUT -H "$H" -d '{"type":"slides","content":{...}}' $A/api/artifacts/deck.html/content` · read: `curl $A/api/artifacts/deck.html/content` |
 | Your own types | publish: `curl -X PUT -H "$H" -d '{"template":"<!doctype html>...","definition":{...}}' $A/api/types/templates/report.html` · read: `curl "$A/api/types/templates/report.html?template=1"` · move a page to the newest: `-d '{"content":{...},"type_version":"latest"}'` |
 | Copy a page as your own · save its source | `curl -X POST -H "$H" -d '{"to":"my-plan.html"}' $A/api/artifacts/trip-plan.html/duplicate` · `curl -OJ "$A/api/artifacts/trip-plan.html/versions/1?download=1"` |
-| Search | `curl "$A/api/search?q=beach+shelling"` (`&tag=`, `&limit=`) |
+| Search | `curl "$A/api/search?q=beach+shelling"` (`&tag=`, `&folder=`, `&owner=`, `&team=`, `&limit=`, `&offset=`) · a phrase, and pages to leave out: `curl -G $A/api/search --data-urlencode 'q="packing list" -draft'` · longer passages: `&excerpts=3` · see [Narrowing a search](site.md#navigation-and-search) |
 | List | `curl $A/api/artifacts` · `?q=`, `&owner=alice`, `&category=`, `&limit=` (up to 500) and `&offset=` for the next ones |
 | Metadata and version history | `curl $A/api/artifacts/trip-plan.html` |
 | Source of version n | `curl $A/api/artifacts/trip-plan.html/versions/2` |
