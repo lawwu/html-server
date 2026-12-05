@@ -81,6 +81,11 @@ test('publish (private by default), search, read, edit with base_version, histor
   r = data(await call('search_pages', { query: 'lanch' })); // a typo: "launch" ranks first (title), "lunch" also matches
   assert.deepEqual(r.results.map((x) => x.name), ['plan.html', 'notes.html']);
   assert.equal(r.results[0].title_highlight, '[Launch] plan');
+  assert.deepEqual([r.total, r.match, r.expanded], [2, 'all', [{ word: 'lanch', matched: ['launch', 'lunch'] }]]);
+  r = data(await call('search_pages', { query: 'lunch', excerpts: 2, limit: 1, offset: 0 }));
+  assert.match(r.results[0].excerpts[0], /\[lunch\]/);
+  r = data(await call('search_pages', { query: 'launch quokka' })); // no page has both: those with either
+  assert.deepEqual([r.match, r.results[0].name], ['any', 'plan.html']);
 
   const page = data(await call('get_page', { name: 'plan' }));
   assert.match(page.html, /ship it friday/);

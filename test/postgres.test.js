@@ -84,6 +84,10 @@ test('search: the words of a query as a tsquery, folded as the index folds them'
   assert.equal(tsQuery(words), "('cafe':* | 'cafes') & ('foo' <-> 'bar':*)");
   assert.equal(tsQuery(words, { exact: true, weight: 'A' }), "('cafe':*A) & ('foo':A <-> 'bar':*A)");
   assert.equal(tsQuery([{ word: '___', also: [] }]), null); // nothing to look for
+  const more = [...words, { word: 'crème brûlée', also: [], phrase: ['crème', 'brûlée'] }, { word: 'draft', also: [], not: true }];
+  assert.equal(tsQuery(more), "(('cafe':* | 'cafes') & ('foo' <-> 'bar':*) & ('creme' <-> 'brulee')) & !('draft')"); // a phrase in order; a word left out, whole
+  assert.equal(tsQuery(more, { any: true }), "(('cafe':* | 'cafes') | ('foo' <-> 'bar':*) | ('creme' <-> 'brulee')) & !('draft')");
+  assert.equal(tsQuery(more, { exact: true, positive: true }), "('cafe':*) & ('foo' <-> 'bar':*) & ('creme' <-> 'brulee')");
   const marked = highlightTitle('Crème brûlée at the Café', [{ word: 'creme', also: [] }, { word: 'cafe', also: [] }]);
   assert.equal(marked, '\u0001Crème\u0002 brûlée at the \u0001Café\u0002');
 });

@@ -121,13 +121,16 @@ function show(results, message) {
   select(results.length ? 0 : -1);
 }
 
+// What the line under the box says of an answer: nothing, unless it isn't what was asked for.
+const said = (data) => (!data.results?.length ? 'No matches.' : data.match === 'any' ? 'No page has all of these words. These have some of them.' : '');
+
 async function run() {
   clearTimeout(timer);
   if (modal.hidden) return;
   const q = input.value.trim();
   reading.cancel();
   if (!q) return show([], '');
-  if (cache.has(q)) return show(cache.get(q), cache.get(q).length ? '' : 'No matches.');
+  if (cache.has(q)) return show(cache.get(q).results, said(cache.get(q)));
   const request = reading.start();
   show([], 'Searching…');
   try {
@@ -136,10 +139,10 @@ async function run() {
     const data = await r.json();
     if (!request.current) return;
     if (r.ok) {
-      cache.set(q, data.results);
+      cache.set(q, data);
       if (cache.size > 200) cache.delete(cache.keys().next().value);
     }
-    show(data.results || [], data.results?.length ? '' : 'No matches.');
+    show(data.results || [], said(data));
   } catch (e) {
     if (!request.current) return;
     const hits = titleMatches(q);

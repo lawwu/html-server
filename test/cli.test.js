@@ -375,6 +375,11 @@ test('search: ranked results with highlighted titles, tag filter, JSON', async (
   assert.match(r.out, /1 match$/m);
   const j = JSON.parse((await cli(['search', 'pesto', '--json'], env)).out);
   assert.deepEqual([j.count, j.results[0].slug], [1, 'recipes.html']);
+  r = await cli(['search', 'basil -gardening', '--excerpts', '1'], env); // a word to leave out, inside the quotes a shell needs
+  assert.match(r.out, /^Recipes\n.*\n  Recipes \[basil\] pesto, garden tomatoes\n1 match$/m);
+  assert.match((await cli(['search', 'gardn', '--limit', '1'], env)).out, /"gardn" also matched: garden.*\n1-1 of 2 matches \(--offset 1 for more\)$/m);
+  assert.match((await cli(['search', 'gardening', 'quokka'], env)).out, /no page has every word; these have some of them/);
+  assert.doesNotMatch((await cli(['search', 'gardening', 'quokka', '--any'], env)).out, /no page has every word/);
   assert.match((await cli(['search'], env)).err, /usage: search WORDS/);
 });
 
