@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ACTIVE, EVENTS, InvalidTransition, NONE, PURGED, TRANSITIONS, TRASHED, transition } from '../src/lifecycle.js';
 import {
-  closeMatches, extractLines, extractText, ftsQuery, lcsSteps, myersSteps, opcodes, queryWords, scriptText, searchName, similarity, snippet, unifiedDiff,
+  closeMatches, excerpts, expansions, extractLines, extractText, ftsMatch, ftsQuery, lcsSteps, myersSteps, opcodes, queryWords, scriptText, searchName, similarity, snippet, unifiedDiff,
 } from '../src/text.js';
 
 test('lifecycle happy path', () => {
@@ -36,6 +36,22 @@ test('fuzzy FTS query: prefix plus close words; 2 letters prefix only', () => {
 test('user input is never FTS syntax', () => {
   assert.equal(ftsQuery('a" OR title:*'), '("a"*) AND ("or"*) AND ("title"*)');
   assert.throws(() => ftsQuery('  "* '), /empty search/);
+});
+
+test('a search: quoted phrases, words to leave out, and how long it may be', () => {
+  assert.equal(ftsQuery('"Family Budget" plan'), '("family budget") AND ("plan"*)'); // a phrase: whole words, in order
+  assert.equal(ftsQuery('"budgets"', ['budget']), '("budgets")'); // one quoted word: as typed, no other forms
+  assert.equal(ftsQuery('budget -draft -"first pass"', ['drafts']), '(("budget"*)) NOT (("draft") OR ("first pass"))'); // left out: whole words
+  assert.equal(ftsQuery('ACC-18 k-means'), '("acc"*) AND ("18"*) AND ("k"*) AND ("means"*)'); // a - inside a word leaves nothing out
+  assert.equal(ftsQuery('"unclosed budget'), '("unclosed"*) AND ("budget"*)');
+  assert.throws(() => ftsQuery('-draft -"old plan"'), /needs a word to find/);
+  assert.throws(() => ftsQuery('x'.repeat(1001)), /at most 1000 characters/);
+  assert.throws(() => ftsQuery(Array.from({ length: 33 }, (_, i) => `w${i}`).join(' ')), /at most 32 words/);
+  assert.equal(queryWords(Array.from({ length: 32 }, (_, i) => `w${i}`).join(' ')).length, 32);
+  assert.throws(() => ftsQuery(Array(33).fill('word').join('_')), /at most 32 words/);
+  const words = queryWords('budgt plan -draft', ['budget']);
+  assert.equal(ftsMatch(words, { any: true }), '(("budgt"* OR "budget") OR ("plan"*)) NOT (("draft"))'); // any of the words, still without those left out
+  assert.equal(ftsMatch(words, { exact: true, positive: true }), '("budgt"*) AND ("plan"*)');
 });
 
 test('text extraction drops scripts and styles, keeps block lines', () => {
@@ -93,6 +109,30 @@ test('snippets: the stretch with the most of the query, centred, matches marked'
   assert.equal(show(snippet('[Draft] Family budget: monthly budget review.', queryWords('budgt', ['budget']))),
     '[Draft] Family [budget]: monthly [budget] review.'); // a typo's match, and the whole text when it's short
   assert.equal(show(snippet('Ünïcödé café crème brûlée', queryWords('creme cafe', []))), 'Ünïcödé [café] [crème] brûlée'); // accents fold
+  assert.equal(show(snippet('Ünïcödé café crème', queryWords('Crème', []))), 'Ünïcödé café [crème]'); // typed with them, too
+  assert.equal(show(snippet('art in the article, not artful', queryWords('"art" -article', []))), '[art] in the article, not artful'); // a phrase's words whole; nothing left out is marked
+});
+
+test('excerpts: several passages of a page, none overlapping, in the page\'s order', () => {
+  const show = (list) => list.map((s) => s.replace(/\u0001/g, '[').replace(/\u0002/g, ']'));
+  const filler = (n) => Array.from({ length: n }, (_, i) => `w${i}`).join(' ');
+  const text = `Intro on budget here. ${filler(30)} The plan and the budget together, the best part. ${filler(30)} A last word on the plan.`;
+  const words = queryWords('budget plan', []);
+  assert.deepEqual(show(excerpts(text, words, 3, 6)), [
+    'Intro on [budget] here. w0 w1…', '…The [plan] and the [budget] together…', '…A last word on the [plan].']);
+  assert.deepEqual(show(excerpts(text, words, 1, 6)), ['…The [plan] and the [budget] together…']); // the best one first
+  assert.deepEqual(excerpts('nothing of the kind', words, 3), []);
+  const phrase = queryWords('"packing list"');
+  const packing = `Packing boxes, packing tape. ${filler(40)} Final packing list for Monday.`;
+  assert.deepEqual(show(excerpts(packing, phrase, 2, 4)), ['…Final [packing] [list] for…']);
+  assert.equal(excerpts(text, words, 5, 6).length, 3); // only as many as hold a match
+});
+
+test('expansions: the words a search matched other than as typed, read from its results', () => {
+  const words = queryWords('budgt studies plan', ['budget', 'study', 'secretword']);
+  assert.deepEqual(expansions(words, ['Family \u0001Budget\u0002', null, 'a \u0001study\u0002 of \u0001plans\u0002']),
+    [{ word: 'budgt', matched: ['budget'] }, { word: 'studies', matched: ['study'] }]); // "plans" starts with what was typed
+  assert.deepEqual(expansions(words, ['nothing marked']), []);
 });
 
 test('text that scripts write is searchable; code, comments and one-word strings are not', () => {

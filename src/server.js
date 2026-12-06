@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import { gzipSync } from 'node:zlib';
 import { fileBytes } from './files.js';
 import {
-  CLI_FROM_GITHUB, CARD_SNIPPETS, LIST_LIMIT, MAX_BODY_BYTES, PAGE_SIZE, POPULAR_MAX_WEEKS, POPULAR_WEEKS, PREVIEW_CSP, RENDER_CSP, renderCsp,
+  CLI_FROM_GITHUB, CARD_SNIPPETS, LIST_LIMIT, MAX_BODY_BYTES, MAX_EXCERPTS, SEARCH_LIMIT, PAGE_SIZE, POPULAR_MAX_WEEKS, POPULAR_WEEKS, PREVIEW_CSP, RENDER_CSP, renderCsp,
   githubSignIn,
   publicOrigin,
   sso,
@@ -127,8 +127,11 @@ export const ROUTES = [
   ['GET', '/api/artifacts/?', 'list', 'anyone*',
     'List pages, featured first, then recently updated. `?sort=updated|created|views|title`, `?q=` search, `?category=`, `?owner=`, `?team=`, `?limit=` (up to 500) and `?offset=` for the next ones, `?state=trashed` (your own trash, token required)'],
   ['GET', '/api/search', 'search', 'anyone*',
-    'Search pages: `?q=` (required; typo-tolerant, titles rank first), `&tag=`, `&limit=` (default 20), `&sort=` (default `relevance`; or updated, created, views, title, after the pages whose title has the words). Results carry'
-    + ' `title_highlight` and `snippet` with matched words in [brackets]. Answers cross-origin requests (sandboxed'
+    'Search pages: `?q=` (required; typo-tolerant, titles rank first; `"quoted words"` match as a phrase and `-word` leaves pages out), `&tag=`, `&folder=`, `&owner=`, `&team=`,'
+    + ' `&limit=` (default 20, up to 200) and `&offset=` for the next ones, `&sort=` (default `relevance`; or updated, created, views, title, after the pages whose title has the words),'
+    + ' `&match=all|any` (unasked: every word, or any of them when no page has them all), `&excerpts=N` (up to 5 longer passages a page). Answers `total` (every match, not only this page of them),'
+    + ' `match`, and `expanded` (words matched through a typo or another form); results carry'
+    + ' `title_highlight`, `snippet` and `excerpts` with matched words in [brackets]. Answers cross-origin requests (sandboxed'
     + ' notes search with it), which carry no token: public pages only'],
   ['GET', `/assets/${FILE}`, 'assetFile', 'anyone*',
     'An image or PDF that notes embed: for whoever uploaded it, and for anyone who can see one of their pages that shows it'],
@@ -437,7 +440,7 @@ class Ctx {
   int(name) {
     const v = this.query.get(name);
     if (v == null || v === '') return null;
-    if (!/^\d+$/.test(v)) throw new ApiError(400, `${name} must be a number`);
+    if (!/^\d+$/.test(v) || !Number.isSafeInteger(Number(v))) throw new ApiError(400, `${name} must be a number within the safe integer range`);
     return Number(v);
   }
 
@@ -720,11 +723,16 @@ const handlers = {
   search(c) {
     const q = (c.query.get('q') || '').trim();
     if (!q) throw new ApiError(400, 'search needs ?q=');
-    const tag = c.query.get('tag') || undefined;
-    const results = c.store.list(c.viewerId(), { q, category: tag, folder: c.query.get('folder') ?? undefined, sort: c.query.get('sort') || undefined, limit: Math.min(c.int('limit') ?? 20, 200) });
+    const filter = (k) => c.query.get(k) || undefined;
+    const tag = filter('tag'), offset = c.int('offset') ?? 0;
+    const found = c.store.searchPages(c.viewerId(), {
+      q, match: filter('match'), category: tag, folder: c.query.get('folder') ?? undefined, owner: filter('owner'), team: filter('team'), sort: filter('sort'),
+      limit: Math.min(c.int('limit') ?? 20, SEARCH_LIMIT), offset, excerpts: Math.min(c.int('excerpts') ?? 0, MAX_EXCERPTS),
+    });
+    const { results, ...rest } = found;
     // Readable from sandboxed notes (their origin is opaque), whose ⌘K search calls this.
     // Anonymous there, so only public pages; a token can't ride along cross-origin.
-    c.send(200, 'application/json', JSON.stringify({ query: q, tag: tag ?? null, count: results.length, results }, null, 2) + '\n',
+    c.send(200, 'application/json', JSON.stringify({ query: q, tag: tag ?? null, count: results.length, offset, ...rest, results }, null, 2) + '\n',
       { 'Access-Control-Allow-Origin': '*' });
   },
   tags(c) { c.json(200, c.store.tags(c.viewerId())); },

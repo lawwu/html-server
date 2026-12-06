@@ -380,26 +380,33 @@ export const TOOLS = [
   {
     name: 'search_pages',
     title: 'Search pages',
-    description: 'Search page titles, file names and text. Typo-tolerant; pages whose title has the words rank first, whatever the sort. Returns matches with highlighted snippets.',
+    description: 'Search page titles, file names and text. Typo-tolerant; pages whose title has the words rank first, whatever the sort. "Quoted words" match as a phrase and -word leaves pages out. '
+      + 'Returns matches with highlighted snippets, and `total`, every match there is (use offset for the next ones). When no page has every word, pages with any of them are returned and `match` says "any". '
+      + 'Ask for excerpts to read the matching passages without opening each page.',
     inputSchema: {
       type: 'object',
       properties: {
         query: { type: 'string', description: 'Words to search for' },
         tag: { type: 'string', description: 'Only pages with this tag' },
         folder: { type: 'string', description: 'Only pages under this folder, including subfolders' },
+        owner: { type: 'string', description: 'Only this user\'s pages' },
+        team: { type: 'string', description: 'Only this team\'s pages' },
+        match: { type: 'string', enum: ['all', 'any'], description: 'all: every word must match; any: at least one. Default: all, then any if nothing has them all' },
+        excerpts: { type: 'integer', description: 'Also return up to this many longer passages from each page around what matched (default 0, max 5)' },
         limit: { type: 'integer', description: 'Most results to return (default 10, max 50)' },
+        offset: { type: 'integer', description: 'Skip this many results, for the ones after an earlier call (default 0)' },
         sort: { type: 'string', enum: ['relevance', 'updated', 'created', 'views', 'title'], description: 'Order: relevance (default), recently updated, newest, most viewed, or title' },
       },
       required: ['query'],
     },
     annotations: { readOnlyHint: true },
-    async run({ query, tag, folder, limit = 10, sort }) {
-      const q = new URLSearchParams({ q: query, limit: String(Math.min(Math.max(limit, 1), 50)) });
-      if (tag) q.set('tag', tag);
-      if (sort) q.set('sort', sort);
+    async run({ query, tag, folder, owner, team, match, excerpts = 0, limit = 10, offset = 0, sort }) {
+      const q = new URLSearchParams({ q: query, limit: String(Math.min(Math.max(limit, 1), 50)), offset: String(Math.max(offset, 0)) });
+      for (const [k, v] of Object.entries({ tag, sort, owner, team, match })) if (v) q.set(k, v);
       if (folder != null) q.set('folder', folder);
+      if (excerpts > 0) q.set('excerpts', String(Math.min(excerpts, 5)));
       const r = await api('GET', `/api/search?${q}`);
-      return { count: r.count, results: r.results.map(brief) };
+      return { count: r.count, total: r.total, offset: r.offset, match: r.match, ...(r.expanded?.length ? { expanded: r.expanded } : {}), results: r.results.map(brief) };
     },
   },
   {
@@ -555,6 +562,7 @@ function brief(a) {
     visibility: a.visibility, ...(a.team ? { team: a.team } : {}), featured: a.pinned, updated: iso(a.updated_at),
     ...(a.description ? { description: a.description } : {}),
     ...(a.snippet ? { snippet: a.snippet, title_highlight: a.title_highlight } : {}),
+    ...(a.excerpts?.length ? { excerpts: a.excerpts } : {}),
   };
 }
 

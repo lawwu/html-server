@@ -213,6 +213,20 @@ export const SEARCH_WEIGHTS = { title: 10, name: 5, body: 1 };
 // Snippets: about this many words around what matched. The home page writes them for
 // its first cards only (the others show their description), so broad searches stay quick.
 export const SNIPPET_WORDS = 12;
+// A search can ask for longer passages too (`?excerpts=N` on /api/search): up to this many
+// per page, each about this many words, for readers (and agents) who want the matching
+// part of a page rather than a hint of it.
+export const MAX_EXCERPTS = 5;
+export const EXCERPT_WORDS = 40;
+// The longest search taken: each word of three letters or more is compared with every
+// indexed word for typos, so a search is bounded before that work starts.
+export const MAX_QUERY_CHARS = 1000;
+export const MAX_QUERY_WORDS = 32;
+// The most results one /api/search request returns (`?offset=` for the next ones).
+export const SEARCH_LIMIT = 200;
+// How a search's words combine: every word must match (`all`), or any of them (`any`).
+// Unasked, a search of several words that finds nothing as `all` is run again as `any`.
+export const SEARCH_MATCH = ['all', 'any'];
 export const CARD_SNIPPETS = 48;
 // How many cards the home page and a folder show at a time; Previous and Next (?page=N) for
 // the rest. The same as CARD_SNIPPETS, so every card on show has its snippet.

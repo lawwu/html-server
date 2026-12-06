@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { createServer as httpServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { after, before, test } from 'node:test';
@@ -358,6 +359,18 @@ test('pin, unpin, tag add/rm and tags from the CLI', async () => {
   assert.match((await cli(['tag', 'add', 'x'], env)).err, /usage: tag add\|rm TAG NAME/);
 });
 
+test('search prints results from servers that predate paging and expansions', async (t) => {
+  const oldServer = httpServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ query: 'trip', tag: null, count: 1, results: [{ title: 'Trip', url: '/trip', latest_version: 1, tags: [] }] }));
+  });
+  await new Promise((resolve) => oldServer.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => oldServer.close(resolve)));
+  const r = await cli(['search', 'trip'], { HTML_SERVER_URL: `http://127.0.0.1:${oldServer.address().port}` });
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /Trip[\s\S]*1 match$/m);
+});
+
 test('search: ranked results with highlighted titles, tag filter, JSON', async () => {
   const env = { HTML_SERVER_TOKEN: store.createUser('searcher') };
   const a = join(dir, 'gardening.html'), b = join(dir, 'recipes.html');
@@ -375,6 +388,11 @@ test('search: ranked results with highlighted titles, tag filter, JSON', async (
   assert.match(r.out, /1 match$/m);
   const j = JSON.parse((await cli(['search', 'pesto', '--json'], env)).out);
   assert.deepEqual([j.count, j.results[0].slug], [1, 'recipes.html']);
+  r = await cli(['search', 'basil -gardening', '--excerpts', '1'], env); // a word to leave out, inside the quotes a shell needs
+  assert.match(r.out, /^Recipes\n.*\n  Recipes \[basil\] pesto, garden tomatoes\n1 match$/m);
+  assert.match((await cli(['search', 'gardn', '--limit', '1'], env)).out, /"gardn" also matched: garden.*\n1-1 of 2 matches \(--offset 1 for more\)$/m);
+  assert.match((await cli(['search', 'gardening', 'quokka'], env)).out, /no page has every word; these have some of them/);
+  assert.doesNotMatch((await cli(['search', 'gardening', 'quokka', '--any'], env)).out, /no page has every word/);
   assert.match((await cli(['search'], env)).err, /usage: search WORDS/);
 });
 
