@@ -248,18 +248,20 @@ const serverCommands = {
     });
   },
   async config([key, value], opts) {
-    if (key && !(['usernames', 'editing', 'teams', 'email-domains', 'track-people'].includes(key) && value)) fail('usage: config [usernames name|email] [editing owner|open] [teams anyone|admin] [email-domains DOMAIN,...|any] [track-people on|off]');
+    if (key && !(['usernames', 'editing', 'teams', 'email-domains', 'track-people', 'track-searches'].includes(key) && value)) fail('usage: config [usernames name|email] [editing owner|open] [teams anyone|admin] [email-domains DOMAIN,...|any] [track-people on|off] [track-searches on|off]');
     await withStore(opts, (store) => {
       if (key === 'usernames') store.setUsernames(value);
       else if (key === 'editing') store.setEditing(value);
       else if (key === 'teams') store.setTeamCreation(value);
       else if (key === 'email-domains') store.setEmailDomains(value === 'any' ? '' : value);
       else if (key === 'track-people') store.setTrackPeople(value);
+      else if (key === 'track-searches') store.setTrackSearches(value);
       console.log(`usernames: ${store.usernames}`);
       console.log(`email-domains: ${store.emailDomains.join(', ') || 'any'}${store.usernames === 'email' ? '' : ' (applies with email usernames)'}`);
       console.log(`editing:   ${store.editing}${store.editing === 'open' ? ' (any signed-in user can add versions to public pages)' : ' (only a page\'s owner adds versions)'}`);
       console.log(`teams:     ${store.teamCreation}${store.teamCreation === 'anyone' ? ' (any signed-in user can make a team)' : ' (only admins make teams)'}`);
       console.log(`track-people: ${store.trackPeople ? 'on (admins see who viewed which pages while signed in, kept as long as the views)' : 'off'}`);
+      console.log(`track-searches: ${store.trackSearches ? 'on (admins see what was searched for and what found nothing, by day, never who searched; kept 90 days)' : 'off'}`);
     });
   },
 };

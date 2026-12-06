@@ -46,6 +46,9 @@ export function openWorkerStore(storage, env) {
   if (env.HTML_SERVER_TEAM_CREATION != null && env.HTML_SERVER_TEAM_CREATION !== store.teamCreation) {
     store.setTeamCreation(env.HTML_SERVER_TEAM_CREATION);
   }
+  if (env.HTML_SERVER_TRACK_SEARCHES != null && (env.HTML_SERVER_TRACK_SEARCHES === 'on') !== store.trackSearches) {
+    store.setTrackSearches(env.HTML_SERVER_TRACK_SEARCHES);
+  }
   if (env.ADMIN_TOKEN && !store.one('SELECT 1 AS x FROM users LIMIT 1')) {
     store.createUser(env.ADMIN_NAME || 'admin', true, { token: env.ADMIN_TOKEN });
   }

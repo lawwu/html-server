@@ -22,6 +22,7 @@ import { PageDelivery } from './page-delivery.js';
 import { ApiError, unifiedDiff } from './text.js';
 import { RateLimiter, clientAddress } from './rate-limit.js';
 import { attachRooms, roomHub } from './rooms.js';
+import { SearchLog } from './search-log.js';
 import { vendorFile } from './vendor.js';
 import { buildTypePage, renderTemplate, typeDefinition, typeInfo, typeNamed, typedContent, types } from './types.js';
 
@@ -79,7 +80,7 @@ export const ROUTES = [
   ['GET', '/random', 'random', 'anyone*',
     'Go to a random page you can see (a redirect). `?folder=` or `?category=` picks one in a folder or with a tag; `?not=<name>` skips that page'],
   ['GET', '/api/stats/usage', 'usageData', 'admin',
-    'API usage, last 30 days (`?days=365`, or `?days=all`): calls by kind of client (MCP, CLI, browser, other HTTP), over time, the most used MCP tools and CLI commands, the busiest routes, errors. Details are kept 90 days, daily totals for good'],
+    'API usage, last 30 days (`?days=365`, or `?days=all`): calls by kind of client (MCP, CLI, browser, other HTTP), over time, the most used MCP tools and CLI commands, the busiest routes, errors. Details are kept 90 days, daily totals for good. With `config track-searches on`, `searches` has what was searched for (`top`) and what found nothing (`empty`), per day and without who searched, kept 90 days'],
   ['GET', '/stats/usage', 'usage', 'admin', null], // the same, as the section /stats shows admins
   ['GET', '/api/stats/usage/people/(?<name>[^/]+)', 'personData', 'admin',
     'One user\'s activity over the same `?days=`: API calls by kind of client, errors, the MCP tools and CLI commands they used most,'
@@ -539,6 +540,23 @@ export function searchLimiter(store) {
   return searchLimiters.get(store);
 }
 
+// Each store's searches waiting to be counted (src/search-log.js), while it keeps searches
+// (`config track-searches on`). Exported for the tests, which move its clock.
+const searchLogs = new WeakMap();
+export function searchLog(store) {
+  if (!searchLogs.has(store)) searchLogs.set(store, new SearchLog());
+  return searchLogs.get(store);
+}
+/** Count the searches `settled(log)` gives. A failure here never fails the request. */
+function countSearches(store, settled) {
+  try {
+    if (!store.trackSearches) return;
+    for (const s of settled(searchLog(store))) store.recordSearch(s);
+  } catch (e) {
+    console.error('search stats: not recorded:', e.message);
+  }
+}
+
 const handlers = {
   // --- reads, open to everyone subject to visibility ---
   gallery(c) {
@@ -606,8 +624,9 @@ const handlers = {
     const to = slug ? pageLocation(slug) : folder ? `/${encodePath(folder)}/` : '/';
     c.send(302, 'text/plain', '', { Location: to, 'Cache-Control': 'no-store' });
   },
-  usageData(c) { c.user({ admin: true }); c.json(200, c.store.usage({ days: c.usageDays() })); },
-  usage(c) { c.user({ admin: true }); c.html(usageSection(c.store.usage({ days: c.usageDays() }))); },
+  // Searches that have settled since the last one came in are counted first, so the numbers are up to date.
+  usageData(c) { c.user({ admin: true }); countSearches(c.store, (log) => log.settled()); c.json(200, c.store.usage({ days: c.usageDays() })); },
+  usage(c) { c.user({ admin: true }); countSearches(c.store, (log) => log.settled()); c.html(usageSection(c.store.usage({ days: c.usageDays() }))); },
   personData(c, { name }) { const u = c.user({ admin: true }); c.json(200, c.store.personActivity(name, { days: c.usageDays() }, u.id)); },
   person(c, { name }) { const u = c.user({ admin: true }); c.html(personSection(c.store.personActivity(name, { days: c.usageDays() }, u.id))); },
   graph(c) { c.html(graphPage(c.store.graph(c.viewerId(), c.graphScope()), { explorer: c.explorer() })); },
@@ -733,8 +752,8 @@ const handlers = {
   search(c) {
     // Counted before any work is done: a signed-in caller by who they are, anyone else by address.
     const viewer = c.viewerId();
-    const wait = searchLimiter(c.store).take(viewer == null ? `address ${clientAddress(c.req)}` : `user ${viewer}`,
-      viewer == null ? SEARCH_RATE.anonymous : SEARCH_RATE.signedIn);
+    const client = viewer == null ? `address ${clientAddress(c.req)}` : `user ${viewer}`;
+    const wait = searchLimiter(c.store).take(client, viewer == null ? SEARCH_RATE.anonymous : SEARCH_RATE.signedIn);
     if (wait) {
       return c.send(429, 'application/json', `${JSON.stringify({ error: `too many searches: try again in ${wait} second${wait === 1 ? '' : 's'}`, retry_after: wait }, null, 2)}\n`,
         { 'Retry-After': String(wait), 'Access-Control-Allow-Origin': '*', 'Access-Control-Expose-Headers': 'Retry-After', 'Cache-Control': 'no-store' });
@@ -748,6 +767,8 @@ const handlers = {
       limit: Math.min(c.int('limit') ?? 20, SEARCH_LIMIT), offset, excerpts: Math.min(c.int('excerpts') ?? 0, MAX_EXCERPTS),
     });
     const { results, ...rest } = found;
+    // The first page of an answer is the search; the next ones are the same search read on.
+    if (!offset) countSearches(c.store, (log) => log.note(client, q, !found.total));
     // Readable from sandboxed notes (their origin is opaque), whose ⌘K search calls this.
     // Anonymous there, so only public pages; a token can't ride along cross-origin.
     c.send(200, 'application/json', JSON.stringify({ query: q, tag: tag ?? null, count: results.length, offset, ...rest, results }, null, 2) + '\n',
@@ -891,7 +912,7 @@ const handlers = {
     if (!s) return c.html(accountPage({ sso: null }));
     const u = c.user();
     c.html(accountPage({ user: u, sso: s, server: c.origin(), cli: !!cliPackage(), users: u.is_admin ? c.store.listUsers() : null,
-      teams: c.store.listTeams(u), teamCreation: c.store.teamCreation, trackPeople: c.store.trackPeople }));
+      teams: c.store.listTeams(u), teamCreation: c.store.teamCreation, trackPeople: c.store.trackPeople, trackSearches: c.store.trackSearches }));
   },
 
   /** Back from GitHub: who signed in, checked against the link, then the token, once. */

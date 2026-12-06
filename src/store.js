@@ -179,6 +179,17 @@ CREATE TABLE IF NOT EXISTS api_calls_user_daily (
     errors INTEGER NOT NULL,
     PRIMARY KEY (day, user_id, client, name)
 );
+-- What was searched for and how often, per day, and how often it found nothing: what people
+-- look for here and don't find. Filled only while the deployment keeps it (\`config
+-- track-searches on\`). No user, address or time of day, and deleted after
+-- API_CALL_RETENTION_DAYS. (api_calls, above, still never holds a query.)
+CREATE TABLE IF NOT EXISTS search_queries_daily (
+    day TEXT NOT NULL,              -- YYYY-MM-DD, the server's local day
+    query TEXT NOT NULL,            -- lowercase, single spaces (loggedQuery in search-log.js)
+    searches INTEGER NOT NULL,
+    empty INTEGER NOT NULL,         -- of those, the ones that found no page
+    PRIMARY KEY (day, query)
+);
 CREATE TABLE IF NOT EXISTS comments (
     id INTEGER PRIMARY KEY,
     artifact_id INTEGER NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
@@ -841,6 +852,17 @@ export class Store {
   setTrackPeople(mode) {
     if (!['on', 'off'].includes(mode)) throw new ApiError(400, 'track-people must be on or off');
     this.setSetting('track_people', mode);
+  }
+
+  /**
+   * Whether searches are counted (`config track-searches on|off`, off unless turned on):
+   * what was searched for and whether it found anything, per day, never who searched.
+   * Admins see the totals on /stats.
+   */
+  get trackSearches() { return this.setting('track_searches', 'off') === 'on'; }
+  setTrackSearches(mode) {
+    if (!['on', 'off'].includes(mode)) throw new ApiError(400, 'track-searches must be on or off');
+    this.setSetting('track_searches', mode);
   }
 
   /** The ids of the teams this user is in (none for a visitor), kept until the next change (see changed). */
@@ -2285,7 +2307,39 @@ export class Store {
     if (!this.lastPrune || t - this.lastPrune > 3600) {
       this.lastPrune = t;
       this.rollUpApiCalls(t - API_CALL_RETENTION_DAYS * 86400);
+      this.run('DELETE FROM search_queries_daily WHERE day < ?', localDay(t - API_CALL_RETENTION_DAYS * 86400));
     }
+  }
+
+  /**
+   * Count one search (the server calls this once a search has settled, see src/search-log.js),
+   * on the day it was made. Nothing is counted unless the deployment keeps searches.
+   */
+  recordSearch({ query, empty = false, at = now() }) {
+    if (!query || !this.trackSearches) return;
+    this.run('INSERT INTO search_queries_daily (day, query, searches, empty) VALUES (?,?,1,?)'
+      + ' ON CONFLICT (day, query) DO UPDATE SET searches = search_queries_daily.searches + 1, empty = search_queries_daily.empty + excluded.empty',
+    localDay(at), query, empty ? 1 : 0);
+  }
+
+  /**
+   * What was searched for over the last `days` local days (all that is kept, when null): the
+   * totals, the searches made most, and the ones that most often found nothing, which is
+   * what people look for here and don't find. `empty` counts the searches that found no page.
+   */
+  searchStats({ days = 30, top = 20 } = {}) {
+    const { sinceDay } = usageWindow(days);
+    const t = this.one('SELECT COALESCE(SUM(searches), 0) AS searches, COALESCE(SUM(empty), 0) AS empty, COUNT(DISTINCT query) AS queries'
+      + ' FROM search_queries_daily WHERE day >= ?', sinceDay);
+    const list = (having, order) => this.all('SELECT query, SUM(searches) AS searches, SUM(empty) AS empty FROM search_queries_daily'
+      + ` WHERE day >= ? GROUP BY query ${having} ORDER BY ${order} DESC, query LIMIT ?`, sinceDay, top);
+    return {
+      track_searches: this.trackSearches,
+      retention_days: API_CALL_RETENTION_DAYS,
+      totals: { searches: Number(t.searches), empty: Number(t.empty), queries: Number(t.queries) },
+      top: list('', 'SUM(searches)'),
+      empty: list('HAVING SUM(empty) > 0', 'SUM(empty)'),
+    };
   }
 
   /** Fold requests from before `cutoff` into api_calls_daily (adding to any day already there), then drop them. */
@@ -2364,6 +2418,7 @@ export class Store {
       routes: q('SELECT method, route, SUM(calls) AS calls, SUM(errors) AS errors FROM $ALL'
         + ' GROUP BY method, route ORDER BY calls DESC, route LIMIT ?', top),
       track_people: this.trackPeople,
+      searches: this.searchStats({ days }),
       people: this.peopleActivity(since, sinceDay),
       users_total: this.one('SELECT COUNT(*) AS n FROM users').n,
     };
