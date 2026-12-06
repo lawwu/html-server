@@ -8,6 +8,8 @@ couldn't be migrated would be a major version.
 
 ## Unreleased
 
+## 0.26.0 (2026-12-05)
+
 - **Search: phrases, words to leave out, and pages with some of the words.** `"packing list"` matches those words together and in order (one quoted word matches only as typed), and `-draft` or `-"first draft"` leaves out the pages that have it, in the ⌘K box, the home page, `html-server search`, `/api/search` and the MCP tool `search_pages`. A `-` inside a word (`ACC-18`) leaves nothing out. When no page has every word of a search of several, `/api/search`, the ⌘K box, the CLI and MCP now give the pages with any of them, best matches first, and say so (`"match": "any"`); `&match=all` keeps the old answer, and `&match=any` or `search --any` asks for it from the start. The home page and `/api/artifacts?q=` still want every word.
 - **`/api/search` pages through its results.** It takes `&offset=` and answers `total`, every match the caller may read, beside `count`, the number in this answer; `&owner=` and `&team=` filter as they do on `/api/artifacts`. `expanded` lists the words that matched through a typo or another form of the word (`"budgt"` → `budget`), read from the results shown, so never a word from a page the caller can't read. `html-server search` gains `--owner`, `--team`, `--limit`, `--offset` and `--any`, and `search_pages` gains `owner`, `team`, `match` and `offset` and returns `total`.
 - **Longer passages from a search.** `&excerpts=N` on `/api/search` (`--excerpts N`, `excerpts` on `search_pages`; up to 5) adds to each result up to N passages of about 40 words around what matched, none overlapping and in the page's order, so a reader or an agent can take the answer from the results without opening each page.
