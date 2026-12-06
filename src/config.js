@@ -224,6 +224,12 @@ export const MAX_QUERY_CHARS = 1000;
 export const MAX_QUERY_WORDS = 32;
 // The most results one /api/search request returns (`?offset=` for the next ones).
 export const SEARCH_LIMIT = 200;
+// How many /api/search requests a minute one client may make, counted by address without a
+// sign-in and by user with one; past it the answer is a 429 (src/rate-limit.js). A client may
+// make that many at once and then gets them back evenly over the minute. Typing in the ⌘K
+// box sends a request per letter, and an office can share one address, hence the room; an
+// agent with a token reads many pages' worth of results, hence the more.
+export const SEARCH_RATE = { anonymous: 300, signedIn: 900 };
 // How a search's words combine: every word must match (`all`), or any of them (`any`).
 // Unasked, a search of several words that finds nothing as `all` is run again as `any`.
 export const SEARCH_MATCH = ['all', 'any'];

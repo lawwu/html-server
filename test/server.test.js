@@ -7,7 +7,8 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { ACTIVE, PURGED, TRASHED } from '../src/lifecycle.js';
 import { accountPage } from '../src/pages.js';
-import { ROUTES, makeServer } from '../src/server.js';
+import { SEARCH_RATE } from '../src/config.js';
+import { ROUTES, makeServer, searchLimiter } from '../src/server.js';
 import { SKILLS, SKILLS_REPO, examples } from '../src/examples.js';
 import { normalizeTag } from '../src/store.js';
 import { onPostgres, sqliteOnly, testDatabase } from './fixture.js';
@@ -491,6 +492,34 @@ test('search: phrases, words left out, any of the words when none has them all, 
   r = await search('zebrra forcast');
   assert.deepEqual(r.expanded, [{ word: 'zebrra', matched: ['zebra'] }, { word: 'forcast', matched: ['forecast'] }]);
   assert.deepEqual((await search('zebra')).expanded, []);
+});
+
+test('search: so many a minute from one address or one user, then a 429 that says how long to wait', async () => {
+  await put('limited.html', '<title>Limited</title><p>quokka</p>');
+  const limiter = searchLimiter(store), started = limiter.now();
+  limiter.now = () => started; // no time passes, so none of the count comes back while the test runs
+  // The test's requests come from this machine, as a reverse proxy's do, so the address is the one it passes on.
+  const from = async (address, n) => {
+    const answers = [];
+    for (; n > 0; n -= 25) answers.push(...await Promise.all(Array.from({ length: Math.min(n, 25) }, () => fetch(`${base}/api/search?q=quokka`, { headers: { 'X-Forwarded-For': address } }))));
+    return answers;
+  };
+  assert.deepEqual([...new Set((await from('203.0.113.7', SEARCH_RATE.anonymous)).map((r) => r.status))], [200]);
+  const [refused] = await from('203.0.113.7', 1);
+  const wait = Number(refused.headers.get('retry-after'));
+  assert.deepEqual([refused.status, wait >= 1 && wait <= 60, refused.headers.get('access-control-allow-origin')], [429, true, '*']);
+  assert.deepEqual(await refused.json(), { error: `too many searches: try again in ${wait} second${wait === 1 ? '' : 's'}`, retry_after: wait });
+  // What the client put first is not taken ahead of the address the proxy added after it.
+  assert.equal((await fetch(`${base}/api/search?q=quokka`, { headers: { 'X-Forwarded-For': '198.51.100.99, 203.0.113.7' } })).status, 429);
+  // Another address has its own count, and so does a signed-in user, wherever they call from.
+  assert.equal((await from('203.0.113.8', 1))[0].status, 200);
+  const signedIn = () => fetch(`${base}/api/search?q=quokka`, { headers: { 'X-Forwarded-For': '203.0.113.7', Authorization: `Bearer ${admin}` } });
+  assert.equal((await signedIn()).status, 200);
+  // Other routes are not counted with it.
+  assert.equal((await fetch(`${base}/api/artifacts?q=quokka`, { headers: { 'X-Forwarded-For': '203.0.113.7' } })).status, 200);
+  // The count comes back with time: one search every fifth of a second at 300 a minute.
+  limiter.now = () => started + 60 / SEARCH_RATE.anonymous;
+  assert.deepEqual((await from('203.0.113.7', 2)).map((r) => r.status).sort(), [200, 429]);
 });
 
 test('search: a page of results at a time with the total, by owner and team, and longer excerpts', async () => {

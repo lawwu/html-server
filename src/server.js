@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import { gzipSync } from 'node:zlib';
 import { fileBytes } from './files.js';
 import {
-  CLI_FROM_GITHUB, CARD_SNIPPETS, LIST_LIMIT, MAX_BODY_BYTES, MAX_EXCERPTS, SEARCH_LIMIT, PAGE_SIZE, POPULAR_MAX_WEEKS, POPULAR_WEEKS, PREVIEW_CSP, RENDER_CSP, renderCsp,
+  CLI_FROM_GITHUB, CARD_SNIPPETS, LIST_LIMIT, MAX_BODY_BYTES, MAX_EXCERPTS, SEARCH_LIMIT, SEARCH_RATE, PAGE_SIZE, POPULAR_MAX_WEEKS, POPULAR_WEEKS, PREVIEW_CSP, RENDER_CSP, renderCsp,
   githubSignIn,
   publicOrigin,
   sso,
@@ -20,6 +20,7 @@ import { Store } from './store.js';
 import { TOOLS as MCP_TOOLS } from './mcp.js';
 import { PageDelivery } from './page-delivery.js';
 import { ApiError, unifiedDiff } from './text.js';
+import { RateLimiter, clientAddress } from './rate-limit.js';
 import { attachRooms, roomHub } from './rooms.js';
 import { vendorFile } from './vendor.js';
 import { buildTypePage, renderTemplate, typeDefinition, typeInfo, typeNamed, typedContent, types } from './types.js';
@@ -132,7 +133,8 @@ export const ROUTES = [
     + ' `&match=all|any` (unasked: every word, or any of them when no page has them all), `&excerpts=N` (up to 5 longer passages a page). Answers `total` (every match, not only this page of them),'
     + ' `match`, and `expanded` (words matched through a typo or another form); results carry'
     + ' `title_highlight`, `snippet` and `excerpts` with matched words in [brackets]. Answers cross-origin requests (sandboxed'
-    + ' notes search with it), which carry no token: public pages only'],
+    + ' notes search with it), which carry no token: public pages only. Up to 300 searches a minute from one address, or 900 by one signed-in user;'
+    + ' past that a 429 with `Retry-After`, the seconds to wait'],
   ['GET', `/assets/${FILE}`, 'assetFile', 'anyone*',
     'An image or PDF that notes embed: for whoever uploaded it, and for anyone who can see one of their pages that shows it'],
   ['GET', '/api/assets', 'assets', 'token', 'Your assets (images, PDFs; an admin: every one) with their size and sha256'],
@@ -529,6 +531,14 @@ class Ctx {
   }
 }
 
+// Each store's count of searches per client (src/rate-limit.js): one server, one count.
+// Exported for the tests, which stop its clock.
+const searchLimiters = new WeakMap();
+export function searchLimiter(store) {
+  if (!searchLimiters.has(store)) searchLimiters.set(store, new RateLimiter());
+  return searchLimiters.get(store);
+}
+
 const handlers = {
   // --- reads, open to everyone subject to visibility ---
   gallery(c) {
@@ -721,6 +731,14 @@ const handlers = {
   async putAsset(c, { slug }) { const u = c.user(); c.json(200, c.store.putAsset(u.id, slug, await c.body())); },
   deleteAsset(c, { slug }) { c.store.deleteAsset(c.user().id, slug); c.json(200, { deleted: slug }); },
   search(c) {
+    // Counted before any work is done: a signed-in caller by who they are, anyone else by address.
+    const viewer = c.viewerId();
+    const wait = searchLimiter(c.store).take(viewer == null ? `address ${clientAddress(c.req)}` : `user ${viewer}`,
+      viewer == null ? SEARCH_RATE.anonymous : SEARCH_RATE.signedIn);
+    if (wait) {
+      return c.send(429, 'application/json', `${JSON.stringify({ error: `too many searches: try again in ${wait} second${wait === 1 ? '' : 's'}`, retry_after: wait }, null, 2)}\n`,
+        { 'Retry-After': String(wait), 'Access-Control-Allow-Origin': '*', 'Access-Control-Expose-Headers': 'Retry-After', 'Cache-Control': 'no-store' });
+    }
     const q = (c.query.get('q') || '').trim();
     if (!q) throw new ApiError(400, 'search needs ?q=');
     const filter = (k) => c.query.get(k) || undefined;
