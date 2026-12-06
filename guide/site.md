@@ -130,6 +130,24 @@ From then on a view made while signed in also records who made it, kept as long 
 90 days. Anonymous visitors stay anonymous. Each user's Account page says that it's on.
 `config track-people off` stops recording; what was recorded stays.
 
+**Searches**, in the same section, once it's turned on: what was searched for most, and the
+searches that found nothing, which is the list of what people look for here and don't find.
+Each links to the search itself, to see what it finds now; as JSON it's `searches` in
+`/api/stats/usage`.
+
+```bash
+html-server config track-searches on
+```
+
+From then on the server counts each search made in the search box, with `html-server
+search`, over MCP or by `/api/search`: the words, the day, and whether any page was found.
+Not who searched, from what address or at what time, so a search can't be traced to a
+person; still, the words themselves are kept, and admins read them. Typing in the search
+box counts once, as the search it ended on, and reading on through the results (`&offset=`)
+isn't another search. The counts are kept 90 days, then deleted. Each user's Account page
+says that it's on. `config track-searches off` stops counting; what was counted stays until
+it is 90 days old. On Cloudflare, see [Cloudflare](cloudflare.md#counting-searches).
+
 ## Gallery and docs
 
 **Gallery** (`/gallery`) shows the example pages that ship in this package's `gallery/`

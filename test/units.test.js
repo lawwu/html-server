@@ -6,6 +6,7 @@ import {
   closeMatches, excerpts, expansions, extractLines, extractText, ftsMatch, ftsQuery, lcsSteps, myersSteps, opcodes, queryWords, scriptText, searchName, similarity, snippet, unifiedDiff,
 } from '../src/text.js';
 import { RateLimiter, clientAddress, isPrivateAddress } from '../src/rate-limit.js';
+import { SearchLog, loggedQuery } from '../src/search-log.js';
 
 test('lifecycle happy path', () => {
   let s = transition(NONE, 'create');
@@ -267,4 +268,31 @@ test('rate limit: the address a request counts under, behind a proxy and not', (
   assert.equal(address('2001:db8:0:1:aaaa:bbbb:cccc:dddd'), '2001:db8:0:1');
   assert.equal(address('2001:0db8::1'), '2001:db8:0:0');
   assert.equal(address('::1', '2001:db8:5::9'), '2001:db8:5:0');
+});
+
+test('search log: typing counts as the search it ends on, each client apart', () => {
+  let now = 5000;
+  const log = new SearchLog({ now: () => now });
+  const queries = (settled) => settled.map((s) => `${s.query}${s.empty ? ' (nothing)' : ''}`);
+  assert.equal(loggedQuery('  Budget   2026 '), 'budget 2026');
+  assert.equal(loggedQuery('x'.repeat(500)).length, 200);
+  // "b", "bu", "bud"… as the box sends them, then backing up a letter: all one search.
+  for (const q of ['b', 'bu', 'bud', 'budg', 'budge', 'budget', 'budge']) { assert.deepEqual(log.note('ann', q, false), []); now += 0.2; }
+  assert.deepEqual(log.note('ben', 'Zebra', true), []); // someone else's search doesn't end hers
+  // A search that doesn't carry on from the last one settles it.
+  assert.deepEqual(queries(log.note('ann', 'holiday rota', true)), ['budge']);
+  // Nothing more for a while settles the rest, the longest waiting first, at the time each was made.
+  const benAt = now;
+  now += 31;
+  const settled = log.settled();
+  assert.deepEqual(queries(settled), ['zebra (nothing)', 'holiday rota (nothing)']);
+  assert.equal(settled[0].at, benAt);
+  assert.deepEqual(log.settled(), []);
+  // After the wait, carrying on from the last search is a new one; and the same search twice in a row is one.
+  log.note('ann', 'bud', false);
+  now += 31;
+  assert.deepEqual(queries(log.note('ann', 'budget', false)), ['bud']);
+  assert.deepEqual(log.note('ann', 'budget', false), []);
+  now += 31;
+  assert.deepEqual(queries(log.settled()), ['budget']);
 });

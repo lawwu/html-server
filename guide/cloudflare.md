@@ -35,6 +35,19 @@ The Worker saves the setting in its Durable Object database. Set the binding to
 Redeploying without the binding keeps the database's current setting. Maintainers can
 delete their teams in either mode.
 
+## Counting searches
+
+To count what is searched for and what found nothing (see Searches under
+[The site](site.md#usage-and-activity)), include this binding and redeploy:
+
+```toml
+[vars]
+HTML_SERVER_TRACK_SEARCHES = "on"
+```
+
+Set it to `"off"` and redeploy to stop. Redeploying without the binding keeps the
+database's current setting.
+
 ## Storage and runtime
 
 How it fits: a Worker hands every request to one Durable Object that keeps the whole

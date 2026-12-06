@@ -142,6 +142,12 @@ export const SEARCH_SORT = 'relevance';
 // folded into daily totals (per day, client, tool or command, method and route), which are
 // kept for good: the long-run numbers stay, only who made each call goes.
 export const API_CALL_RETENTION_DAYS = 90;
+// The search stats (`config track-searches on`): a search is counted once nothing has
+// followed it from the same client for this long, so typing in the ⌘K box counts as the
+// search it ends on, not one per letter; and at most this much of a search is kept. The
+// counts are per day and deleted after API_CALL_RETENTION_DAYS.
+export const SEARCH_SETTLE_SECONDS = 30;
+export const MAX_LOGGED_QUERY_CHARS = 200;
 export const CLIENT_KINDS = ['mcp', 'cli', 'browser', 'http'];
 
 // "team": only the members of the page's team (and its owner) can read it.

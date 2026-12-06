@@ -15,9 +15,11 @@ Run the server (on this machine, straight to the database):
   backup [PATH] [--keep N]               snapshot the database (safe while serving); default: ${backupDir}
                                         --keep N: then delete all but the newest N backups there
   config [usernames name|email] [editing owner|open] [teams anyone|admin] [email-domains DOMAIN,...|any]
+         [track-searches on|off]
                                         show or change this deployment's settings; teams: who makes teams
                                         (anyone signed in, or admins only); email-domains: where email
-                                        usernames may be (any: anywhere)
+                                        usernames may be (any: anywhere); track-searches: count what is
+                                        searched for and what found nothing, never who searched
   import-sqlite PATH [--apply] [--replace-telemetry]
                                         move a SQLite database into the PostgreSQL DATABASE_URL names:
                                         a preview unless --apply; never into a database already in use

@@ -289,6 +289,9 @@ test('config editing, history, and put --base', async () => {
   assert.match((await cli(['config'], h)).out, /track-people: off/);
   assert.match((await cli(['config', 'track-people', 'on'], h)).out, /track-people: on \(admins see who viewed/);
   assert.match((await cli(['config', 'track-people', 'yes'], h)).err, /track-people must be on or off/);
+  assert.match((await cli(['config'], h)).out, /track-searches: off/);
+  assert.match((await cli(['config', 'track-searches', 'on'], h)).out, /track-searches: on \(admins see what was searched for/);
+  assert.match((await cli(['config', 'track-searches', 'yes'], h)).err, /track-searches must be on or off/);
 
   const env = { HTML_SERVER_TOKEN: store.createUser('eve') };
   const page = join(dir, 'hist.html');

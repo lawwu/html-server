@@ -8,7 +8,7 @@ import { afterEach, beforeEach, test } from 'node:test';
 import { ACTIVE, PURGED, TRASHED } from '../src/lifecycle.js';
 import { accountPage } from '../src/pages.js';
 import { SEARCH_RATE } from '../src/config.js';
-import { ROUTES, makeServer, searchLimiter } from '../src/server.js';
+import { ROUTES, makeServer, searchLimiter, searchLog } from '../src/server.js';
 import { SKILLS, SKILLS_REPO, examples } from '../src/examples.js';
 import { normalizeTag } from '../src/store.js';
 import { onPostgres, sqliteOnly, testDatabase } from './fixture.js';
@@ -520,6 +520,59 @@ test('search: so many a minute from one address or one user, then a 429 that say
   // The count comes back with time: one search every fifth of a second at 300 a minute.
   limiter.now = () => started + 60 / SEARCH_RATE.anonymous;
   assert.deepEqual((await from('203.0.113.7', 2)).map((r) => r.status).sort(), [200, 429]);
+});
+
+test('search: with track-searches on, what was searched for and what found nothing, by day and never by who', async () => {
+  await put('rota.html', '<title>Holiday rota</title><p>who is away in August</p>');
+  const log = searchLog(store);
+  let t = log.now();
+  log.now = () => t;
+  const search = (q, opts) => req('GET', `/api/search?q=${encodeURIComponent(q)}`, opts);
+  const stats = async () => (await req('GET', '/api/stats/usage', { token: admin }))[1].searches;
+  const counted = (list) => list.map((r) => `${r.query}: ${r.searches} (${r.empty} empty)`);
+
+  // Off unless turned on: nothing is kept.
+  await search('rota');
+  t += 60;
+  let s = await stats();
+  assert.deepEqual([s.track_searches, s.totals, s.top, s.empty], [false, { searches: 0, empty: 0, queries: 0 }, [], []]);
+  store.setTrackSearches('on');
+
+  // Typed a letter at a time, as the ⌘K box sends it: one search, the one it ended on.
+  for (const q of ['h', 'ho', 'hol', 'holi', 'holid', 'holida', 'Holiday']) await search(q);
+  await search('expenses  policy'); // a different search settles the last, and finds nothing
+  t += 60;
+  await search('Expenses Policy', { token: admin }); // the same one from someone else, signed in
+  await req('GET', '/api/search?q=expenses+policy&offset=20', { token: admin }); // reading on isn't another search
+  t += 60;
+  s = await stats(); // reading the stats counts the searches that have settled
+  assert.equal(s.track_searches, true);
+  assert.deepEqual(s.totals, { searches: 3, empty: 2, queries: 2 });
+  assert.deepEqual(counted(s.top), ['expenses policy: 2 (2 empty)', 'holiday: 1 (0 empty)']);
+  assert.deepEqual(counted(s.empty), ['expenses policy: 2 (2 empty)']);
+  // Kept by day and query alone: no user, address or time.
+  assert.deepEqual(Object.keys(store.one('SELECT * FROM search_queries_daily LIMIT 1')).sort(), ['day', 'empty', 'query', 'searches']);
+
+  // Admins only, and on the Stats page; the Account page says searches are counted.
+  assert.equal((await req('GET', '/api/stats/usage'))[0], 401);
+  const page = (await req('GET', '/stats/usage', { token: admin }))[1];
+  assert.match(page, /Most searched/);
+  assert.match(page, /Searches that found nothing[\s\S]*expenses policy/);
+  const account = (trackSearches) => accountPage({ user: { name: 'pal', is_admin: 0 }, sso: {}, server: base, trackSearches });
+  assert.match(account(true), /counts what is searched for/);
+  assert.doesNotMatch(account(false), /counts what is searched for/);
+
+  // Turned off, nothing more is counted; what was kept stays until it is 90 days old.
+  store.setTrackSearches('off');
+  await search('quarterly numbers');
+  t += 60;
+  assert.deepEqual((await stats()).totals, { searches: 3, empty: 2, queries: 2 });
+  store.setTrackSearches('on');
+  store.recordSearch({ query: 'long ago', empty: true, at: noonDaysAgo(100) });
+  assert.equal(store.searchStats({ days: null }).totals.searches, 4);
+  store.lastPrune = 0;
+  await search('rota'); // the hourly tidy-up runs with a request
+  assert.deepEqual(counted(store.searchStats({ days: null }).empty), ['expenses policy: 2 (2 empty)']);
 });
 
 test('search: a page of results at a time with the total, by owner and team, and longer excerpts', async () => {
