@@ -103,7 +103,7 @@ Use a running server:
                                         'trip "packing list" -draft': quoted words match together, and
                                         -word leaves pages out; --any: pages with any of the words;
                                         --excerpts N: up to N longer passages from each page
-  find WORDS...                         the same as search
+  find WORDS...                         list pages that match every search term
   open NAME | review NAME               open the page, or its review page, in a browser
   diff NAME [FROM TO] [--source]        what changed (default: previous vs latest)
   restore NAME N                        make version N current again (adds a copy)

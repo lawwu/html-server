@@ -48,6 +48,7 @@ test('a search: quoted phrases, words to leave out, and how long it may be', () 
   assert.throws(() => ftsQuery('x'.repeat(1001)), /at most 1000 characters/);
   assert.throws(() => ftsQuery(Array.from({ length: 33 }, (_, i) => `w${i}`).join(' ')), /at most 32 words/);
   assert.equal(queryWords(Array.from({ length: 32 }, (_, i) => `w${i}`).join(' ')).length, 32);
+  assert.throws(() => ftsQuery(Array(33).fill('word').join('_')), /at most 32 words/);
   const words = queryWords('budgt plan -draft', ['budget']);
   assert.equal(ftsMatch(words, { any: true }), '(("budgt"* OR "budget") OR ("plan"*)) NOT (("draft"))'); // any of the words, still without those left out
   assert.equal(ftsMatch(words, { exact: true, positive: true }), '("budgt"*) AND ("plan"*)');
@@ -121,6 +122,9 @@ test('excerpts: several passages of a page, none overlapping, in the page\'s ord
     'Intro on [budget] here. w0 w1…', '…The [plan] and the [budget] together…', '…A last word on the [plan].']);
   assert.deepEqual(show(excerpts(text, words, 1, 6)), ['…The [plan] and the [budget] together…']); // the best one first
   assert.deepEqual(excerpts('nothing of the kind', words, 3), []);
+  const phrase = queryWords('"packing list"');
+  const packing = `Packing boxes, packing tape. ${filler(40)} Final packing list for Monday.`;
+  assert.deepEqual(show(excerpts(packing, phrase, 2, 4)), ['…Final [packing] [list] for…']);
   assert.equal(excerpts(text, words, 5, 6).length, 3); // only as many as hold a match
 });
 

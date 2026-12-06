@@ -469,7 +469,11 @@ test('search: phrases, words left out, any of the words when none has them all, 
   assert.deepEqual(slugs((await search('zebra -draft')).results).sort(), ['qs-three.html', 'qs-two.html']);
   assert.deepEqual(slugs((await search('zebra -"first draft" -wombats')).results), ['qs-two.html']);
   assert.match((await search('"Quarterly zebra"')).results[0].title_highlight, /^\[Quarterly(\] \[| )zebra\] forecast$/); // FTS5 marks a phrase as one
+  await put('list.html', '<title>Packing</title><p>Suitcase</p>');
+  assert.equal((await search('"packing list"')).total, 0); // a phrase cannot cross from the title to the file name
+  assert.deepEqual(slugs((await search('suitcase -"packing list"')).results), ['list.html']);
   assert.equal((await req('GET', '/api/search?q=-draft'))[0], 400);
+  assert.equal((await req('GET', '/api/search?q=unobtainium&sort=nope'))[0], 400);
   assert.equal((await req('GET', `/api/search?q=${'zebra+'.repeat(33)}`))[0], 400); // too many words
   assert.match((await req('GET', '/?q=%22zebra+forecast%22+-draft&fragment=1'))[1], /data-count="0 /); // the home page reads a search the same way
 
@@ -499,6 +503,7 @@ test('search: a page of results at a time with the total, by owner and team, and
   assert.deepEqual([r.count, r.total, r.offset, slugs(r.results)], [1, 5, 4, ['pg-4.html']]);
   assert.deepEqual([(await search('offset=9')).count, (await search('limit=0')).total], [0, 5]);
   assert.equal((await req('GET', '/api/search?q=okapi&offset=-1'))[0], 400);
+  assert.equal((await req('GET', '/api/search?q=okapi&offset=9007199254740992'))[0], 400);
   assert.deepEqual(slugs((await search('owner=carol-search')).results), ['pg-0.html', 'pg-1.html']);
   assert.equal((await search('owner=nobody-here')).total, 0);
   await req('POST', '/api/teams', { body: '{"name":"okapi-keepers"}', token: admin });

@@ -692,14 +692,14 @@ const clientCommands = {
     if (opts.any) q.set('match', 'any');
     const r = await api('GET', `/api/search?${q}`);
     if (opts.json) return console.log(JSON.stringify(r, null, 2));
-    if (!r.results.length) return console.log('no matches');
+    if (!r.results.length) return console.log(r.total ? `no matches on this page (${r.total} total)` : 'no matches');
     for (const a of r.results) {
       console.log(`${a.title_highlight || a.title}`);
       console.log(`  ${SERVER}${a.url}  ·  v${a.latest_version}${a.tags.length ? `  ·  ${a.tags.join(', ')}` : ''}`);
       if (a.excerpts?.length) for (const e of a.excerpts) console.log(`  ${e}`);
       else if (a.snippet) console.log(`  ${a.snippet}`);
     }
-    for (const e of r.expanded) console.log(`"${e.word}" also matched: ${e.matched.join(', ')}`);
+    for (const e of r.expanded ?? []) console.log(`"${e.word}" also matched: ${e.matched.join(', ')}`);
     if (r.match === 'any' && !opts.any) console.log('no page has every word; these have some of them');
     const last = r.offset + r.count;
     console.log(r.total > r.count ? `${r.offset + 1}-${last} of ${r.total} matches${last < r.total ? ` (--offset ${last} for more)` : ''}` : `${r.count} match${r.count === 1 ? '' : 'es'}`);

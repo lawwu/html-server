@@ -406,7 +406,7 @@ export const TOOLS = [
       if (folder != null) q.set('folder', folder);
       if (excerpts > 0) q.set('excerpts', String(Math.min(excerpts, 5)));
       const r = await api('GET', `/api/search?${q}`);
-      return { count: r.count, total: r.total, offset: r.offset, match: r.match, ...(r.expanded.length ? { expanded: r.expanded } : {}), results: r.results.map(brief) };
+      return { count: r.count, total: r.total, offset: r.offset, match: r.match, ...(r.expanded?.length ? { expanded: r.expanded } : {}), results: r.results.map(brief) };
     },
   },
   {

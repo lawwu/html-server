@@ -440,7 +440,7 @@ class Ctx {
   int(name) {
     const v = this.query.get(name);
     if (v == null || v === '') return null;
-    if (!/^\d+$/.test(v)) throw new ApiError(400, `${name} must be a number`);
+    if (!/^\d+$/.test(v) || !Number.isSafeInteger(Number(v))) throw new ApiError(400, `${name} must be a number within the safe integer range`);
     return Number(v);
   }
 

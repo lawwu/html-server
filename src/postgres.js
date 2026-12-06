@@ -15,7 +15,7 @@
 // writer, so run one server process per database. Nothing here makes several replicas safe.
 import { Buffer } from 'node:buffer';
 import { createRequire } from 'node:module';
-import { ApiError, foldWord, termMatcher } from './text.js';
+import { ApiError, foldWord, highlightTitle } from './text.js';
 
 // --- assumptions, in one place ------------------------------------------------------
 /** Seconds to wait for a connection, added to DATABASE_URL only when it sets none itself. */
@@ -444,13 +444,15 @@ function cleanError(e, client) {
 function term(word, { prefix = false, weight = '' } = {}) {
   const parts = foldWord(word).match(/[\p{L}\p{N}]+/gu);
   if (!parts) return null;
-  return parts.map((p, i) => {
+  // A phrase must fit in a single indexed field. The concatenated tsvector puts
+  // the end of one field immediately before the start of the next.
+  const fields = parts.length > 1 && !weight ? ['A', 'B', 'C'] : [weight];
+  return fields.map((field) => parts.map((p, i) => {
     const star = prefix && i === parts.length - 1 ? '*' : '';
-    return `'${p}'${star || weight ? `:${star}${weight}` : ''}`;
-  }).join(' <-> ');
+    return `'${p}'${star || field ? `:${star}${field}` : ''}`;
+  }).join(' <-> ')).join(' | ');
 }
 
-const WORD = /[\p{L}\p{N}\p{Co}]+/gu;
 /**
  * The words of a search (queryWords) as a tsquery: every word must match (with `any`, at
  * least one), as a prefix or as one of its alternatives; a phrase's words whole and in
@@ -459,27 +461,20 @@ const WORD = /[\p{L}\p{N}\p{Co}]+/gu;
  * look for.
  */
 export function tsQuery(words, { exact = false, weight = '', any = false, positive = false } = {}) {
-  const phrase = (w) => { const parts = w.phrase.map((p) => term(p, { weight })); return parts.every(Boolean) ? parts.join(' <-> ') : null; };
   const groups = [], without = [];
   for (const w of words) {
     if (w.not) {
-      const t = w.phrase ? phrase(w) : term(w.word);
+      const t = term(w.word);
       if (t && !positive) without.push(`!(${t})`);
       continue;
     }
-    const alts = w.phrase ? [phrase(w)] : [term(w.word, { prefix: true, weight }), ...(exact ? [] : w.also.map((a) => term(a, { weight })))];
-    if (!alts.filter(Boolean).length) { if (any) continue; return null; }
-    groups.push(`(${alts.filter(Boolean).join(' | ')})`);
+    const alts = [term(w.word, { prefix: !w.phrase, weight }), ...(exact ? [] : w.also.map((a) => term(a, { weight })))].filter(Boolean);
+    if (!alts.length) { if (any) continue; return null; }
+    groups.push(`(${alts.join(' | ')})`);
   }
   if (!groups.length) return null;
   const want = groups.join(any ? ' | ' : ' & ');
   return without.length ? `(${want}) & ${without.join(' & ')}` : want;
-}
-
-/** A title with the words a search matched between \u0001 and \u0002, as FTS5's highlight() marks them. */
-export function highlightTitle(title, words) {
-  const match = termMatcher(words);
-  return String(title).replace(WORD, (tok) => (match(foldWord(tok)) >= 0 ? `\u0001${tok}\u0002` : tok));
 }
 
 /**

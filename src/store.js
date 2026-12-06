@@ -439,9 +439,15 @@ const PINNED_FIRST = 'a.pinned_at IS NULL, a.pinned_at';
 const SORT_ORDER = {
   updated: 'a.updated_at DESC, a.id DESC',
   created: 'a.created_at DESC, a.id DESC',
-  views: 'views DESC, a.updated_at DESC', // `views` is the count selected with each page (VIEWS)
+  views: 'views DESC, a.updated_at DESC, a.id DESC', // `views` is the count selected with each page (VIEWS)
   title: 'lower(a.title), a.id',
 };
+
+function validateSort(sort, q) {
+  if (sort && !Object.hasOwn(SORT_ORDER, sort) && !(q && sort === SEARCH_SORT)) {
+    throw new ApiError(400, `sort must be one of ${[...Object.keys(SORTS), ...(q ? [SEARCH_SORT] : [])].join(', ')}`);
+  }
+}
 
 /** "Trip Plans" → "trip-plans", and Quartz's nested "plugin/emitter" → "plugin-emitter"; null if it can't be a tag. */
 export function normalizeTag(t) {
@@ -550,7 +556,7 @@ export const sqliteSearch = {
     return s.all(`SELECT ${cols}, highlight(artifacts_fts, 0, char(1), char(2)) AS title_hits`
       + ' FROM artifacts_fts JOIN artifacts a ON a.id = artifacts_fts.rowid JOIN users u ON u.id = a.owner_id'
       + ` WHERE artifacts_fts MATCH ? AND ${where} ORDER BY instr(lower(a.title), lower(?)) > 0 DESC, ${inFts}, `
-      + (ranked ? `${first.map(() => `${inFts}, `).join('')}bm25(artifacts_fts, ?, ?, ?)` : order) + ' LIMIT ? OFFSET ?',
+      + (ranked ? `${first.map(() => `${inFts}, `).join('')}bm25(artifacts_fts, ?, ?, ?), a.id` : order) + ' LIMIT ? OFFSET ?',
     ftsMatch(words, { any }), ...args, q.trim(), `title : (${exact})`,
     ...(ranked ? [...first, SEARCH_WEIGHTS.title, SEARCH_WEIGHTS.name, SEARCH_WEIGHTS.body] : []), limit, offset);
   },
@@ -1831,10 +1837,8 @@ export class Store {
    * `snippets` results a snippet (default: all of them), and with `excerpts` up to that
    * many longer passages each. `any`: pages with any of the words, not only those with all.
    */
-  list(viewerId, { q, any = false, state = ACTIVE, limit = 50, offset = 0, owner, team, category, source, sort, snippets = limit, excerpts: passages = 0, folder, recursive = true } = {}) {
-    if (sort && !(sort in SORT_ORDER) && !(q && sort === SEARCH_SORT)) {
-      throw new ApiError(400, `sort must be one of ${[...Object.keys(SORTS), ...(q ? [SEARCH_SORT] : [])].join(', ')}`);
-    }
+  list(viewerId, { q, any = false, state = ACTIVE, limit = 50, offset = 0, owner, team, category, source, sort, snippets = limit, excerpts: passages = 0, folder, recursive = true } = {}, parsedWords) {
+    validateSort(sort, q);
     const ranked = q && (!sort || sort === SEARCH_SORT);
     const reads = this.readsTeams(viewerId); // once for the whole list, not per page
     const [where, args] = this.listFilter(viewerId, { state, owner, team, category, source, folder, recursive });
@@ -1842,12 +1846,12 @@ export class Store {
       return this.all(`${SELECT} WHERE ${where} ORDER BY ${PINNED_FIRST}, ${SORT_ORDER[sort || 'updated']} LIMIT ? OFFSET ?`, ...args, limit, offset)
         .map((r) => summary(r, viewerId, reads));
     }
-    const words = queryWords(q, this.vocabulary());
+    const words = parsedWords ?? queryWords(q, this.vocabulary());
     const rows = this.search.search(this, {
       cols: PAGE_COLS, where, args, words, any, q: q.replace(/"/g, ''), ranked, order: SORT_ORDER[sort], limit, offset,
     });
     // A one-letter search gets no snippets: nearly every word would be marked.
-    const texts = words.some((w) => w.word.length > 1) ? this.indexedText(rows.slice(0, snippets).map((r) => r.id)) : new Map();
+    const texts = passages || words.some((w) => !w.not && w.word.length > 1) ? this.indexedText(rows.slice(0, snippets).map((r) => r.id)) : new Map();
     return rows.map((r) => {
       const item = summary(r, viewerId, reads);
       const snip = texts.has(r.id) ? snippet(texts.get(r.id), words) || null : null;
@@ -1867,15 +1871,16 @@ export class Store {
    * typed. Unasked, several words that no page has all of are searched again as `any`.
    */
   searchPages(viewerId, { q, match, ...opts } = {}) {
+    validateSort(opts.sort, q);
     if (match && !SEARCH_MATCH.includes(match)) throw new ApiError(400, `match must be one of ${SEARCH_MATCH.join(', ')}`);
     const words = queryWords(q, this.vocabulary());
     let any = match === 'any';
-    let total = this.count(viewerId, { ...opts, q, any });
+    let total = this.count(viewerId, { ...opts, q, any }, words);
     if (!total && !match && words.filter((w) => !w.not).length > 1) {
       any = true;
-      total = this.count(viewerId, { ...opts, q, any });
+      total = this.count(viewerId, { ...opts, q, any }, words);
     }
-    const results = total ? this.list(viewerId, { ...opts, q, any }) : [];
+    const results = total ? this.list(viewerId, { ...opts, q, any }, words) : [];
     const marked = results.flatMap((r) => [r[HIT].title, r[HIT].snippet, ...r[HIT].excerpts]);
     return { total, match: any ? 'any' : 'all', expanded: expansions(words, marked), results };
   }
@@ -1909,10 +1914,10 @@ export class Store {
   }
 
   /** How many pages list() would give with these filters and no limit: all the matches this viewer can see. */
-  count(viewerId, { q, any = false, limit, offset, sort, snippets, excerpts: passages, ...filters } = {}) {
+  count(viewerId, { q, any = false, ...filters } = {}, parsedWords) {
     const [where, args] = this.listFilter(viewerId, filters);
     if (!q) return this.one(`SELECT COUNT(*) AS n FROM artifacts a JOIN users u ON u.id = a.owner_id WHERE ${where}`, ...args).n;
-    return this.search.count(this, { where, args, words: queryWords(q, this.vocabulary()), any });
+    return this.search.count(this, { where, args, words: parsedWords ?? queryWords(q, this.vocabulary()), any });
   }
 
   /**

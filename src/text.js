@@ -282,7 +282,8 @@ export function queryWords(q, vocab = [], { typos = true } = {}) {
       if (!phrase) continue;
       terms.push({ word: phrase.join(' '), also: [], phrase, ...not });
     }
-    count += terms.at(-1).phrase?.length ?? 1;
+    // Underscores also separate tokens in both full-text indexes.
+    count += terms.at(-1).word.match(/[\p{L}\p{N}]+/gu)?.length || 1;
     if (count > MAX_QUERY_WORDS) throw new ApiError(400, `a search is at most ${MAX_QUERY_WORDS} words`);
   }
   if (!terms.length) throw new ApiError(400, 'empty search');
@@ -322,25 +323,33 @@ const fold = (s) => (/[^\x00-\x7f]/.test(s) ? s.normalize('NFD').replace(/\p{M}/
 /** A word as the search index keeps it: lowercase, accents off (what unicode61's remove_diacritics does). */
 export const foldWord = fold;
 
-/**
- * For marking what a search matched: a function from a word of a page (folded) to the
- * index of the query term it matches, or -1. A plain word matches as a prefix or one of
- * its alternatives, a phrase's words whole; terms marked `not` match nothing shown.
- */
-export function termMatcher(words) {
-  const want = words.map((w) => (w.not ? null : w.phrase ? { whole: new Set(w.phrase.map(fold)) }
-    : { start: fold(w.word), also: new Set(w.also.map(fold)) }));
-  return (t) => want.findIndex((w) => w && (w.whole ? w.whole.has(t) : t.startsWith(w.start) || w.also.has(t)));
-}
-
-/** Where each word of `text` starts and ends (`at`, two numbers a word), and which term it matches (`hit`). */
+/** Positions of the words in the text and the query terms that matched them. */
 function locate(text, words) {
-  const at = [], hit = [], match = termMatcher(words);
+  const tokens = [], at = [];
   for (const m of text.matchAll(WORD)) {
+    tokens.push(fold(m[0]));
     at.push(m.index, m.index + m[0].length);
-    hit.push(match(fold(m[0])));
+  }
+  const hit = new Array(tokens.length).fill(-1);
+  for (const [index, term] of words.entries()) {
+    if (term.not) continue;
+    const parts = fold(term.word).match(WORD);
+    if (!parts) continue;
+    const last = parts.length - 1, alternatives = new Set(term.also.map(fold));
+    for (let i = 0; i + last < tokens.length; i++) {
+      const end = tokens[i + last];
+      if (term.phrase ? end !== parts[last] : !(end.startsWith(parts[last]) || alternatives.has(end))) continue;
+      if (!parts.every((part, n) => n === last || tokens[i + n] === part)) continue;
+      for (let n = i; n <= i + last; n++) if (hit[n] < 0) hit[n] = index;
+    }
   }
   return { at, hit };
+}
+
+/** The whole text, with the same matches marked as in a snippet. */
+export function highlightTitle(text, words) {
+  const found = locate(text, words);
+  return found.hit.length ? cut(text, found, 0, found.hit.length) : text;
 }
 
 /**

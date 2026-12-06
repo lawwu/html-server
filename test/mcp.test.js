@@ -6,6 +6,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
+import { TOOLS } from '../src/mcp.js';
 import { makeServer } from '../src/server.js';
 import { testDatabase } from './fixture.js';
 
@@ -52,6 +53,13 @@ function rpc(method, params) {
 }
 const call = async (name, args) => (await rpc('tools/call', { name, arguments: args })).result;
 const data = (r) => r.structuredContent ?? JSON.parse(r.content[0].text);
+
+test('search_pages accepts the response from a server without paging or expansions', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ count: 0, results: [] }));
+  const result = await TOOLS.find((tool) => tool.name === 'search_pages').run({ query: 'trip' });
+  assert.equal(result.count, 0);
+  assert.deepEqual(result.results, []);
+});
 
 test('handshake and tool list', async () => {
   const init = await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
