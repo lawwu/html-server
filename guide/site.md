@@ -32,6 +32,19 @@ the SIL Open Font License, licences in `public/fonts`) and its three-column layo
   title matches first and marks the matched words. It also covers text a page writes
   with JavaScript, tags and aliases. From the terminal: `html-server search WORDS`
   (`--tag`, `--json`).
+- **Narrowing a search:** put words in quotes to match them together and in that order
+  (`"packing list"`; one quoted word matches only as typed, so `"art"` leaves "article"
+  alone), and put `-` before a word or a quoted phrase to leave out the pages that have it
+  (`trip -draft`). A `-` inside a word leaves nothing out: `ACC-18` is still two words.
+  Every word must match; when no page has them all, the ⌘K box, `html-server search` and
+  `/api/search` give the pages with some of them instead and say so (`--any` or
+  `&match=any` asks for that from the start, `&match=all` never relaxes). A search is at
+  most 32 words. `/api/search` answers a page of results at a time with the `total`
+  (`&limit=`, `&offset=`), takes `&owner=` and `&team=` as well as `&tag=` and `&folder=`,
+  lists under `expanded` the words it matched through a typo or another form, and with
+  `&excerpts=N` gives up to five longer passages from each page around what matched, for
+  reading the answer without opening the page; `search_pages` over MCP takes the same.
+  One client gets so many searches a minute (see [Behind a reverse proxy](operations.md#behind-a-reverse-proxy)).
 - **Hover previews:** point at a link to another page here to see it: a note or notebook
   rendered, an HTML page as its title, tags and opening text.
 - **Graph view:** on notes and pages, a live local graph of the pages linked to or from
@@ -127,6 +140,24 @@ From then on a view made while signed in also records who made it, kept as long 
 (for good), and each person's API calls are kept as daily totals once their details pass the
 90 days. Anonymous visitors stay anonymous. Each user's Account page says that it's on.
 `config track-people off` stops recording; what was recorded stays.
+
+**Searches**, in the same section, once it's turned on: what was searched for most, and the
+searches that found nothing, which is the list of what people look for here and don't find.
+Each links to the search itself, to see what it finds now; as JSON it's `searches` in
+`/api/stats/usage`.
+
+```bash
+html-server config track-searches on
+```
+
+From then on the server counts each search made in the search box, with `html-server
+search`, over MCP or by `/api/search`: the words, the day, and whether any page was found.
+Not who searched, from what address or at what time, so a search can't be traced to a
+person; still, the words themselves are kept, and admins read them. Typing in the search
+box counts once, as the search it ended on, and reading on through the results (`&offset=`)
+isn't another search. The counts are kept 90 days, then deleted. Each user's Account page
+says that it's on. `config track-searches off` stops counting; what was counted stays until
+it is 90 days old. On Cloudflare, see [Cloudflare](cloudflare.md#counting-searches).
 
 ## Gallery and docs
 

@@ -27,7 +27,7 @@
 - **Search** indexes each page's latest version (title; file name, aliases and tags;
   description, visible text and the prose in its scripts; for notebooks, cells and short
   outputs) in SQLite's FTS5 (or PostgreSQL's full-text search), ranked with title and file-name hits weighted above body
-  text, and fuzzy: every word must match, as a prefix (`ube` finds "uber"), as another
+  text, and fuzzy: every word must match (or, when no page has them all, any of them), as a prefix (`ube` finds "uber"), as another
   form of it that a page uses (`studies` finds "study"), or as a close misspelling of an
   indexed word (`sheling` finds "shelling"). Pages whose title holds the whole query come
   first, then pages whose title has every word, in any sort; ranked by best match, pages
@@ -47,6 +47,13 @@
   above); deleting the user leaves their views anonymous. Behind a reverse proxy the address is
   the first in `X-Forwarded-For`, since every request comes from the proxy itself (someone
   who sets it can only count as more visitors, as by changing their browser string).
+- **Searches are counted only when asked, and never by person.** The usage stats keep no
+  query string. With `config track-searches on`, a table of its own keeps what was searched
+  for, per day, and how often it found nothing: the day, the words (lowercase, at most 200
+  characters) and two counts, with no user, address or time of day, deleted after 90 days.
+  The search box searches on every letter, so the server holds each client's latest search
+  in memory for 30 seconds and counts it only if nothing carried on from it
+  (`src/search-log.js`); which client it was never leaves memory.
 - **One resolver for names, worked out on writes.** URLs, wikilinks, Markdown links,
   backlinks and the graph all rank the pages a name may mean the same way: the exact name,
   then with `.html`, `.md` or `.ipynb`, the same ignoring case, a note's bare file name
@@ -141,6 +148,8 @@ ones change:
 | `src/notebook.js` | Jupyter notebooks: parsing, rendering cells and outputs |
 | `src/highlight.js` | Syntax highlighting for code in notes and notebooks |
 | `src/mcp.js` | The MCP server and its tools |
+| `src/rate-limit.js` | How many requests a minute one client may make (`/api/search`), and which address a request counts under behind a proxy |
+| `src/search-log.js` | Which searches are counted for the search stats: typing in the search box as the search it ends on |
 | `src/rooms.js` | Rooms, the live channel of a page: tickets, presence, page data changes as they land; on Node through `ws`, on Cloudflare through `cloudflare/rooms.js` |
 | `src/live-notes.js` | Markdown notes edited by several people at once: the Yjs document in a note's room, its draft, saving it as a version |
 | `src/vendor.js` | Serves browser libraries from `node_modules` (`/_static/vendor/`): Yjs, its imports rewritten, for the note editor (`public/edit.js`); Excalidraw's UMD build, its fonts and chunks, and React 18, for the whiteboard type. Sent with `Access-Control-Allow-Origin: *`, since sandboxed pages load them from an opaque origin |

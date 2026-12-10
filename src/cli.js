@@ -248,18 +248,20 @@ const serverCommands = {
     });
   },
   async config([key, value], opts) {
-    if (key && !(['usernames', 'editing', 'teams', 'email-domains', 'track-people'].includes(key) && value)) fail('usage: config [usernames name|email] [editing owner|open] [teams anyone|admin] [email-domains DOMAIN,...|any] [track-people on|off]');
+    if (key && !(['usernames', 'editing', 'teams', 'email-domains', 'track-people', 'track-searches'].includes(key) && value)) fail('usage: config [usernames name|email] [editing owner|open] [teams anyone|admin] [email-domains DOMAIN,...|any] [track-people on|off] [track-searches on|off]');
     await withStore(opts, (store) => {
       if (key === 'usernames') store.setUsernames(value);
       else if (key === 'editing') store.setEditing(value);
       else if (key === 'teams') store.setTeamCreation(value);
       else if (key === 'email-domains') store.setEmailDomains(value === 'any' ? '' : value);
       else if (key === 'track-people') store.setTrackPeople(value);
+      else if (key === 'track-searches') store.setTrackSearches(value);
       console.log(`usernames: ${store.usernames}`);
       console.log(`email-domains: ${store.emailDomains.join(', ') || 'any'}${store.usernames === 'email' ? '' : ' (applies with email usernames)'}`);
       console.log(`editing:   ${store.editing}${store.editing === 'open' ? ' (any signed-in user can add versions to public pages)' : ' (only a page\'s owner adds versions)'}`);
       console.log(`teams:     ${store.teamCreation}${store.teamCreation === 'anyone' ? ' (any signed-in user can make a team)' : ' (only admins make teams)'}`);
       console.log(`track-people: ${store.trackPeople ? 'on (admins see who viewed which pages while signed in, kept as long as the views)' : 'off'}`);
+      console.log(`track-searches: ${store.trackSearches ? 'on (admins see what was searched for and what found nothing, by day, never who searched; kept 90 days)' : 'off'}`);
     });
   },
 };
@@ -689,20 +691,23 @@ const clientCommands = {
   },
   async ls(args, opts) { (opts.json ? printJson : printList)(await api('GET', `/api/artifacts?limit=500${opts.folder ? `&folder=${enc(opts.folder)}` : ''}${opts.team ? `&team=${enc(opts.team)}` : ''}${opts.sort ? `&sort=${enc(opts.sort)}` : ''}`)); },
   async search(words, opts) {
-    if (!words.length) fail('usage: search WORDS... [--tag TAG] [--json]');
+    if (!words.length) fail('usage: search WORDS... [--folder FOLDER] [--tag TAG] [--owner USER] [--team NAME] [--sort S] [--any] [--limit N] [--offset N] [--excerpts N] [--json]');
     const q = new URLSearchParams({ q: words.join(' ') });
-    if (opts.tag) q.set('tag', opts.tag);
-    if (opts.folder) q.set('folder', opts.folder);
-    if (opts.sort) q.set('sort', opts.sort);
+    for (const k of ['tag', 'folder', 'sort', 'owner', 'team', 'limit', 'offset', 'excerpts']) if (opts[k]) q.set(k, opts[k]);
+    if (opts.any) q.set('match', 'any');
     const r = await api('GET', `/api/search?${q}`);
     if (opts.json) return console.log(JSON.stringify(r, null, 2));
-    if (!r.results.length) return console.log('no matches');
+    if (!r.results.length) return console.log(r.total ? `no matches on this page (${r.total} total)` : 'no matches');
     for (const a of r.results) {
       console.log(`${a.title_highlight || a.title}`);
       console.log(`  ${SERVER}${a.url}  ·  v${a.latest_version}${a.tags.length ? `  ·  ${a.tags.join(', ')}` : ''}`);
-      if (a.snippet) console.log(`  ${a.snippet}`);
+      if (a.excerpts?.length) for (const e of a.excerpts) console.log(`  ${e}`);
+      else if (a.snippet) console.log(`  ${a.snippet}`);
     }
-    console.log(`${r.count} match${r.count === 1 ? '' : 'es'}`);
+    for (const e of r.expanded ?? []) console.log(`"${e.word}" also matched: ${e.matched.join(', ')}`);
+    if (r.match === 'any' && !opts.any) console.log('no page has every word; these have some of them');
+    const last = r.offset + r.count;
+    console.log(r.total > r.count ? `${r.offset + 1}-${last} of ${r.total} matches${last < r.total ? ` (--offset ${last} for more)` : ''}` : `${r.count} match${r.count === 1 ? '' : 'es'}`);
   },
   async find(words, opts) {
     if (!words.length) fail('usage: find WORDS...');
@@ -837,6 +842,11 @@ export async function main(argv) {
     base: { type: 'string' },
     keep: { type: 'string' },
     tag: { type: 'string' },
+    owner: { type: 'string' },
+    limit: { type: 'string' },
+    offset: { type: 'string' },
+    excerpts: { type: 'string' },
+    any: { type: 'boolean', default: false },
     'dry-run': { type: 'boolean', default: false },
     prune: { type: 'boolean', default: false },
     'install-hook': { type: 'boolean', default: false },

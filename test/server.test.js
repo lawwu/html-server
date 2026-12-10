@@ -7,7 +7,8 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { ACTIVE, PURGED, TRASHED } from '../src/lifecycle.js';
 import { accountPage } from '../src/pages.js';
-import { ROUTES, makeServer } from '../src/server.js';
+import { SEARCH_RATE } from '../src/config.js';
+import { ROUTES, makeServer, searchLimiter, searchLog } from '../src/server.js';
 import { SKILLS, SKILLS_REPO, examples } from '../src/examples.js';
 import { normalizeTag } from '../src/store.js';
 import { onPostgres, sqliteOnly, testDatabase } from './fixture.js';
@@ -456,6 +457,151 @@ test('search finds what scripts write, aliases, tags, joined-up file names and o
   assert.deepEqual(await found('kanban'), []);
   await req('POST', '/api/tags', { body: JSON.stringify({ pages: ['board.html'], add: ['kanban'] }), token: admin });
   assert.deepEqual(await found('kanban'), ['board.html']); // a tag added by hand
+});
+
+test('search: phrases, words left out, any of the words when none has them all, and what was matched instead', async () => {
+  await put('qs-one.html', '<title>Quarterly zebra forecast</title><p>the zebra forecast for the quarter, a first draft</p>');
+  await put('qs-two.html', '<title>Forecast</title><p>a forecast with no zebra in it; the zebra left, said the forecast</p>');
+  await put('qs-three.html', '<title>Zebras</title><p>stripes and wombats</p>');
+  const search = async (q, more = '') => (await req('GET', `/api/search?q=${encodeURIComponent(q)}${more}`))[1];
+  assert.deepEqual(slugs((await search('zebra forecast')).results), ['qs-one.html', 'qs-two.html']);
+  assert.deepEqual(slugs((await search('"zebra forecast"')).results), ['qs-one.html']); // the words together, in that order
+  assert.deepEqual(slugs((await search('"zebra"')).results), ['qs-one.html', 'qs-two.html']); // quoted: not "zebras"
+  assert.deepEqual(slugs((await search('zebra -draft')).results).sort(), ['qs-three.html', 'qs-two.html']);
+  assert.deepEqual(slugs((await search('zebra -"first draft" -wombats')).results), ['qs-two.html']);
+  assert.match((await search('"Quarterly zebra"')).results[0].title_highlight, /^\[Quarterly(\] \[| )zebra\] forecast$/); // FTS5 marks a phrase as one
+  await put('list.html', '<title>Packing</title><p>Suitcase</p>');
+  assert.equal((await search('"packing list"')).total, 0); // a phrase cannot cross from the title to the file name
+  assert.deepEqual(slugs((await search('suitcase -"packing list"')).results), ['list.html']);
+  assert.equal((await req('GET', '/api/search?q=-draft'))[0], 400);
+  assert.equal((await req('GET', '/api/search?q=unobtainium&sort=nope'))[0], 400);
+  assert.equal((await req('GET', `/api/search?q=${'zebra+'.repeat(33)}`))[0], 400); // too many words
+  assert.match((await req('GET', '/?q=%22zebra+forecast%22+-draft&fragment=1'))[1], /data-count="0 /); // the home page reads a search the same way
+
+  // No page has every word: the pages with some, most first, and the answer says so.
+  let r = await search('zebra forecast wombats');
+  assert.deepEqual([r.match, r.total], ['any', 3]);
+  r = await search('zebra wombats quokka');
+  assert.deepEqual([r.match, r.results[0].slug], ['any', 'qs-three.html']); // two of the three words
+  assert.deepEqual([(await search('zebra forecast')).match, (await search('quokka')).total], ['all', 0]); // one word: nothing to relax
+  assert.deepEqual((await search('zebra forecast wombats', '&match=all')).results, []); // asked for every word
+  assert.equal((await search('forecast wombats', '&match=any')).total, 3);
+  assert.deepEqual(slugs((await search('zebra forecast -draft wombats')).results).sort(), ['qs-three.html', 'qs-two.html']); // still without what's left out
+  assert.equal((await req('GET', '/api/search?q=zebra&match=some'))[0], 400);
+
+  r = await search('zebrra forcast');
+  assert.deepEqual(r.expanded, [{ word: 'zebrra', matched: ['zebra'] }, { word: 'forcast', matched: ['forecast'] }]);
+  assert.deepEqual((await search('zebra')).expanded, []);
+});
+
+test('search: so many a minute from one address or one user, then a 429 that says how long to wait', async () => {
+  await put('limited.html', '<title>Limited</title><p>quokka</p>');
+  const limiter = searchLimiter(store), started = limiter.now();
+  limiter.now = () => started; // no time passes, so none of the count comes back while the test runs
+  // The test's requests come from this machine, as a reverse proxy's do, so the address is the one it passes on.
+  const from = async (address, n) => {
+    const answers = [];
+    for (; n > 0; n -= 25) answers.push(...await Promise.all(Array.from({ length: Math.min(n, 25) }, () => fetch(`${base}/api/search?q=quokka`, { headers: { 'X-Forwarded-For': address } }))));
+    return answers;
+  };
+  assert.deepEqual([...new Set((await from('203.0.113.7', SEARCH_RATE.anonymous)).map((r) => r.status))], [200]);
+  const [refused] = await from('203.0.113.7', 1);
+  const wait = Number(refused.headers.get('retry-after'));
+  assert.deepEqual([refused.status, wait >= 1 && wait <= 60, refused.headers.get('access-control-allow-origin')], [429, true, '*']);
+  assert.deepEqual(await refused.json(), { error: `too many searches: try again in ${wait} second${wait === 1 ? '' : 's'}`, retry_after: wait });
+  // What the client put first is not taken ahead of the address the proxy added after it.
+  assert.equal((await fetch(`${base}/api/search?q=quokka`, { headers: { 'X-Forwarded-For': '198.51.100.99, 203.0.113.7' } })).status, 429);
+  // Another address has its own count, and so does a signed-in user, wherever they call from.
+  assert.equal((await from('203.0.113.8', 1))[0].status, 200);
+  const signedIn = () => fetch(`${base}/api/search?q=quokka`, { headers: { 'X-Forwarded-For': '203.0.113.7', Authorization: `Bearer ${admin}` } });
+  assert.equal((await signedIn()).status, 200);
+  // Other routes are not counted with it.
+  assert.equal((await fetch(`${base}/api/artifacts?q=quokka`, { headers: { 'X-Forwarded-For': '203.0.113.7' } })).status, 200);
+  // The count comes back with time: one search every fifth of a second at 300 a minute.
+  limiter.now = () => started + 60 / SEARCH_RATE.anonymous;
+  assert.deepEqual((await from('203.0.113.7', 2)).map((r) => r.status).sort(), [200, 429]);
+});
+
+test('search: with track-searches on, what was searched for and what found nothing, by day and never by who', async () => {
+  await put('rota.html', '<title>Holiday rota</title><p>who is away in August</p>');
+  const log = searchLog(store);
+  let t = log.now();
+  log.now = () => t;
+  const search = (q, opts) => req('GET', `/api/search?q=${encodeURIComponent(q)}`, opts);
+  const stats = async () => (await req('GET', '/api/stats/usage', { token: admin }))[1].searches;
+  const counted = (list) => list.map((r) => `${r.query}: ${r.searches} (${r.empty} empty)`);
+
+  // Off unless turned on: nothing is kept.
+  await search('rota');
+  t += 60;
+  let s = await stats();
+  assert.deepEqual([s.track_searches, s.totals, s.top, s.empty], [false, { searches: 0, empty: 0, queries: 0 }, [], []]);
+  store.setTrackSearches('on');
+
+  // Typed a letter at a time, as the ⌘K box sends it: one search, the one it ended on.
+  for (const q of ['h', 'ho', 'hol', 'holi', 'holid', 'holida', 'Holiday']) await search(q);
+  await search('expenses  policy'); // a different search settles the last, and finds nothing
+  t += 60;
+  await search('Expenses Policy', { token: admin }); // the same one from someone else, signed in
+  await req('GET', '/api/search?q=expenses+policy&offset=20', { token: admin }); // reading on isn't another search
+  t += 60;
+  s = await stats(); // reading the stats counts the searches that have settled
+  assert.equal(s.track_searches, true);
+  assert.deepEqual(s.totals, { searches: 3, empty: 2, queries: 2 });
+  assert.deepEqual(counted(s.top), ['expenses policy: 2 (2 empty)', 'holiday: 1 (0 empty)']);
+  assert.deepEqual(counted(s.empty), ['expenses policy: 2 (2 empty)']);
+  // Kept by day and query alone: no user, address or time.
+  assert.deepEqual(Object.keys(store.one('SELECT * FROM search_queries_daily LIMIT 1')).sort(), ['day', 'empty', 'query', 'searches']);
+
+  // Admins only, and on the Stats page; the Account page says searches are counted.
+  assert.equal((await req('GET', '/api/stats/usage'))[0], 401);
+  const page = (await req('GET', '/stats/usage', { token: admin }))[1];
+  assert.match(page, /Most searched/);
+  assert.match(page, /Searches that found nothing[\s\S]*expenses policy/);
+  const account = (trackSearches) => accountPage({ user: { name: 'pal', is_admin: 0 }, sso: {}, server: base, trackSearches });
+  assert.match(account(true), /counts what is searched for/);
+  assert.doesNotMatch(account(false), /counts what is searched for/);
+
+  // Turned off, nothing more is counted; what was kept stays until it is 90 days old.
+  store.setTrackSearches('off');
+  await search('quarterly numbers');
+  t += 60;
+  assert.deepEqual((await stats()).totals, { searches: 3, empty: 2, queries: 2 });
+  store.setTrackSearches('on');
+  store.recordSearch({ query: 'long ago', empty: true, at: noonDaysAgo(100) });
+  assert.equal(store.searchStats({ days: null }).totals.searches, 4);
+  store.lastPrune = 0;
+  await search('rota'); // the hourly tidy-up runs with a request
+  assert.deepEqual(counted(store.searchStats({ days: null }).empty), ['expenses policy: 2 (2 empty)']);
+});
+
+test('search: a page of results at a time with the total, by owner and team, and longer excerpts', async () => {
+  const carol = (await req('POST', '/api/users', { body: '{"name":"carol-search"}', token: admin }))[1].token;
+  for (let i = 0; i < 5; i++) await put(`pg-${i}.html`, `<title>Paging ${i}</title><p>okapi number ${i}</p>`, i < 2 ? carol : admin);
+  const search = async (qs) => (await req('GET', `/api/search?q=okapi&sort=title&${qs}`))[1];
+  let r = await search('limit=2');
+  assert.deepEqual([r.count, r.total, r.offset, slugs(r.results)], [2, 5, 0, ['pg-0.html', 'pg-1.html']]);
+  r = await search('limit=2&offset=4');
+  assert.deepEqual([r.count, r.total, r.offset, slugs(r.results)], [1, 5, 4, ['pg-4.html']]);
+  assert.deepEqual([(await search('offset=9')).count, (await search('limit=0')).total], [0, 5]);
+  assert.equal((await req('GET', '/api/search?q=okapi&offset=-1'))[0], 400);
+  assert.equal((await req('GET', '/api/search?q=okapi&offset=9007199254740992'))[0], 400);
+  assert.deepEqual(slugs((await search('owner=carol-search')).results), ['pg-0.html', 'pg-1.html']);
+  assert.equal((await search('owner=nobody-here')).total, 0);
+  await req('POST', '/api/teams', { body: '{"name":"okapi-keepers"}', token: admin });
+  await req('PUT', '/api/teams/okapi-keepers/members/carol-search', { token: admin });
+  await put('pg-team.html', '<title>Team paging</title><p>okapi kept by the team</p>', carol, '?team=okapi-keepers&visibility=team');
+  assert.equal((await search('team=okapi-keepers')).total, 0); // not theirs to read
+  assert.deepEqual(slugs((await req('GET', '/api/search?q=okapi&team=okapi-keepers', { token: carol }))[1].results), ['pg-team.html']);
+
+  const filler = (n) => Array.from({ length: n }, (_, i) => `filler${i}`).join(' ');
+  await put('passages.md', `# Passages\n\nThe narwhal opens the page. ${filler(120)}\n\nMuch later the narwhal dives. ${filler(120)}\n\nAt the end, a narwhal again.`);
+  r = (await req('GET', '/api/search?q=narwhal&excerpts=2'))[1].results[0];
+  assert.equal(r.excerpts.length, 2);
+  assert.match(r.excerpts[0], /The \[narwhal\] opens the page/);
+  assert.ok(r.excerpts[0].split(/\s+/).length > 30, 'a passage, not a snippet');
+  assert.equal((await req('GET', '/api/search?q=narwhal&excerpts=9'))[1].results[0].excerpts.length, 3); // at most five, and only where it matches
+  assert.equal((await req('GET', '/api/search?q=narwhal'))[1].results[0].excerpts, undefined); // only when asked for
 });
 
 test('pages with the words as typed rank before pages found through a typo', async () => {

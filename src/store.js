@@ -7,7 +7,7 @@
 // still go through tx() so a failure leaves nothing half-done.
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import {
-  API_CALL_RETENTION_DAYS, ASSET_TYPES, BOT_UA_RE, CLAIM_LINK_MINUTES, CLIENT_KINDS, GITHUB_LOGIN_RE, MAX_ASSET_BYTES, MAX_TAGS_PER_PAGE, SEARCH_WEIGHTS, TAG_RE, DEFAULT_EDITING, DEFAULT_USERNAMES, DEFAULT_VISIBILITY, EDITING_MODES, MASK_EMAILS_FOR_ANONYMOUS, MAX_COMMENT_CHARS,
+  API_CALL_RETENTION_DAYS, ASSET_TYPES, BOT_UA_RE, CLAIM_LINK_MINUTES, CLIENT_KINDS, GITHUB_LOGIN_RE, MAX_ASSET_BYTES, MAX_TAGS_PER_PAGE, SEARCH_MATCH, SEARCH_WEIGHTS, TAG_RE, DEFAULT_EDITING, DEFAULT_USERNAMES, DEFAULT_VISIBILITY, EDITING_MODES, MASK_EMAILS_FOR_ANONYMOUS, MAX_COMMENT_CHARS,
   DATA_SCOPES, LIST_LIMIT, MAX_DATA_BATCH, MAX_DATA_PAGE_BYTES, MAX_DATA_READER_KEYS, MAX_DATA_SHARED_KEYS, MAX_DATA_VALUE_BYTES,
   PAGE_EXT_RE, POPULAR_WEEKS, SEARCH_SORT, SLUG_HINT, SLUG_RE, SORTS, USERNAME_RULES,
   DEFAULT_TEAM_CREATION, TEAM_CREATION, TEAM_NAME, TEAM_ROLES, VIEW_REPORT_DAYS, VISIBILITIES,
@@ -21,7 +21,7 @@ import {
 } from './markdown.js';
 import { isNotebook, markdownCells, notebookMarkdown, parseNotebook } from './notebook.js';
 import {
-  ApiError, HIT, Vocabulary, bracketHits, extractLines, extractLinks, extractText, ftsMatch, metaContent, queryWords, scriptText,
+  ApiError, HIT, Vocabulary, bracketHits, excerpts, expansions, extractLines, extractLinks, extractText, ftsMatch, metaContent, queryWords, scriptText,
   searchName, snippet,
 } from './text.js';
 
@@ -179,6 +179,17 @@ CREATE TABLE IF NOT EXISTS api_calls_user_daily (
     calls INTEGER NOT NULL,
     errors INTEGER NOT NULL,
     PRIMARY KEY (day, user_id, client, name)
+);
+-- What was searched for and how often, per day, and how often it found nothing: what people
+-- look for here and don't find. Filled only while the deployment keeps it (\`config
+-- track-searches on\`). No user, address or time of day, and deleted after
+-- API_CALL_RETENTION_DAYS. (api_calls, above, still never holds a query.)
+CREATE TABLE IF NOT EXISTS search_queries_daily (
+    day TEXT NOT NULL,              -- YYYY-MM-DD, the server's local day
+    query TEXT NOT NULL,            -- lowercase, single spaces (loggedQuery in search-log.js)
+    searches INTEGER NOT NULL,
+    empty INTEGER NOT NULL,         -- of those, the ones that found no page
+    PRIMARY KEY (day, query)
 );
 CREATE TABLE IF NOT EXISTS comments (
     id INTEGER PRIMARY KEY,
@@ -440,9 +451,15 @@ const PINNED_FIRST = 'a.pinned_at IS NULL, a.pinned_at';
 const SORT_ORDER = {
   updated: 'a.updated_at DESC, a.id DESC',
   created: 'a.created_at DESC, a.id DESC',
-  views: 'views DESC, a.updated_at DESC', // `views` is the count selected with each page (VIEWS)
+  views: 'views DESC, a.updated_at DESC, a.id DESC', // `views` is the count selected with each page (VIEWS)
   title: 'lower(a.title), a.id',
 };
+
+function validateSort(sort, q) {
+  if (sort && !Object.hasOwn(SORT_ORDER, sort) && !(q && sort === SEARCH_SORT)) {
+    throw new ApiError(400, `sort must be one of ${[...Object.keys(SORTS), ...(q ? [SEARCH_SORT] : [])].join(', ')}`);
+  }
+}
 
 /** "Trip Plans" → "trip-plans", and Quartz's nested "plugin/emitter" → "plugin-emitter"; null if it can't be a tag. */
 export function normalizeTag(t) {
@@ -542,19 +559,21 @@ export const sqliteSearch = {
    * every word as typed anywhere before pages found only through a typo or another form of
    * a word, then bm25, with title and file-name hits weighted above body hits.
    */
-  search(s, { cols, where, args, words, q, ranked, order, limit, offset }) {
+  search(s, { cols, where, args, words, any = false, q, ranked, order, limit, offset }) {
     const near = words.some((w) => w.also.length);
-    const exact = ftsMatch(words.map(({ word }) => ({ word, also: [] })));
+    const exact = ftsMatch(words, { exact: true, positive: true });
     const inFts = 'a.id IN (SELECT rowid FROM artifacts_fts WHERE artifacts_fts MATCH ?) DESC';
+    // With `any`, a page need only have one of the words: those with all of them still come first.
+    const first = [...(near ? [exact] : []), ...(any ? [ftsMatch(words, { positive: true })] : [])];
     return s.all(`SELECT ${cols}, highlight(artifacts_fts, 0, char(1), char(2)) AS title_hits`
       + ' FROM artifacts_fts JOIN artifacts a ON a.id = artifacts_fts.rowid JOIN users u ON u.id = a.owner_id'
       + ` WHERE artifacts_fts MATCH ? AND ${where} ORDER BY instr(lower(a.title), lower(?)) > 0 DESC, ${inFts}, `
-      + (ranked ? `${near ? `${inFts}, ` : ''}bm25(artifacts_fts, ?, ?, ?)` : order) + ' LIMIT ? OFFSET ?',
-    ftsMatch(words), ...args, q.trim(), `title : (${exact})`,
-    ...(ranked ? [...(near ? [exact] : []), SEARCH_WEIGHTS.title, SEARCH_WEIGHTS.name, SEARCH_WEIGHTS.body] : []), limit, offset);
+      + (ranked ? `${first.map(() => `${inFts}, `).join('')}bm25(artifacts_fts, ?, ?, ?), a.id` : order) + ' LIMIT ? OFFSET ?',
+    ftsMatch(words, { any }), ...args, q.trim(), `title : (${exact})`,
+    ...(ranked ? [...first, SEARCH_WEIGHTS.title, SEARCH_WEIGHTS.name, SEARCH_WEIGHTS.body] : []), limit, offset);
   },
-  count: (s, { where, args, words }) => s.one('SELECT COUNT(*) AS n FROM artifacts_fts JOIN artifacts a ON a.id = artifacts_fts.rowid'
-    + ` JOIN users u ON u.id = a.owner_id WHERE artifacts_fts MATCH ? AND ${where}`, ftsMatch(words), ...args).n,
+  count: (s, { where, args, words, any = false }) => s.one('SELECT COUNT(*) AS n FROM artifacts_fts JOIN artifacts a ON a.id = artifacts_fts.rowid'
+    + ` JOIN users u ON u.id = a.owner_id WHERE artifacts_fts MATCH ? AND ${where}`, ftsMatch(words, { any }), ...args).n,
 };
 
 export class Store {
@@ -834,6 +853,17 @@ export class Store {
   setTrackPeople(mode) {
     if (!['on', 'off'].includes(mode)) throw new ApiError(400, 'track-people must be on or off');
     this.setSetting('track_people', mode);
+  }
+
+  /**
+   * Whether searches are counted (`config track-searches on|off`, off unless turned on):
+   * what was searched for and whether it found anything, per day, never who searched.
+   * Admins see the totals on /stats.
+   */
+  get trackSearches() { return this.setting('track_searches', 'off') === 'on'; }
+  setTrackSearches(mode) {
+    if (!['on', 'off'].includes(mode)) throw new ApiError(400, 'track-searches must be on or off');
+    this.setSetting('track_searches', mode);
   }
 
   /** The ids of the teams this user is in (none for a visitor), kept until the next change (see changed). */
@@ -1827,12 +1857,11 @@ export class Store {
   /**
    * `sort`: a key of SORTS (default: recently updated), or for a search 'relevance'
    * (its default). Featured pages come first unless searching. A search gives the first
-   * `snippets` results a snippet (default: all of them).
+   * `snippets` results a snippet (default: all of them), and with `excerpts` up to that
+   * many longer passages each. `any`: pages with any of the words, not only those with all.
    */
-  list(viewerId, { q, state = ACTIVE, limit = 50, offset = 0, owner, team, category, source, sort, snippets = limit, folder, recursive = true, pinnedFirst = true } = {}) {
-    if (sort && !(sort in SORT_ORDER) && !(q && sort === SEARCH_SORT)) {
-      throw new ApiError(400, `sort must be one of ${[...Object.keys(SORTS), ...(q ? [SEARCH_SORT] : [])].join(', ')}`);
-    }
+  list(viewerId, { q, any = false, state = ACTIVE, limit = 50, offset = 0, owner, team, category, source, sort, snippets = limit, excerpts: passages = 0, folder, recursive = true, pinnedFirst = true } = {}, parsedWords) {
+    validateSort(sort, q);
     const ranked = q && (!sort || sort === SEARCH_SORT);
     const reads = this.readsTeams(viewerId); // once for the whole list, not per page
     const [where, args] = this.listFilter(viewerId, { state, owner, team, category, source, folder, recursive });
@@ -1840,18 +1869,20 @@ export class Store {
       return this.all(`${SELECT} WHERE ${where} ORDER BY ${pinnedFirst ? `${PINNED_FIRST}, ` : ''}${SORT_ORDER[sort || 'updated']} LIMIT ? OFFSET ?`, ...args, limit, offset)
         .map((r) => summary(r, viewerId, reads));
     }
-    const words = queryWords(q, this.vocabulary());
+    const words = parsedWords ?? queryWords(q, this.vocabulary());
     const rows = this.search.search(this, {
-      cols: PAGE_COLS, where, args, words, q, ranked, order: SORT_ORDER[sort], limit, offset,
+      cols: PAGE_COLS, where, args, words, any, q: q.replace(/"/g, ''), ranked, order: SORT_ORDER[sort], limit, offset,
     });
     // A one-letter search gets no snippets: nearly every word would be marked.
-    const texts = words.some((w) => w.word.length > 1) ? this.indexedText(rows.slice(0, snippets).map((r) => r.id)) : new Map();
+    const texts = passages || words.some((w) => !w.not && w.word.length > 1) ? this.indexedText(rows.slice(0, snippets).map((r) => r.id)) : new Map();
     return rows.map((r) => {
       const item = summary(r, viewerId, reads);
       const snip = texts.has(r.id) ? snippet(texts.get(r.id), words) || null : null;
       // The API gets [brackets] around matched words; cards get the raw markers (HIT, not serialized).
       Object.assign(item, { snippet: snip && bracketHits(snip), title_highlight: bracketHits(r.title_hits) });
-      item[HIT] = { title: r.title_hits, snippet: snip };
+      const parts = passages && texts.has(r.id) ? excerpts(texts.get(r.id), words, passages) : [];
+      if (passages) item.excerpts = parts.map(bracketHits);
+      item[HIT] = { title: r.title_hits, snippet: snip, excerpts: parts };
       return item;
     });
   }
@@ -1870,6 +1901,27 @@ export class Store {
   recentlyAdded(viewerId, limit = RECENT_SHOWN) {
     const me = viewerId == null ? null : this.one('SELECT name FROM users WHERE id = ?', viewerId);
     return me ? this.list(viewerId, { owner: me.name, sort: 'created', pinnedFirst: false, limit }) : [];
+  }
+
+  /**
+   * A search as /api/search answers it: one page of `results` (list()'s, by the same
+   * filters), the `total` this viewer could page through, how the words were combined
+   * (`match`: all of them, or any), and `expanded`, the words that matched other than as
+   * typed. Unasked, several words that no page has all of are searched again as `any`.
+   */
+  searchPages(viewerId, { q, match, ...opts } = {}) {
+    validateSort(opts.sort, q);
+    if (match && !SEARCH_MATCH.includes(match)) throw new ApiError(400, `match must be one of ${SEARCH_MATCH.join(', ')}`);
+    const words = queryWords(q, this.vocabulary());
+    let any = match === 'any';
+    let total = this.count(viewerId, { ...opts, q, any }, words);
+    if (!total && !match && words.filter((w) => !w.not).length > 1) {
+      any = true;
+      total = this.count(viewerId, { ...opts, q, any }, words);
+    }
+    const results = total ? this.list(viewerId, { ...opts, q, any }, words) : [];
+    const marked = results.flatMap((r) => [r[HIT].title, r[HIT].snippet, ...r[HIT].excerpts]);
+    return { total, match: any ? 'any' : 'all', expanded: expansions(words, marked), results };
   }
 
   /** Match whole folder segments using the database's name comparison. */
@@ -1901,10 +1953,10 @@ export class Store {
   }
 
   /** How many pages list() would give with these filters and no limit: all the matches this viewer can see. */
-  count(viewerId, { q, ...filters } = {}) {
+  count(viewerId, { q, any = false, ...filters } = {}, parsedWords) {
     const [where, args] = this.listFilter(viewerId, filters);
     if (!q) return this.one(`SELECT COUNT(*) AS n FROM artifacts a JOIN users u ON u.id = a.owner_id WHERE ${where}`, ...args).n;
-    return this.search.count(this, { where, args, words: queryWords(q, this.vocabulary()) });
+    return this.search.count(this, { where, args, words: parsedWords ?? queryWords(q, this.vocabulary()), any });
   }
 
   /**
@@ -2275,7 +2327,39 @@ export class Store {
     if (!this.lastPrune || t - this.lastPrune > 3600) {
       this.lastPrune = t;
       this.rollUpApiCalls(t - API_CALL_RETENTION_DAYS * 86400);
+      this.run('DELETE FROM search_queries_daily WHERE day < ?', localDay(t - API_CALL_RETENTION_DAYS * 86400));
     }
+  }
+
+  /**
+   * Count one search (the server calls this once a search has settled, see src/search-log.js),
+   * on the day it was made. Nothing is counted unless the deployment keeps searches.
+   */
+  recordSearch({ query, empty = false, at = now() }) {
+    if (!query || !this.trackSearches) return;
+    this.run('INSERT INTO search_queries_daily (day, query, searches, empty) VALUES (?,?,1,?)'
+      + ' ON CONFLICT (day, query) DO UPDATE SET searches = search_queries_daily.searches + 1, empty = search_queries_daily.empty + excluded.empty',
+    localDay(at), query, empty ? 1 : 0);
+  }
+
+  /**
+   * What was searched for over the last `days` local days (all that is kept, when null): the
+   * totals, the searches made most, and the ones that most often found nothing, which is
+   * what people look for here and don't find. `empty` counts the searches that found no page.
+   */
+  searchStats({ days = 30, top = 20 } = {}) {
+    const { sinceDay } = usageWindow(days);
+    const t = this.one('SELECT COALESCE(SUM(searches), 0) AS searches, COALESCE(SUM(empty), 0) AS empty, COUNT(DISTINCT query) AS queries'
+      + ' FROM search_queries_daily WHERE day >= ?', sinceDay);
+    const list = (having, order) => this.all('SELECT query, SUM(searches) AS searches, SUM(empty) AS empty FROM search_queries_daily'
+      + ` WHERE day >= ? GROUP BY query ${having} ORDER BY ${order} DESC, query LIMIT ?`, sinceDay, top);
+    return {
+      track_searches: this.trackSearches,
+      retention_days: API_CALL_RETENTION_DAYS,
+      totals: { searches: Number(t.searches), empty: Number(t.empty), queries: Number(t.queries) },
+      top: list('', 'SUM(searches)'),
+      empty: list('HAVING SUM(empty) > 0', 'SUM(empty)'),
+    };
   }
 
   /** Fold requests from before `cutoff` into api_calls_daily (adding to any day already there), then drop them. */
@@ -2354,6 +2438,7 @@ export class Store {
       routes: q('SELECT method, route, SUM(calls) AS calls, SUM(errors) AS errors FROM $ALL'
         + ' GROUP BY method, route ORDER BY calls DESC, route LIMIT ?', top),
       track_people: this.trackPeople,
+      searches: this.searchStats({ days }),
       people: this.peopleActivity(since, sinceDay),
       users_total: this.one('SELECT COUNT(*) AS n FROM users').n,
     };

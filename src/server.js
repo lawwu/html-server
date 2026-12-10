@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import { gzipSync } from 'node:zlib';
 import { fileBytes } from './files.js';
 import {
-  CLI_FROM_GITHUB, CARD_SNIPPETS, LIST_LIMIT, MAX_BODY_BYTES, PAGE_SIZE, POPULAR_MAX_WEEKS, POPULAR_WEEKS, PREVIEW_CSP, RENDER_CSP, renderCsp,
+  CLI_FROM_GITHUB, CARD_SNIPPETS, LIST_LIMIT, MAX_BODY_BYTES, MAX_EXCERPTS, SEARCH_LIMIT, SEARCH_RATE, PAGE_SIZE, POPULAR_MAX_WEEKS, POPULAR_WEEKS, PREVIEW_CSP, RENDER_CSP, renderCsp,
   githubSignIn,
   publicOrigin,
   sso,
@@ -21,7 +21,9 @@ import { Store } from './store.js';
 import { TOOLS as MCP_TOOLS } from './mcp.js';
 import { PageDelivery } from './page-delivery.js';
 import { ApiError, unifiedDiff } from './text.js';
+import { RateLimiter, clientAddress } from './rate-limit.js';
 import { attachRooms, roomHub } from './rooms.js';
+import { SearchLog } from './search-log.js';
 import { vendorFile } from './vendor.js';
 import { buildTypePage, renderTemplate, typeDefinition, typeInfo, typeNamed, typedContent, types } from './types.js';
 
@@ -80,7 +82,7 @@ export const ROUTES = [
   ['GET', '/random', 'random', 'anyone*',
     'Go to a random page you can see (a redirect). `?folder=` or `?category=` picks one in a folder or with a tag; `?not=<name>` skips that page'],
   ['GET', '/api/stats/usage', 'usageData', 'admin',
-    'API usage, last 30 days (`?days=365`, or `?days=all`): calls by kind of client (MCP, CLI, browser, other HTTP), over time, the most used MCP tools and CLI commands, the busiest routes, errors. Details are kept 90 days, daily totals for good'],
+    'API usage, last 30 days (`?days=365`, or `?days=all`): calls by kind of client (MCP, CLI, browser, other HTTP), over time, the most used MCP tools and CLI commands, the busiest routes, errors. Details are kept 90 days, daily totals for good. With `config track-searches on`, `searches` has what was searched for (`top`) and what found nothing (`empty`), per day and without who searched, kept 90 days'],
   ['GET', '/stats/usage', 'usage', 'admin', null], // the same, as the section /stats shows admins
   ['GET', '/api/stats/usage/people/(?<name>[^/]+)', 'personData', 'admin',
     'One user\'s activity over the same `?days=`: API calls by kind of client, errors, the MCP tools and CLI commands they used most,'
@@ -131,9 +133,13 @@ export const ROUTES = [
   ['GET', '/api/recent', 'recent', 'anyone*',
     'What the home page shows first: `viewed`, the pages this browser opened last (from its `recent` cookie, newest first, those you may still read), and `added`, your own newest pages (signed in). `?limit=` (default 6, up to 20)'],
   ['GET', '/api/search', 'search', 'anyone*',
-    'Search pages: `?q=` (required; typo-tolerant, titles rank first), `&tag=`, `&limit=` (default 20), `&sort=` (default `relevance`; or updated, created, views, title, after the pages whose title has the words). Results carry'
-    + ' `title_highlight` and `snippet` with matched words in [brackets]. Answers cross-origin requests (sandboxed'
-    + ' notes search with it), which carry no token: public pages only'],
+    'Search pages: `?q=` (required; typo-tolerant, titles rank first; `"quoted words"` match as a phrase and `-word` leaves pages out), `&tag=`, `&folder=`, `&owner=`, `&team=`,'
+    + ' `&limit=` (default 20, up to 200) and `&offset=` for the next ones, `&sort=` (default `relevance`; or updated, created, views, title, after the pages whose title has the words),'
+    + ' `&match=all|any` (unasked: every word, or any of them when no page has them all), `&excerpts=N` (up to 5 longer passages a page). Answers `total` (every match, not only this page of them),'
+    + ' `match`, and `expanded` (words matched through a typo or another form); results carry'
+    + ' `title_highlight`, `snippet` and `excerpts` with matched words in [brackets]. Answers cross-origin requests (sandboxed'
+    + ' notes search with it), which carry no token: public pages only. Up to 300 searches a minute from one address, or 900 by one signed-in user;'
+    + ' past that a 429 with `Retry-After`, the seconds to wait'],
   ['GET', `/assets/${FILE}`, 'assetFile', 'anyone*',
     'An image or PDF that notes embed: for whoever uploaded it, and for anyone who can see one of their pages that shows it'],
   ['GET', '/api/assets', 'assets', 'token', 'Your assets (images, PDFs; an admin: every one) with their size and sha256'],
@@ -450,7 +456,7 @@ class Ctx {
   int(name) {
     const v = this.query.get(name);
     if (v == null || v === '') return null;
-    if (!/^\d+$/.test(v)) throw new ApiError(400, `${name} must be a number`);
+    if (!/^\d+$/.test(v) || !Number.isSafeInteger(Number(v))) throw new ApiError(400, `${name} must be a number within the safe integer range`);
     return Number(v);
   }
 
@@ -539,6 +545,31 @@ class Ctx {
   }
 }
 
+// Each store's count of searches per client (src/rate-limit.js): one server, one count.
+// Exported for the tests, which stop its clock.
+const searchLimiters = new WeakMap();
+export function searchLimiter(store) {
+  if (!searchLimiters.has(store)) searchLimiters.set(store, new RateLimiter());
+  return searchLimiters.get(store);
+}
+
+// Each store's searches waiting to be counted (src/search-log.js), while it keeps searches
+// (`config track-searches on`). Exported for the tests, which move its clock.
+const searchLogs = new WeakMap();
+export function searchLog(store) {
+  if (!searchLogs.has(store)) searchLogs.set(store, new SearchLog());
+  return searchLogs.get(store);
+}
+/** Count the searches `settled(log)` gives. A failure here never fails the request. */
+function countSearches(store, settled) {
+  try {
+    if (!store.trackSearches) return;
+    for (const s of settled(searchLog(store))) store.recordSearch(s);
+  } catch (e) {
+    console.error('search stats: not recorded:', e.message);
+  }
+}
+
 const handlers = {
   // --- reads, open to everyone subject to visibility ---
   gallery(c) {
@@ -606,8 +637,9 @@ const handlers = {
     const to = slug ? pageLocation(slug) : folder ? `/${encodePath(folder)}/` : '/';
     c.send(302, 'text/plain', '', { Location: to, 'Cache-Control': 'no-store' });
   },
-  usageData(c) { c.user({ admin: true }); c.json(200, c.store.usage({ days: c.usageDays() })); },
-  usage(c) { c.user({ admin: true }); c.html(usageSection(c.store.usage({ days: c.usageDays() }))); },
+  // Searches that have settled since the last one came in are counted first, so the numbers are up to date.
+  usageData(c) { c.user({ admin: true }); countSearches(c.store, (log) => log.settled()); c.json(200, c.store.usage({ days: c.usageDays() })); },
+  usage(c) { c.user({ admin: true }); countSearches(c.store, (log) => log.settled()); c.html(usageSection(c.store.usage({ days: c.usageDays() }))); },
   personData(c, { name }) { const u = c.user({ admin: true }); c.json(200, c.store.personActivity(name, { days: c.usageDays() }, u.id)); },
   person(c, { name }) { const u = c.user({ admin: true }); c.html(personSection(c.store.personActivity(name, { days: c.usageDays() }, u.id))); },
   graph(c) { c.html(graphPage(c.store.graph(c.viewerId(), c.graphScope()), { explorer: c.explorer() })); },
@@ -735,13 +767,28 @@ const handlers = {
   async putAsset(c, { slug }) { const u = c.user(); c.json(200, c.store.putAsset(u.id, slug, await c.body())); },
   deleteAsset(c, { slug }) { c.store.deleteAsset(c.user().id, slug); c.json(200, { deleted: slug }); },
   search(c) {
+    // Counted before any work is done: a signed-in caller by who they are, anyone else by address.
+    const viewer = c.viewerId();
+    const client = viewer == null ? `address ${clientAddress(c.req)}` : `user ${viewer}`;
+    const wait = searchLimiter(c.store).take(client, viewer == null ? SEARCH_RATE.anonymous : SEARCH_RATE.signedIn);
+    if (wait) {
+      return c.send(429, 'application/json', `${JSON.stringify({ error: `too many searches: try again in ${wait} second${wait === 1 ? '' : 's'}`, retry_after: wait }, null, 2)}\n`,
+        { 'Retry-After': String(wait), 'Access-Control-Allow-Origin': '*', 'Access-Control-Expose-Headers': 'Retry-After', 'Cache-Control': 'no-store' });
+    }
     const q = (c.query.get('q') || '').trim();
     if (!q) throw new ApiError(400, 'search needs ?q=');
-    const tag = c.query.get('tag') || undefined;
-    const results = c.store.list(c.viewerId(), { q, category: tag, folder: c.query.get('folder') ?? undefined, sort: c.query.get('sort') || undefined, limit: Math.min(c.int('limit') ?? 20, 200) });
+    const filter = (k) => c.query.get(k) || undefined;
+    const tag = filter('tag'), offset = c.int('offset') ?? 0;
+    const found = c.store.searchPages(c.viewerId(), {
+      q, match: filter('match'), category: tag, folder: c.query.get('folder') ?? undefined, owner: filter('owner'), team: filter('team'), sort: filter('sort'),
+      limit: Math.min(c.int('limit') ?? 20, SEARCH_LIMIT), offset, excerpts: Math.min(c.int('excerpts') ?? 0, MAX_EXCERPTS),
+    });
+    const { results, ...rest } = found;
+    // The first page of an answer is the search; the next ones are the same search read on.
+    if (!offset) countSearches(c.store, (log) => log.note(client, q, !found.total));
     // Readable from sandboxed notes (their origin is opaque), whose ⌘K search calls this.
     // Anonymous there, so only public pages; a token can't ride along cross-origin.
-    c.send(200, 'application/json', JSON.stringify({ query: q, tag: tag ?? null, count: results.length, results }, null, 2) + '\n',
+    c.send(200, 'application/json', JSON.stringify({ query: q, tag: tag ?? null, count: results.length, offset, ...rest, results }, null, 2) + '\n',
       { 'Access-Control-Allow-Origin': '*' });
   },
   tags(c) { c.json(200, c.store.tags(c.viewerId())); },
@@ -882,7 +929,7 @@ const handlers = {
     if (!s) return c.html(accountPage({ sso: null }));
     const u = c.user();
     c.html(accountPage({ user: u, sso: s, server: c.origin(), cli: !!cliPackage(), users: u.is_admin ? c.store.listUsers() : null,
-      teams: c.store.listTeams(u), teamCreation: c.store.teamCreation, trackPeople: c.store.trackPeople }));
+      teams: c.store.listTeams(u), teamCreation: c.store.teamCreation, trackPeople: c.store.trackPeople, trackSearches: c.store.trackSearches }));
   },
 
   /** Back from GitHub: who signed in, checked against the link, then the token, once. */

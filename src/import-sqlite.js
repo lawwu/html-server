@@ -44,6 +44,7 @@ export const TABLES = [
   { name: 'api_calls', key: ['id'] },
   { name: 'api_calls_daily', key: ['day:text', 'client:text', 'name:text', 'method:text', 'route:text'] },
   { name: 'api_calls_user_daily', key: ['day:text', 'user_id', 'client:text', 'name:text'] },
+  { name: 'search_queries_daily', key: ['day:text', 'query:text'] },
   { name: 'comments', key: ['id'] }, // by id, so a reply comes after the comment it answers
   { name: 'live_drafts', key: ['artifact_id'], binary: ['state'] },
   { name: 'page_data', key: ['artifact_id', 'scope:text', 'reader:text', 'key:text'] },
@@ -53,14 +54,14 @@ export const TABLES = [
   // Which files each page's owner let it show, history included: who may see a private
   // file. Not worked out again from the pages, since an editor's mention isn't a grant.
   { name: 'asset_grants', key: ['artifact_id', 'name:text'] },
-  { name: 'meta', key: ['key:text'], where: "key IN ('visitor_secret', 'usernames', 'editing', 'team_creation', 'track_people')" },
+  { name: 'meta', key: ['key:text'], where: "key IN ('visitor_secret', 'usernames', 'editing', 'team_creation', 'track_people', 'track_searches')" },
 ];
 /** Rebuilt from the pages, whatever markers the source has (the search index's table too). */
 const DERIVED = ['links', 'link_targets', 'link_names', 'asset_refs', 'artifacts_fts'];
 /** Settings someone chose: a destination with either already has a configuration of its own. */
-const SETTINGS = ['usernames', 'editing', 'team_creation', 'track_people'];
+const SETTINGS = ['usernames', 'editing', 'team_creation', 'track_people', 'track_searches'];
 /** What visitors and API calls leave behind: the only rows an unused destination may hold. */
-const TELEMETRY = ['views', 'api_calls', 'api_calls_daily'];
+const TELEMETRY = ['views', 'api_calls', 'api_calls_daily', 'search_queries_daily'];
 /** Tables with an identity id, whose sequence must move past the imported ids. */
 const IDENTITY = ['users', 'teams', 'artifacts', 'moves', 'api_calls', 'comments', 'assets'];
 

@@ -49,6 +49,21 @@ count. `X-Forwarded-Host` is never used: anyone can send it, and a cache in fron
 a page written for an address of their choosing. Page views count each client by the first
 address in `X-Forwarded-For`.
 
+`/api/search` needs no sign-in, so it takes only so many searches a minute from one client:
+300 from one address, or 900 by one signed-in user, and past that a 429 with `Retry-After`.
+For that count the server needs each client's own address. When a request comes from a
+private address (`127.0.0.1`, `10.…`, `172.16.…` to `172.31.…`, `192.168.…`, and IPv6's
+`::1`, `fc00::/7` and `fe80::/10`), it is taken to be a proxy's, and the client is the last
+address in `X-Forwarded-For` that isn't private: each proxy adds the address it heard from
+at the end, so that one was written by your proxy, and anything a client sent itself comes
+before it. So the proxy has to send the header (nginx: `proxy_set_header X-Forwarded-For
+$proxy_add_x_forwarded_for;`; Caddy and most load balancers do unasked), or everyone
+without a sign-in shares the proxy's count. A request from any other address is counted
+under that address and its `X-Forwarded-For` is ignored, so a proxy with a public address
+of its own (a CDN in front of a server on the open internet) is one client to the server:
+let only the proxy reach the server, over a private network. The count is kept in memory,
+so a restart clears it and each server process keeps its own.
+
 ## Replacing an existing page service
 
 If pages are already being served at `/pages/{slug}` by another service, this server can

@@ -142,6 +142,12 @@ export const SEARCH_SORT = 'relevance';
 // folded into daily totals (per day, client, tool or command, method and route), which are
 // kept for good: the long-run numbers stay, only who made each call goes.
 export const API_CALL_RETENTION_DAYS = 90;
+// The search stats (`config track-searches on`): a search is counted once nothing has
+// followed it from the same client for this long, so typing in the ⌘K box counts as the
+// search it ends on, not one per letter; and at most this much of a search is kept. The
+// counts are per day and deleted after API_CALL_RETENTION_DAYS.
+export const SEARCH_SETTLE_SECONDS = 30;
+export const MAX_LOGGED_QUERY_CHARS = 200;
 export const CLIENT_KINDS = ['mcp', 'cli', 'browser', 'http'];
 
 // "team": only the members of the page's team (and its owner) can read it.
@@ -213,6 +219,26 @@ export const SEARCH_WEIGHTS = { title: 10, name: 5, body: 1 };
 // Snippets: about this many words around what matched. The home page writes them for
 // its first cards only (the others show their description), so broad searches stay quick.
 export const SNIPPET_WORDS = 12;
+// A search can ask for longer passages too (`?excerpts=N` on /api/search): up to this many
+// per page, each about this many words, for readers (and agents) who want the matching
+// part of a page rather than a hint of it.
+export const MAX_EXCERPTS = 5;
+export const EXCERPT_WORDS = 40;
+// The longest search taken: each word of three letters or more is compared with every
+// indexed word for typos, so a search is bounded before that work starts.
+export const MAX_QUERY_CHARS = 1000;
+export const MAX_QUERY_WORDS = 32;
+// The most results one /api/search request returns (`?offset=` for the next ones).
+export const SEARCH_LIMIT = 200;
+// How many /api/search requests a minute one client may make, counted by address without a
+// sign-in and by user with one; past it the answer is a 429 (src/rate-limit.js). A client may
+// make that many at once and then gets them back evenly over the minute. Typing in the ⌘K
+// box sends a request per letter, and an office can share one address, hence the room; an
+// agent with a token reads many pages' worth of results, hence the more.
+export const SEARCH_RATE = { anonymous: 300, signedIn: 900 };
+// How a search's words combine: every word must match (`all`), or any of them (`any`).
+// Unasked, a search of several words that finds nothing as `all` is run again as `any`.
+export const SEARCH_MATCH = ['all', 'any'];
 export const CARD_SNIPPETS = 48;
 // How many cards the home page and a folder show at a time; Previous and Next (?page=N) for
 // the rest. The same as CARD_SNIPPETS, so every card on show has its snippet.

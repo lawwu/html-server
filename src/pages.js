@@ -469,8 +469,26 @@ ${barList(u.mcp_tools.map((r) => ({ label: r.name, value: r.calls })), { title: 
 ${barList(u.cli_commands.map((r) => ({ label: r.name, value: r.calls })), { title: 'Most used CLI commands', unit: 'calls', empty: 'No CLI calls yet.' })}
 </div>
 <figure class="chart"><figcaption><span>Busiest routes</span><b>errors are 4xx/5xx answers</b></figcaption>${routes}</figure>
+${searchFigures(u.searches, range)}
 ${peopleFigure(u, range)}
 <p class="meta">Every <code>/api</code> request: who called (the MCP tool or CLI command; browsers and other HTTP clients by kind), the route's pattern and the status, never query strings, request bodies or tokens. Each request's details are kept ${u.retention_days} days, then folded into daily totals that are kept for good. MCP calls that fail on your machine before reaching the server aren't counted.</p>`;
+}
+
+/**
+ * What was searched for, and what found nothing, while the deployment keeps searches
+ * (`config track-searches on`); what it kept before stays on show once that is turned off.
+ * A search links to itself, to see what it finds now.
+ */
+function searchFigures(s, range) {
+  if (!s || (!s.track_searches && !s.totals.searches)) return '';
+  const t = s.totals;
+  const row = (r, value) => ({ label: r.query, value, href: `/?q=${encodeURIComponent(r.query)}`,
+    tip: `${r.query}: searched ${fmtNum(r.searches)} time${r.searches === 1 ? '' : 's'}, ${fmtNum(r.empty)} with nothing found` });
+  return `<div class="charts" id="searches">
+${barList(s.top.map((r) => row(r, r.searches)), { title: 'Most searched', unit: 'searches', headline: `${fmtNum(t.searches)} in ${range}`, empty: 'No searches counted yet.' })}
+${barList(s.empty.map((r) => row(r, r.empty)), { title: 'Searches that found nothing', unit: 'searches', headline: `${fmtNum(t.empty)} of ${fmtNum(t.searches)}`, empty: 'Every search found something.' })}
+</div>
+<p class="meta">Searches from the search box, the command line, MCP and <code>/api/search</code>, counted per day by what was searched for, never by who searched or from where. Typing in the search box counts as the search it ends on. Kept ${s.retention_days} days${s.track_searches ? '' : '; no longer being counted (<code>config track-searches on</code>)'}.</p>`;
 }
 
 /** "just now", "5 min ago", "3 h ago", else the date. */
@@ -920,7 +938,7 @@ ${plural(mins, 'minute')}. If you already have a token, the new one replaces it.
 /** The command to install the command line: from this server when it offers its package, else from GitHub. */
 export const cliInstall = (server, cli) => (cli ? `npm install -g ${server}/api/cli/html-server.tgz` : CLI_FROM_GITHUB);
 
-export function accountPage({ user = null, sso = null, server = '', cli = false, users = null, teams = [], teamCreation = DEFAULT_TEAM_CREATION, trackPeople = false }) {
+export function accountPage({ user = null, sso = null, server = '', cli = false, users = null, teams = [], teamCreation = DEFAULT_TEAM_CREATION, trackPeople = false, trackSearches = false }) {
   const bar = topBar(null, { sidebar: false });
   if (!sso) {
     return shell('Account · HTML Server', `${bar}<main class="wrap claim"><h1>Your account</h1>
@@ -942,6 +960,7 @@ ${user.email ? `<dt>Email</dt><dd>${esc(user.email)}</dd>` : ''}
 <dt>Role</dt><dd>${user.is_admin ? 'admin' : 'user'}</dd>
 <dt>Signed in</dt><dd>${user.oidc_sub != null ? `through single sign-on, last ${esc(when(user.last_sso_at))}` : 'with an API token'}</dd></dl>
 ${trackPeople ? '<p class="meta">This server records which pages you view while signed in, and how you use the API (the command line, MCP tools and scripts, by day). Admins see both on the Stats page. Views are kept indefinitely; API details for 90 days, then daily totals.</p>' : ''}
+${trackSearches ? '<p class="meta">This server counts what is searched for here and whether it found anything, by day. Not who searched: admins see the searches on the Stats page, without names, for 90 days.</p>' : ''}
 <h2>The command line</h2>
 <p>Install <code>html-server</code>${cli ? ' from this server' : ''} (it needs Node.js 24 or newer). It's the version this server runs.</p>
 <p class="claim-token"><input id="cli-install" readonly value="${esc(cliInstall(server, cli))}" aria-label="The install command" spellcheck="false"> <button type="button" data-copy="cli-install">Copy</button></p>

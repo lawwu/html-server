@@ -8,7 +8,7 @@
 # SQLite in the /data volume by default; set DATABASE_URL for PostgreSQL (guide/docker.md).
 
 # Build: production dependencies only, with pg-native compiled against Debian's libpq.
-FROM node:24.22.3-trixie-slim@sha256:af02d57b57719b9657a45199a79264a9437940cd55b3c7b3fc99615654f124a0 AS build
+FROM node:24.22.3-trixie-slim@sha256:4d00acb4bcc42c454c4eb801526f7ad7f772ea3bd4fd168c5cc2e384abcbb9d4 AS build
 RUN apt-get update \
  && apt-get install -y --no-install-recommends build-essential python3 libpq-dev \
  && rm -rf /var/lib/apt/lists/*
@@ -20,7 +20,7 @@ RUN npm ci --omit=dev --no-audit --no-fund \
  && node -e "require('pg-native')"
 
 # Run: the code, its dependencies, libpq, and nothing to build with.
-FROM node:24.22.3-trixie-slim@sha256:af02d57b57719b9657a45199a79264a9437940cd55b3c7b3fc99615654f124a0
+FROM node:24.22.3-trixie-slim@sha256:4d00acb4bcc42c454c4eb801526f7ad7f772ea3bd4fd168c5cc2e384abcbb9d4
 # libpq5 for PostgreSQL, ca-certificates for its sslrootcert=system, tini to pass
 # `docker stop` on to Node (as PID 1, Node would ignore it and be killed 10 s later).
 RUN apt-get update \

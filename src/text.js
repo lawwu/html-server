@@ -2,8 +2,8 @@
 // FTS5 query building, search snippets, and line diffs (unified + grouped for the
 // side-by-side view).
 import {
-  RESERVED_SLUGS, DIFF_CONTEXT_LINES, DIFF_MAX_CELLS, DIFF_MAX_STEPS, FUZZY_CUTOFF, FUZZY_MAX_EXPANSIONS, FUZZY_MIN_LEN, MAX_WORD_FORMS, PAGE_EXT_RE, SCRIPT_TEXT_CHARS,
-  SNIPPET_WORDS,
+  RESERVED_SLUGS, DIFF_CONTEXT_LINES, DIFF_MAX_CELLS, DIFF_MAX_STEPS, EXCERPT_WORDS, FUZZY_CUTOFF, FUZZY_MAX_EXPANSIONS, FUZZY_MIN_LEN, MAX_QUERY_CHARS, MAX_QUERY_WORDS,
+  MAX_WORD_FORMS, PAGE_EXT_RE, SCRIPT_TEXT_CHARS, SNIPPET_WORDS,
 } from './config.js';
 import { linkPath } from './paths.js';
 
@@ -257,19 +257,54 @@ export class Vocabulary {
   }
 }
 
+// A search as typed: words, "quoted phrases", and either with a - before it to leave pages
+// out. The - counts only at the start of a word, so "ACC-18" and "k-means" are still two
+// words each; a quote that never closes is ignored.
+const QUERY_PART = /(?:(?<=^|\s)(-))?(?:"([^"]*)"|([\p{L}\p{N}_]+))/gu;
+
 /**
- * The words of a query, lowercased, each with `also`: the indexed words it matches
- * besides those it's a prefix of (none with `typos: false`, or for 1-2 letter words).
+ * The terms of a query, lowercased. A plain word has `also`: the indexed words it matches
+ * besides those it's a prefix of (none with `typos: false`, or for 1-2 letter words). A
+ * quoted phrase has `phrase`, its words, which match whole and in that order, with no
+ * typos. `not` marks a term whose pages are left out (`-draft`, `-"first draft"`); it
+ * matches whole words only.
  */
 export function queryWords(q, vocab = [], { typos = true } = {}) {
+  if (q.length > MAX_QUERY_CHARS) throw new ApiError(400, `a search is at most ${MAX_QUERY_CHARS} characters`);
   const v = vocab instanceof Vocabulary ? vocab : new Vocabulary(vocab);
-  const words = q.toLowerCase().match(/[\p{L}\p{N}_]+/gu) || [];
-  if (!words.length) throw new ApiError(400, 'empty search');
-  return words.map((word) => ({ word, also: typos && word.length >= FUZZY_MIN_LEN ? v.alternatives(word) : [] }));
+  const terms = [];
+  let count = 0;
+  for (const [, minus, quoted, plain] of q.toLowerCase().matchAll(QUERY_PART)) {
+    const not = minus ? { not: true } : {};
+    if (plain) terms.push({ word: plain, also: [], ...not });
+    else {
+      const phrase = quoted.match(/[\p{L}\p{N}_]+/gu);
+      if (!phrase) continue;
+      terms.push({ word: phrase.join(' '), also: [], phrase, ...not });
+    }
+    // Underscores also separate tokens in both full-text indexes.
+    count += terms.at(-1).word.match(/[\p{L}\p{N}]+/gu)?.length || 1;
+    if (count > MAX_QUERY_WORDS) throw new ApiError(400, `a search is at most ${MAX_QUERY_WORDS} words`);
+  }
+  if (!terms.length) throw new ApiError(400, 'empty search');
+  if (terms.every((t) => t.not)) throw new ApiError(400, 'a search needs a word to find, not only words to leave out');
+  for (const t of terms) if (typos && !t.not && !t.phrase && t.word.length >= FUZZY_MIN_LEN) t.also = v.alternatives(t.word);
+  return terms;
 }
 
-/** queryWords as an FTS5 query: every word must match, as a prefix or as one of its alternatives. */
-export const ftsMatch = (words) => words.map(({ word, also }) => `(${[`"${word}"*`, ...also.map((w) => `"${w}"`)].join(' OR ')})`).join(' AND ');
+const ftsTerm = ({ word, also, phrase, not }) => (phrase ? `("${phrase.join(' ')}")` : not ? `("${word}")`
+  : `(${[`"${word}"*`, ...also.map((w) => `"${w}"`)].join(' OR ')})`);
+
+/**
+ * queryWords as an FTS5 query: every word must match (with `any`, at least one), as a
+ * prefix or as one of its alternatives (with `exact`, as typed only), and no page with a
+ * term marked `not` (left out of the query with `positive`, for a query inside another).
+ */
+export function ftsMatch(words, { any = false, exact = false, positive = false } = {}) {
+  const want = words.filter((w) => !w.not).map((w) => ftsTerm(exact ? { ...w, also: [] } : w)).join(any ? ' OR ' : ' AND ');
+  const without = positive ? [] : words.filter((w) => w.not).map(ftsTerm);
+  return without.length ? `(${want}) NOT (${without.join(' OR ')})` : want;
+}
 
 /**
  * Plain words in, an FTS5 query out (user input is never FTS syntax).
@@ -288,36 +323,61 @@ const fold = (s) => (/[^\x00-\x7f]/.test(s) ? s.normalize('NFD').replace(/\p{M}/
 /** A word as the search index keeps it: lowercase, accents off (what unicode61's remove_diacritics does). */
 export const foldWord = fold;
 
-/**
- * About `size` words of `text` with as many of the query's words (from queryWords) as it
- * can hold, matches between \u0001 and \u0002 and '…' where it was cut, as FTS5's
- * snippet() gives. Where nothing matches, its opening words.
- */
-export function snippet(text, words, size = SNIPPET_WORDS) {
-  const at = [], hit = [];
+/** Positions of the words in the text and the query terms that matched them. */
+function locate(text, words) {
+  const tokens = [], at = [];
   for (const m of text.matchAll(WORD)) {
-    const t = fold(m[0]);
+    tokens.push(fold(m[0]));
     at.push(m.index, m.index + m[0].length);
-    hit.push(words.findIndex(({ word, also }) => t.startsWith(word) || also.includes(t)));
   }
-  const n = hit.length;
-  if (!n) return '';
-  // The window holding the most different words, then the most matches; the first such.
-  const count = words.map(() => 0);
-  let start = 0, bestScore = 0, distinct = 0, total = 0;
-  for (let i = 0; i < n; i++) {
+  const hit = new Array(tokens.length).fill(-1);
+  for (const [index, term] of words.entries()) {
+    if (term.not) continue;
+    const parts = fold(term.word).match(WORD);
+    if (!parts) continue;
+    const last = parts.length - 1, alternatives = new Set(term.also.map(fold));
+    for (let i = 0; i + last < tokens.length; i++) {
+      const end = tokens[i + last];
+      if (term.phrase ? end !== parts[last] : !(end.startsWith(parts[last]) || alternatives.has(end))) continue;
+      if (!parts.every((part, n) => n === last || tokens[i + n] === part)) continue;
+      for (let n = i; n <= i + last; n++) if (hit[n] < 0) hit[n] = index;
+    }
+  }
+  return { at, hit };
+}
+
+/** The whole text, with the same matches marked as in a snippet. */
+export function highlightTitle(text, words) {
+  const found = locate(text, words);
+  return found.hit.length ? cut(text, found, 0, found.hit.length) : text;
+}
+
+/**
+ * The `size` words of hit[lo, hi) holding the most different terms, then the most
+ * matches; the first such, with its matches centred. { start, end, score }, score 0
+ * (and the opening words) where nothing matches.
+ */
+function bestWindow(hit, terms, size, lo = 0, hi = hit.length) {
+  const count = new Array(terms).fill(0);
+  let start = lo, bestScore = 0, distinct = 0, total = 0;
+  for (let i = lo; i < hi; i++) {
     if (hit[i] >= 0) { if (!count[hit[i]]++) distinct++; total++; }
     const out = i - size;
-    if (out >= 0 && hit[out] >= 0) { if (!--count[hit[out]]) distinct--; total--; }
+    if (out >= lo && hit[out] >= 0) { if (!--count[hit[out]]) distinct--; total--; }
     const score = distinct * (size + 1) + total;
-    if (score > bestScore) { bestScore = score; start = Math.max(0, i - size + 1); }
+    if (score > bestScore) { bestScore = score; start = Math.max(lo, i - size + 1); }
   }
   if (bestScore) { // centre the matches in it
     let first = -1, last = -1;
-    for (let i = start; i < Math.min(n, start + size); i++) if (hit[i] >= 0) { if (first < 0) first = i; last = i; }
-    start = Math.max(0, Math.min(n - size, first - Math.floor((size - (last - first + 1)) / 2)));
+    for (let i = start; i < Math.min(hi, start + size); i++) if (hit[i] >= 0) { if (first < 0) first = i; last = i; }
+    start = Math.max(lo, Math.min(hi - size, first - Math.floor((size - (last - first + 1)) / 2)));
   }
-  const end = Math.min(n, start + size);
+  return { start, end: Math.min(hi, start + size), score: bestScore };
+}
+
+/** Words [start, end) of `text` as written, matches between \u0001 and \u0002 and '…' where it was cut. */
+function cut(text, { at, hit }, start, end) {
+  const n = hit.length;
   let s = start ? '…' : text.slice(0, at[0]);
   for (let i = start; i < end; i++) {
     if (i > start) s += text.slice(at[2 * i - 1], at[2 * i]);
@@ -325,6 +385,54 @@ export function snippet(text, words, size = SNIPPET_WORDS) {
     s += hit[i] >= 0 ? `\u0001${w}\u0002` : w;
   }
   return s + (end < n ? '…' : text.slice(at[2 * n - 1]));
+}
+
+/**
+ * About `size` words of `text` with as many of the query's words (from queryWords) as it
+ * can hold, matches between \u0001 and \u0002 and '…' where it was cut, as FTS5's
+ * snippet() gives. Where nothing matches, its opening words.
+ */
+export function snippet(text, words, size = SNIPPET_WORDS) {
+  const found = locate(text, words);
+  if (!found.hit.length) return '';
+  const { start, end } = bestWindow(found.hit, words.length, size);
+  return cut(text, found, start, end);
+}
+
+/**
+ * Up to `count` passages of `text`, each about `size` words and marked as snippet() marks
+ * them: the best one, then the best of what is left on either side of those taken, so no
+ * two overlap. In the order the page has them; none where nothing matches.
+ */
+export function excerpts(text, words, count, size = EXCERPT_WORDS) {
+  const found = locate(text, words);
+  const free = [[0, found.hit.length]], taken = [];
+  while (taken.length < count) {
+    let best = null;
+    free.forEach(([lo, hi], i) => {
+      const w = bestWindow(found.hit, words.length, size, lo, hi);
+      if (w.score > (best?.score ?? 0)) best = { ...w, i };
+    });
+    if (!best) break;
+    const [lo, hi] = free[best.i];
+    free.splice(best.i, 1, ...[[lo, best.start], [best.end, hi]].filter(([a, b]) => b > a));
+    taken.push(best);
+  }
+  return taken.sort((a, b) => a.start - b.start).map((w) => cut(text, found, w.start, w.end));
+}
+
+/**
+ * The words a search matched other than as typed, from what its results show (`marked`:
+ * titles, snippets and excerpts with their \u0001 \u0002 markers): [{ word, matched }] for
+ * each typed word that found a page through a typo or another form of it. Read from the
+ * results, never from the index, so it can't name a word of a page the viewer can't see.
+ */
+export function expansions(words, marked) {
+  const seen = new Set();
+  for (const s of marked) for (const [, w] of (s || '').matchAll(/\u0001([^\u0002]*)\u0002/g)) seen.add(fold(w));
+  return words.filter((w) => !w.not && w.also.length)
+    .map((w) => ({ word: w.word, matched: w.also.filter((a) => seen.has(fold(a)) && !fold(a).startsWith(fold(w.word))) }))
+    .filter((e) => e.matched.length);
 }
 
 // --- Line diffs -------------------------------------------------------------------

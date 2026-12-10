@@ -7,8 +7,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import {
-  PostgresDatabase, connectionString, databaseUrl, describeUrl, highlightTitle, loadDriver, param, statements, translate, tsQuery,
+  PostgresDatabase, connectionString, databaseUrl, describeUrl, loadDriver, param, statements, translate, tsQuery,
 } from '../src/postgres.js';
+import { highlightTitle } from '../src/text.js';
 import { TEST_DATABASE_URL, onPostgres, testDatabase } from './fixture.js';
 
 const live = onPostgres ? false : 'needs PostgreSQL (TEST_DATABASE_URL)';
@@ -81,9 +82,13 @@ test('values: NUL in text is refused (libpq would cut it off), binary is sent by
 
 test('search: the words of a query as a tsquery, folded as the index folds them', () => {
   const words = [{ word: 'café', also: ['cafes'] }, { word: 'foo_bar', also: [] }];
-  assert.equal(tsQuery(words), "('cafe':* | 'cafes') & ('foo' <-> 'bar':*)");
+  assert.equal(tsQuery(words), "('cafe':* | 'cafes') & ('foo':A <-> 'bar':*A | 'foo':B <-> 'bar':*B | 'foo':C <-> 'bar':*C)");
   assert.equal(tsQuery(words, { exact: true, weight: 'A' }), "('cafe':*A) & ('foo':A <-> 'bar':*A)");
   assert.equal(tsQuery([{ word: '___', also: [] }]), null); // nothing to look for
+  const more = [...words, { word: 'crème brûlée', also: [], phrase: ['crème', 'brûlée'] }, { word: 'draft', also: [], not: true }];
+  assert.equal(tsQuery(more), "(('cafe':* | 'cafes') & ('foo':A <-> 'bar':*A | 'foo':B <-> 'bar':*B | 'foo':C <-> 'bar':*C) & ('creme':A <-> 'brulee':A | 'creme':B <-> 'brulee':B | 'creme':C <-> 'brulee':C)) & !('draft')"); // a phrase in order; a word left out, whole
+  assert.equal(tsQuery(more, { any: true }), "(('cafe':* | 'cafes') | ('foo':A <-> 'bar':*A | 'foo':B <-> 'bar':*B | 'foo':C <-> 'bar':*C) | ('creme':A <-> 'brulee':A | 'creme':B <-> 'brulee':B | 'creme':C <-> 'brulee':C)) & !('draft')");
+  assert.equal(tsQuery(more, { exact: true, positive: true }), "('cafe':*) & ('foo':A <-> 'bar':*A | 'foo':B <-> 'bar':*B | 'foo':C <-> 'bar':*C) & ('creme':A <-> 'brulee':A | 'creme':B <-> 'brulee':B | 'creme':C <-> 'brulee':C)");
   const marked = highlightTitle('Crème brûlée at the Café', [{ word: 'creme', also: [] }, { word: 'cafe', also: [] }]);
   assert.equal(marked, '\u0001Crème\u0002 brûlée at the \u0001Café\u0002');
 });
