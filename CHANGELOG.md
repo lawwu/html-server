@@ -8,6 +8,19 @@ couldn't be migrated would be a major version.
 
 ## Unreleased
 
+- **Traces show the whole session.** A trace now has the full input and result of every tool call, however long, in files kept beside the page.
+  - The page loads those files when you open a call.
+  - Every event of a long session stays in it: previews get shorter before any event is left out.
+  - Edits show as patches with line numbers, todo lists as checklists, plans and prompts as Markdown, and pictures a tool returned inline.
+  - Sub-agents get a timeline of their own, with **Open its trace**.
+  - The trace also shows messages sent while the agent worked, exit codes, each reply's model and an unusual stop reason, reasoning tokens, and system events such as compaction and API errors, behind a **System** switch.
+  - The trace type is now version 2, and older traces still draw.
+- **Codex sessions become traces too.** `new trace --from` and `html-server trace` read Codex transcripts (`~/.codex/sessions/…/rollout-*.jsonl`) as well as Claude Code's, and detect which is which. That covers the newer `item_completed` format and the older ones, with sub-agent threads, token counts and the thread's name as its title.
+- **`publish_trace` over MCP.** An agent makes a trace page from a transcript on its own machine in one call; the transcript is read there and only the page is sent. The page starts private.
+- **A typed page keeps files beside its content.** `PUT /api/artifacts/<name>/content` takes `files` (`{path, text}` or `{path, base64}`), served beside the page for it to fetch. The upload is at most 16 MB. A version made without `files` keeps the previous version's files, `"files": []` removes them, and `GET` lists them.
+- **Recently viewed and recently added by you.** The home page shows two short lists above the cards: the pages this browser opened last, and your own newest pages when you're signed in. Recently viewed lives in a cookie of that browser's (`recent`: the ids of the last 20 pages, read only by the server), never in the database. `GET /api/recent` returns both lists.
+- **Fixed:** a trace page with a bare web address in a reply stopped drawing (too much recursion).
+
 ## 0.25.0 (2026-12-03)
 
 - **Page types of your own.** Publish a template and its schema as a *type page*, and you and others make pages from it by sending only content, as with `slides` and `dashboard`: `html-server types put NAME TEMPLATE.html TYPE.json`, `types get NAME` to change one, `PUT /api/types/<name>`, or the MCP tool `publish_page_type` (and `get_page_type`). A type page is an HTML page that shows its example and has versions, visibility, teams and trash like any page; whoever can read it can make pages from it, and `types`, `list_page_types` and `GET /api/types` list it by its path with its owner. A page made from one keeps the version of the type it was made with, so a change to the template never redraws it or refuses its content unasked; `content put --upgrade`, `upgrade` on `update_page_content` or `"type_version": "latest"` moves it to the newest. **Show changes** on a type page compares its definition and template. The server adds an `is_type` column on startup.

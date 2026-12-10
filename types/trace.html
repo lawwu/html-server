@@ -9,7 +9,7 @@
 <meta name="html-server-type" content="{{type}}">
 <meta name="toc" content="off">
 <style>
-:root { --bg: #f7f7f5; --card: #ffffff; --fg: #1f2328; --text: #3d434a; --mute: #6b7178; --line: #e3e3df; --soft: #efefec;
+:root { --bg: #f7f7f5; --card: #ffffff; --fg: #1f2328; --text: #3d434a; --mute: #62686f; --line: #e3e3df; --soft: #efefec;
   --accent: #2f5d8a; --user: #eef3f9; --user-line: #cfdcec; --think: #8a6d3b; --ok: #1a7f4b; --bad: #c0392b; --add: #e6f4ea; --del: #fbe9e7;
   --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace; color-scheme: light; }
 @media (prefers-color-scheme: dark) { :root { --bg: #151618; --card: #1d1f22; --fg: #ececec; --text: #d2d4d6; --mute: #9a9fa5; --line: #34373b; --soft: #26292d;
@@ -79,11 +79,30 @@ details.tool > summary:hover { background: var(--soft); }
 .tsum { font-family: var(--mono); font-size: 12px; color: var(--mute); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
 .tdur { color: var(--mute); font-size: 12px; font-variant-numeric: tabular-nums; flex: none; }
 .tbody { padding: .2rem .7rem .7rem 1.95rem; }
-.tbody h4 { font-size: 11px; text-transform: uppercase; letter-spacing: .07em; color: var(--mute); margin: .5rem 0 .25rem; font-weight: 600; }
+.tbody .lbl { font-size: 11px; text-transform: uppercase; letter-spacing: .07em; color: var(--mute); margin: .5rem 0 .25rem; font-weight: 600; }
 .tbody pre { margin: 0; font: 12px/1.5 var(--mono); background: var(--soft); border: 1px solid var(--line); border-radius: 7px; padding: .5rem .65rem; overflow: auto; max-height: 28rem; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); }
 .tbody pre.err { border-color: color-mix(in srgb, var(--bad) 50%, var(--line)); }
 .tbody pre .add { background: var(--add); display: block; } .tbody pre .del { background: var(--del); display: block; }
 .tbody .trunc { font-size: 11.5px; color: var(--mute); margin-top: .3rem; }
+.tbody pre.patch { padding: .35rem 0; white-space: pre; overflow-wrap: normal; }
+.tbody pre.patch span { display: block; padding: 0 .65rem 0 0; }
+.tbody pre.patch .ln { display: inline-block; width: 3.2em; padding-right: .5em; text-align: right; color: var(--mute); user-select: none; opacity: .75; }
+.tbody pre.patch .hunk { color: var(--accent); background: var(--soft); padding-left: .65rem; } .tbody pre.patch .file { color: var(--fg); font-weight: 650; padding-left: .65rem; }
+.tbody .md { padding: .1rem 0; }
+ul.todos { list-style: none; margin: 0; padding: 0; } ul.todos li { padding: .12rem 0; } ul.todos li::before { content: "○ "; color: var(--mute); }
+ul.todos li.completed { color: var(--mute); text-decoration: line-through; } ul.todos li.completed::before { content: "✓ "; color: var(--ok); text-decoration: none; display: inline-block; }
+ul.todos li.in_progress { color: var(--fg); font-weight: 600; } ul.todos li.in_progress::before { content: "◐ "; color: var(--accent); }
+.shots { display: flex; flex-wrap: wrap; gap: .5rem; margin: .45rem 0 0; } .shots img { max-width: min(100%, 28rem); max-height: 22rem; border: 1px solid var(--line); border-radius: 8px; background: var(--card); }
+.chip { font-size: 11px; border: 1px solid var(--line); border-radius: 999px; padding: 0 .45rem; color: var(--mute); white-space: nowrap; } .chip.warn { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 40%, var(--line)); }
+.agentcard { margin: .35rem 0 .2rem; font-size: 13px; color: var(--mute); }
+.agentcard button, .loadmore { font: inherit; font-size: 12.5px; background: var(--card); color: var(--accent); border: 1px solid var(--line); border-radius: 7px; padding: .2rem .6rem; cursor: pointer; margin-top: .4rem; }
+.subtrace { margin: .6rem 0 .2rem; padding: .2rem 0 .2rem .9rem; border-left: 2px solid color-mix(in srgb, var(--accent) 35%, var(--line)); }
+.subtrace .user { margin-top: .6rem; }
+.sys { display: flex; gap: .5rem; align-items: baseline; font-size: 12px; color: var(--mute); margin: .3rem 0 .45rem; padding: .25rem .6rem; border-radius: 7px; background: var(--soft); overflow-wrap: anywhere; }
+.sys b { color: var(--text); font-weight: 600; flex: none; } .sys.bad b { color: var(--bad); }
+.sys .stext { white-space: pre-wrap; min-width: 0; } .sys .stext.long { max-height: 4.6em; overflow: hidden; }
+.sys button { margin-left: auto; flex: none; }
+.loading { font-size: 12px; color: var(--mute); margin: .3rem 0; }
 .note { text-align: center; font-size: 12px; color: var(--mute); margin: .9rem 0; }
 .note span { background: var(--bg); padding: 0 .6rem; position: relative; } .note::before { content: ""; display: block; border-top: 1px dashed var(--line); position: relative; top: .8em; }
 .hidden { display: none !important; }
@@ -124,15 +143,18 @@ mark { background: color-mix(in srgb, #f2c94c 55%, transparent); color: inherit;
       else if (m[3] || m[4]) { const b = el('strong'); inline(m[3] ?? m[4], b); into.append(b); }
       else if (m[5] || m[6]) { const i = el('em'); inline(m[5] ?? m[6], i); into.append(i); }
       else if (m[7]) { into.append(link(m[8], m[7])); }
-      else if (m[9]) into.append(link(m[9], m[9]));
+      else if (m[9]) into.append(link(m[9], m[9], true));
       at = re.lastIndex;
     }
     if (at < text.length) into.append(text.slice(at));
     return into;
   }
-  function link(href, label) {
+  // `bare`: a URL written as itself, whose text is the URL (read as Markdown again, it would be a link again).
+  function link(href, label, bare = false) {
     if (!/^(https?:|mailto:)/i.test(href)) { const s = el('span'); inline(label, s); return s; }
-    const a = el('a'); a.href = href; a.target = '_blank'; a.rel = 'noopener noreferrer'; inline(label, a); return a;
+    const a = el('a'); a.href = href; a.target = '_blank'; a.rel = 'noopener noreferrer';
+    if (bare) a.textContent = label; else inline(label, a);
+    return a;
   }
   function markdown(src) {
     const out = el('div', 'md'), lines = String(src).replace(/\r\n?/g, '\n').split('\n');
@@ -145,7 +167,7 @@ mark { background: color-mix(in srgb, #f2c94c 55%, transparent); color: inherit;
       if ((m = l.match(/^\s*(```+|~~~+)\s*([\w+-]*)/))) {
         flush(); const fence = m[1], code = [];
         for (i++; i < lines.length && !lines[i].trim().startsWith(fence); i++) code.push(lines[i]);
-        i++; const pre = el('pre'); pre.append(el('code', '', code.join('\n'))); out.append(pre); continue;
+        i++; const pre = el('pre'); pre.tabIndex = 0; pre.append(el('code', '', code.join('\n'))); out.append(pre); continue;
       }
       if (!l.trim()) { flush(); i++; continue; }
       if ((m = l.match(/^(#{1,6})\s+(.*)$/))) { flush(); out.append(inline(m[2], el(`h${Math.min(m[1].length + 1, 4)}`))); i++; continue; }
@@ -207,6 +229,8 @@ mark { background: color-mix(in srgb, #f2c94c 55%, transparent); color: inherit;
   if (tot.input != null || tot.cache_read != null) stat(num((tot.input ?? 0) + (tot.cache_read ?? 0) + (tot.cache_write ?? 0)), 'input tokens');
   if (tot.cache_read) stat(`${Math.round((100 * tot.cache_read) / ((tot.input ?? 0) + tot.cache_read + (tot.cache_write ?? 0)))}%`, 'read from cache');
   if (tot.cost_usd != null) stat(`$${tot.cost_usd.toFixed(2)}`, 'cost');
+  if (tot.reasoning) stat(num(tot.reasoning), 'reasoning tokens');
+  if (tot.subagents) stat(String(tot.subagents), `sub-agent${tot.subagents === 1 ? '' : 's'}`);
   head.append(stats);
   root.append(head);
 
@@ -216,111 +240,230 @@ mark { background: color-mix(in srgb, #f2c94c 55%, transparent); color: inherit;
   const toggle = (label, on) => { const l = el('label'), c = el('input'); c.type = 'checkbox'; c.checked = on; l.append(c, label); bar.append(l); return c; };
   bar.append(search);
   const showThinking = toggle('Thinking', true), showTools = toggle('Tool calls', true);
+  const showSystem = events.some((e) => e.kind === 'system') ? toggle('System', false) : { checked: false, addEventListener() {} };
   const expand = el('button', '', 'Expand all'); expand.type = 'button';
   const count = el('span', 'count');
   bar.append(expand, count);
   root.append(bar);
 
+  // ---- What lies beside the page: each long field in full (details/N.json), a sub-agent's
+  // timeline (agents/<id>.json), pictures (images/). Fetched when first needed, by a URL
+  // relative to the page, so only where the page is served with them.
+  const fetched = new Map();
+  const fetchJson = (path) => {
+    if (!fetched.has(path)) fetched.set(path, fetch(new URL(path, document.baseURI)).then((r) => { if (!r.ok) throw new Error(`${r.status}`); return r.json(); }));
+    return fetched.get(path);
+  };
+  const whole = async (e) => (e.detail == null ? e : { ...e, ...((await fetchJson(`details/${e.detail}.json`))[e.id] ?? {}), more: false });
+  const unavailable = () => el('p', 'trunc', 'The full text is kept beside this page on its server, and isn’t available where it’s shown now.');
+
   // ---- Timeline
   const list = el('div'); root.append(list);
   const none = el('p', 'empty', 'Nothing in this trace matches.'); none.hidden = true; root.append(none);
-  const items = []; // { node, kind, text }
-  const turns = []; // { id, text, node, tools, took, out }
-  let group = null, turn = null;
-  const tokLine = (t) => (t ? `${num(t.output)} out · ${num((t.input ?? 0) + (t.cache_read ?? 0) + (t.cache_write ?? 0))} in` : '');
-  function headLine(node, who, e, extra) {
+  const items = []; // { node, kind, text, details? }
+  const turns = []; // { id, text, node, meta, tools, out, in, start, last }
+  const tokLine = (t) => (t ? `${num(t.output)} out${t.reasoning ? ` (${num(t.reasoning)} reasoning)` : ''} · ${num((t.input ?? 0) + (t.cache_read ?? 0) + (t.cache_write ?? 0))} in` : '');
+  function headLine(node, who, e, ...extra) {
     const h = el('div', 'head');
     h.append(el('span', 'who', who));
     const time = el('span', 'time', [clock(e.time), since(e.time)].filter(Boolean).join(' · ')); if (e.time) time.title = e.time;
     h.append(time);
-    if (extra) h.append(extra);
+    for (const x of extra) if (x) h.append(x);
     node.append(h);
   }
-  function pre(text, format, error) {
+  const chipOf = (text, warn) => el('span', `chip${warn ? ' warn' : ''}`, text);
+  function patch(text) {
+    // A unified diff with each line's old and new number, from its @@ headers.
+    const p = el('pre', 'patch'); p.tabIndex = 0;
+    let a = 0, b = 0;
+    for (const line of String(text).split('\n')) {
+      const h = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
+      if (h) { a = +h[1]; b = +h[2]; p.append(el('span', 'hunk', line)); continue; }
+      if (/^(---|\+\+\+) /.test(line)) { if (line.startsWith('+++')) continue; p.append(el('span', 'file', line.slice(4))); continue; }
+      const kind = line[0] === '+' ? 'add' : line[0] === '-' ? 'del' : '';
+      const row = el('span', kind);
+      row.append(el('span', 'ln', kind === 'add' || !a ? '' : String(a)), el('span', 'ln', kind === 'del' || !b ? '' : String(b)), line || ' ');
+      if (kind !== 'add' && a) a++;
+      if (kind !== 'del' && b) b++;
+      p.append(row);
+    }
+    return p;
+  }
+  function todos(text) {
+    let rows; try { rows = JSON.parse(text); } catch { return null; }
+    if (!Array.isArray(rows)) return null;
+    const ul = el('ul', 'todos');
+    for (const r of rows) ul.append(el('li', ['completed', 'in_progress'].includes(r?.status) ? r.status : '', String(r?.text ?? r?.content ?? r?.step ?? '')));
+    return ul;
+  }
+  function block(text, format, error) {
+    if (format === 'patch') return patch(text);
+    if (format === 'markdown') return markdown(text);
+    if (format === 'todos') { const t = todos(text); if (t) return t; }
     const p = el('pre', error ? 'err' : '');
+    p.tabIndex = 0; // it scrolls, so it can be reached by keyboard
     if (format === 'diff') for (const line of String(text).split('\n')) p.append(el('span', line.startsWith('+') ? 'add' : line.startsWith('-') ? 'del' : '', `${line}\n`));
     else p.textContent = text;
     return p;
   }
+  function shots(e) {
+    if (!e.images?.length) return null;
+    const box = el('div', 'shots');
+    for (const img of e.images) {
+      if (!img.src) { box.append(el('span', 'trunc', '[a picture left out: too large]')); continue; }
+      const i = el('img'); i.loading = 'lazy'; i.alt = 'Picture'; i.src = img.src;
+      i.onerror = () => i.replaceWith(el('span', 'trunc', '[picture]'));
+      box.append(i);
+    }
+    return box;
+  }
+  // A long text shown in part, with a button that fetches the rest.
+  function moreButton(e, field, draw, after) {
+    if (!e.more || e.detail == null) return;
+    const b = el('button', 'loadmore', 'Show all'); b.type = 'button';
+    b.onclick = async () => {
+      b.disabled = true; b.textContent = 'Loading…';
+      try { const w = await whole(e); draw(w[field] ?? e[field]); b.remove(); } catch { b.replaceWith(unavailable()); }
+    };
+    after.append(b);
+  }
 
-  events.forEach((e, idx) => {
-    if (e.kind !== 'tool') group = null;
-    if (e.kind === 'user') {
-      const node = el('section', 'ev user'); node.id = `turn-${turns.length + 1}`;
-      const meta = el('span', 'tok turnline');
-      headLine(node, 'User', e, meta);
-      const body = el('div', 'body', e.text ?? ''); node.append(body);
-      // A long message (a pasted brief, a log) is folded to its first lines.
-      if ((e.text ?? '').length > 900 || (e.text ?? '').split('\n').length > 12) {
-        body.classList.add('long');
-        const more = el('button', 'more', 'Show all'); more.type = 'button';
-        more.onclick = () => { const long = body.classList.toggle('long'); more.textContent = long ? 'Show all' : 'Show less'; };
-        node.append(more);
+  /** Draw events into `into`. `nested`: a sub-agent's timeline, which has no turn list of its own. */
+  function render(evs, into, { nested = false } = {}) {
+    let group = null, turn = null;
+    for (const e of evs) {
+      if (e.kind !== 'tool') group = null;
+      if (e.kind === 'user') {
+        const node = el('section', 'ev user');
+        const meta = el('span', 'tok turnline');
+        headLine(node, nested ? 'Task' : e.mid_turn ? 'User, while it worked' : 'User', e, meta);
+        const body = el('div', 'body', e.text ?? ''); node.append(body);
+        const pics = shots(e); if (pics) node.append(pics);
+        if (e.more) moreButton(e, 'text', (t) => { body.textContent = t; body.classList.remove('long'); }, node);
+        else if ((e.text ?? '').length > 900 || (e.text ?? '').split('\n').length > 12) {
+          // A long message (a pasted brief, a log) is folded to its first lines.
+          body.classList.add('long');
+          const more = el('button', 'more', 'Show all'); more.type = 'button';
+          more.onclick = () => { const long = body.classList.toggle('long'); more.textContent = long ? 'Show all' : 'Show less'; };
+          node.append(more);
+        }
+        into.append(node);
+        if (!nested && !e.mid_turn) {
+          node.id = `turn-${turns.length + 1}`;
+          turn = { id: node.id, text: e.text ?? '', node, meta, tools: 0, out: 0, in: 0, start: Date.parse(e.time ?? ''), last: Date.parse(e.time ?? '') };
+          turns.push(turn);
+        }
+        items.push({ node, kind: 'user', text: e.text ?? '' });
+        continue;
       }
-      list.append(node);
-      turn = { id: node.id, text: e.text ?? '', node, meta, tools: 0, out: 0, start: Date.parse(e.time ?? ''), last: Date.parse(e.time ?? '') };
-      turns.push(turn);
-      items.push({ node, kind: 'user', text: e.text ?? '' });
-      return;
+      if (turn && e.time) turn.last = Math.max(turn.last || 0, Date.parse(e.time) + (e.duration_ms ?? 0));
+      if (turn && e.tokens) { turn.out += e.tokens.output ?? 0; turn.in += (e.tokens.input ?? 0) + (e.tokens.cache_read ?? 0) + (e.tokens.cache_write ?? 0); }
+      const tokChip = e.tokens ? el('span', 'tok', tokLine(e.tokens)) : null;
+      const modelChip = e.model && e.model !== s.model ? chipOf(e.model) : null;
+      const stopChip = e.stop_reason ? chipOf(e.stop_reason === 'max_tokens' ? 'cut off: out of tokens' : e.stop_reason, true) : null;
+      if (e.kind === 'note') {
+        const node = el('div', 'note'); node.append(el('span', '', e.text ?? '')); into.append(node);
+        items.push({ node, kind: 'note', text: e.text ?? '' });
+      } else if (e.kind === 'system') {
+        const node = el('div', `sys${e.error ? ' bad' : ''}`), text = el('span', 'stext', e.text ?? '');
+        node.append(el('b', '', e.name || 'System'), text);
+        if (e.time) node.title = `${clock(e.time)} ${since(e.time)}`;
+        if ((e.text ?? '').length > 240 || (e.text ?? '').split('\n').length > 3 || e.more) {
+          text.classList.add('long');
+          const more = el('button', 'more', 'Show all'); more.type = 'button';
+          more.onclick = async () => {
+            if (e.more && !more.dataset.full) { try { text.textContent = (await whole(e)).text ?? text.textContent; } catch { /* keep the part */ } more.dataset.full = '1'; }
+            const long = text.classList.toggle('long'); more.textContent = long ? 'Show all' : 'Show less';
+          };
+          node.append(more);
+        }
+        into.append(node);
+        items.push({ node, kind: 'system', text: `${e.name ?? ''} ${e.text ?? ''}` });
+      } else if (e.kind === 'assistant') {
+        const node = el('div', 'ev assistant');
+        headLine(node, s.agent?.split(' ')[0] || 'Assistant', e, modelChip, stopChip, tokChip);
+        const body = el('div', 'body'); body.append(markdown(e.text ?? '')); node.append(body);
+        moreButton(e, 'text', (t) => body.replaceChildren(markdown(t)), node);
+        into.append(node);
+        items.push({ node, kind: 'assistant', text: e.text ?? '' });
+      } else if (e.kind === 'thinking') {
+        const node = el('div', 'ev'), d = el('details', 'think');
+        d.append(el('summary', '', `Thinking${e.duration_ms ? ` · ${dur(e.duration_ms)}` : ''}${e.tokens ? ` · ${tokLine(e.tokens)}` : ''}`));
+        const body = el('div', 'md', e.text ?? ''); d.append(body);
+        moreButton(e, 'text', (t) => { body.textContent = t; }, d);
+        node.append(d); into.append(node);
+        items.push({ node, kind: 'thinking', text: e.text ?? '', details: d });
+      } else if (e.kind === 'tool') {
+        if (turn) turn.tools++;
+        if (!group) { group = { box: el('div', 'tools'), n: 0, ms: 0 }; group.head = el('div', 'gh'); group.box.append(group.head); into.append(group.box); }
+        group.n++; group.ms += e.duration_ms ?? 0;
+        group.head.textContent = group.n > 1 ? `${group.n} tool calls${group.ms ? ` · ${dur(group.ms)}` : ''}` : 'Tool call';
+        const d = el('details', 'tool'), sum = el('summary');
+        const status = e.result == null && !e.agent ? 'none' : e.error ? 'bad' : '';
+        const dot = el('span', `dot ${status}`); dot.title = status === 'none' ? 'no result' : e.error ? 'error' : 'ok';
+        const label = e.agent ? `${e.name ?? 'Agent'}${e.agent.type ? ` · ${e.agent.type}` : ''}` : e.name ?? 'tool';
+        sum.append(el('span', 'caret', '▶'), dot, el('span', 'tname', label), el('span', 'tsum', e.agent?.description ?? e.summary ?? ''));
+        const meta = [e.exit_code ? `exit ${e.exit_code}` : '', dur(e.duration_ms), e.agent?.count ? `${e.agent.count} events` : '', e.tokens ? tokLine(e.tokens) : ''].filter(Boolean).join(' · ');
+        if (meta) sum.append(el('span', 'tdur', meta));
+        if (e.time) sum.title = `${clock(e.time)} ${since(e.time)}`;
+        d.append(sum);
+        // The body is drawn when first opened, so a long trace opens quickly, and the full
+        // input and result are fetched then.
+        let drawn = false;
+        d.addEventListener('toggle', async () => {
+          if (!d.open || drawn) return; drawn = true;
+          const body = el('div', 'tbody');
+          d.append(body);
+          const draw = (x, partial) => {
+            body.replaceChildren();
+            if (x.agent) {
+              const a = x.agent, card = el('div', 'agentcard');
+              card.textContent = [a.type, a.model, a.effort, a.totals ? `${num(a.totals.tool_calls ?? 0)} tool calls · ${num(a.totals.output ?? 0)} out` : ''].filter(Boolean).join(' · ');
+              body.append(card);
+            }
+            if (x.input) body.append(el('div', 'lbl', x.agent ? 'Task' : x.format === 'diff' || x.format === 'patch' ? 'Change' : x.format === 'todos' ? 'To-dos' : 'Input'), block(x.input, x.format));
+            if (x.result != null) body.append(el('div', 'lbl', x.error ? 'Error' : x.agent ? 'Report' : 'Result'), x.agent ? markdown(x.result || '(nothing)') : block(x.result || '(no output)', null, x.error));
+            const pics = shots(x); if (pics) body.append(pics);
+            if (x.truncated) body.append(el('p', 'trunc', 'Shortened: the whole of it was too long to keep.'));
+            if (partial) body.append(partial);
+            if (x.agent?.file) {
+              const open = el('button', '', `Open its trace (${x.agent.count} events)`); open.type = 'button';
+              const holder = el('div'); body.append(open, holder);
+              open.onclick = async () => {
+                open.disabled = true; open.textContent = 'Loading…';
+                try {
+                  const sub = await fetchJson(x.agent.file), box = el('div', 'subtrace');
+                  render(sub.events ?? [], box, { nested: true }); holder.append(box); open.remove(); apply();
+                } catch { open.replaceWith(unavailable()); }
+              };
+            }
+            if (search.value.trim()) highlight(body, search.value.trim());
+          };
+          if (e.more && e.detail != null) {
+            draw(e, el('p', 'loading', 'Loading the whole of it…'));
+            try { draw(await whole(e)); } catch { draw(e, unavailable()); }
+          } else draw(e);
+        });
+        group.box.append(d);
+        items.push({ node: d, kind: 'tool', text: `${e.name} ${e.summary ?? ''} ${e.agent?.description ?? ''} ${e.input ?? ''} ${e.result ?? ''}`, details: d, box: group.box });
+      }
     }
-    if (turn && e.time) turn.last = Math.max(turn.last || 0, Date.parse(e.time) + (e.duration_ms ?? 0));
-    if (turn && e.tokens) turn.out += e.tokens.output ?? 0;
-    if (e.kind === 'note') {
-      const node = el('div', 'note'); node.append(el('span', '', e.text ?? '')); list.append(node);
-      items.push({ node, kind: 'note', text: e.text ?? '' });
-    } else if (e.kind === 'assistant') {
-      const node = el('div', 'ev assistant');
-      headLine(node, s.agent?.split(' ')[0] || 'Assistant', e, e.tokens ? el('span', 'tok', tokLine(e.tokens)) : null);
-      const body = el('div', 'body'); body.append(markdown(e.text ?? '')); node.append(body);
-      list.append(node);
-      items.push({ node, kind: 'assistant', text: e.text ?? '' });
-    } else if (e.kind === 'thinking') {
-      const node = el('div', 'ev'), d = el('details', 'think');
-      d.append(el('summary', '', `Thinking${e.duration_ms ? ` · ${dur(e.duration_ms)}` : ''}${e.tokens ? ` · ${tokLine(e.tokens)}` : ''}`));
-      const body = el('div', 'md', e.text ?? ''); d.append(body);
-      node.append(d); list.append(node);
-      items.push({ node, kind: 'thinking', text: e.text ?? '', details: d });
-    } else if (e.kind === 'tool') {
-      if (turn) turn.tools++;
-      if (!group) { group = { box: el('div', 'tools'), n: 0, ms: 0 }; group.head = el('div', 'gh'); group.box.append(group.head); list.append(group.box); }
-      group.n++; group.ms += e.duration_ms ?? 0;
-      group.head.textContent = group.n > 1 ? `${group.n} tool calls${group.ms ? ` · ${dur(group.ms)}` : ''}` : 'Tool call';
-      const d = el('details', 'tool'), sum = el('summary');
-      const status = e.result == null ? 'none' : e.error ? 'bad' : '';
-      const dot = el('span', `dot ${status}`); dot.title = e.result == null ? 'no result' : e.error ? 'error' : 'ok';
-      sum.append(el('span', 'caret', '▶'), dot, el('span', 'tname', e.name ?? 'tool'), el('span', 'tsum', e.summary ?? ''));
-      const meta = [dur(e.duration_ms), e.tokens ? tokLine(e.tokens) : ''].filter(Boolean).join(' · ');
-      if (meta) sum.append(el('span', 'tdur', meta));
-      if (e.time) sum.title = `${clock(e.time)} ${since(e.time)}`;
-      d.append(sum);
-      // The body is drawn when first opened, so a long trace opens quickly.
-      let drawn = false;
-      d.addEventListener('toggle', () => {
-        if (!d.open || drawn) return; drawn = true;
-        const body = el('div', 'tbody');
-        if (e.input) { body.append(el('h4', '', e.format === 'diff' ? 'Change' : 'Input'), pre(e.input, e.format)); }
-        if (e.result != null) { body.append(el('h4', '', e.error ? 'Error' : 'Result'), pre(e.result || '(no output)', null, e.error)); }
-        if (e.truncated) body.append(el('p', 'trunc', 'Shortened to fit the page.'));
-        d.append(body);
-        if (search.value.trim()) highlight(body, search.value.trim());
-      });
-      group.box.append(d);
-      items.push({ node: d, kind: 'tool', text: `${e.name} ${e.summary ?? ''} ${e.input ?? ''} ${e.result ?? ''}`, details: d, box: group.box });
-    }
-  });
+  }
+  render(events, list);
   if (!events.length) list.append(el('p', 'empty', 'This trace has no events.'));
 
   // ---- Per-turn totals, and the turn list beside the timeline.
   const nav = document.getElementById('turns');
+  const turnMeta = (t, took, long) => [took ? dur(took) : '', t.tools ? `${t.tools} tool${t.tools === 1 ? '' : 's'}` : '', t.out ? `${num(t.out)} out` : '', long && t.in ? `${num(t.in)} in` : ''].filter(Boolean).join(' · ');
   if (turns.length > 1) {
     nav.append(el('h2', '', `${turns.length} turns`));
     const ol = el('ol');
     turns.forEach((t, k) => {
       const took = isFinite(t.start) && isFinite(t.last) ? t.last - t.start : null;
-      t.meta.textContent = [`Turn ${k + 1}`, took ? dur(took) : '', t.tools ? `${t.tools} tool${t.tools === 1 ? '' : 's'}` : '', t.out ? `${num(t.out)} out` : ''].filter(Boolean).join(' · ');
+      t.meta.textContent = [`Turn ${k + 1}`, turnMeta(t, took, true)].filter(Boolean).join(' · ');
       const li = el('li'), a = el('a'); a.href = `#${t.id}`;
       a.append(el('span', 'n', String(k + 1)), t.text.length > 90 ? `${t.text.slice(0, 89)}…` : t.text);
-      a.append(el('span', 'meta', [took ? dur(took) : '', t.tools ? `${t.tools} tools` : ''].filter(Boolean).join(' · ')));
+      a.append(el('span', 'meta', turnMeta(t, took, false)));
       t.link = a; li.append(a); ol.append(li);
     });
     nav.append(ol);
@@ -328,7 +471,7 @@ mark { background: color-mix(in srgb, #f2c94c 55%, transparent); color: inherit;
       for (const en of entries) if (en.isIntersecting) { turns.forEach((t) => t.link.classList.toggle('here', t.node === en.target)); }
     }, { rootMargin: '0px 0px -70% 0px' });
     turns.forEach((t) => seen.observe(t.node));
-  } else if (turns[0]) turns[0].meta.textContent = turns[0].tools ? `${turns[0].tools} tool${turns[0].tools === 1 ? '' : 's'}` : '';
+  } else if (turns[0]) turns[0].meta.textContent = turnMeta(turns[0], null, true);
 
   // ---- Filters, search and expand.
   function unmark(node) { node.querySelectorAll('mark').forEach((m) => m.replaceWith(m.textContent)); node.normalize(); }
@@ -347,7 +490,7 @@ mark { background: color-mix(in srgb, #f2c94c 55%, transparent); color: inherit;
     let shown = 0;
     unmark(list);
     for (const it of items) {
-      const kindOn = (it.kind !== 'thinking' || showThinking.checked) && (it.kind !== 'tool' || showTools.checked);
+      const kindOn = (it.kind !== 'thinking' || showThinking.checked) && (it.kind !== 'tool' || showTools.checked) && (it.kind !== 'system' || showSystem.checked);
       const match = !q || it.text.toLowerCase().includes(lower);
       it.node.classList.toggle('hidden', !kindOn || !match);
       if (kindOn && match && q) { shown++; if (it.details) it.details.open = true; }
@@ -359,7 +502,7 @@ mark { background: color-mix(in srgb, #f2c94c 55%, transparent); color: inherit;
   }
   let timer;
   search.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(apply, 150); });
-  showThinking.addEventListener('change', apply); showTools.addEventListener('change', apply);
+  showThinking.addEventListener('change', apply); showTools.addEventListener('change', apply); showSystem.addEventListener('change', apply);
   expand.addEventListener('click', () => {
     const open = expand.textContent === 'Expand all';
     for (const it of items) if (it.details && !it.node.classList.contains('hidden')) it.details.open = open;

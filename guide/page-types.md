@@ -45,7 +45,17 @@ the content is ever drawn as markup. A page keeps its type; `title`, `descriptio
 `subtitle`) and `category` become the page's title, card text and tag. Content is at most
 1 MB. Over MCP: `list_page_types`, `create_from_type`, `get_page_content` and
 `update_page_content`; over HTTP, `GET /api/types` and `/api/artifacts/<name>/content`.
-Use `GET` to read, `POST` to create only if the name is free, and `PUT` to publish or update. Each type's example is in the gallery
+Use `GET` to read, `POST` to create only if the name is free, and `PUT` to publish or update.
+
+### Files beside the content
+
+A typed page can keep more than its content. Over HTTP, `"files": [{"path": "details/0.json", "text": "…"}]` sends files with the content. Each file is `{path, text}` or `{path, base64}`.
+
+The page reads them by relative URL, as in `fetch('details/0.json')`. A version made without `files` keeps the previous version's files, and `"files": []` removes them. `GET …/content` lists their paths.
+
+The whole upload is at most 16 MB. A [trace](traces.md) keeps its long output this way.
+
+Each type's example is in the gallery
 (`/gallery/type-slides.html`, `/gallery/type-dashboard.html`, `/gallery/type-trace.html`).
 
 ## Make your own type

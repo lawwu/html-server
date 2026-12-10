@@ -25,16 +25,42 @@ export function decodeBundle(bytes) {
   const files = new Map();
   for (const file of input.files) {
     const { path, base64 } = file ?? {};
-    if (typeof path !== 'string' || path.length > 1024 || !path.split('/').every((p) =>
-      p.length && !p.startsWith('.') && p !== 'node_modules' && !/[\\\u0000-\u001f\u007f]/u.test(p))) {
-      throw new ApiError(400, 'use relative file paths without hidden or parent directories');
-    }
-    if (files.has(path)) throw new ApiError(400, `duplicate bundle path: ${path}`);
-    if (typeof base64 !== 'string') throw new ApiError(400, `missing base64 data for ${path}`);
-    const data = Buffer.from(base64, 'base64');
-    if (data.toString('base64') !== base64) throw new ApiError(400, `invalid base64 data for ${path}`);
-    files.set(path, data);
+    checkPath(path, files);
+    files.set(path, fromBase64(path, base64));
   }
   if (!files.get('index.html')?.length) throw new ApiError(400, 'the folder needs a nonempty index.html at its root');
+  return files;
+}
+
+function checkPath(path, files) {
+  if (typeof path !== 'string' || path.length > 1024 || !path.split('/').every((p) =>
+    p.length && !p.startsWith('.') && p !== 'node_modules' && !/[\\\u0000-\u001f\u007f]/u.test(p))) {
+    throw new ApiError(400, 'use relative file paths without hidden or parent directories');
+  }
+  if (files.has(path)) throw new ApiError(400, `duplicate bundle path: ${path}`);
+}
+
+function fromBase64(path, base64) {
+  if (typeof base64 !== 'string') throw new ApiError(400, `missing base64 data for ${path}`);
+  const data = Buffer.from(base64, 'base64');
+  if (data.toString('base64') !== base64) throw new ApiError(400, `invalid base64 data for ${path}`);
+  return data;
+}
+
+/**
+ * The files a page made from a type keeps beside its page (a trace's full tool output, say):
+ * `list` is [{ path, text }] or [{ path, base64 }], served next to the page so it can fetch
+ * them by relative URL. Returns the version's bundle, with `doc` as its index.html, or null
+ * when `list` is absent (the new version then keeps the files the last one had).
+ */
+export function typedFiles(list, doc) {
+  if (list == null) return null;
+  if (!Array.isArray(list) || list.length > MAX_BUNDLE_FILES - 1) throw new ApiError(400, `files is a list of at most ${MAX_BUNDLE_FILES - 1} {path, text} or {path, base64}`);
+  const files = new Map([['index.html', doc]]);
+  for (const file of list) {
+    const { path, text, base64 } = file ?? {};
+    checkPath(path, files);
+    files.set(path, typeof text === 'string' ? Buffer.from(text, 'utf8') : fromBase64(path, base64));
+  }
   return files;
 }

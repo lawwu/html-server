@@ -227,6 +227,53 @@ test('page types: a deck moves by keys and buttons under the page bar; a dashboa
   await new AxeBuilder({ page }).analyze().then((r) => assert.deepEqual(r.violations.map((v) => v.id), []));
 });
 
+test('a trace: an opened call fetches its whole output from beside the page, a sub-agent opens in place, bare links stay links', async () => {
+  const { renderTyped } = await import('../src/types.js');
+  const { typedFiles } = await import('../src/bundle.js');
+  const { packTrace } = await import('../src/trace.js');
+  const owner = store.userForToken(token).id;
+  const long = Array.from({ length: 400 }, (_, i) => `line ${i}`).join('\n');
+  const { content, files } = packTrace({
+    title: 'A session', session: { agent: 'Claude Code', model: 'claude-opus-5-5' }, totals: { tool_calls: 2, turns: 1 },
+    events: [
+      { kind: 'user', time: '2026-12-01T16:00:00Z', text: 'Read the docs at https://example.com/docs please' },
+      { kind: 'tool', time: '2026-12-01T16:00:01Z', name: 'Bash', summary: 'Print the log', input: 'cat log', format: 'shell', result: long },
+      { kind: 'tool', time: '2026-12-01T16:00:02Z', name: 'Edit', summary: 'a.js', format: 'patch', input: '--- a.js\n+++ a.js\n@@ -10,2 +10,2 @@\n keep\n-old\n+new', result: 'ok' },
+      { kind: 'tool', time: '2026-12-01T16:00:03Z', name: 'Agent', summary: 'Check', input: 'Check it', format: 'markdown', result: 'Fine.',
+        agent: { type: 'reviewer', events: [{ kind: 'user', text: 'Check it' }, { kind: 'assistant', text: 'Fine.' }] } },
+      { kind: 'system', time: '2026-12-01T16:00:04Z', name: 'Compaction', text: 'The context was compacted.' },
+      { kind: 'assistant', time: '2026-12-01T16:00:05Z', text: 'Done: see https://example.com/report' },
+    ],
+  }, { preview: 200 });
+  assert.ok(files.some((f) => f.path.startsWith('details/')));
+  const doc = renderTyped('trace', content);
+  store.putVersion(owner, 'trace.html', doc, { bundle: typedFiles(files, doc) });
+  await page.goto(base + '/pages/trace.html');
+  const t = page.frameLocator('.page-frame');
+  await t.getByRole('heading', { level: 1, name: 'A session' }).waitFor();
+  assert.equal(await t.locator('a[href="https://example.com/report"]').textContent(), 'https://example.com/report'); // a reply's bare link
+  await t.locator('details.tool summary', { hasText: 'Print the log' }).click();
+  await t.locator('.tbody pre', { hasText: 'line 399' }).waitFor(); // the whole of it, fetched
+  await t.locator('details.tool summary', { hasText: 'a.js' }).click();
+  await t.locator('pre.patch').waitFor();
+  assert.deepEqual(await t.locator('pre.patch span.del').first().locator('.ln').allTextContents(), ['11', '']);
+  await t.locator('details.tool summary', { hasText: 'reviewer' }).click();
+  await t.getByRole('button', { name: 'Open its trace (2 events)' }).click();
+  await t.locator('.subtrace .assistant', { hasText: 'Fine.' }).waitFor();
+  assert.equal(await t.locator('.sys').isVisible(), false); // system events wait behind their switch
+  await t.getByLabel('System').check();
+  assert.equal(await t.locator('.sys', { hasText: 'compacted' }).isVisible(), true);
+  await page.goto(base + '/pages/trace.html?raw=1');
+  await page.getByLabel('System').check();
+  await page.locator('details.tool summary', { hasText: 'Print the log' }).click();
+  await page.locator('.tbody pre', { hasText: 'line 399' }).waitFor();
+  await page.getByRole('heading', { level: 1, name: 'A session' }).waitFor();
+  for (const scheme of ['light', 'dark']) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await new AxeBuilder({ page }).analyze().then((r) => assert.deepEqual(r.violations.map((v) => v.id), [], scheme));
+  }
+});
+
 test('page data: a page under the bar or in the frame keeps what readers do; alone, it says it cannot', async () => {
   const owner = store.userForToken(token).id;
   const voter = store.createUser('voter');
@@ -1291,6 +1338,6 @@ test('a whiteboard reconciles a conflicting move and fetches changes missed duri
   await until(() => hub.connections(id).length === 1, 'the reloaded board did not join');
   const current = page.frames().find((f) => f.url() === embed);
   await current.waitForFunction(() => window.htmlServer.room.me() && window.boardAPI?.getSceneElements().some((e) => e.id === 'other'));
-  await current.goto(base + '/docs');
+  await page.goto(base + '/docs');
   await until(() => !hub.connections(id).length, 'room stayed open after the board left');
 });

@@ -17,7 +17,7 @@ import { MAX_BODY_BYTES, VERSION, githubSignIn, publicOrigin, setGitHubSignIn, s
 import { noteSlug } from './markdown.js';
 import { encodePath } from './paths.js';
 import { isBuiltInName } from './types.js';
-import { traceFromTranscript } from './trace.js';
+import { packTrace, traceFromFile } from './trace.js';
 import { listTrash, restorePage, sharePage, readPage, restoreVersion, listAssets, putAsset, deleteAsset, resolveComment, listTypes, getType, publishType, pageContent, putContent, pageData, setPageData, deletePageData, openComments } from './manage.js';
 import { usage } from './usage.js';
 import { BACKUP_DIR, CREDENTIALS_FILE, DEFAULT_DB, DEFAULT_HOST, DEFAULT_PORT, FALLBACK_URL, HOME_DIR } from './config.js';
@@ -541,21 +541,24 @@ const clientCommands = {
   },
   async new([type, name, ...rest], opts) {
     // --from: content made from another file; for a trace, an agent's transcript.
-    if (opts.from && type !== 'trace') fail('--from reads a Claude Code transcript, for `new trace NAME --from SESSION.jsonl`');
+    if (opts.from && type !== 'trace') fail('--from reads an agent\'s transcript (Claude Code or Codex), for `new trace NAME --from SESSION.jsonl`');
     const [file, note = ''] = opts.from ? [opts.from, ...rest.slice(0, 1)] : rest;
     if (!type || !name || !file || !existsSync(file) || rest.length > (opts.from ? 1 : 2)) {
       fail('usage: new TYPE NAME CONTENT.json [NOTE] | new trace NAME --from SESSION.jsonl [NOTE] [--private | [--team NAME] [--team-only]]');
     }
-    const content = opts.from ? traceFromTranscript(readFileSync(file, 'utf8'), { title: opts.title }) : readJson(file);
-    const a = await putContent(name, { type, content, note, ...accessOptions(opts) });
+    let content = opts.from ? traceFromFile(file, { title: opts.title }) : readJson(file), files;
+    // A trace keeps its long fields, sub-agents and pictures in files beside the page.
+    if (type === 'trace') ({ content, files } = packTrace(content));
+    const a = await putContent(name, { type, content, files, note, ...accessOptions(opts) });
     if (a.latest_version !== 1) console.log(`'${a.slug}' was there already: this is its v${a.latest_version}`);
     console.log(`${SERVER}${a.url} (${a.type}, v${a.latest_version})`);
     if (a.visibility !== 'public') console.log(`share link: ${SERVER}${a.share_url}`);
+    if (files?.length) console.log(`with ${files.length} file${files.length === 1 ? '' : 's'} of details beside it`);
   },
   /** `trace SESSION.jsonl`: a transcript's trace content, printed, to read (or trim) before publishing it. */
   async trace([file, ...extra], opts) {
     if (!file || !existsSync(file) || extra.length) fail('usage: trace SESSION.jsonl [--title TEXT]  (then: new trace NAME CONTENT.json, or new trace NAME --from SESSION.jsonl)');
-    printJson(traceFromTranscript(readFileSync(file, 'utf8'), { title: opts.title }));
+    printJson(traceFromFile(file, { title: opts.title }));
   },
   async content([op, name, file, note = ''], opts) {
     if (!['get', 'put'].includes(op) || !name || (op === 'put' ? !file || !existsSync(file) : file)) {

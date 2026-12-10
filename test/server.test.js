@@ -1358,7 +1358,7 @@ test('page data: the page gets its script only when it asks, and its frame the b
 test('page types: a page made from content alone, changed by sending new content, and read back', async () => {
   const [, list] = await req('GET', '/api/types');
   assert.deepEqual(list.map((t) => t.name), ['dashboard', 'slides', 'trace', 'whiteboard']);
-  for (const t of list) assert.deepEqual([typeof t.description, t.version, t.schema.type, typeof t.example.title, t.template], ['string', 1, 'object', 'string', undefined]);
+  for (const t of list) assert.deepEqual([typeof t.description, t.version, t.schema.type, typeof t.example.title, t.template], ['string', t.name === 'trace' ? 2 : 1, 'object', 'string', undefined]);
   const deck = { title: 'Q3 <review>', subtitle: 'What shipped and what slipped', slides: [{ title: 'Latency fell by a third', bullets: ['p95 down </script><script>window.pwned=1</script>'], notes: 'Pause here' }] };
   const send = (name, body, token = admin, query = '') => req('PUT', `/api/artifacts/${name}/content${query}`, { token, body: JSON.stringify(body) });
   assert.equal((await send('deck.html', { type: 'slides', content: deck }, null))[0], 401);
@@ -2621,4 +2621,94 @@ test('public link previews use the addressed version and escape author metadata'
   const [, priv] = await req('POST', '/api/artifacts/preview.html/visibility?to=private', { token: admin });
   assert.doesNotMatch((await req('GET', priv.share_url))[1], /property="og:/);
   assert.equal((await req('GET', '/pages/preview.html'))[0], 404);
+});
+
+test('a page made from a type keeps files beside it, served next to the page, until new ones are sent', async () => {
+  const content = { title: 'Session', events: [{ kind: 'tool', id: 'e0', name: 'Bash', summary: 'ls', input: 'ls', result: 'a…', more: true, detail: 0 }] };
+  const detail = JSON.stringify({ e0: { result: 'a'.repeat(5000) } });
+  const send = (body) => req('PUT', '/api/artifacts/traces/s.html/content', { token: admin, body: JSON.stringify(body) });
+  // Paths stay inside the page; index.html is the page's own.
+  for (const files of [[{ path: '../x.json', text: '1' }], [{ path: 'index.html', text: 'x' }], [{ path: 'a.json' }], 'x']) {
+    assert.equal((await send({ type: 'trace', content, files }))[0], 400);
+  }
+  const [s] = await send({ type: 'trace', content, files: [{ path: 'details/0.json', text: detail }, { path: 'images/0.png', base64: PNG.toString('base64') }] });
+  assert.equal(s, 201);
+  assert.deepEqual((await req('GET', '/api/artifacts/traces/s.html/content', { token: admin }))[1].files, ['details/0.json', 'images/0.png']);
+  // The page is given a base beside its files, which any reader of the page can fetch.
+  const [, html] = await req('GET', '/traces/s.html?raw=1', { token: admin, raw: true });
+  const based = html.match(/<base href="(\/_bundle\/[^"]+)"/)?.[1];
+  assert.ok(based);
+  const beside = (path) => new URL(path, `http://x${based}`).pathname;
+  const [fs, body, headers] = await req('GET', beside('details/0.json'), { raw: true });
+  assert.deepEqual([fs, body, headers.get('access-control-allow-origin')], [200, detail, '*']);
+  assert.equal((await req('GET', beside('images/0.png'), { raw: true }))[0], 200);
+  // New content alone keeps the files; an empty list drops them.
+  await send({ content: { ...content, title: 'Session, renamed' } });
+  assert.deepEqual((await req('GET', '/api/artifacts/traces/s.html/content', { token: admin }))[1].files, ['details/0.json', 'images/0.png']);
+  await send({ content, files: [] });
+  assert.equal((await req('GET', '/api/artifacts/traces/s.html/content', { token: admin }))[1].files, undefined);
+});
+
+test('recently viewed is the browser\'s own cookie, and recently added is your own newest pages', async () => {
+  const pal = store.createUser('recent-pal');
+  await put('recent/one.html', '<title>One</title>');
+  await put('recent/two.md', '# Two');
+  await put('recent/secret.html', '<title>Secret</title>', admin, '?visibility=private');
+  await put('recent/pal.html', '<title>Pal</title>', pal);
+  await req('POST', '/api/artifacts/recent/one.html/pin', { token: admin }); // featured doesn't jump the queue
+  let jar = '';
+  // A browser tab: it keeps the cookie the server sets and sends it back.
+  const open = async (path, { dest = 'document', token } = {}) => {
+    const r = await fetch(base + path, { headers: { 'user-agent': BROWSER, ...(dest ? { 'sec-fetch-dest': dest } : {}), 'sec-fetch-site': 'none', ...(jar ? { cookie: jar } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}) } });
+    const set = r.headers.get('set-cookie');
+    if (set) jar = set.split(';')[0];
+    await r.text();
+    return set;
+  };
+  const recent = async (token, qs = '') => {
+    const r = await fetch(`${base}/api/recent${qs}`, { headers: { ...(jar ? { cookie: jar } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}) } });
+    const body = await r.json();
+    return { viewed: slugs(body.viewed), added: slugs(body.added) };
+  };
+  assert.deepEqual(await recent(), { viewed: [], added: [] });
+
+  const set = await open('/pages/recent/one.html');
+  assert.match(set, /^recent=\d+; Path=\/; Max-Age=31536000; HttpOnly; SameSite=Lax$/);
+  await open('/pages/recent/two.md');
+  await open('/pages/recent/pal.html');
+  assert.deepEqual((await recent()).viewed, ['recent/pal.html', 'recent/two.md', 'recent/one.html']);
+  await open('/pages/recent/one.html'); // again: it moves to the front, once
+  assert.deepEqual((await recent()).viewed, ['recent/one.html', 'recent/pal.html', 'recent/two.md']);
+  assert.deepEqual((await recent(null, '?limit=1')).viewed, ['recent/one.html']);
+
+  // Not a view of the browser's: a card's preview, the iframe inside the page bar, curl.
+  const before = jar;
+  assert.equal(await open('/pages/recent/two.md?preview=1', { dest: 'iframe' }), null);
+  assert.equal(await open('/pages/recent/two.md?embed=bar', { dest: 'iframe' }), null);
+  assert.equal(await open('/pages/recent/two.md', { dest: '' }), null);
+  assert.equal(jar, before);
+
+  // A share link counts as opening the page, but only someone who may read it sees it listed.
+  const share = store.find('recent/secret.html').share_id;
+  assert.ok(await open(`/v/${share}`));
+  assert.deepEqual((await recent()).viewed, ['recent/one.html', 'recent/pal.html', 'recent/two.md']);
+  assert.deepEqual((await recent(admin)).viewed, ['recent/secret.html', 'recent/one.html', 'recent/pal.html', 'recent/two.md']);
+  await req('DELETE', '/api/artifacts/recent/two.md', { token: admin });
+  assert.deepEqual((await recent()).viewed, ['recent/one.html', 'recent/pal.html']);
+
+  // Added: only your own, newest first, whoever viewed what.
+  assert.deepEqual((await recent(admin)).added.filter((s) => s.startsWith('recent/')), ['recent/secret.html', 'recent/one.html']);
+  assert.deepEqual((await recent(pal)).added, ['recent/pal.html']);
+
+  // At most 20 are kept, and a cookie that isn't ids is ignored.
+  jar = `recent=${Array.from({ length: 30 }, (_, i) => i + 1).join('.')}`;
+  assert.equal((await open('/pages/recent/one.html')).split(';')[0].split('.').length, 20);
+  jar = 'recent=abc';
+  assert.deepEqual((await recent()).viewed, []);
+
+  // The home page asks for them; a search, a tag, a folder or the gallery doesn't.
+  const [, home] = await req('GET', '/');
+  assert.match(home, /<section id="recent" class="recent" aria-label="Recent pages" hidden>/);
+  assert.match(home, /\/_static\/recent\.js/);
+  for (const path of ['/?q=one', '/?category=x', '/recent/', '/gallery']) assert.doesNotMatch((await req('GET', path))[1], /id="recent"/, path);
 });

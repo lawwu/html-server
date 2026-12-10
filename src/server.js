@@ -8,8 +8,9 @@ import {
   githubSignIn,
   publicOrigin,
   sso,
+  RECENT_COOKIE, RECENT_PAGES, RECENT_SHOWN,
 } from './config.js';
-import { bundleMime, decodeBundle } from './bundle.js';
+import { bundleMime, decodeBundle, typedFiles } from './bundle.js';
 import { ACTIVE, TRASHED } from './lifecycle.js';
 import { cliPackage } from './package.js';
 import { SESSION_COOKIE, clearLoginCookie, clearSessionCookie, finishLogin, logoutUrl, sessionCookie, startLogin } from './sso.js';
@@ -62,6 +63,7 @@ export const ROUTES = [
   ['PUT', `/api/artifacts/${SLUG}/content`, 'putContent', 'token',
     'Make a page from a type, or give it new content as its next version: body `{"type": "slides", "content": {...}}` (`type` only for a new page; a type page\'s path for a type of your server\'s).'
     + ' The server writes the page from the type\'s template. A page made from a type page keeps the version of the type it was made with; `"type_version": "latest"` moves it to the newest.'
+    + ' `"files": [{"path": "details/0.json", "text": "..."}]` (or `base64`) keeps files beside the page, which it fetches by relative URL; without `files` a new version keeps the last one\'s.'
     + ' Accepts `?note=`, `?visibility=` and `?base=n` as a page upload does'],
   ['POST', '/api/moves', 'movePages', 'owner', 'Move pages atomically: `{"moves":[{"from":"report.html","to":"research/report.html"}]}`. History and share links survive; old addresses redirect'],
   ['GET', '/api/folders', 'folders', 'anyone*', 'Folder choices visible to the viewer'],
@@ -126,6 +128,8 @@ export const ROUTES = [
     'Side-by-side changes page. `?from=1&to=3` (default: previous vs latest), `?of=source` for HTML'],
   ['GET', '/api/artifacts/?', 'list', 'anyone*',
     'List pages, featured first, then recently updated. `?sort=updated|created|views|title`, `?q=` search, `?category=`, `?owner=`, `?team=`, `?limit=` (up to 500) and `?offset=` for the next ones, `?state=trashed` (your own trash, token required)'],
+  ['GET', '/api/recent', 'recent', 'anyone*',
+    'What the home page shows first: `viewed`, the pages this browser opened last (from its `recent` cookie, newest first, those you may still read), and `added`, your own newest pages (signed in). `?limit=` (default 6, up to 20)'],
   ['GET', '/api/search', 'search', 'anyone*',
     'Search pages: `?q=` (required; typo-tolerant, titles rank first), `&tag=`, `&limit=` (default 20), `&sort=` (default `relevance`; or updated, created, views, title, after the pages whose title has the words). Results carry'
     + ' `title_highlight` and `snippet` with matched words in [brackets]. Answers cross-origin requests (sandboxed'
@@ -325,10 +329,10 @@ class Ctx {
 
   json(status, obj) { this.send(status, 'application/json', JSON.stringify(obj, null, 2) + '\n'); }
   /** A page of the site's own. Signed in through SSO, its <body> says as whom, for its scripts (the top bar, Upload, comments). */
-  html(body) {
+  html(body, headers = {}) {
     const u = this.sessionUser();
     if (u) body = body.replace('<body ', `<body data-sso-user="${u.name.replace(/[&"<>]/g, (ch) => `&#${ch.charCodeAt(0)};`)}" `);
-    this.send(200, 'text/html; charset=utf-8', body);
+    this.send(200, 'text/html; charset=utf-8', body, headers);
   }
   text(body) { this.send(200, 'text/plain; charset=utf-8', body); }
 
@@ -343,13 +347,22 @@ class Ctx {
       sidebar: cookie.match(/(?:^|;\s*)sidebar=(hidden)(?:;|$)/)?.[1],
     });
     const result = delivery[kind](key);
-    if (result.kind === 'site') return this.html(result.body);
+    // A page opened in a tab goes first in this browser's recently viewed (see recentIds).
+    const seen = result.viewed == null ? {} : { 'Set-Cookie': `${RECENT_COOKIE}=${[result.viewed, ...this.recentIds().filter((id) => id !== result.viewed)].slice(0, RECENT_PAGES).join('.')}`
+      + `; Path=/; Max-Age=${365 * 86400}; HttpOnly; SameSite=Lax${this.origin().startsWith('https:') ? '; Secure' : ''}` };
+    if (result.kind === 'site') return this.html(result.body, seen);
     if (result.kind === 'redirect') return this.send(302, 'text/plain', '', {
       Location: asciiLocation(result.location), ...(result.noStore ? { 'Cache-Control': 'no-store' } : {}),
     });
     this.send(200, 'text/html; charset=utf-8', result.body, {
-      'Content-Security-Policy': result.preview ? PREVIEW_CSP : this.csp, 'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': result.preview ? PREVIEW_CSP : this.csp, 'X-Content-Type-Options': 'nosniff', ...seen,
     });
+  }
+
+  /** The ids of the pages this browser opened last, newest first: its `recent` cookie, which only the server reads. */
+  recentIds() {
+    const value = (this.req.headers.cookie || '').match(new RegExp(`(?:^|;\\s*)${RECENT_COOKIE}=([\\d.]+)`))?.[1] || '';
+    return value.split('.').filter(Boolean).slice(0, RECENT_PAGES).map(Number).filter(Number.isSafeInteger);
   }
 
   /** ?page=<name>[&depth=n]: a local graph around one page (depth 1-3, default 1). */
@@ -670,6 +683,10 @@ const handlers = {
       sort: c.query.get('sort') || undefined,
     }));
   },
+  recent(c) {
+    const viewer = c.viewerId(), limit = Math.min(Math.max(c.int('limit') ?? RECENT_SHOWN, 1), RECENT_PAGES);
+    c.json(200, { viewed: c.store.pagesById(viewer, c.recentIds()).slice(0, limit), added: c.store.recentlyAdded(viewer, limit) });
+  },
   categories(c) { c.json(200, c.store.categories(c.viewerId())); },
   assetFile(c, { slug }) {
     const a = c.store.asset(slug);
@@ -980,7 +997,8 @@ const handlers = {
     const n = c.int('v') ?? a.latest_version;
     const typed = typedContent(c.store.version(a, n));
     if (!typed) throw new ApiError(404, `'${a.slug}' was not made from a page type; its source is at /api/artifacts/<name>/versions/${n}`);
-    c.json(200, { name: a.slug, version: n, latest_version: a.latest_version, ...typed });
+    const files = c.store.bundlePaths(a, n).filter((f) => f !== 'index.html');
+    c.json(200, { name: a.slug, version: n, latest_version: a.latest_version, ...typed, ...(files.length ? { files } : {}) });
   },
   async putContent(c, { slug }) {
     const u = c.user();
@@ -1001,8 +1019,10 @@ const handlers = {
       type = resolveType(c, now.type, u.id, { pin: c.store.typePin(a, a.latest_version), upgrade, version: upgrade ? undefined : now.type_version });
     } else if (typeof body.type !== 'string') throw new ApiError(400, `say which type the new page is: {"type": "${types()[0]?.name}", "content": {...}} (GET /api/types lists them)`);
     else type = resolveType(c, body.type, u.id);
-    const res = c.store.putVersion(u.id, slug, renderTemplate(type, body.content), {
+    const doc = renderTemplate(type, body.content);
+    const res = c.store.putVersion(u.id, slug, doc, {
       typePin: type.pin,
+      bundle: typedFiles(body.files, doc),
       create: c.req.method === 'POST',
       note: c.query.get('note') || c.req.headers['x-note'] || '',
       ...c.uploadAccess(),
