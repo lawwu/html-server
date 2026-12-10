@@ -294,6 +294,8 @@ export function galleryPage(items, { q = '', category = '', categories = [], vie
   const intro = section === 'gallery'
     ? `<p class="intro">Example pages that ship with HTML Server: what single-file HTML can do, from explainers and diagrams to small tools. Many were made with the <a href="${SKILLS_REPO}" target="_blank" rel="noopener">effective-html</a> skills, and those name their skill at the top. Open one, or use it as a starting point for your own. <a href="/about">Why HTML?</a></p>`
     : '';
+  // Recently viewed and recently added by you (public/recent.js): the plain home page only.
+  const recent = !isStaticSite() && section === 'pages' && base === '/' && !q && !category && !team && page === 1;
   // Search, filters, sorting and layouts ask the server for the cards again.
   const controls = isStaticSite() ? '' : `<form id="search" role="search" data-base="${base}"><input id="q" name="q" value="${esc(q)}" placeholder="${folder ? 'Search this folder' : section === 'gallery' ? 'Search examples' : 'Search pages'}" autocomplete="off" autofocus>
 ${recursive ? '<input type="hidden" name="recursive" value="1">' : ''}
@@ -312,6 +314,7 @@ ${folderTeam ? `<p class="meta folder-team">The <a href="/?team=${encodeURICompo
 ${folders.length ? `<nav class="folder-list" aria-label="Subfolders">${folders.map((f) => `<a href="/${encodePath(f.path)}/">▸ ${esc(f.name)}</a>`).join('')}</nav>` : ''}
 <p><a href="${esc(link({ recursive: recursive ? '' : '1' }))}">${recursive ? 'Show direct contents' : 'Include subfolders'}</a>${q ? ' · Search includes subfolders' : ''}</p>` : ''}
 ${intro}${controls}
+${recent ? '<section id="recent" class="recent" aria-label="Recent pages" hidden></section>' : ''}
 <p id="count" class="meta">${esc(countLabel(items, { q, total, found, section, page, pages }))}</p>
 <section id="results" class="${view}">${resultsBody(items, q, { base, page, pager, count: countLabel(items, { q, total, found, section, page, pages }) })}</section>
 ${section === 'pages' ? `<div id="bulk" class="bulk" hidden role="region" aria-label="Selected pages">
@@ -322,7 +325,7 @@ ${section === 'pages' ? `<div id="bulk" class="bulk" hidden role="region" aria-l
   <button type="button" data-act="move">Move…</button>
   <button type="button" data-act="done" class="ghost">Done</button>
   <p id="bulk-msg" class="bulk-msg"></p>
-</div>` : ''}</main>`, { scripts: isStaticSite() ? [] : ['gallery.js'] });
+</div>` : ''}</main>`, { scripts: isStaticSite() ? [] : ['gallery.js', ...(recent ? ['recent.js'] : [])] });
 }
 
 /**

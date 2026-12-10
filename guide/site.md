@@ -67,6 +67,17 @@ first, then the newer pages that mention it. The same works elsewhere:
 `html-server ls --sort views`, `html-server search WORDS --sort updated`, `?sort=` on
 `/api/artifacts` and `/api/search`, and the MCP `list_pages` and `search_pages` tools.
 
+**Recent pages** sit above the cards on the home page, as two short lists of up to six:
+
+- **Recently viewed:** the pages this browser opened last, newest first. The server keeps
+  their ids in a cookie of that browser's (`recent`, the last 20, for a year), not in the
+  database, so it works signed in or not and nobody else sees it. A card's preview doesn't
+  count, and a page you can no longer read drops out.
+- **Recently added by you:** your own newest pages, when you're signed in.
+
+A search, a tag, a team or a folder hides both. `GET /api/recent` gives the same two lists
+(`?limit=` up to 20).
+
 **Featured pages** are pinned to the top: their own section on the home page, first in
 `html-server ls` (marked `[featured]`) and in lists over the API, in the order they were
 pinned. Pin with `html-server pin NAME` (`unpin` to undo), or press **Select** on the home

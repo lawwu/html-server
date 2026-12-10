@@ -206,6 +206,32 @@ export const TOOLS = [
     },
   },
   {
+    name: 'publish_trace',
+    title: 'Publish an agent\'s session as a trace',
+    description: 'Make a trace page (a readable timeline of messages, thinking, tool calls with their full input and output, sub-agents, times and tokens) from a coding agent\'s transcript on this machine: a Claude Code session (~/.claude/projects/<project>/<session>.jsonl) or a Codex one (~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl). The format is detected. Long output is kept whole in files beside the page. The page is private unless public: true or a team is given. Its text includes everything the session showed, file contents and command output among it: check with the person before making it public.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: 'Path to publish as, ending in .html, e.g. "traces/fix-upload.html"' },
+        transcript: { type: 'string', description: 'Absolute path of the transcript file (.jsonl)' },
+        title: { type: 'string', description: 'A title (default: the session\'s own, or its first message)' },
+        note: { type: 'string', description: 'One line on what this is' },
+        public: { type: 'boolean', description: 'True lists the page publicly' },
+        team: { type: 'string', description: 'A team you are in, to share it with' },
+      },
+      required: ['name', 'transcript'],
+    },
+    annotations: { destructiveHint: false, idempotentHint: false },
+    async run({ name, transcript, title, note = '', public: isPublic, team }) {
+      // Read here, on the machine the transcript is on (not by the server, nor in a Worker).
+      const { packTrace, traceFromFile } = await import('./trace.js');
+      const { content, files } = packTrace(traceFromFile(transcript, { title }));
+      const a = await putContent(name, { type: 'trace', content, files, note, team, ...publishAccess(isPublic, team) });
+      return { published: `v${a.latest_version} of ${a.slug}`, events: content.events.length, files: files.length, visibility: a.visibility, url: `${SERVER}${a.url}`,
+        ...(a.visibility !== 'public' ? { share_url: `${SERVER}${a.share_url}` } : {}) };
+    },
+  },
+  {
     name: 'get_page_content',
     title: 'Read a typed page\'s content',
     description: 'The content of a page made from a page type, as JSON, with its type and version. Read it before update_page_content, and pass the version back as base_version.',

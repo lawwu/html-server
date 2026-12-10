@@ -1,7 +1,7 @@
 {
   "title": "Agent trace",
-  "description": "A coding agent's session as a readable timeline: the person's messages, the agent's replies and thinking, and each tool call with its input, result, time and tokens.",
-  "version": 1,
+  "description": "A coding agent's session as a readable timeline: the person's messages, the agent's replies and thinking, each tool call with its input, result, time and tokens, the sub-agents it started, and what the harness did. Long fields can be kept whole in files beside the page (details/N.json, agents/<id>.json, images/), opened when read.",
+  "version": 2,
   "schema": {
     "type": "object",
     "required": ["title", "events"],
@@ -19,7 +19,8 @@
           "branch": { "type": "string", "maxLength": 200 },
           "started": { "type": "string", "maxLength": 40 },
           "ended": { "type": "string", "maxLength": 40 },
-          "id": { "type": "string", "maxLength": 100 }
+          "id": { "type": "string", "maxLength": 100 },
+          "source": { "type": "string", "maxLength": 40 }
         }
       },
       "totals": {
@@ -31,21 +32,26 @@
           "cache_write": { "type": "integer" },
           "tool_calls": { "type": "integer" },
           "turns": { "type": "integer" },
-          "cost_usd": { "type": "number" }
+          "cost_usd": { "type": "number" },
+          "reasoning": { "type": "integer" },
+          "subagents": { "type": "integer" },
+          "subagent_tokens": { "type": "integer" }
         }
       },
       "events": {
-        "type": "array", "maxItems": 5000,
+        "type": "array",
+        "maxItems": 20000,
         "items": {
-          "type": "object", "required": ["kind"],
+          "type": "object",
+          "required": ["kind"],
           "properties": {
-            "kind": { "type": "string", "enum": ["user", "assistant", "thinking", "tool", "note"] },
+            "kind": { "type": "string", "enum": ["user", "assistant", "thinking", "tool", "note", "system"] },
             "time": { "type": "string", "maxLength": 40 },
             "text": { "type": "string", "maxLength": 60000 },
             "name": { "type": "string", "maxLength": 120 },
             "summary": { "type": "string", "maxLength": 400 },
             "input": { "type": "string", "maxLength": 65000 },
-            "format": { "type": "string", "enum": ["shell", "diff", "json", "text"] },
+            "format": { "type": "string", "enum": ["shell", "diff", "patch", "json", "text", "markdown", "todos"] },
             "result": { "type": "string", "maxLength": 65000 },
             "error": { "type": "boolean" },
             "duration_ms": { "type": "number" },
@@ -56,7 +62,52 @@
                 "input": { "type": "integer" },
                 "output": { "type": "integer" },
                 "cache_read": { "type": "integer" },
-                "cache_write": { "type": "integer" }
+                "cache_write": { "type": "integer" },
+                "reasoning": { "type": "integer" }
+              }
+            },
+            "id": { "type": "string", "maxLength": 80 },
+            "detail": { "type": "integer", "minimum": 0 },
+            "more": { "type": "boolean" },
+            "exit_code": { "type": "integer" },
+            "model": { "type": "string", "maxLength": 80 },
+            "stop_reason": { "type": "string", "maxLength": 40 },
+            "mid_turn": { "type": "boolean" },
+            "final": { "type": "boolean" },
+            "images": {
+              "type": "array",
+              "maxItems": 50,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "src": { "type": "string", "maxLength": 200 },
+                  "missing": { "type": "boolean" }
+                }
+              }
+            },
+            "agent": {
+              "type": "object",
+              "properties": {
+                "type": { "type": "string", "maxLength": 120 },
+                "description": { "type": "string", "maxLength": 400 },
+                "model": { "type": "string", "maxLength": 80 },
+                "effort": { "type": "string", "maxLength": 20 },
+                "file": { "type": "string", "maxLength": 200 },
+                "count": { "type": "integer" },
+                "totals": {
+                  "type": "object",
+                  "properties": {
+                    "input": { "type": "integer" },
+                    "output": { "type": "integer" },
+                    "cache_read": { "type": "integer" },
+                    "cache_write": { "type": "integer" },
+                    "reasoning": { "type": "integer" },
+                    "tool_calls": { "type": "integer" },
+                    "turns": { "type": "integer" },
+                    "subagents": { "type": "integer" },
+                    "subagent_tokens": { "type": "integer" }
+                  }
+                }
               }
             }
           }
@@ -67,13 +118,20 @@
   "example": {
     "title": "Fix the flaky upload test",
     "subtitle": "The upload test fails about one run in ten on CI. Find out why and fix it.",
-    "session": { "agent": "Claude Code", "model": "claude-opus-5-5", "project": "~/code/photo-share", "branch": "fix/flaky-upload", "started": "2026-12-01T16:02:11Z", "ended": "2026-12-01T16:09:48Z" },
+    "session": {
+      "agent": "Claude Code",
+      "model": "claude-opus-5-5",
+      "project": "~/code/photo-share",
+      "branch": "fix/flaky-upload",
+      "started": "2026-12-01T16:02:11Z",
+      "ended": "2026-12-01T16:09:48Z"
+    },
     "totals": { "input": 412, "output": 3180, "cache_read": 284210, "cache_write": 41877, "tool_calls": 5, "turns": 2, "cost_usd": 0.61 },
     "events": [
       { "kind": "user", "time": "2026-12-01T16:02:11Z", "text": "The upload test fails about one run in ten on CI. Find out why and fix it." },
       { "kind": "thinking", "time": "2026-12-01T16:02:14Z", "duration_ms": 2800, "text": "One in ten suggests a race rather than a logic error. Start with the test itself and what it waits on." },
-      { "kind": "tool", "time": "2026-12-01T16:02:16Z", "name": "Bash", "summary": "Find the upload test", "format": "shell", "input": "grep -rn \"uploads a photo\" test/", "result": "test/upload.test.js:41:test('uploads a photo and shows the thumbnail', async () => {", "duration_ms": 412 },
-      { "kind": "tool", "time": "2026-12-01T16:02:18Z", "name": "Read", "summary": "test/upload.test.js:35", "format": "json", "input": "{\n  \"file_path\": \"test/upload.test.js\",\n  \"offset\": 35,\n  \"limit\": 20\n}", "result": "41  test('uploads a photo and shows the thumbnail', async () => {\n42    await upload('cat.jpg');\n43    setTimeout(check, 50);\n44    const thumb = await page.$('.thumb');\n45    assert.ok(thumb);\n46  });", "duration_ms": 35 },
+      { "kind": "tool", "time": "2026-12-01T16:02:16Z", "name": "Bash", "summary": "Find the upload test", "format": "shell", "input": "grep -rn \"uploads a photo\" test/", "result": "test/upload.test.js:41:test('uploads a photo and shows the thumbnail', async () => { ", "duration_ms": 412 },
+      { "kind": "tool", "time": "2026-12-01T16:02:18Z", "name": "Read", "summary": "test/upload.test.js:35", "format": "json", "input": "{\n  \"file_path\": \"test/upload.test.js\",\n  \"offset\": 35,\n  \"limit\": 20\n }", "result": "41  test('uploads a photo and shows the thumbnail', async () => {\n42    await upload('cat.jpg');\n43    setTimeout(check, 50);\n44    const thumb = await page.$('.thumb');\n45    assert.ok(thumb);\n46  });", "duration_ms": 35 },
       { "kind": "assistant", "time": "2026-12-01T16:02:25Z", "text": "Found it. The test looks for `.thumb` right after the upload returns, but the thumbnail is made **in the background**:\n\n1. `upload()` resolves when the file is stored.\n2. The resize worker writes the thumbnail a moment later.\n\nOn a slow CI runner that moment is sometimes longer than the test waits. I'll wait for the element instead of looking once.", "tokens": { "input": 6, "output": 912, "cache_read": 94210, "cache_write": 20113 } },
       { "kind": "tool", "time": "2026-12-01T16:02:31Z", "name": "Edit", "summary": "test/upload.test.js", "format": "diff", "input": "-   setTimeout(check, 50);\n-   const thumb = await page.$('.thumb');\n+   const thumb = await page.waitForSelector('.thumb', { timeout: 5000 });", "result": "The file test/upload.test.js has been updated successfully.", "duration_ms": 18 },
       { "kind": "tool", "time": "2026-12-01T16:02:33Z", "name": "Bash", "summary": "Run the upload test 50 times", "format": "shell", "input": "for i in $(seq 50); do npm test -- test/upload.test.js || exit 1; done", "result": "… 50 runs …\n# pass 1\n# fail 0", "duration_ms": 61450 },

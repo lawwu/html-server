@@ -245,6 +245,11 @@ export const CARD_SNIPPETS = 48;
 export const PAGE_SIZE = 48;
 // The most pages one /api/artifacts request returns (`?offset=` for the next ones).
 export const LIST_LIMIT = 500;
+// Recently viewed: the pages a browser last opened, kept in a cookie of that browser's (their
+// ids, newest first), never in the database. The home page shows the first RECENT_SHOWN.
+export const RECENT_COOKIE = 'recent';
+export const RECENT_PAGES = 20;
+export const RECENT_SHOWN = 6;
 // Text a page writes with JavaScript (a board's tickets, a quiz's questions, a chart's
 // messages) is searchable too, up to this much of it per page.
 export const SCRIPT_TEXT_CHARS = 20000;

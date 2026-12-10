@@ -49,7 +49,7 @@ export class PageDelivery {
     const r = this.#store.render(slug, this.#int('v'), this.#viewer(), this.#preview() ? null : this.#visit);
     const path = encodePath(r.slug);
     const body = this.#decorate(r, { current: `/pages/${path}`, history: `/history/${path}` }, slug);
-    return this.#artifact(this.#richLink(body, a, r.n, r.body));
+    return this.#opened(this.#artifact(this.#richLink(body, a, r.n, r.body)), a);
   }
 
   shared(share) {
@@ -58,7 +58,7 @@ export class PageDelivery {
     try { viewer = this.#viewer(); } catch { /* invalid credentials don't invalidate a share */ }
     const r = this.#store.renderShare(share, this.#int('v'), this.#preview() ? null : this.#visit, viewer);
     // A share link may be private, whose history requires signing in.
-    return this.#artifact(this.#decorate(r, { current: `/v/${encodeURIComponent(share)}` }));
+    return this.#opened(this.#artifact(this.#decorate(r, { current: `/v/${encodeURIComponent(share)}` })), r.page);
   }
 
   example(file) {
@@ -112,6 +112,14 @@ export class PageDelivery {
   }
 
   #artifact(body) { return { kind: 'artifact', body, preview: this.#preview() }; }
+
+  /**
+   * `viewed`: the page a browser tab just opened, for its recently viewed list. Not the
+   * iframe inside the bar or frame (the tab already said so), a preview, or curl.
+   */
+  #opened(result, page) {
+    return this.#document && !this.#preview() && !this.#query.get('embed') ? { ...result, viewed: page.id } : result;
+  }
 
   #int(name) {
     const value = this.#query.get(name);
@@ -237,7 +245,7 @@ export class PageDelivery {
       explorer: this.#store.explorer(viewer), graph: this.#store.graph(viewer, { views: false }),
       previews: this.#previews(backlinks.map((b) => b.slug), viewer),
     });
-    return { kind: 'site', body: this.#richLink(frame, a, n, source) };
+    return this.#opened({ kind: 'site', body: this.#richLink(frame, a, n, source) }, a);
   }
 
   /**
@@ -251,7 +259,7 @@ export class PageDelivery {
     const n = this.#int('v') ?? a.latest_version;
     const source = this.#store.version(a, n);
     const bar = barPage({ page: this.#store.summarize(a, viewer), n, pinned: this.#query.has('v'), query: this.#query, ...live(source) });
-    return { kind: 'site', body: this.#richLink(bar, a, n, source) };
+    return this.#opened({ kind: 'site', body: this.#richLink(bar, a, n, source) }, a);
   }
 
   /** ?preview=1: a gallery-card thumbnail. Not a view, and no sidebar or badge drawn over it. */

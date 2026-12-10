@@ -8,6 +8,19 @@ couldn't be migrated would be a major version.
 
 ## Unreleased
 
+- **Traces show the whole session.** A trace now has the full input and result of every tool call, however long, in files kept beside the page.
+  - The page loads those files when you open a call.
+  - Every event of a long session stays in it: previews get shorter before any event is left out.
+  - Edits show as patches with line numbers, todo lists as checklists, plans and prompts as Markdown, and pictures a tool returned inline.
+  - Sub-agents get a timeline of their own, with **Open its trace**.
+  - The trace also shows messages sent while the agent worked, exit codes, each reply's model and an unusual stop reason, reasoning tokens, and system events such as compaction and API errors, behind a **System** switch.
+  - The trace type is now version 2, and older traces still draw.
+- **Codex sessions become traces too.** `new trace --from` and `html-server trace` read Codex transcripts (`~/.codex/sessions/…/rollout-*.jsonl`) as well as Claude Code's, and detect which is which. That covers the newer `item_completed` format and the older ones, with sub-agent threads, token counts and the thread's name as its title.
+- **`publish_trace` over MCP.** An agent makes a trace page from a transcript on its own machine in one call; the transcript is read there and only the page is sent. The page starts private.
+- **A typed page keeps files beside its content.** `PUT /api/artifacts/<name>/content` takes `files` (`{path, text}` or `{path, base64}`), served beside the page for it to fetch. The upload is at most 16 MB. A version made without `files` keeps the previous version's files, `"files": []` removes them, and `GET` lists them.
+- **Recently viewed and recently added by you.** The home page shows two short lists above the cards: the pages this browser opened last, and your own newest pages when you're signed in. Recently viewed lives in a cookie of that browser's (`recent`: the ids of the last 20 pages, read only by the server), never in the database. `GET /api/recent` returns both lists.
+- **Fixed:** a trace page with a bare web address in a reply stopped drawing (too much recursion).
+
 ## 0.26.0 (2026-12-05)
 
 - **Search: phrases, words to leave out, and pages with some of the words.** `"packing list"` matches those words together and in order (one quoted word matches only as typed), and `-draft` or `-"first draft"` leaves out the pages that have it, in the ⌘K box, the home page, `html-server search`, `/api/search` and the MCP tool `search_pages`. A `-` inside a word (`ACC-18`) leaves nothing out. When no page has every word of a search of several, `/api/search`, the ⌘K box, the CLI and MCP now give the pages with any of them, best matches first, and say so (`"match": "any"`); `&match=all` keeps the old answer, and `&match=any` or `search --any` asks for it from the start. The home page and `/api/artifacts?q=` still want every word.

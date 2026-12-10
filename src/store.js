@@ -11,6 +11,7 @@ import {
   DATA_SCOPES, LIST_LIMIT, MAX_DATA_BATCH, MAX_DATA_PAGE_BYTES, MAX_DATA_READER_KEYS, MAX_DATA_SHARED_KEYS, MAX_DATA_VALUE_BYTES,
   PAGE_EXT_RE, POPULAR_WEEKS, SEARCH_SORT, SLUG_HINT, SLUG_RE, SORTS, USERNAME_RULES,
   DEFAULT_TEAM_CREATION, TEAM_CREATION, TEAM_NAME, TEAM_ROLES, VIEW_REPORT_DAYS, VISIBILITIES,
+  RECENT_PAGES, RECENT_SHOWN,
 } from './config.js';
 import { isPagePath, pageUrl, parentPath, validatePath } from './paths.js';
 import { ACTIVE, NONE, PURGED, TRASHED, transition } from './lifecycle.js';
@@ -1859,13 +1860,13 @@ export class Store {
    * `snippets` results a snippet (default: all of them), and with `excerpts` up to that
    * many longer passages each. `any`: pages with any of the words, not only those with all.
    */
-  list(viewerId, { q, any = false, state = ACTIVE, limit = 50, offset = 0, owner, team, category, source, sort, snippets = limit, excerpts: passages = 0, folder, recursive = true } = {}, parsedWords) {
+  list(viewerId, { q, any = false, state = ACTIVE, limit = 50, offset = 0, owner, team, category, source, sort, snippets = limit, excerpts: passages = 0, folder, recursive = true, pinnedFirst = true } = {}, parsedWords) {
     validateSort(sort, q);
     const ranked = q && (!sort || sort === SEARCH_SORT);
     const reads = this.readsTeams(viewerId); // once for the whole list, not per page
     const [where, args] = this.listFilter(viewerId, { state, owner, team, category, source, folder, recursive });
     if (!q) {
-      return this.all(`${SELECT} WHERE ${where} ORDER BY ${PINNED_FIRST}, ${SORT_ORDER[sort || 'updated']} LIMIT ? OFFSET ?`, ...args, limit, offset)
+      return this.all(`${SELECT} WHERE ${where} ORDER BY ${pinnedFirst ? `${PINNED_FIRST}, ` : ''}${SORT_ORDER[sort || 'updated']} LIMIT ? OFFSET ?`, ...args, limit, offset)
         .map((r) => summary(r, viewerId, reads));
     }
     const words = parsedWords ?? queryWords(q, this.vocabulary());
@@ -1884,6 +1885,22 @@ export class Store {
       item[HIT] = { title: r.title_hits, snippet: snip, excerpts: parts };
       return item;
     });
+  }
+
+  /** The pages with these ids that this viewer may read now, in the order given (the browser's recently viewed). */
+  pagesById(viewerId, ids) {
+    ids = [...new Set(ids)].filter((id) => Number.isSafeInteger(id) && id > 0).slice(0, RECENT_PAGES);
+    if (!ids.length) return [];
+    const reads = this.readsTeams(viewerId);
+    const rows = this.all(`${SELECT} WHERE a.id IN (${ids.map(() => '?').join(',')}) AND a.state = ? AND ${CAN_READ}`, ...ids, ACTIVE, ...viewerArgs(viewerId));
+    const found = new Map(rows.map((r) => [Number(r.id), r]));
+    return ids.map((id) => found.get(id)).filter(Boolean).map((r) => summary(r, viewerId, reads));
+  }
+
+  /** The viewer's own newest pages, newest first, featured or not. */
+  recentlyAdded(viewerId, limit = RECENT_SHOWN) {
+    const me = viewerId == null ? null : this.one('SELECT name FROM users WHERE id = ?', viewerId);
+    return me ? this.list(viewerId, { owner: me.name, sort: 'created', pinnedFirst: false, limit }) : [];
   }
 
   /**
@@ -2257,6 +2274,9 @@ export class Store {
   bundleKey(page, n, sso) {
     return createHmac('sha256', this.visitorSecret).update(`bundle/${page.id}/${page.share_id}/${n}/${!!sso}`).digest('hex');
   }
+
+  /** The paths of the files version n keeps beside its page (index.html among them), if any. */
+  bundlePaths(page, n) { return this.all('SELECT path FROM bundle_files WHERE artifact_id = ? AND n = ? ORDER BY path', page.id, n).map((r) => r.path); }
 
   bundleBase(page, n, sso) {
     if (!this.one("SELECT 1 FROM bundle_files WHERE artifact_id = ? AND n = ? AND path = 'index.html'", page.id, n)) return null;
