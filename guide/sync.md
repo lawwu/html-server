@@ -23,6 +23,12 @@ html-server sync ~/github/my-garden --install-hook   # re-sync on every git comm
   pages keep their old addresses until you run `sync DIR --migrate-paths`; the old URLs
   then redirect. A folder's `index.md` remains a regular note in the listing, and
   `[[features]]` links to `features/index.md`, as it did when sync named it `features.md`.
+- **Markdown links keep working where the folder is published.** `../finance/profile.md`
+  is read from the note's own folder, and `/finance/profile.md` from the top of the synced
+  folder: under `--folder research` it is the page `/research/finance/profile.md`.
+- **A knowledge bundle is read as one.** A folder whose root `index.md` declares
+  `okf_version` (or any folder, with `--okf`) is an [Open Knowledge Format](okf.md) bundle:
+  its `index.md` files are their folders' listings and its `log.md` files their history.
 - **Assets need unique file names across the folder.** `a/chart.png` and `b/chart.png`
   both publish as `chart.png`. Sync refuses such collisions before uploading, moving or
   pruning anything, including in `--dry-run`; it names both files so you can rename one.

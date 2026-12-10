@@ -666,6 +666,8 @@ const clientCommands = {
    *
    * Given a Quartz repo (a quartz.config.* next to content/), it syncs content/ and
    * honours the config's ignorePatterns. A folder's index.md is that folder's page.
+   * A knowledge bundle (Open Knowledge Format: its root index.md declares okf_version, or
+   * --okf) is synced as one: index.md and log.md are its listings and history, not concepts.
    * --prune trashes pages that came from this folder but whose file is gone (only
    * those: pages uploaded any other way are never touched). --install-hook adds git
    * hooks so every commit and pull re-syncs in the background.
@@ -678,7 +680,7 @@ const clientCommands = {
       if (opts['install-hook']) return installHook(resolve(dir), opts);
       const { counts, flat, dryRun } = await sync.run({
         ...accessOptions(opts), folder: opts.folder, prune: opts.prune,
-        dryRun: opts['dry-run'], migratePaths: opts['migrate-paths'],
+        dryRun: opts['dry-run'], migratePaths: opts['migrate-paths'], okf: opts.okf || undefined,
       });
       console.log(`${dryRun ? '(dry run) ' : ''}${Object.entries(counts).filter(([, n]) => n).map(([k, n]) => `${n} ${k}`).join(', ') || 'nothing to do'}`);
       if (flat.length) {
@@ -691,16 +693,17 @@ const clientCommands = {
   },
   async ls(args, opts) { (opts.json ? printJson : printList)(await api('GET', `/api/artifacts?limit=500${opts.folder ? `&folder=${enc(opts.folder)}` : ''}${opts.team ? `&team=${enc(opts.team)}` : ''}${opts.sort ? `&sort=${enc(opts.sort)}` : ''}`)); },
   async search(words, opts) {
-    if (!words.length) fail('usage: search WORDS... [--folder FOLDER] [--tag TAG] [--owner USER] [--team NAME] [--sort S] [--any] [--limit N] [--offset N] [--excerpts N] [--json]');
+    if (!words.length) fail('usage: search WORDS... [--folder FOLDER] [--tag TAG] [--concept-type TYPE] [--owner USER] [--team NAME] [--sort S] [--any] [--limit N] [--offset N] [--excerpts N] [--json]');
     const q = new URLSearchParams({ q: words.join(' ') });
     for (const k of ['tag', 'folder', 'sort', 'owner', 'team', 'limit', 'offset', 'excerpts']) if (opts[k]) q.set(k, opts[k]);
     if (opts.any) q.set('match', 'any');
+    if (opts['concept-type']) q.set('concept_type', opts['concept-type']);
     const r = await api('GET', `/api/search?${q}`);
     if (opts.json) return console.log(JSON.stringify(r, null, 2));
     if (!r.results.length) return console.log(r.total ? `no matches on this page (${r.total} total)` : 'no matches');
     for (const a of r.results) {
       console.log(`${a.title_highlight || a.title}`);
-      console.log(`  ${SERVER}${a.url}  ·  v${a.latest_version}${a.tags.length ? `  ·  ${a.tags.join(', ')}` : ''}`);
+      console.log(`  ${SERVER}${a.url}  ·  ${a.concept_type ? `${a.concept_type}  ·  ` : ''}v${a.latest_version}${a.tags.length ? `  ·  ${a.tags.join(', ')}` : ''}`);
       if (a.excerpts?.length) for (const e of a.excerpts) console.log(`  ${e}`);
       else if (a.snippet) console.log(`  ${a.snippet}`);
     }
@@ -774,6 +777,7 @@ const clientCommands = {
 /** Translate workflow events into the CLI's existing output. */
 function printSyncEvent(e) {
   if (e.type === 'quartz') return console.log(`Quartz repo: syncing content/${e.ignore.length ? `, ignoring ${e.ignore.join(', ')}` : ''}`);
+  if (e.type === 'okf') return console.log(`Knowledge bundle (OKF${e.version ? ` ${e.version}` : ''}): index.md and log.md are listings and history, not concepts`);
   if (e.type === 'symlink') return console.log(`skipped   ${e.path} (symlink)`);
   if (e.type === 'duplicate') return console.error(`skipped   ${e.path}: same page name as ${e.previous} (${e.name}); rename one`);
   if (e.type === 'failure') return console.error(`failed    ${e.trashing ? 'trashing ' : ''}${e.path}: ${e.error.message}`);
@@ -793,7 +797,7 @@ function installHook(root, opts) {
   const MARK = '# html-server sync hook';
   const quote = (arg) => `'${arg.replace(/'/g, `'\\''`)}'`;
   const log = resolve(HOME_DIR, 'sync.log');
-  const cmd = [process.execPath, fileURLToPath(import.meta.url), 'sync', root, '--prune', ...(opts.private ? ['--private'] : []), ...(opts.team ? ['--team', opts.team] : []), ...(opts['team-only'] ? ['--team-only'] : []), ...(opts.folder ? ['--folder', opts.folder] : [])]
+  const cmd = [process.execPath, fileURLToPath(import.meta.url), 'sync', root, '--prune', ...(opts.private ? ['--private'] : []), ...(opts.team ? ['--team', opts.team] : []), ...(opts['team-only'] ? ['--team-only'] : []), ...(opts.folder ? ['--folder', opts.folder] : []), ...(opts.okf ? ['--okf'] : [])]
     .map(quote).join(' ');
   const script = `#!/bin/sh\n${MARK} (installed by html-server ${VERSION}; delete this file to stop)\n(${cmd} >> ${quote(log)} 2>&1 &)\n`;
   mkdirSync(dirname(log), { recursive: true, mode: 0o700 });
@@ -839,6 +843,8 @@ export async function main(argv) {
     folder: { type: 'string' },
     scope: { type: 'string' },
     'migrate-paths': { type: 'boolean', default: false },
+    okf: { type: 'boolean', default: false },
+    'concept-type': { type: 'string' },
     base: { type: 'string' },
     keep: { type: 'string' },
     tag: { type: 'string' },

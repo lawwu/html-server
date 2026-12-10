@@ -129,11 +129,11 @@ export const ROUTES = [
   ['GET', `/review/${SLUG}/changes`, 'reviewChanges', 'anyone*',
     'Side-by-side changes page. `?from=1&to=3` (default: previous vs latest), `?of=source` for HTML'],
   ['GET', '/api/artifacts/?', 'list', 'anyone*',
-    'List pages, featured first, then recently updated. `?sort=updated|created|views|title`, `?q=` search, `?category=`, `?owner=`, `?team=`, `?limit=` (up to 500) and `?offset=` for the next ones, `?state=trashed` (your own trash, token required)'],
+    'List pages, featured first, then recently updated. `?sort=updated|created|views|title`, `?q=` search, `?category=`, `?concept_type=` (the `type` in a note\'s frontmatter), `?owner=`, `?team=`, `?limit=` (up to 500) and `?offset=` for the next ones, `?state=trashed` (your own trash, token required)'],
   ['GET', '/api/recent', 'recent', 'anyone*',
     'What the home page shows first: `viewed`, the pages this browser opened last (from its `recent` cookie, newest first, those you may still read), and `added`, your own newest pages (signed in). `?limit=` (default 6, up to 20)'],
   ['GET', '/api/search', 'search', 'anyone*',
-    'Search pages: `?q=` (required; typo-tolerant, titles rank first; `"quoted words"` match as a phrase and `-word` leaves pages out), `&tag=`, `&folder=`, `&owner=`, `&team=`,'
+    'Search pages: `?q=` (required; typo-tolerant, titles rank first; `"quoted words"` match as a phrase and `-word` leaves pages out), `&tag=`, `&concept_type=` (the `type` in a note\'s frontmatter), `&folder=`, `&owner=`, `&team=`,'
     + ' `&limit=` (default 20, up to 200) and `&offset=` for the next ones, `&sort=` (default `relevance`; or updated, created, views, title, after the pages whose title has the words),'
     + ' `&match=all|any` (unasked: every word, or any of them when no page has them all), `&excerpts=N` (up to 5 longer passages a page). Answers `total` (every match, not only this page of them),'
     + ' `match`, and `expanded` (words matched through a typo or another form); results carry'
@@ -575,19 +575,21 @@ const handlers = {
   gallery(c) {
     const q = (c.query.get('q') || '').trim();
     const category = c.query.get('category') || '';
+    const conceptType = c.query.get('concept_type') || '';
     const sort = c.query.get('sort') || '';
     const page = c.pageNumber();
     // ?team=: that team's pages as this viewer sees them, its own included for a member (the
     // Account page links here). Otherwise the home page is the public one, whoever asks.
     const team = c.query.get('team') || undefined;
     const viewer = team ? c.viewerId() : null;
-    const items = c.store.list(viewer, { q: q || undefined, category: category || undefined, team, sort: sort || undefined,
+    const filters = { category: category || undefined, conceptType: conceptType || undefined, team };
+    const items = c.store.list(viewer, { ...filters, q: q || undefined, sort: sort || undefined,
       limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE, snippets: CARD_SNIPPETS });
     // Counted, not the cards: a listing shows one page of them.
-    const total = c.store.count(viewer, { category: category || undefined, team });
-    const found = q ? c.store.count(viewer, { q, category: category || undefined, team }) : total;
-    c.listing(items, { q, category, sort, team: team || '', section: 'pages', total, found, page, pages: Math.ceil(found / PAGE_SIZE) },
-      () => ({ categories: c.store.categories(null) }));
+    const total = c.store.count(viewer, filters);
+    const found = q ? c.store.count(viewer, { ...filters, q }) : total;
+    c.listing(items, { q, category, conceptType, sort, team: team || '', section: 'pages', total, found, page, pages: Math.ceil(found / PAGE_SIZE) },
+      () => ({ categories: c.store.categories(null), conceptTypes: c.store.conceptTypes(viewer, { team }) }));
   },
   folders(c) {
     const paths = new Set();
@@ -614,13 +616,16 @@ const handlers = {
     const q = (c.query.get('q') || '').trim(), sort = c.query.get('sort') || '';
     const recursive = !!q || c.query.get('recursive') === '1';
     const category = c.query.get('category') || '';
+    const conceptType = c.query.get('concept_type') || '';
     const page = c.pageNumber();
-    const opts = { folder, recursive, q, sort: sort || undefined, category, limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE };
-    const items = c.store.list(viewer, opts);
-    const total = c.store.count(viewer, { folder, recursive, category });
-    const found = q ? c.store.count(viewer, { folder, recursive, category, q }) : total;
-    c.listing(items, { q, sort, category, section: 'pages', base: `/${encodePath(folder)}/`, folder, folders, folderTeam: c.store.folderInfo(folder),
-      recursive, total, found, page, pages: Math.ceil(found / PAGE_SIZE) });
+    // A bundle's index.md is shown above the cards and its log.md linked beside it, so neither is a card.
+    const filters = { folder, recursive, category, conceptType: conceptType || undefined, listed: true };
+    const items = c.store.list(viewer, { ...filters, q, sort: sort || undefined, limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE });
+    const total = c.store.count(viewer, filters);
+    const found = q ? c.store.count(viewer, { ...filters, q }) : total;
+    c.listing(items, { q, sort, category, conceptType, section: 'pages', base: `/${encodePath(folder)}/`, folder, folders, folderTeam: c.store.folderInfo(folder),
+      recursive, total, found, page, pages: Math.ceil(found / PAGE_SIZE) },
+    () => ({ conceptTypes: c.store.conceptTypes(viewer, { folder, recursive, listed: true }), folderFiles: c.store.folderFiles(folder, viewer) }));
   },
   async movePages(c) {
     const user = c.user();
@@ -709,6 +714,7 @@ const handlers = {
       owner: c.query.get('owner') || undefined,
       team: c.query.get('team') || undefined,
       category: c.query.get('category') || undefined,
+      conceptType: c.query.get('concept_type') || undefined,
       source: c.query.get('source') || undefined,
       folder: c.query.get('folder') ?? undefined,
       recursive: c.query.get('recursive') !== '0',
@@ -780,7 +786,7 @@ const handlers = {
     const filter = (k) => c.query.get(k) || undefined;
     const tag = filter('tag'), offset = c.int('offset') ?? 0;
     const found = c.store.searchPages(c.viewerId(), {
-      q, match: filter('match'), category: tag, folder: c.query.get('folder') ?? undefined, owner: filter('owner'), team: filter('team'), sort: filter('sort'),
+      q, match: filter('match'), category: tag, conceptType: filter('concept_type'), folder: c.query.get('folder') ?? undefined, owner: filter('owner'), team: filter('team'), sort: filter('sort'),
       limit: Math.min(c.int('limit') ?? 20, SEARCH_LIMIT), offset, excerpts: Math.min(c.int('excerpts') ?? 0, MAX_EXCERPTS),
     });
     const { results, ...rest } = found;
@@ -984,6 +990,7 @@ const handlers = {
       nameKey: c.query.get('name') ?? undefined, //  set by `sync`: the note's bare file name, for [[wikilinks]]
       path: c.query.get('path') ?? undefined, //     set by `sync`: where the note lives in its folder, for the explorer
       renameFrom: c.query.get('rename_from') ?? undefined, // set by `sync`: the file was renamed, in case only
+      okf: c.query.has('okf') ? c.query.get('okf') === '1' : undefined, // set by `sync`: the folder is a knowledge bundle (OKF)
       base: c.int('base') ?? (h['x-base'] && /^\d+$/.test(h['x-base']) ? Number(h['x-base']) : null),
     });
     c.json(res.latest_version === 1 ? 201 : 200, res);

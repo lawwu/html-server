@@ -99,10 +99,10 @@ function show(results, message) {
     h.className = 'r-title';
     h.append(marked(r.title_highlight || r.title));
     a.append(h);
-    if (r.tags?.length) {
+    if (r.tags?.length || r.concept_type) {
       const t = document.createElement('span');
       t.className = 'r-tags';
-      t.textContent = r.tags.slice(0, 4).map((x) => `#${x}`).join(' ');
+      t.textContent = [r.concept_type, ...(r.tags ?? []).slice(0, 4).map((x) => `#${x}`)].filter(Boolean).join(' ');
       a.append(t);
     }
     if (r.snippet || r.description) {

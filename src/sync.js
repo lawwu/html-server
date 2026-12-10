@@ -7,6 +7,7 @@ import { basename, join, resolve } from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { noteSlug, pageNameKey, parseFrontmatter, syncedSlug, ASSET_RE } from './markdown.js';
 import { parseNotebook } from './notebook.js';
+import { bundleInfo, frontmatter } from './okf.js';
 import { pageUrl } from './paths.js';
 
 export class SyncError extends Error {}
@@ -23,7 +24,7 @@ export class FolderSync {
   #emit;
 
   constructor(dir, { remote, onEvent = () => {} } = {}) {
-    if (!dir || !existsSync(dir) || !statSync(dir).isDirectory()) fail('usage: sync DIR [--private | [--team NAME] [--team-only]] [--folder FOLDER] [--migrate-paths] [--prune] [--dry-run] [--install-hook]');
+    if (!dir || !existsSync(dir) || !statSync(dir).isDirectory()) fail('usage: sync DIR [--private | [--team NAME] [--team-only]] [--folder FOLDER] [--migrate-paths] [--prune] [--dry-run] [--install-hook] [--okf]');
     this.root = resolve(dir);
     this.#quartz = quartzConfig(this.root);
     if (this.#quartz) {
@@ -54,6 +55,11 @@ export class FolderSync {
       }
     })(root);
     if (!files.length && !opts.prune) fail(`no notes, pages or images under ${root}`);
+
+    // A knowledge bundle (Open Knowledge Format) says so in its root index.md; --okf says so for one that doesn't.
+    const bundle = okfBundle(root);
+    const okf = !!(opts.okf || bundle);
+    if (okf) emit({ type: 'okf', version: bundle?.okfVersion ?? '' });
 
     // Assets share one namespace even when their source files live in different
     // folders. Check the exact upload names before any upload, move or prune.
@@ -146,11 +152,14 @@ export class FolderSync {
         if (page?.slug !== at && !renamed) page = null; // another page answering to the name isn't this file's
         checkTrash(page);
         const latest = page?.versions.at(-1);
-        if (latest?.sha256 === sha && !renamed) { count.unchanged++; continue; }
+        // A page synced before its folder was read as a bundle is uploaded again, to become part of it.
+        const joins = okf && latest && !page.okf && page.okf !== undefined;
+        if (latest?.sha256 === sha && !renamed && !joins) { count.unchanged++; continue; }
         const what = renamed ? 'renamed' : latest ? 'updated' : 'new';
         if (opts.dryRun) { count[what]++; changed(what, rel, { target: pageUrl(name) }); continue; }
         const metadata = { note: commitNote(rel) || (renamed ? `renamed from ${renamed}` : latest ? 'synced' : 'imported'), source: root, name: nameKey, path: rel };
         if (renamed) metadata.rename_from = renamed;
+        if (okf) metadata.okf = '1';
         // Who reads a page is set when it is made; after that it's its owner's to change on the server.
         if (!latest) {
           if (opts.visibility ?? (opts.private ? 'private' : null)) metadata.visibility = opts.visibility ?? 'private';
@@ -178,6 +187,17 @@ export class FolderSync {
     }
     return { counts: count, flat, dryRun: !!opts.dryRun };
   }
+}
+
+/** What the folder's index.md says of its bundle ({ okfVersion, license }) when it declares `okf_version`, else null. */
+function okfBundle(root) {
+  for (const name of ['index.md', 'index.markdown']) {
+    const file = join(root, name);
+    if (!existsSync(file) || !lstatSync(file).isFile()) continue;
+    const info = bundleInfo(frontmatter(readFileSync(file, 'utf8')));
+    if (info.okfVersion) return info;
+  }
+  return null;
 }
 
 /** A Quartz repo's settings, if DIR is one: { ignore: [patterns] } from quartz.config.yaml (or .ts), or null. */

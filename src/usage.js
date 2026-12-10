@@ -90,15 +90,16 @@ Use a running server:
   import DIR [--private | --team NAME [--team-only]]
                                         upload every .html file in DIR (re-runnable: unchanged files are skipped;
                                         --private and --team apply to the pages it creates)
-  sync DIR [--private | [--team NAME] [--team-only]] [--folder FOLDER] [--migrate-paths] [--prune] [--dry-run] [--install-hook]
+  sync DIR [--private | [--team NAME] [--team-only]] [--folder FOLDER] [--migrate-paths] [--prune] [--dry-run] [--install-hook] [--okf]
                                         upload a Markdown/Quartz/Obsidian folder (notes, notebooks, .html, images), recursively;
                                         re-runnable; --prune trashes pages whose file is gone; --install-hook re-syncs
-                                        on every git commit and pull. A Quartz repo syncs content/ and its ignorePatterns
+                                        on every git commit and pull. A Quartz repo syncs content/ and its ignorePatterns;
+                                        a knowledge bundle (OKF: its index.md declares okf_version, or --okf) is read as one
   mv FROM TO                            move or rename; old links and history survive
   cp FROM TO                            copy a page you can read into a new private page of your own
   ls [--folder FOLDER] [--team NAME] [--sort updated|created|views|title]
                                         your pages, your teams' and everyone's public ones, featured first
-  search WORDS... [--folder FOLDER] [--tag T] [--owner USER] [--team NAME] [--sort S] [--any]
+  search WORDS... [--folder FOLDER] [--tag T] [--concept-type TYPE] [--owner USER] [--team NAME] [--sort S] [--any]
          [--limit N] [--offset N] [--excerpts N] [--json]
                                         search titles, file names and text; best matches first
                                         (--sort: updated, created, views or title instead).
