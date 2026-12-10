@@ -8,6 +8,8 @@ couldn't be migrated would be a major version.
 
 ## Unreleased
 
+## 0.27.0 (2026-12-09)
+
 - **Traces show the whole session.** A trace now has the full input and result of every tool call, however long, in files kept beside the page.
   - The page loads those files when you open a call.
   - Every event of a long session stays in it: previews get shorter before any event is left out.
