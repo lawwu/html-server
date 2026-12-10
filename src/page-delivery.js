@@ -6,7 +6,8 @@ import { MAX_INLINE_BYTES, TOC_MIN_HEADINGS } from './config.js';
 import { ACTIVE } from './lifecycle.js';
 import { barPage, diffPage, exampleFramePage, historyPage, htmlFramePage, notePage } from './pages.js';
 import { exampleHtml, examples } from './examples.js';
-import { ASSET_RE, renderMarkdown, safeDecode } from './markdown.js';
+import { ASSET_RE, pageHref, parseFrontmatter, publishedRoot, renderMarkdown, safeDecode } from './markdown.js';
+import { bundleInfo, concept, frontmatter } from './okf.js';
 import { encodePath, isPagePath, pageUrl, parentPath } from './paths.js';
 import { isNote, isNotebook, parseNotebook, renderNotebook } from './notebook.js';
 import { keepsData, keepsRoom, pageMeta, summary } from './store.js';
@@ -140,14 +141,17 @@ export class PageDelivery {
     const viewer = null;
     const text = source.toString('utf8');
     const basePath = this.#store.versionBase(page, n);
-    const meta = pageMeta(page.slug, text, { path: basePath });
+    const root = publishedRoot(basePath, page.path);
+    const meta = pageMeta(page.slug, text, { path: basePath, root });
     const nb = isNotebook(page.slug) ? parseNotebook(text) : null;
-    const opts = { ...this.#resolvers(viewer, { page }), title: meta.title, path: basePath };
+    const opts = { ...this.#resolvers(viewer, { page }), title: meta.title, path: basePath, root };
     const html = nb ? renderNotebook(nb, opts) : renderMarkdown(text, opts);
     const chrome = wanted && !this.#preview() && this.#query.get('embed') !== 'external';
     const backlinks = chrome ? this.#store.backlinks(page, viewer) : [];
-    const linked = [...html.matchAll(/href="\/(?:pages\/)?([^"?#]+)/g)].map((m) => safeDecode(m[1])).concat(backlinks.map((b) => b.slug));
+    const okf = nb ? null : this.#concept(page, text, { path: basePath, root, resolve: opts.resolve });
+    const linked = [...html.matchAll(/href="\/(?:pages\/)?([^"?#]+)/g)].map((m) => safeDecode(m[1])).concat(backlinks.map((b) => b.slug), okf?.linked ?? []);
     return Buffer.from(notePage({
+      okf,
       slug: page.slug, chrome, latest: page.latest_version, embedPinned: this.#query.has('v'),
       canEmbed: page.visibility === 'public' && !this.#sso,
       title: meta.title, description: meta.description, tags: meta.tags, version: n,
@@ -161,6 +165,42 @@ export class PageDelivery {
       path: this.#store.presentationPath(page), explorer: chrome ? this.#store.explorer(viewer) : [],
       graph: chrome ? this.#store.graph(viewer, { views: false }) : null,
     }));
+  }
+
+  /**
+   * What a note's frontmatter says as a concept of a knowledge bundle (src/okf.js), ready
+   * to draw above it: its type (linking to the pages of that type), the asset it describes,
+   * status, trust and staleness, where it came from; for a bundle's index.md, what it says
+   * of the bundle. Null for a note that says none of it. Paths in it go to the pages they
+   * mean (`linked`: those pages, for their hover previews).
+   */
+  #concept(page, text, { path, root, resolve }) {
+    const data = frontmatter(text) ?? parseFrontmatter(text).data;
+    const c = concept(data, { path });
+    const role = page.okf || '';
+    const bundle = role === 'index' ? bundleInfo(data) : null;
+    if (!c && !role) return null;
+    const linked = [];
+    // A path of the bundle → the page it means; a web address → itself; anything else is shown, not linked.
+    const link = (value) => {
+      if (/^https?:\/\//i.test(value)) return { text: value, href: value, external: true };
+      const at = /^[a-z][a-z0-9+.-]*:/i.test(value) || /\s/.test(value) ? null : pageHref(value, path, root);
+      const hit = at && (resolve(at.name) ?? (at.alt ? resolve(at.alt) : null));
+      if (hit) linked.push(safeDecode(hit.url.replace(/^\/(?:pages\/)?/, '')));
+      return { text: value, href: hit ? hit.url + at.hash : null };
+    };
+    const folder = root || '';
+    return {
+      role, bundle, linked,
+      folderUrl: role === 'index' && parentPath(page.slug) ? `/${encodePath(parentPath(page.slug))}/` : null,
+      ...(c ? {
+        ...c,
+        typeUrl: `${folder ? `/${encodePath(folder)}/` : '/'}?${new URLSearchParams({ ...(folder ? { recursive: '1' } : {}), concept_type: c.type })}`,
+        resource: c.resource ? link(c.resource) : null,
+        supersededBy: c.supersededBy ? link(c.supersededBy) : null,
+        sources: c.sources.map((s) => ({ ...s, ...link(s.resource), label: s.title || s.id || s.resource })),
+      } : {}),
+    };
   }
 
   /**
@@ -201,7 +241,8 @@ export class PageDelivery {
         try {
           const a = this.#store.readable(slug, viewer);
           const text = this.#store.version(a, a.latest_version).toString('utf8');
-          const opts = { ...this.#resolvers(viewer, { inline: false, page: a }), title: out[slug].title, path: a.path };
+          const path = this.#store.versionBase(a);
+          const opts = { ...this.#resolvers(viewer, { inline: false, page: a }), title: out[slug].title, path, root: publishedRoot(path, a.path) };
           const full = isNotebook(slug) ? renderNotebook(parseNotebook(text), opts) : renderMarkdown(text, opts);
           return full.length > PREVIEW_HTML_CHARS ? full.slice(0, full.lastIndexOf('>', PREVIEW_HTML_CHARS) + 1) : full;
         } catch { return null; } // text preview only

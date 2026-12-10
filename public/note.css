@@ -174,3 +174,43 @@ body.note-body > main.center { max-width: 750px; margin: 0 auto; padding: 2rem 1
   .page-frame { height: 80vh; min-height: 22rem; }
   .article-title { font-size: 1.75rem; }
 }
+
+/* A concept of a knowledge bundle (Open Knowledge Format): what its frontmatter says, above the note. */
+.okf { margin: .9rem 0 0; }
+.okf-badges { display: flex; flex-wrap: wrap; gap: .4rem; margin: 0; }
+.okf-badge { display: inline-block; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--fg);
+  padding: .15rem .5rem; font-size: .85rem; font-weight: 600; line-height: 1.4; }
+a.okf-badge:hover { border-color: var(--accent); }
+.okf-type { background: var(--accent); border-color: var(--accent); color: var(--bg); }
+a.okf-type:hover { color: var(--bg); opacity: .85; }
+.okf-human-reviewed { border-color: #2e7d4f; color: #2e7d4f; }
+.okf-machine-confirmed { border-color: var(--accent); color: var(--accent); }
+.okf-unverified { color: var(--mute); }
+.okf-deprecated, .okf-stale { border-color: #b3541e; color: #b3541e; }
+.okf-draft, .okf-other { border-style: dashed; color: var(--mute); }
+.okf-description { margin: .7rem 0 0; font-size: 1.05rem; color: var(--text); }
+.okf-facts { margin: .7rem 0 0; padding: .6rem .9rem; border: 1px solid var(--line); border-radius: 8px; background: var(--card); font-size: .9rem; }
+.okf-facts > div { display: grid; grid-template-columns: 8rem 1fr; gap: .2rem .8rem; padding: .15rem 0; }
+.okf-facts dt { color: var(--mute); }
+.okf-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.okf-facts ul { margin: 0; padding-left: 1.1rem; }
+.okf-old { color: var(--mute); }
+@media (max-width: 500px) { .okf-facts > div { grid-template-columns: 1fr; } }
+.footnote-ref a { font-weight: 600; padding: 0 .1em; }
+.footnotes { margin-top: 2rem; padding-top: .6rem; border-top: 1px solid var(--line); font-size: .9rem; color: var(--text); }
+.footnotes ol { padding-left: 1.3rem; }
+.footnote-back { font-weight: 400; }
+
+/* A folder's index.md from a bundle, as the folder page's listing. */
+.folder-index { margin: .6rem 0 1rem; padding: .2rem 1rem .6rem; border: 1px solid var(--line); border-radius: 8px; background: var(--card); }
+.folder-index h2 { font-size: 1.05rem; margin: .9rem 0 .3rem; }
+.folder-index ul { margin: 0; padding-left: 1.2rem; }
+.folder-index li { margin: .15rem 0; }
+.folder-index li.plain { list-style: none; margin-left: -1.2rem; color: var(--text); }
+.folder-index .desc { color: var(--text); }
+.folder-index .desc::before { content: "— "; color: var(--mute); }
+.folder-index .missing { color: var(--mute); text-decoration: underline dashed; }
+.type-chips { align-items: center; margin: .5rem 0 0; }
+.chips-label { color: var(--mute); font-size: .85rem; margin-right: .2rem; }
+.tag.concept-type { background: var(--accent); color: var(--bg); }
+.popover .pop-lead { font-weight: 600; }

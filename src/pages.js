@@ -155,7 +155,9 @@ export function explorerNav(items, current) {
       if (!node.folders.has(dir)) node.folders.set(dir, { folders: new Map(), files: [], index: null });
       node = node.folders.get(dir);
     }
-    if (!it.slug.includes('/') && parts.length > 1 && /^index\.(md|markdown)$/i.test(parts.at(-1))) node.index = it;
+    // A folder's index note is the folder's own link: a flat page synced before folders, or a
+    // knowledge bundle's index.md, which its folder page shows.
+    if ((!it.slug.includes('/') || it.okf === 'index') && parts.length > 1 && /^index\.(md|markdown)$/i.test(parts.at(-1))) node.index = it;
     else node.files.push(it);
   }
   const holds = (node) => node.index?.slug === current || node.files.some((f) => f.slug === current) || [...node.folders.values()].some(holds);
@@ -190,6 +192,8 @@ export function galleryCards(items, q, { base = '/' } = {}) {
     // A purged name may be published again as v1, so distinguish the page as well as its version.
     const preview = `${i.url}?preview=1${i.example ? '' : `&v=${i.latest_version}&created=${i.created_at}`}`;
     const tags = i.tags ?? (i.category ? [i.category] : []);
+    const type = i.concept_type ? (isStaticSite() ? `<span class="tag concept-type">${esc(i.concept_type)}</span>`
+      : `<a class="tag concept-type" href="${base}?concept_type=${encodeURIComponent(i.concept_type)}">${esc(i.concept_type)}</a>`) : '';
     const chip = (t) => (isStaticSite() ? `<span class="tag">${esc(categoryLabel(t))}</span>`
       : `<a class="tag" href="${base}?category=${encodeURIComponent(t)}">${esc(categoryLabel(t))}</a>`);
     const meta = i.example
@@ -201,7 +205,7 @@ export function galleryCards(items, q, { base = '/' } = {}) {
   <a class="thumb" href="${esc(open)}" tabindex="-1" aria-hidden="true"><iframe src="${esc(preview)}" loading="lazy"
     ${i.example ? '' : `data-created="${esc(i.created_at)}" `}scrolling="no" title="" tabindex="-1"></iframe></a>
   <div class="head"><h2>${i.pinned ? PIN : ''}<a href="${esc(open)}">${title}</a></h2>
-  ${tags.length ? `<span class="tags">${tags.slice(0, 3).map(chip).join('')}${tags.length > 3 ? `<span class="more">+${tags.length - 3}</span>` : ''}</span>` : ''}</div>
+  ${tags.length || type ? `<span class="tags">${type}${tags.slice(0, 3).map(chip).join('')}${tags.length > 3 ? `<span class="more">+${tags.length - 3}</span>` : ''}</span>` : ''}</div>
   ${snippet ? `<p class="desc">${snippet}</p>` : ''}
   <p class="meta">${meta}</p>
 </article>`;
@@ -261,32 +265,54 @@ export function countLabel(items, { q = '', total = items.length, found = items.
  * on top whatever the order. A plain GET form, so it works without JS (public/gallery.js
  * re-sorts in place).
  */
-function sortControl({ q, category, view, sort, base = '/', recursive = false, team = '' }) {
+function sortControl({ q, category, conceptType = '', view, sort, base = '/', recursive = false, team = '' }) {
   const current = sort || (q ? SEARCH_SORT : 'updated');
   const options = [[SEARCH_SORT, 'Best match'], ...Object.entries(SORTS)].map(([v, label]) => {
     const off = v === SEARCH_SORT && !q; // only while searching
     return `<option value="${v}"${v === current ? ' selected' : ''}${off ? ' hidden disabled' : ''}>${esc(label)}</option>`;
   }).join('');
-  const keep = Object.entries({ q, category, team, recursive: recursive ? '1' : '', view: view === 'grid' ? '' : view }).filter(([, v]) => v)
+  const keep = Object.entries({ q, category, concept_type: conceptType, team, recursive: recursive ? '1' : '', view: view === 'grid' ? '' : view }).filter(([, v]) => v)
     .map(([k, v]) => `<input type="hidden" name="${k}" value="${esc(v)}">`).join('');
   return `<form class="sort" method="get" action="${esc(base)}">${keep}<label><span>Sort</span><select id="sort" name="sort">${options}</select></label>`
     + '<noscript><button>Go</button></noscript></form>';
 }
 
 /**
+ * A folder's index.md from a knowledge bundle, as the listing it is (Store.folderFiles): its
+ * description, then each section's entries with their descriptions, and where the folder's
+ * history (log.md) is. Drawn from the file's text, escaped: no HTML of the note's own.
+ */
+function folderIndex({ index, log }) {
+  if (!index && !log) return '';
+  const entry = (it) => (it.text != null ? `<li class="plain">${esc(it.text)}</li>`
+    : `<li>${it.href ? `<a href="${esc(it.href)}"${/^https?:/i.test(it.href) ? ' rel="noopener noreferrer"' : ''}>${esc(it.title)}</a>` : `<span class="missing" title="Not written yet">${esc(it.title)}</span>`}${it.description ? ` <span class="desc">${esc(it.description)}</span>` : ''}</li>`);
+  const sections = (index?.sections ?? []).map((s) => `${s.heading ? `<h2>${esc(s.heading)}</h2>` : ''}${s.items.length ? `<ul>${s.items.map(entry).join('')}</ul>` : ''}`).join('');
+  const about = index ? [index.bundle.okfVersion && `Open Knowledge Format ${esc(index.bundle.okfVersion)}`, index.bundle.license && `License: ${esc(index.bundle.license)}`,
+    `<a href="${esc(index.url)}">index.md</a>`] : [];
+  if (log) about.push(`<a href="${esc(log.url)}">Update log</a>`);
+  return `<section class="folder-index" aria-label="Index">${index?.description ? `<p class="okf-description">${esc(index.description)}</p>` : ''}${sections}
+<p class="meta">${about.filter(Boolean).join(' · ')}</p></section>`;
+}
+
+/**
  * A browsable set of pages: your pages at / ("pages"), or the bundled examples at
  * /gallery ("gallery"). Category chips, search, sorting (your pages), grid/list and previews.
  */
-export function galleryPage(items, { q = '', category = '', categories = [], view = 'grid', section = 'pages', total = items.length,
+export function galleryPage(items, { q = '', category = '', categories = [], conceptType = '', conceptTypes = [], folderFiles = null, view = 'grid', section = 'pages', total = items.length,
   found = items.length, explorer = null, sort = '', base: customBase, folder = '', folders = [], recursive = false, page = 1, pages = 1, pager = '', team = '', folderTeam = null }) {
   const base = customBase || (section === 'gallery' ? '/gallery' : '/');
   // Links keep the other settings, so the page works fully without JS.
   const link = (over) => {
-    const p = new URLSearchParams(Object.entries({ q, category, team, view, sort, recursive: recursive ? '1' : '', ...over }).filter(([k, v]) => v && !(k === 'view' && v === 'grid')));
+    const p = new URLSearchParams(Object.entries({ q, category, concept_type: conceptType, team, view, sort, recursive: recursive ? '1' : '', ...over }).filter(([k, v]) => v && !(k === 'view' && v === 'grid')));
     return `${base}${p.size ? `?${p}` : ''}`;
   };
   const chip = (value, label, count) => `<a class="chip${value === category ? ' on' : ''}" data-category="${esc(value)}"
     href="${esc(link({ category: value, q: '' }))}">${esc(label)}${count != null ? ` <span>${count}</span>` : ''}</a>`;
+  const typeChip = (value, label, count) => `<a class="chip${value === conceptType ? ' on' : ''}"
+    href="${esc(link({ concept_type: value, q: '' }))}">${esc(label)}${count != null ? ` <span>${count}</span>` : ''}</a>`;
+  // What a note's frontmatter calls itself (`type`, as in the Open Knowledge Format), when any page here does.
+  const types = conceptTypes.length || conceptType
+    ? `<nav class="chips type-chips" aria-label="Types"><span class="chips-label">Type</span>${typeChip('', 'All')}${conceptTypes.map((t) => typeChip(t.type, t.type, t.count)).join('')}${conceptType && !conceptTypes.some((t) => t.type.toLowerCase() === conceptType.toLowerCase()) ? typeChip(conceptType, conceptType) : ''}</nav>` : '';
   const toggle = (v, label, icon) => `<a class="vt${v === view ? ' on' : ''}" data-view="${v}" href="${esc(link({ view: v }))}"
     aria-label="${label}" aria-current="${v === view}" title="${label}">${icon}</a>`;
   const grid = '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1" y="1" width="6" height="6" rx="1.5"/><rect x="9" y="1" width="6" height="6" rx="1.5"/><rect x="1" y="9" width="6" height="6" rx="1.5"/><rect x="9" y="9" width="6" height="6" rx="1.5"/></svg>';
@@ -300,18 +326,20 @@ export function galleryPage(items, { q = '', category = '', categories = [], vie
   const controls = isStaticSite() ? '' : `<form id="search" role="search" data-base="${base}"><input id="q" name="q" value="${esc(q)}" placeholder="${folder ? 'Search this folder' : section === 'gallery' ? 'Search examples' : 'Search pages'}" autocomplete="off" autofocus>
 ${recursive ? '<input type="hidden" name="recursive" value="1">' : ''}
 ${category ? `<input type="hidden" name="category" value="${esc(category)}">` : ''}
+${conceptType ? `<input type="hidden" name="concept_type" value="${esc(conceptType)}">` : ''}
 ${team ? `<input type="hidden" name="team" value="${esc(team)}">` : ''}
 ${view !== 'grid' ? `<input type="hidden" name="view" value="${esc(view)}">` : ''}
 ${sort ? `<input type="hidden" name="sort" value="${esc(sort)}">` : ''}</form>
 <div class="bar2"><nav class="chips" aria-label="Categories">${chip('', 'All')}${categories.map((c) => chip(c.category, categoryLabel(c.category), c.count)).join('')}</nav>
-<div class="tools">${section === 'pages' ? sortControl({ q, category, view, sort, base, recursive, team })
+<div class="tools">${section === 'pages' ? sortControl({ q, category, conceptType, view, sort, base, recursive, team })
   + `<button type="button" id="upload" class="select-btn" data-max-bytes="${MAX_BODY_BYTES}" data-max-files="${MAX_BUNDLE_FILES}"${folder ? ` data-folder="${esc(folder)}"` : ''}>Upload</button>`
   + '<button type="button" id="select" class="select-btn">Select</button>' : ''}
-<div class="views" role="group" aria-label="Layout">${toggle('grid', 'Grid view', grid)}${toggle('list', 'List view', list)}</div></div></div>`;
+<div class="views" role="group" aria-label="Layout">${toggle('grid', 'Grid view', grid)}${toggle('list', 'List view', list)}</div></div></div>${types}`;
   return shell(folder ? `${folder} · HTML Server` : section === 'gallery' ? 'Gallery · HTML Server' : 'HTML Server', `${siteNav(section, { explorer })}<main class="wrap">
 ${folder ? `<nav class="breadcrumbs" aria-label="Breadcrumbs">${crumbs(folder + '/_', folder.split('/').at(-1), explorer || [], true)}</nav><h1>${esc(folder.split('/').at(-1))}</h1>
 ${folderTeam ? `<p class="meta folder-team">The <a href="/?team=${encodeURIComponent(folderTeam.team)}">${esc(folderTeam.team)}</a> team's folder${folderTeam.folder.split('/').length < folder.split('/').length ? ` (with <a href="/${encodePath(folderTeam.folder)}/">${esc(folderTeam.folder)}</a>)` : ''}: its members add pages here${folderTeam.team_only ? ', and a new page is theirs alone to read unless set otherwise' : ''}.</p>` : ''}
 ${folders.length ? `<nav class="folder-list" aria-label="Subfolders">${folders.map((f) => `<a href="/${encodePath(f.path)}/">▸ ${esc(f.name)}</a>`).join('')}</nav>` : ''}
+${folderFiles ? folderIndex(folderFiles) : ''}
 <p><a href="${esc(link({ recursive: recursive ? '' : '1' }))}">${recursive ? 'Show direct contents' : 'Include subfolders'}</a>${q ? ' · Search includes subfolders' : ''}</p>` : ''}
 ${intro}${controls}
 ${recent ? '<section id="recent" class="recent" aria-label="Recent pages" hidden></section>' : ''}
@@ -574,7 +602,7 @@ const noteCss = () => (NOTE_CSS ??= ['style.css', 'note.css']
  * styles are inlined. `chrome: false` (gallery-card previews) is just the note. Links
  * that leave the note use target="_top", so they work inside the review page's frame too.
  */
-export function notePage({ slug, title, tags = [], html, backlinks = [], updated, version, latest, description, chrome = true, canEmbed = false, embedPinned = false, editable = false,
+export function notePage({ slug, title, tags = [], html, backlinks = [], okf = null, updated, version, latest, description, chrome = true, canEmbed = false, embedPinned = false, editable = false,
   explorer = [], path = '', graph = null, theme = null, sidebar = null, previews = {}, source = null, copyLabel, extra = '' }) {
   const S = encodePath(slug);
   const day = updated ? new Date(updated * 1000).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' }) : '';
@@ -588,7 +616,7 @@ export function notePage({ slug, title, tags = [], html, backlinks = [], updated
 <h1 class="article-title">${esc(title)}</h1>
 <p class="content-meta">${day ? `${esc(day)}, ` : ''}${Math.max(1, Math.round(words / 200))} min read${extra ? ` · ${esc(extra)}` : ''}${versions}</p>
 ${source != null ? `<p class="page-actions">${copyButton(copyLabel)} ${canEmbed ? embedControl(slug, version, title, embedPinned) : ''} ${isStaticSite() ? '' : `${editable ? `<a href="/review/${S}?edit=1" target="_top">Edit</a> ` : ''}<a href="/review/${S}?move=1" target="_top">Move…</a>`}</p>` : ''}
-${tags.length ? `<ul class="note-tags">${tags.map((t) => `<li>${tag(t)}</li>`).join('')}</ul>` : ''}`;
+${tags.length ? `<ul class="note-tags">${tags.map((t) => `<li>${tag(t)}</li>`).join('')}</ul>` : ''}${okf ? conceptHead(okf, { description, previews }) : ''}`;
   const toc = [...html.matchAll(/<h([23]) id="([^"]+)">([\s\S]*?)<\/h\1>/g)]
     .map(([, d, id, inner]) => `<li class="d${d}"><a href="#${esc(id)}">${inner.replace(/<[^>]+>/g, '')}</a></li>`);
   const right = `<aside class="sidebar right">
@@ -603,6 +631,48 @@ ${PREFS_HEAD}<style>${noteCss()}</style></head>
 <body class="note-body">${chrome ? `<div class="page">${siteNav('pages', { explorer, current: slug })}${main}${right}${top(footer())}</div>${SIDEBAR_SCRIPT}
 ${previewData(previews)}${source != null ? sourceData(source) + inlined().copy : ''}${isStaticSite() ? '' : inlined().search}${inlined().popover}` : main}</body></html>`;
 }
+
+const TRUST = { 'human-reviewed': 'Human-reviewed', 'machine-confirmed': 'Machine-confirmed', unverified: 'Unverified' };
+const STATUS = { draft: 'Draft', deprecated: 'Deprecated' };
+/** A timestamp as written in frontmatter → "Nov 5, 2026" (UTC); the text itself when it isn't one. */
+const okfDay = (at, time) => (time == null ? at : new Date(time).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' }));
+
+/**
+ * What a concept of a knowledge bundle says about itself (PageDelivery's #concept), above
+ * the note: its type, status and trust as badges, its description, then the asset it
+ * describes, who made and checked it, when to check it again, and its sources. Everything
+ * is the frontmatter's own text, escaped; only http(s) addresses and pages here are links.
+ */
+function conceptHead(c, { description = '', previews = {} } = {}) {
+  const a = (l, label = l.text) => (l.href
+    ? `<a href="${esc(l.href)}"${l.external ? ' rel="noopener noreferrer"' : ''} target="_top">${esc(label)}</a>`
+    : label === l.text ? `<code>${esc(label)}</code>` : `${esc(label)} <code>${esc(l.text)}</code>`);
+  const titled = (l) => (l.href && !l.external ? previews[safeDecodePath(l.href)]?.title : null) || l.text;
+  const badges = [];
+  if (c.role === 'index') badges.push('<span class="okf-badge">Index</span>');
+  if (c.role === 'log') badges.push('<span class="okf-badge">Update log</span>');
+  if (c.type) badges.push(isStaticSite() ? `<span class="okf-badge okf-type">${esc(c.type)}</span>` : `<a class="okf-badge okf-type" href="${esc(c.typeUrl)}" target="_top" title="Every ${esc(c.type)}">${esc(c.type)}</a>`);
+  if (c.status) badges.push(`<span class="okf-badge okf-status okf-${STATUS[c.status.toLowerCase()] ? c.status.toLowerCase() : 'other'}">${esc(STATUS[c.status.toLowerCase()] ?? `Status: ${c.status}`)}</span>`);
+  if (c.type) badges.push(`<span class="okf-badge okf-trust okf-${c.tier}" title="${esc(c.tier === 'unverified' ? 'Nobody has confirmed this since it last changed' : c.tier === 'human-reviewed' ? 'A person confirmed this after it last changed' : 'A process confirmed this after it last changed; no person has')}">${TRUST[c.tier]}</span>`);
+  if (c.stale === 'stale') badges.push(`<span class="okf-badge okf-stale" title="Past its review date: check it again before relying on it">Stale since ${esc(okfDay(c.staleAfter, Date.parse(c.staleAfter)))}</span>`);
+  if (c.stale === 'malformed') badges.push(`<span class="okf-badge okf-stale" title="stale_after can't be read as a date, so this isn't known to be fresh">Review date unreadable: ${esc(c.staleAfter)}</span>`);
+  const rows = [];
+  if (c.supersededBy) rows.push(['Superseded by', a(c.supersededBy, titled(c.supersededBy))]);
+  if (c.resource) rows.push(['Resource', a(c.resource)]);
+  if (c.runtime) rows.push(['Runtime', `${esc(c.runtime)}${c.attestable ? '' : ' (no attester: its runs can\'t be checked)'}`]);
+  if (c.generated) rows.push(['Generated', `${c.generated.by ? `by ${esc(c.generated.by)}` : ''}${c.generated.at ? `${c.generated.by ? ', ' : ''}${esc(okfDay(c.generated.at, c.generated.time))}` : ''}`]);
+  if (c.verified?.length) rows.push(['Verified', c.verified.map((v) => `by ${esc(v.by)}, ${esc(okfDay(v.at, v.time))}${v.current ? '' : ' <span class="okf-old">(before the last change)</span>'}`).join('<br>')]);
+  if (c.stale === 'fresh') rows.push(['Review by', esc(okfDay(c.staleAfter, Date.parse(c.staleAfter)))]);
+  if (c.sources?.length) rows.push(['Sources', `<ul>${c.sources.map((s) => `<li>${a(s, s.label === s.text ? titled(s) : s.label)}${[s.author && `by ${esc(s.author)}`, s.usageCount != null && `used ${fmtNum(s.usageCount)} times`, s.lastModified && `changed ${esc(okfDay(s.lastModified, Date.parse(s.lastModified) || null))}`].filter(Boolean).map((x) => ` · ${x}`).join('')}</li>`).join('')}</ul>`]);
+  if (c.bundle?.okfVersion) rows.push(['Format', `<a href="https://okf.md/" rel="noopener noreferrer" target="_top">Open Knowledge Format</a> ${esc(c.bundle.okfVersion)}`]);
+  if (c.bundle?.license) rows.push(['License', esc(c.bundle.license)]);
+  if (c.folderUrl && !isStaticSite()) rows.push(['Lists', `<a href="${esc(c.folderUrl)}" target="_top">${esc(c.folderUrl)}</a>`]);
+  if (!badges.length && !rows.length) return '';
+  return `<section class="okf" aria-label="About this ${c.type ? 'concept' : 'page'}">${badges.length ? `<p class="okf-badges">${badges.join(' ')}</p>` : ''}
+${description ? `<p class="okf-description">${esc(description)}</p>` : ''}
+${rows.length ? `<dl class="okf-facts">${rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>` : ''}</section>`;
+}
+const safeDecodePath = (href) => { try { return decodeURIComponent(href.replace(/[?#].*$/, '').replace(/^\/(?:pages\/)?/, '')); } catch { return ''; } };
 
 const backlinksSection = (backlinks) => `<section class="backlinks"><h3>Backlinks</h3>${backlinks.length
   ? `<ul>${backlinks.map((b) => `<li><a href="${esc(b.url)}" target="_top">${esc(b.title)}</a></li>`).join('')}</ul>`
@@ -1188,7 +1258,9 @@ curl -X DELETE -H "$H" "$A/api/artifacts/trip-plan.html?purge=1"
   works too. Names are shared across the whole server: the first user to upload a name owns it.
 - **HTML pages, Markdown notes and notebooks:** a \`.md\` upload is a note, rendered in the site's layout, with
   \`[[wikilinks]]\`, frontmatter tags and backlinks; an \`.ipynb\` is a Jupyter notebook, shown with its saved
-  outputs. Images and PDFs that notes embed are assets (\`/api/assets\`).
+  outputs. Images and PDFs that notes embed are assets (\`/api/assets\`). A note whose frontmatter names a \`type\` is a
+  concept, as in the [Open Knowledge Format](https://okf.md/): its type, description, resource and trust show on the
+  page, \`?concept_type=\` filters lists and search, and \`sync\` reads a whole bundle (its \`index.md\` and \`log.md\` apart).
 - **Everything is public** unless uploaded with \`X-Visibility: private\`. **anyone\*** below means anyone for
   public pages, and only the owner (by token) for private or trashed ones.
 - **Teams** are groups of users (\`/api/teams\`, \`html-server team\`). By default, a regular user can create
