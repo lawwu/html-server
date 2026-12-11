@@ -127,6 +127,20 @@ notebook's frontmatter tags are added automatically, and the chips filter by tag
 `html-server tag add trips plan.html notes.md` (`tag rm` to remove, `tags` to list them).
 Pages you can't edit are listed and skipped.
 
+## Hearts
+
+Every page has a **heart** button with a count beside it: on its card on the home page, in
+the bar over an HTML page, beside **Copy HTML** on a page opened in the site, and on its History.
+
+- Anyone signed in can give a heart to any page they may read, one each, and take it back.
+- Everyone who may read the page sees how many it has. Who gave them isn't shown.
+- **Most hearts** in the home page's Sort menu puts the most hearted first (`?sort=hearts`).
+- A note's own page shows its count as a link to its History, where the button is: a note
+  is sandboxed, so it can't act for you.
+- `POST` and `DELETE /api/artifacts/<name>/heart`; `GET /api/hearts` lists the pages you
+  gave one. A page's `hearts` and `hearted_by_you` come with `GET /api/artifacts/<name>`,
+  and `hearts` with every listing.
+
 ## How a page was made
 
 Whoever publishes a page can say how it was made: the **prompt**, the **model**, the
@@ -139,6 +153,10 @@ Whoever publishes a page can say how it was made: the **prompt**, the **model**,
   the trace.
 - **It is the publisher's word.** Nothing checks the model's name, and a prompt may be a
   summary. Leave out of a prompt what readers shouldn't see.
+- **On the page itself:** the bar over an HTML page has **Make it my own** and, when the
+  publisher said how the page was made, a **Prompt** button. It opens a panel beside the page with its title, who made it, the prompt, the
+  model, tool and skills, a heart and the button again. On a wide window it is open already
+  when the publisher gave a prompt, until you close it; closing it is remembered.
 - **Make it my own** copies a prompt to paste into your own agent: the page's address,
   the prompt and model it was made with, and a line for what you want different. It's in
   a page's menu, beside **Copy HTML** or **Copy markdown**, and on the panel. A page
