@@ -8,6 +8,8 @@ couldn't be migrated would be a major version.
 
 ## Unreleased
 
+## 0.28.2 (2026-12-10)
+
 - **Faster card previews on the home page.** Each card's preview is the page itself, and the browser fetched every one again on each visit.
   - A preview is now sent once and reused while it's the same: the browser still asks each time, so who may read a page is checked as before, and gets a short "unchanged" answer (an `ETag`, with `Cache-Control: private, no-cache`).
   - A note's preview no longer carries the site's typefaces, and draws in the reader's own fonts: about 16 KB compressed for a short note, down from about 104 KB. The note itself is unchanged.
