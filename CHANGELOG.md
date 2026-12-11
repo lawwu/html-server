@@ -8,6 +8,8 @@ couldn't be migrated would be a major version.
 
 ## Unreleased
 
+## 0.29.1 (2026-12-11)
+
 - **A site icon.** Browser tabs and bookmarks show an icon for the site and every page on it: `</>` on the site's blue, lighter in dark mode. It is served at `/favicon.ico`, which used to answer 404.
 
 ## 0.29.0 (2026-12-11)
