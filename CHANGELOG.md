@@ -8,6 +8,14 @@ couldn't be migrated would be a major version.
 
 ## Unreleased
 
+- **Categories the site keeps.** An admin lists the site's categories, each with a line saying what belongs in it, and every page can be put in one.
+  - The list: `html-server categories`, `categories add NAME "what belongs in it"`, `categories rm NAME`, or `PUT /api/categories`.
+  - A page's category: `put --category NAME`, `categories set PAGE NAME`, or `PUT /api/artifacts/<name>/category`. One at most, a listed name only, chosen by whoever may edit the page.
+  - Agents read the list with `list_categories` and choose by the descriptions: `publish_page` and `create_from_type` take `category`, and `set_page_category` sorts a page published without one.
+  - On the home page the site's categories are the first chips, in the list's order, with their descriptions as tooltips.
+  - A category is a tag the site lists, so filters, search and cards treat it as one. `GET /api/categories` now leads with the listed ones (`listed`, `description`), including any with no pages yet.
+  - Nothing sorts pages by itself yet: a page published without a category has none until a person or an agent gives it one.
+
 - **How a page was made, and Make it my own.** Whoever publishes a page can say how: the prompt, the model, the tool, the skills used, and a trace page of the whole session.
   - It shows in a **How it was made** panel at the top of the page's History, linked from the page's menu, with the model and tool beside each version. Everyone who may read the page sees it; it is the publisher's word, and nothing checks it.
   - **Make it my own** copies a prompt for your own agent: the page's address, the prompt and model it was made with, and a line for what you want different. It's in a page's menu, beside Copy HTML and Copy markdown, and on the panel.

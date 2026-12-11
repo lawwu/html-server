@@ -102,6 +102,25 @@ pinned. Pin with `html-server pin NAME` (`unpin` to undo), or press **Select** o
 page, tick pages and press **Feature** (**Unfeature** to undo). A page's owner or an admin
 can pin it.
 
+**Categories** sort pages into a short list the site keeps. An admin lists them, each with
+a line saying what belongs in it; that line is what a person or an agent chooses by.
+
+- **The list:** `html-server categories` shows it; `categories add reports "Figures and findings"`
+  and `categories rm reports` change it (an admin), or `PUT /api/categories` with
+  `{"categories": [{"name", "description"}]}` in the order to show them. Up to 40.
+- **A page's category:** a page has one at most. Whoever may edit the page chooses it:
+  `html-server put page.html --category reports`, `html-server categories set page.html reports`
+  (no name for none), or `PUT /api/artifacts/<name>/category` with `{"category": "reports"}`.
+  Only a listed name is taken. With no list, any tag's name will do.
+- **Agents:** `list_categories` gives the list with its descriptions, `publish_page` and
+  `create_from_type` take `category`, and `set_page_category` sorts a page published without one.
+- **On the home page** the site's categories are the first chips, in the list's order, each
+  with its description when you point at it; a category with no pages has no chip.
+- A category is a tag the site lists, so it filters, searches and shows on cards as tags do,
+  and a page keeps its other tags. Dropped from the list, it stays on its pages as a tag.
+- Nothing sorts pages by itself: a page published without a category has none until someone
+  gives it one.
+
 **Tags** label pages. Manual tagging permits at most 20 tags per page. An HTML page's `category` and a note's or
 notebook's frontmatter tags are added automatically, and the chips filter by tag. To tag many pages at once, press
 **Select**, tick the pages, type a tag, and press Add tag or Remove tag; or

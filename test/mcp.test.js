@@ -68,7 +68,7 @@ test('handshake and tool list', async () => {
   assert.ok(init.result.capabilities.tools);
   mcp.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n'); // no reply expected
   const { tools } = (await rpc('tools/list')).result;
-  for (const t of ['publish_page', 'search_pages', 'get_page', 'page_history', 'diff_versions', 'tag_pages', 'add_comment', 'feature_page']) {
+  for (const t of ['publish_page', 'search_pages', 'get_page', 'page_history', 'diff_versions', 'tag_pages', 'add_comment', 'feature_page', 'list_categories', 'set_page_category']) {
     assert.ok(tools.some((x) => x.name === t), t);
   }
   assert.ok(tools.every((t) => t.inputSchema?.type === 'object'));
@@ -159,6 +159,23 @@ test('publish with how it was made: the prompt, model, tool and skills go with t
   assert.match(deck.published, /^v1 of made-deck\.html$/);
   assert.deepEqual(data(await call('get_page', { name: 'made-deck.html' })).made, { model: 'Claude Sonnet 4.5' });
   assert.equal((await call('publish_page', { name: 'made-bad.html', html: '<p>x</p>', made: { cost: '1' } })).isError, true);
+});
+
+test("categories: an agent reads the site's list, publishes into one, and sorts a page published without", async () => {
+  assert.deepEqual(data(await call('list_categories', {})), { categories: [] });
+  store.setSiteCategories({ is_admin: true }, [{ name: 'reports', description: 'Figures and findings.' }, { name: 'guides', description: 'How to do something.' }]);
+  try {
+    assert.deepEqual(data(await call('list_categories', {})).categories.map((c) => [c.name, c.description, c.pages]), [['reports', 'Figures and findings.', 0], ['guides', 'How to do something.', 0]]);
+    const r = data(await call('publish_page', { name: 'cat-report.html', html: '<title>Q3</title><p>figures</p>', public: true, category: 'reports' }));
+    assert.equal(r.category, 'reports');
+    data(await call('publish_page', { name: 'cat-howto.html', html: '<title>How to</title><p>steps</p>', public: true }));
+    assert.deepEqual(data(await call('set_page_category', { name: 'cat-howto.html', category: 'guides' })), { page: 'cat-howto.html', category: 'guides', tags: ['guides'] });
+    assert.deepEqual(data(await call('list_categories', {})).categories.map((c) => c.pages), [1, 1]);
+    assert.deepEqual(data(await call('set_page_category', { name: 'cat-howto.html', category: '' })), { page: 'cat-howto.html', category: null, tags: [] });
+    const refused = await call('publish_page', { name: 'cat-other.html', html: '<title>Other</title>', category: 'memes' });
+    assert.equal(refused.isError, true);
+    assert.match(refused.content[0].text, /isn't one of this site's categories: reports, guides/);
+  } finally { store.setSiteCategories({ is_admin: true }, []); }
 });
 
 test('every request a tool call makes is labelled with that tool, for the usage stats', async () => {

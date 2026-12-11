@@ -284,6 +284,9 @@ export const TOC_MIN_HEADINGS = 3;
 // added as a tag automatically; the rest are added and removed by the page's editors.
 export const TAG_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
 export const MAX_TAGS_PER_PAGE = 20;
+// The site's own list of categories (admins keep it): how many, and how long a line saying what belongs in one.
+export const MAX_SITE_CATEGORIES = 40;
+export const CATEGORY_DESCRIPTION_MAX = 200;
 
 // Assets: images (and PDFs) that notes embed, uploaded by `sync` or the API. Notes
 // inline images as data: URIs when rendered, because pages are sandboxed and a sandbox

@@ -11,7 +11,7 @@ import {
   DATA_SCOPES, LIST_LIMIT, MAX_DATA_BATCH, MAX_DATA_PAGE_BYTES, MAX_DATA_READER_KEYS, MAX_DATA_SHARED_KEYS, MAX_DATA_VALUE_BYTES,
   PAGE_EXT_RE, POPULAR_WEEKS, SEARCH_SORT, SLUG_HINT, SLUG_RE, SORTS, USERNAME_RULES,
   DEFAULT_TEAM_CREATION, TEAM_CREATION, TEAM_NAME, TEAM_ROLES, VIEW_REPORT_DAYS, VISIBILITIES,
-  RECENT_KEPT, RECENT_SHOWN, MADE_FIELDS, MADE_PROMPT_MAX, MADE_FIELD_MAX, MADE_SKILLS_MAX,
+  RECENT_KEPT, RECENT_SHOWN, MADE_FIELDS, MADE_PROMPT_MAX, MADE_FIELD_MAX, MADE_SKILLS_MAX, MAX_SITE_CATEGORIES, CATEGORY_DESCRIPTION_MAX,
 } from './config.js';
 import { encodePath, isPagePath, pageUrl, parentPath, validatePath } from './paths.js';
 import { ACTIVE, NONE, PURGED, TRASHED, transition } from './lifecycle.js';
@@ -2312,9 +2312,69 @@ export class Store {
     return { index: { ...light(idx), description: idx.description, bundle: bundleInfo(data), sections }, log: log ? light(log) : null };
   }
 
-  /** Categories in use among pages this viewer can see, with counts. */
+  /**
+   * Categories among pages this viewer can see, with counts: the site's own list first, in
+   * its order and with its descriptions (`listed`, even with no pages yet), then every
+   * other tag in use.
+   */
   categories(viewerId) {
-    return this.tags(viewerId).map(({ tag, count }) => ({ category: tag, count }));
+    const counts = new Map(this.tags(viewerId).map(({ tag, count }) => [tag, Number(count)]));
+    const listed = this.siteCategories();
+    const names = new Set(listed.map((c) => c.name));
+    return [
+      ...listed.map((c) => ({ category: c.name, count: counts.get(c.name) ?? 0, listed: true, description: c.description })),
+      ...[...counts].filter(([tag]) => !names.has(tag)).map(([tag, count]) => ({ category: tag, count })),
+    ];
+  }
+
+  /** The site's own categories, as its admins listed them: [{ name, description }]. None until someone lists some. */
+  siteCategories() {
+    try { return JSON.parse(this.setting('site_categories', '[]')); } catch { return []; }
+  }
+
+  /**
+   * Set the site's list of categories (an admin): each a tag's name with a line saying
+   * what belongs in it, which is what a person or an agent chooses by. Pages already in a
+   * category that is dropped keep it as an ordinary tag.
+   */
+  setSiteCategories(user, list) {
+    if (!user?.is_admin) throw new ApiError(403, 'admin only');
+    if (!Array.isArray(list)) throw new ApiError(400, 'send {"categories": [{"name": "...", "description": "..."}]}');
+    if (list.length > MAX_SITE_CATEGORIES) throw new ApiError(400, `at most ${MAX_SITE_CATEGORIES} categories`);
+    const out = [];
+    for (const c of list) {
+      const name = normalizeTag(c?.name);
+      if (!name) throw new ApiError(400, `'${c?.name ?? ''}' can't be a category: use letters, digits and dashes (up to 40)`);
+      if (out.some((x) => x.name === name)) throw new ApiError(400, `'${name}' is listed twice`);
+      const description = String(c.description ?? '').replace(/\s+/g, ' ').trim();
+      if (description.length > CATEGORY_DESCRIPTION_MAX) throw new ApiError(400, `a description is at most ${CATEGORY_DESCRIPTION_MAX} characters`);
+      out.push({ name, description });
+    }
+    this.setSetting('site_categories', JSON.stringify(out));
+    this.changed();
+    return out;
+  }
+
+  /**
+   * Put a page in one of the site's categories, or (with '') in none. A category is a tag
+   * the site lists, and a page has at most one of them: choosing one takes the others off.
+   * Its other tags stay. With no list, any tag's name will do.
+   */
+  setCategory(userId, slug, category) {
+    const listed = this.siteCategories().map((c) => c.name);
+    const name = category ? normalizeTag(category) : '';
+    if (category && !name) throw new ApiError(400, `'${category}' can't be a category: use letters, digits and dashes (up to 40)`);
+    if (name && listed.length && !listed.includes(name)) throw new ApiError(400, `'${name}' isn't one of this site's categories: ${listed.join(', ')}`);
+    return this.tx(() => {
+      const a = this.editable(slug, userId);
+      const current = this.all('SELECT tag FROM tags WHERE artifact_id = ?', a.id).map((r) => r.tag);
+      const tags = [...new Set([...current.filter((t) => !listed.includes(t)), ...(name ? [name] : [])])].sort();
+      if (tags.length > MAX_TAGS_PER_PAGE) throw new ApiError(400, `at most ${MAX_TAGS_PER_PAGE} tags per page`);
+      for (const t of current) if (!tags.includes(t)) this.run('DELETE FROM tags WHERE artifact_id = ? AND tag = ?', a.id, t);
+      if (name) this.run('INSERT OR IGNORE INTO tags (artifact_id, tag) VALUES (?, ?)', a.id, name);
+      this.index(a.id); // tags are searchable
+      return { slug: a.slug, category: name, tags };
+    });
   }
 
   /**

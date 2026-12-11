@@ -7,7 +7,7 @@
 // A new page defaults to team visibility with a team, or private without one. Only
 // public: true puts it in the public gallery. Later versions keep the page’s visibility.
 import { SERVER, api, withClient } from './client.js';
-import { setMade, listTrash, restorePage, sharePage, readPage, restoreVersion, listAssets, putAsset, deleteAsset, resolveComment, listTypes, getType, publishType, pageContent, putContent, pageData, setPageData, setPageDataMany, deletePageData, openComments } from './manage.js';
+import { setMade, setCategory, siteCategories, listTrash, restorePage, sharePage, readPage, restoreVersion, listAssets, putAsset, deleteAsset, resolveComment, listTypes, getType, publishType, pageContent, putContent, pageData, setPageData, setPageDataMany, deletePageData, openComments } from './manage.js';
 import { MAX_ASSET_BYTES, VERSION } from './config.js';
 
 const PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05']; // newest first
@@ -28,6 +28,7 @@ const madeArg = {
     trace: { type: 'string', description: 'The name of a trace page of this session (make one with publish_trace first), when the person wants the whole session shown. A trace shows everything said and run, so only with their say-so.' },
   },
 };
+const categoryArg = { type: 'string', description: 'One of this site\'s categories, by name: call list_categories and choose the one whose description fits the page best. Leave it out if the site lists none, or none fits.' };
 const exactPageArg = { type: 'string', description: 'The page\'s exact name, as get_page or list_pages give it (e.g. "trip-plan.html")' };
 
 /** Access to a new MCP page. The visibility fallback also works with older servers. */
@@ -208,13 +209,15 @@ export const TOOLS = [
         public: { type: 'boolean', description: 'True lists the page publicly. With no named team, false keeps a new page owner-private even in a team folder.' },
         team: { type: 'string', description: 'A team you are in (see list_teams). A new page is then readable by that team and the server\'s admins only (with public: true, by everyone) and its members can add versions' },
         made: madeArg,
+        category: categoryArg,
       },
       required: ['type', 'name', 'content'],
     },
     annotations: { destructiveHint: false, idempotentHint: false },
-    async run({ type, name, content, note = '', public: isPublic, team, made }) {
+    async run({ type, name, content, note = '', public: isPublic, team, made, category }) {
       const a = await putContent(name, { type, content, note, create: true, team, ...publishAccess(isPublic, team) });
       await setMade(a.slug, made, a.latest_version);
+      if (category) await setCategory(a.slug, category);
       return { published: `v${a.latest_version} of ${a.slug}`, type: a.type, visibility: a.visibility, ...(a.team ? { team: a.team } : {}), url: `${SERVER}${a.url}`,
         ...(a.visibility !== 'public' ? { share_url: `${SERVER}${a.share_url}` } : {}) };
     },
@@ -376,11 +379,12 @@ export const TOOLS = [
         team: { type: 'string', description: 'A team you are in (see list_teams). A new page is then readable by that team and the server\'s admins only (with public: true, by everyone) and its members can add versions' },
         base_version: { type: 'integer', description: 'The version you started from; the upload is refused if someone has added a newer one since' },
         made: madeArg,
+        category: categoryArg,
       },
       required: ['name'],
     },
     annotations: { destructiveHint: false, idempotentHint: false },
-    async run({ name, html, markdown, notebook, files, note = '', public: isPublic, team, base_version: baseVersion, made }) {
+    async run({ name, html, markdown, notebook, files, note = '', public: isPublic, team, base_version: baseVersion, made, category }) {
       const q = new URLSearchParams();
       if (note) q.set('note', note);
       const access = publishAccess(isPublic, team);
@@ -401,8 +405,10 @@ export const TOOLS = [
       if (typeof content !== 'string' || !content) throw new Error('give the page content as `html` (`markdown` for a .md note, `notebook` for an .ipynb)');
       const a = await api('PUT', `/api/${files ? 'bundles' : 'artifacts'}/${enc(name)}?${q}`, { body: content, json: !!files, auth: 'required' });
       await setMade(a.slug, made, a.latest_version);
+      const placed = category ? await setCategory(a.slug, category) : null;
       return {
         published: `v${a.latest_version} of ${a.slug}`,
+        ...(placed ? { category: placed.category } : {}),
         visibility: a.visibility,
         ...(a.team ? { team: a.team } : {}),
         url: `${SERVER}${a.url}`,
@@ -558,6 +564,25 @@ export const TOOLS = [
     async run({ name, body, version, reply_to: parent }) {
       const c = await api('POST', `/api/artifacts/${enc(name)}/comments`, { body: JSON.stringify({ body, version, parent }), auth: 'required', json: true });
       return { id: c.id, version: c.version, posted: true };
+    },
+  },
+  {
+    name: 'list_categories',
+    title: 'The site\'s categories',
+    description: 'The categories this site sorts its pages into, each with a line saying what belongs in it and how many pages it has. Call it before publishing, and pass the best fit as `category`. An empty list means the site keeps none: publish without one.',
+    inputSchema: { type: 'object', properties: {} },
+    annotations: { readOnlyHint: true },
+    async run() { return { categories: await siteCategories() }; },
+  },
+  {
+    name: 'set_page_category',
+    title: 'Put a page in a category',
+    description: 'Put a page you may edit in one of the site\'s categories (see list_categories), or in none with an empty `category`. A page has one category at most; its other tags stay. Use it to sort pages published without one: list_pages shows each page\'s tags.',
+    inputSchema: { type: 'object', properties: { name: exactPageArg, category: { type: 'string', description: 'A category\'s name from list_categories, or "" for none' } }, required: ['name', 'category'] },
+    annotations: { destructiveHint: false, idempotentHint: true },
+    async run({ name, category }) {
+      const r = await setCategory(name, category);
+      return { page: r.slug, category: r.category || null, tags: r.tags };
     },
   },
   {

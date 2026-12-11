@@ -18,7 +18,7 @@ import { noteSlug } from './markdown.js';
 import { encodePath } from './paths.js';
 import { isBuiltInName } from './types.js';
 import { packTrace, traceFromFile } from './trace.js';
-import { setMade, listTrash, restorePage, sharePage, readPage, restoreVersion, listAssets, putAsset, deleteAsset, resolveComment, listTypes, getType, publishType, pageContent, putContent, pageData, setPageData, deletePageData, openComments } from './manage.js';
+import { setMade, setCategory, siteCategories, listTrash, restorePage, sharePage, readPage, restoreVersion, listAssets, putAsset, deleteAsset, resolveComment, listTypes, getType, publishType, pageContent, putContent, pageData, setPageData, deletePageData, openComments } from './manage.js';
 import { usage } from './usage.js';
 import { BACKUP_DIR, CREDENTIALS_FILE, DEFAULT_DB, DEFAULT_HOST, DEFAULT_PORT, FALLBACK_URL, HOME_DIR } from './config.js';
 
@@ -456,7 +456,7 @@ const clientCommands = {
     else console.log(`comment ${value} ${op === 'resolve' ? 'resolved' : 'reopened'}`);
   },
   async put([file, note = ''], opts) {
-    if (!file || !existsSync(file)) fail('usage: put FILE_OR_DIR [NOTE] [--private | [--team NAME] [--team-only]] [--name PATH] [--folder FOLDER] [--base N] [--prompt TEXT] [--model NAME] [--tool NAME] [--skill NAME]... [--trace PAGE]');
+    if (!file || !existsSync(file)) fail('usage: put FILE_OR_DIR [NOTE] [--private | [--team NAME] [--team-only]] [--name PATH] [--folder FOLDER] [--base N] [--prompt TEXT] [--model NAME] [--tool NAME] [--skill NAME]... [--trace PAGE] [--category NAME]');
     const isFolder = statSync(file).isDirectory();
     const defaultName = isFolder ? (noteSlug(basename(resolve(file))) || 'site') + '.html' : basename(file);
     const name = [opts.folder?.replace(/^\/+|\/+$/g, ''), opts.name || defaultName].filter(Boolean).join('/'); // upload to the base name, so out/page.html works
@@ -473,6 +473,7 @@ const clientCommands = {
     console.log(`published v${a.latest_version}: ${SERVER}${a.url}`);
     console.log(`review:       ${SERVER}/review/${encodePath(a.slug)}`);
     if (await setMade(a.slug, madeOptions(opts))) console.log('made:         recorded how this version was made');
+    if (opts.category != null) console.log(`category:     ${(await setCategory(a.slug, opts.category)).category || '(none)'}`);
     if (a.team) {
       const access = { private: 'private to you', team: 'only its members and admins can read it', public: 'its members can edit it' };
       console.log(`team:         ${a.team} (${access[a.visibility]})`);
@@ -651,6 +652,27 @@ const clientCommands = {
       if (r.error) { failed++; console.error(`failed  ${r.slug}: ${r.error}`); } else console.log(`${r.slug.padEnd(40)} ${r.tags.join(', ') || '(no tags)'}`);
     }
     if (failed) process.exitCode = 1;
+  },
+  /**
+   * The site's categories: list them; `add NAME [DESCRIPTION]` and `rm NAME` change the
+   * list (an admin); `set PAGE [NAME]` puts a page in one, or in none.
+   */
+  async categories([op, name, ...rest], opts) {
+    if (op === 'set') {
+      if (!name || rest.length > 1) fail('usage: categories set PAGE [CATEGORY]');
+      const r = await setCategory(name, rest[0] ?? '');
+      return console.log(`${r.slug}: ${r.category || '(no category)'}`);
+    }
+    if (op === 'add' || op === 'rm') {
+      if (!name || (op === 'rm' && rest.length)) fail('usage: categories add NAME [DESCRIPTION] | categories rm NAME');
+      const list = (await siteCategories()).map(({ name: n, description }) => ({ name: n, description })).filter((c) => c.name !== name.toLowerCase());
+      if (op === 'add') list.push({ name, description: rest.join(' ') });
+      await api('PUT', '/api/categories', { body: JSON.stringify({ categories: list }), json: true, auth: 'required' });
+    } else if (op) fail('usage: categories [add NAME [DESCRIPTION] | rm NAME | set PAGE [CATEGORY]]');
+    const list = await siteCategories();
+    if (opts.json) return printJson(list);
+    if (!list.length) return console.log('(no categories listed: an admin adds one with `categories add NAME "what belongs in it"`)');
+    for (const c of list) console.log(`${c.name.padEnd(22)} ${String(c.pages).padStart(4)}  ${c.description}`);
   },
   async tags(args, opts) {
     const tags = await api('GET', '/api/tags');
@@ -860,6 +882,7 @@ export async function main(argv) {
     okf: { type: 'boolean', default: false },
     'concept-type': { type: 'string' },
     base: { type: 'string' },
+    category: { type: 'string' }, //        put: one of the site's categories
     prompt: { type: 'string' }, //          how a version was made: put and made
     model: { type: 'string' },
     tool: { type: 'string' },

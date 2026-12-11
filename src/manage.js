@@ -20,6 +20,17 @@ export async function setMade(name, made, v) {
   return api('PUT', `/api/artifacts/${enc(name)}/made${v ? `?v=${v}` : ''}`, { body: JSON.stringify(made), json: true, auth: 'required' });
 }
 
+/** Put a page in one of the site's categories ('' for none). Nothing given is nothing sent. */
+export async function setCategory(name, category) {
+  if (category == null) return null;
+  return api('PUT', `/api/artifacts/${enc(name)}/category`, { body: JSON.stringify({ category }), json: true, auth: 'required' });
+}
+
+/** The site's own categories, each with the line saying what belongs in it. */
+export async function siteCategories() {
+  return (await api('GET', '/api/categories')).filter((c) => c.listed).map((c) => ({ name: c.category, description: c.description, pages: c.count }));
+}
+
 export async function sharePage(name, rotate = false) {
   const page = await api(rotate ? 'POST' : 'GET', `/api/artifacts/${enc(name)}${rotate ? '/share' : ''}`, { auth: 'required' });
   if (!page.share_url) throw new ClientError('only the owner can retrieve a share link');
