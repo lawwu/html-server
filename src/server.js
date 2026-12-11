@@ -155,6 +155,8 @@ export const ROUTES = [
   ['DELETE', `/api/artifacts/${SLUG}/pin`, 'unpin', 'owner or admin', 'Unpin a featured page'],
   ['POST', `/api/artifacts/${SLUG}/my-pin`, 'pinMine', 'token', 'Pin a page you may read for yourself: only you see your pins (`pinned` in `/api/recent`, `pinned_by_you` on a page)'],
   ['DELETE', `/api/artifacts/${SLUG}/my-pin`, 'unpinMine', 'token', 'Remove your own pin'],
+  ['PUT', `/api/artifacts/${SLUG}/made`, 'setMade', 'whoever may edit it',
+    'Say how a version was made (the latest, or `?v=`), as JSON: `prompt`, `model`, `tool`, `skills` (names) and `trace` (a trace page\'s name), each optional; `{}` takes it away. Readers of the page see it (`made` on the page and on each of its versions). It is the publisher\'s word: nothing checks it'],
   ['PUT', `/api/artifacts/${SLUG}`, 'put', 'token',
     'Upload a page, or add a version (yours, your team\'s, or anyone\'s public page under open editing). `?note=` / `X-Note`,'
     + ' `X-Title`, `X-Visibility: private` (or `team`), `?team=` / `X-Team` (a team you are in: its members may add versions; a new page in a team\'s folder is that team\'s unless you say otherwise, and only its members make one there); use `?new_visibility=team-or-private` or `private` in place of `visibility` to set access only on creation. The former uses team visibility when the new page has a team, otherwise private. `?base=n` refuses if the page has moved past version n. The name is exact: a'
@@ -760,6 +762,12 @@ const handlers = {
     const viewer = c.viewerId();
     if (viewer != null) c.store.clearViewed(viewer);
     c.send(200, 'application/json', '{"ok":true}\n', { 'Set-Cookie': c.recentCookie([]) });
+  },
+  async setMade(c, { slug }) {
+    const u = c.user();
+    const v = c.query.get('v');
+    if (v != null && !/^[1-9]\d*$/.test(v)) throw new ApiError(400, 'v must be a version number');
+    c.json(200, c.store.setMade(u.id, slug, await c.jsonBody(), v == null ? undefined : Number(v)));
   },
   pinMine(c, { slug }) { c.json(200, c.store.pinFor(c.user().id, slug, true)); },
   unpinMine(c, { slug }) { c.json(200, c.store.pinFor(c.user().id, slug, false)); },

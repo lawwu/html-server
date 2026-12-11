@@ -9,7 +9,7 @@ import { HIT, escapeHtml as esc, groupedOpcodes, markHits } from './text.js';
 import { renderMarkdown } from './markdown.js';
 import { isNote } from './notebook.js';
 import { SKILLS, SKILLS_REPO } from './examples.js';
-import { encodePath } from './paths.js';
+import { encodePath, pageUrl } from './paths.js';
 import { usage } from './usage.js';
 
 const CATEGORY_LABELS = {
@@ -33,7 +33,7 @@ export const categoryLabel = (c) => CATEGORY_LABELS[c] || c.replace(/-/g, ' ').r
 // search, filters and layouts. The build makes the remaining links relative.
 const staticRendering = new AsyncLocalStorage();
 export const withStaticSite = (render) => staticRendering.run(true, render);
-const isStaticSite = () => staticRendering.getStore() === true;
+export const isStaticSite = () => staticRendering.getStore() === true;
 
 /** On every page the server draws itself (never on uploaded pages): which version is running (its release notes), and the docs. */
 export const footer = () => `<footer class="site-foot"><a href="${RELEASE_URL}">HTML Server v${esc(VERSION)}</a>
@@ -99,6 +99,41 @@ const inlined = () => (SCRIPTS ??= { search: inlineScript('search.js'), popover:
 const sourceData = (text) => `<script id="page-source" type="application/json">${JSON.stringify(text).replace(/</g, '\\u003c')}</script>`;
 const COPY_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>';
 const copyButton = (label = 'Copy markdown') => `<button type="button" class="copy-source" data-copy-source="page-source">${COPY_ICON}<span>${label}</span></button>`;
+
+/**
+ * What "Make it my own" copies, to paste into an agent: where the page is, how its
+ * publisher says it was made, and room for what to change.
+ */
+export function remixPrompt({ url, title, made }) {
+  const how = [made?.model, made?.tool && `in ${made.tool}`].filter(Boolean).join(' ');
+  return [
+    `Make me my own version of this page: "${title}"`,
+    url,
+    '',
+    `Read it first (with the html-server get_page tool if you have it, otherwise fetch ${url}?raw=1), then publish a new page of my own made from it. Leave the original as it is.`,
+    ...(made?.prompt ? ['', 'It was made from this prompt:', '', made.prompt] : []),
+    ...(how ? ['', `It was made with ${how}.`] : []),
+    ...(made?.skills?.length ? [`Skills used: ${made.skills.join(', ')}.`] : []),
+    '',
+    'What I want different: ',
+  ].join('\n');
+}
+const REMIX_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15v4M17 17h4"/></svg>';
+/** The "Make it my own" button with the prompt it copies (public/copy.js); nothing where there is no prompt to give. */
+const remixButton = (text, attrs = '') => (text ? `<button type="button" class="copy-source remix" data-copy-source="remix-prompt" ${attrs}title="Copy a prompt that makes your own version of this page">${REMIX_ICON}<span>Make it my own</span></button><script id="remix-prompt" type="application/json">${JSON.stringify(text).replace(/</g, '\\u003c')}</script>` : '');
+
+/** How a version was made, as its publisher said: the model, the tool, skills, the whole session's trace, and the prompt. */
+function madePanel(a, remix) {
+  const made = a.made;
+  const row = (label, value) => (value ? `<dt>${label}</dt><dd>${value}</dd>` : '');
+  const facts = made ? `<dl class="made-facts">${row('Model', esc(made.model ?? ''))}${row('Made in', esc(made.tool ?? ''))}
+${row('Skills', (made.skills ?? []).map((s) => `<span class="tag">${esc(s)}</span>`).join(' '))}
+${row('Whole session', made.trace ? `<a href="${esc(pageUrl(made.trace))}">${esc(made.trace)}</a>` : '')}</dl>
+${made.prompt ? `<h3>Prompt</h3><pre class="made-prompt">${esc(made.prompt)}</pre>` : ''}` : '';
+  return `<section class="made" id="made" aria-labelledby="made-h"><h2 id="made-h">How it was made</h2>
+<p class="meta">${made ? `v${a.latest_version}, as whoever published it said. Nothing checks it.` : 'Nobody has said how this page was made.'}</p>
+${facts}${remix ? `<p class="page-actions">${remixButton(remix)}</p>` : ''}</section>`;
+}
 
 const embedControl = (slug, n, title, pinned) => isStaticSite() ? '' : `<span class="embed-control"><select aria-label="Embed version"><option value="">Latest version</option><option value="${n}"${pinned ? ' selected' : ''}>Fixed at v${n}</option></select>
 <button type="button" class="copy-source" data-embed="/pages/${encodePath(slug)}" data-title="${esc(title)}"><span>Copy embed</span></button></span>`;
@@ -604,7 +639,7 @@ const noteCss = (fonts = true) => (NOTE_CSS[fonts] ??= ['style.css', 'note.css']
  * that leave the note use target="_top", so they work inside the review page's frame too.
  */
 export function notePage({ slug, title, tags = [], html, backlinks = [], okf = null, updated, version, latest, description, chrome = true, canEmbed = false, embedPinned = false, editable = false,
-  explorer = [], path = '', graph = null, theme = null, sidebar = null, previews = {}, source = null, copyLabel, extra = '', fonts = true }) {
+  explorer = [], path = '', graph = null, theme = null, sidebar = null, previews = {}, source = null, copyLabel, extra = '', fonts = true, remix = '' }) {
   const S = encodePath(slug);
   const day = updated ? new Date(updated * 1000).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' }) : '';
   const words = html.replace(/<[^>]+>/g, ' ').split(/\s+/).filter(Boolean).length;
@@ -616,7 +651,7 @@ export function notePage({ slug, title, tags = [], html, backlinks = [], okf = n
   const head = `<nav class="breadcrumbs" aria-label="Breadcrumbs">${crumbs(path, title, explorer)}</nav>
 <h1 class="article-title">${esc(title)}</h1>
 <p class="content-meta">${day ? `${esc(day)}, ` : ''}${Math.max(1, Math.round(words / 200))} min read${extra ? ` · ${esc(extra)}` : ''}${versions}</p>
-${source != null ? `<p class="page-actions">${copyButton(copyLabel)} ${canEmbed ? embedControl(slug, version, title, embedPinned) : ''} ${isStaticSite() ? '' : `${editable ? `<a href="/review/${S}?edit=1" target="_top">Edit</a> ` : ''}<a href="/review/${S}?move=1" target="_top">Move…</a>`}</p>` : ''}
+${source != null ? `<p class="page-actions">${copyButton(copyLabel)} ${remixButton(remix)} ${canEmbed ? embedControl(slug, version, title, embedPinned) : ''} ${isStaticSite() ? '' : `${editable ? `<a href="/review/${S}?edit=1" target="_top">Edit</a> ` : ''}<a href="/review/${S}?move=1" target="_top">Move…</a>`}</p>` : ''}
 ${tags.length ? `<ul class="note-tags">${tags.map((t) => `<li>${tag(t)}</li>`).join('')}</ul>` : ''}${okf ? conceptHead(okf, { description, previews }) : ''}`;
   const toc = [...html.matchAll(/<h([23]) id="([^"]+)">([\s\S]*?)<\/h\1>/g)]
     .map(([, d, id, inner]) => `<li class="d${d}"><a href="#${esc(id)}">${inner.replace(/<[^>]+>/g, '')}</a></li>`);
@@ -687,7 +722,7 @@ const previewData = (previews) => `<script id="page-previews" type="application/
  * sized to the window so its own scrolling, sticky headers and full-height layouts work.
  * Below it, its local graph and backlinks. ?raw=1 is the page alone.
  */
-export function htmlFramePage({ page, n, pinned = false, canEmbed = false, data = false, room = false, backlinks, explorer, graph, previews = {} }) {
+export function htmlFramePage({ page, n, pinned = false, canEmbed = false, data = false, room = false, backlinks, explorer, graph, previews = {}, remix = '' }) {
   const S = encodePath(page.slug);
   const old = n !== page.latest_version;
   const src = `/pages/${S}${pinned || old ? `?v=${n}` : ''}`;
@@ -700,7 +735,7 @@ export function htmlFramePage({ page, n, pinned = false, canEmbed = false, data 
 <p class="content-meta">${old ? '' : `${esc(day)} · `}v${n}${old ? ` of ${page.latest_version}` : ''} · ${plural(page.views ?? 0, 'view')}
   · <a href="/history/${S}">history</a> · <a href="/review/${S}${old ? `?v=${n}` : ''}">comments</a>
   · <a href="${src}${pinned || old ? '&amp;' : '?'}raw=1">full page ↗</a></p>
-<p class="page-actions"><button type="button" class="copy-source" data-src="/api/artifacts/${S}/versions/${n}">${COPY_ICON}<span>Copy HTML</span></button> ${canEmbed ? embedControl(page.slug, n, page.title, pinned) : ''} <a href="/review/${S}?move=1">Move…</a></p>
+<p class="page-actions"><button type="button" class="copy-source" data-src="/api/artifacts/${S}/versions/${n}">${COPY_ICON}<span>Copy HTML</span></button> ${remixButton(remix)} ${canEmbed ? embedControl(page.slug, n, page.title, pinned) : ''} <a href="/review/${S}?move=1">Move…</a></p>
 </div>${page.tags.length ? `<ul class="note-tags">${page.tags.map((t) => `<li><a class="tag-link" href="/?category=${encodeURIComponent(t)}">${esc(t)}</a></li>`).join('')}</ul>` : ''}</header>
 <iframe class="page-frame auto" src="${esc(embed)}" title="${esc(page.title)}"${data ? ` data-keeps-data="${esc(page.slug)}"` : ''}${room ? ' data-keeps-room="1"' : ''}></iframe>
 <div class="frame-foot">${graph ? localGraph(graph, page.slug) : ''}${backlinksSection(backlinks)}</div>
@@ -720,7 +755,7 @@ const BAR_ICONS = {
  * are public/page-bar.js; what the viewer may not do stays hidden until the API says they
  * may. ?raw=1 is the page with nothing of the site's; ?frame=1 puts it in the site's frame.
  */
-export function barPage({ page, n, pinned = false, query = new URLSearchParams(), data = false, room = false }) {
+export function barPage({ page, n, pinned = false, query = new URLSearchParams(), data = false, room = false, remix = '' }) {
   const S = encodePath(page.slug);
   const old = n !== page.latest_version;
   const v = pinned || old ? `v=${n}&amp;` : '';
@@ -744,6 +779,8 @@ ${item(`href="/pages/${S}?${v}frame=1"`, 'Open in site')}
 ${item(`href="/pages/${S}?${v}raw=1"`, 'Page alone')}
 <li role="separator"></li>
 ${item(`href="/history/${S}"`, 'History')}
+${item(`href="/history/${S}#made"`, 'How it was made')}
+${remix ? `<li role="none">${remixButton(remix, 'role="menuitem" ')}</li>` : ''}
 ${item('data-act="mypin" hidden', 'Pin for me')}
 ${item('data-act="pin" hidden', 'Feature')}
 ${item('data-act="move" hidden', 'Rename or move…')}
@@ -773,7 +810,7 @@ ${userMenu({ theme: false })}
 <form id="new"><textarea id="body" placeholder="Comment on this version" aria-label="Comment"></textarea>
 <p><button>Post</button> <span id="err" class="err"></span></p></form>
 <div id="list"></div></aside></div>
-${BAR_SCRIPT}${inlined().search}<script src="/_static/session.js" type="module"></script><script src="/_static/page-bar.js" type="module"></script>${data ? '<script src="/_static/data-bridge.js" type="module"></script>' : ''}</body></html>`;
+${BAR_SCRIPT}${inlined().search}${inlined().copy}<script src="/_static/session.js" type="module"></script><script src="/_static/page-bar.js" type="module"></script>${data ? '<script src="/_static/data-bridge.js" type="module"></script>' : ''}</body></html>`;
 }
 
 // The bar's half of public/in-frame.js: a link the page follows opens in the tab, on the
@@ -875,7 +912,7 @@ ${expand}
 }
 
 /** Every version, newest first: view it, see what it changed, or compare any two. */
-export function historyPage(a, { explorer } = {}) {
+export function historyPage(a, { explorer, remix = '' } = {}) {
   const S = encodePath(a.slug);
   const when = (t) => { // "2026-10-20 07:12": short, sortable, never wraps
     const d = new Date(t * 1000);
@@ -884,7 +921,7 @@ export function historyPage(a, { explorer } = {}) {
   const kb = (n) => (n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} KB`);
   const rows = a.versions.slice().reverse().map((v) => `<tr>
   <td class="vn"><a href="/pages/${S}?v=${v.n}">v${v.n}</a>${v.n === a.latest_version ? ' <span class="cur">current</span>' : ''}</td>
-  <td class="nw">${esc(when(v.created_at))}</td><td class="nw">${esc(v.author)}</td><td>${esc(v.note)}</td><td class="num">${kb(v.size)}</td>
+  <td class="nw">${esc(when(v.created_at))}</td><td class="nw">${esc(v.author)}</td><td>${esc(v.note)}${v.made?.model || v.made?.tool ? `${v.note ? ' ' : ''}<span class="meta made-with">${esc([v.made.model, v.made.tool].filter(Boolean).join(' · '))}</span>` : ''}</td><td class="num">${kb(v.size)}</td>
   <td class="acts">${v.n > 1 ? `<a href="/review/${S}/changes?from=${v.n - 1}&amp;to=${v.n}&amp;back=1">changes</a>` : '<span class="meta">first</span>'}
     · <a href="/review/${S}?v=${v.n}">review</a></td></tr>`).join('');
   const opts = (sel) => a.versions.slice().reverse()
@@ -893,13 +930,15 @@ export function historyPage(a, { explorer } = {}) {
 <p class="meta"><a href="/pages/${S}">${esc(a.title)}</a></p>
 <h1>History</h1>
 <p class="meta">${esc(a.slug)} · ${a.versions.length} version${a.versions.length === 1 ? '' : 's'} · owned by ${esc(a.owner)}</p>
+${madePanel(a, remix)}
+<h2>Versions</h2>
 ${a.versions.length > 1 ? `<form class="compare" action="/review/${S}/changes" method="get">
   Compare <select name="from" aria-label="From version">${opts(a.latest_version - 1)}</select>
   with <select name="to" aria-label="To version">${opts(a.latest_version)}</select>
   <label><input type="checkbox" name="of" value="source"> HTML source</label> <input type="hidden" name="back" value="1">
   <button>Show changes</button></form>` : ''}
 <div class="scroll"><table class="versions"><thead><tr><th>Version</th><th>Uploaded</th><th>By</th><th>Note</th><th class="num">Size</th><th></th></tr></thead>
-<tbody>${rows}</tbody></table></div>${a.moves?.length ? `<h2>Moves</h2><ul>${a.moves.map((m) => `<li>${esc(when(m.created_at))}: ${esc(m.old_path)} → ${esc(m.new_path)}</li>`).join('')}</ul>` : ''}</main>`);
+<tbody>${rows}</tbody></table></div>${a.moves?.length ? `<h2>Moves</h2><ul>${a.moves.map((m) => `<li>${esc(when(m.created_at))}: ${esc(m.old_path)} → ${esc(m.new_path)}</li>`).join('')}</ul>` : ''}</main>${inlined().copy}`);
 }
 
 export function reviewPage(slug) {

@@ -11,7 +11,7 @@ import {
   DATA_SCOPES, LIST_LIMIT, MAX_DATA_BATCH, MAX_DATA_PAGE_BYTES, MAX_DATA_READER_KEYS, MAX_DATA_SHARED_KEYS, MAX_DATA_VALUE_BYTES,
   PAGE_EXT_RE, POPULAR_WEEKS, SEARCH_SORT, SLUG_HINT, SLUG_RE, SORTS, USERNAME_RULES,
   DEFAULT_TEAM_CREATION, TEAM_CREATION, TEAM_NAME, TEAM_ROLES, VIEW_REPORT_DAYS, VISIBILITIES,
-  RECENT_KEPT, RECENT_SHOWN,
+  RECENT_KEPT, RECENT_SHOWN, MADE_FIELDS, MADE_PROMPT_MAX, MADE_FIELD_MAX, MADE_SKILLS_MAX,
 } from './config.js';
 import { encodePath, isPagePath, pageUrl, parentPath, validatePath } from './paths.js';
 import { ACTIVE, NONE, PURGED, TRASHED, transition } from './lifecycle.js';
@@ -238,6 +238,18 @@ CREATE TABLE IF NOT EXISTS user_pins (
     artifact_id INTEGER NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
     at REAL NOT NULL,
     PRIMARY KEY (user_id, artifact_id)
+);
+-- How a version was made, as whoever published it said: the prompt, the model, the tool, the
+-- skills it used, and a trace page of the whole session. Shown to whoever may read the page; nothing checks it.
+CREATE TABLE IF NOT EXISTS version_made (
+    artifact_id INTEGER NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
+    n INTEGER NOT NULL,
+    prompt TEXT NOT NULL DEFAULT '',
+    model TEXT NOT NULL DEFAULT '',
+    tool TEXT NOT NULL DEFAULT '',
+    skills TEXT NOT NULL DEFAULT '', -- names, comma-separated
+    trace TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (artifact_id, n)
 );
 -- A Markdown note being edited live (src/live-notes.js): its Yjs document, the version it
 -- started from, and whether it differs from that version. Kept so a restart or a hibernating
@@ -1895,13 +1907,61 @@ export class Store {
     return this.putVersion(userId, a.slug, this.version(a, n), { note: `restored from v${n}`, basePath: this.versionBase(a, n), restoreFilesFrom: n, typePin: this.typePin(a, n) });
   }
 
+  /**
+   * Say how a version was made (the latest, unless `n`): the prompt, the model, the tool and
+   * a trace page. Whoever may add versions may; all of it empty takes it away. It is what
+   * the publisher says, kept as given, and shown to everyone who may read the page.
+   */
+  setMade(userId, slug, made, n) {
+    const a = this.editable(slug, userId);
+    const v = n ?? a.latest_version;
+    if (!this.one('SELECT 1 AS ok FROM versions WHERE artifact_id = ? AND n = ?', a.id, v)) throw new ApiError(404, `'${a.slug}' has no v${v}`);
+    if (made == null || typeof made !== 'object' || Array.isArray(made)) throw new ApiError(400, 'send JSON: {"prompt": "...", "model": "...", "tool": "...", "skills": ["..."], "trace": "..."}');
+    const unknown = Object.keys(made).filter((k) => !MADE_FIELDS.includes(k));
+    if (unknown.length) throw new ApiError(400, `unknown field ${unknown.join(', ')}: give any of ${MADE_FIELDS.join(', ')}`);
+    const f = {};
+    for (const k of MADE_FIELDS) {
+      let value = made[k] ?? '';
+      if (k === 'skills' && Array.isArray(value) && value.every((s) => typeof s === 'string')) value = value.join(', ');
+      if (typeof value !== 'string') throw new ApiError(400, `${k} must be text`);
+      f[k] = k === 'prompt' ? value.trim() : value.replace(/\s+/g, ' ').trim();
+      if (k === 'skills') f[k] = [...new Set(f[k].split(',').map((s) => s.trim()).filter(Boolean))].join(', ');
+      const most = k === 'prompt' ? MADE_PROMPT_MAX : k === 'skills' ? MADE_SKILLS_MAX : MADE_FIELD_MAX;
+      if (f[k].length > most) throw new ApiError(400, `${k} is at most ${most} characters`);
+    }
+    if (f.trace) validatePath(f.trace);
+    this.tx(() => {
+      this.run('DELETE FROM version_made WHERE artifact_id = ? AND n = ?', a.id, v);
+      if (MADE_FIELDS.some((k) => f[k])) this.run('INSERT INTO version_made (artifact_id, n, prompt, model, tool, skills, trace) VALUES (?, ?, ?, ?, ?, ?, ?)', a.id, v, f.prompt, f.model, f.tool, f.skills, f.trace);
+    });
+    return { slug: a.slug, version: v, made: this.#made(a.id, userId).get(v) ?? null };
+  }
+
+  /** How one version of a page was made, as this viewer may see it, or null. */
+  madeFor(a, n, viewerId) { return this.#made(a.id, viewerId).get(Number(n)) ?? null; }
+
+  /** How each version of a page was made, by version number; a trace is named only to those who may read it. */
+  #made(id, viewerId) {
+    const out = new Map();
+    for (const r of this.all('SELECT n, prompt, model, tool, skills, trace FROM version_made WHERE artifact_id = ?', id)) {
+      const page = r.trace ? this.find(r.trace, { exact: true }) : null;
+      const trace = page && this.sees(page, viewerId) ? page.slug : '';
+      const made = Object.fromEntries(Object.entries({ prompt: r.prompt, model: r.model, tool: r.tool, skills: r.skills ? r.skills.split(', ') : '', trace }).filter(([, v]) => v));
+      if (Object.keys(made).length) out.set(Number(r.n), made);
+    }
+    return out;
+  }
+
   // --- reads -----------------------------------------------------------------------
   describe(slug, viewerId) {
     const a = this.readable(slug, viewerId);
     const versions = this.all('SELECT v.n, v.sha256, v.size, v.note, v.created_at, u.name AS author'
       + ' FROM versions v LEFT JOIN users u ON u.id = v.author_id WHERE v.artifact_id = ? ORDER BY v.n', a.id);
+    const made = this.#made(a.id, viewerId);
+    for (const v of versions) if (made.has(Number(v.n))) v.made = made.get(Number(v.n));
     return {
       ...this.summarize(a, viewerId),
+      made: made.get(Number(a.latest_version)) ?? null, // how the latest version was made, if its publisher said
       can_move: a.owner_id === viewerId && a.state === ACTIVE,
       pinned_by_you: this.hasPin(viewerId, a), // the viewer's own pin; `pinned` is featured, for everyone
       moves: this.all('SELECT old_path, new_path, created_at FROM moves WHERE artifact_id = ? ORDER BY id', a.id),

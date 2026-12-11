@@ -7,7 +7,7 @@
 // A new page defaults to team visibility with a team, or private without one. Only
 // public: true puts it in the public gallery. Later versions keep the page’s visibility.
 import { SERVER, api, withClient } from './client.js';
-import { listTrash, restorePage, sharePage, readPage, restoreVersion, listAssets, putAsset, deleteAsset, resolveComment, listTypes, getType, publishType, pageContent, putContent, pageData, setPageData, setPageDataMany, deletePageData, openComments } from './manage.js';
+import { setMade, listTrash, restorePage, sharePage, readPage, restoreVersion, listAssets, putAsset, deleteAsset, resolveComment, listTypes, getType, publishType, pageContent, putContent, pageData, setPageData, setPageDataMany, deletePageData, openComments } from './manage.js';
 import { MAX_ASSET_BYTES, VERSION } from './config.js';
 
 const PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05']; // newest first
@@ -16,6 +16,18 @@ const MAX_SOURCE_CHARS = 200_000; // get_page truncates past this, so one call c
 const enc = encodeURIComponent;
 const pageArg = { type: 'string', description: 'The page name (its file name, e.g. "trip-plan.html"; ".html" is optional)' };
 // Tools that change a page take its exact name: a near miss is refused with the name it may have meant.
+// How a version was made: the same on every tool that publishes one.
+const madeArg = {
+  type: 'object',
+  description: 'How this version was made, shown to everyone who may read the page (with a "Make it my own" button that hands the prompt to their own agent). Fill in what you know: it is your word, nothing checks it.',
+  properties: {
+    prompt: { type: 'string', description: 'What the person asked for, in their words: the request that led to this page, with later changes they asked for. Leave out anything private (secrets, people\'s details, internal paths), and leave the prompt out altogether if they would not want it shown.' },
+    model: { type: 'string', description: 'The model you are, e.g. "Claude Opus 4.5" or its id' },
+    tool: { type: 'string', description: 'The app you are running in, e.g. "Claude Code", "Codex", "Claude Desktop"' },
+    skills: { type: 'array', items: { type: 'string' }, description: 'Names of the skills you used to make it, if any' },
+    trace: { type: 'string', description: 'The name of a trace page of this session (make one with publish_trace first), when the person wants the whole session shown. A trace shows everything said and run, so only with their say-so.' },
+  },
+};
 const exactPageArg = { type: 'string', description: 'The page\'s exact name, as get_page or list_pages give it (e.g. "trip-plan.html")' };
 
 /** Access to a new MCP page. The visibility fallback also works with older servers. */
@@ -195,12 +207,14 @@ export const TOOLS = [
         note: { type: 'string', description: 'One line on what this is' },
         public: { type: 'boolean', description: 'True lists the page publicly. With no named team, false keeps a new page owner-private even in a team folder.' },
         team: { type: 'string', description: 'A team you are in (see list_teams). A new page is then readable by that team and the server\'s admins only (with public: true, by everyone) and its members can add versions' },
+        made: madeArg,
       },
       required: ['type', 'name', 'content'],
     },
     annotations: { destructiveHint: false, idempotentHint: false },
-    async run({ type, name, content, note = '', public: isPublic, team }) {
+    async run({ type, name, content, note = '', public: isPublic, team, made }) {
       const a = await putContent(name, { type, content, note, create: true, team, ...publishAccess(isPublic, team) });
+      await setMade(a.slug, made, a.latest_version);
       return { published: `v${a.latest_version} of ${a.slug}`, type: a.type, visibility: a.visibility, ...(a.team ? { team: a.team } : {}), url: `${SERVER}${a.url}`,
         ...(a.visibility !== 'public' ? { share_url: `${SERVER}${a.share_url}` } : {}) };
     },
@@ -251,13 +265,15 @@ export const TOOLS = [
         note: { type: 'string', description: 'One line on what changed in this version' },
         base_version: { type: 'integer', description: 'The version you started from; refused if someone has added a newer one since' },
         upgrade: { type: 'boolean', description: 'For a page made from a type page: draw it with the type\'s newest version instead of the one it was made with' },
+        made: madeArg,
       },
       required: ['name', 'content'],
     },
     annotations: { destructiveHint: false, idempotentHint: false },
-    async run({ name, content, note = '', base_version: base, upgrade = false }) {
+    async run({ name, content, note = '', base_version: base, upgrade = false, made }) {
       await pageContent(name); // a page that isn't typed, or isn't there, says so before anything is written
       const a = await putContent(name, { content, note, base, upgrade });
+      await setMade(a.slug, made, a.latest_version);
       return { published: `v${a.latest_version} of ${a.slug}`, type: a.type, type_version: a.type_version, visibility: a.visibility, url: `${SERVER}${a.url}` };
     },
   },
@@ -359,11 +375,12 @@ export const TOOLS = [
         public: { type: 'boolean', description: 'True lists the page publicly. With no named team, false keeps a new page owner-private even in a team folder.' },
         team: { type: 'string', description: 'A team you are in (see list_teams). A new page is then readable by that team and the server\'s admins only (with public: true, by everyone) and its members can add versions' },
         base_version: { type: 'integer', description: 'The version you started from; the upload is refused if someone has added a newer one since' },
+        made: madeArg,
       },
       required: ['name'],
     },
     annotations: { destructiveHint: false, idempotentHint: false },
-    async run({ name, html, markdown, notebook, files, note = '', public: isPublic, team, base_version: baseVersion }) {
+    async run({ name, html, markdown, notebook, files, note = '', public: isPublic, team, base_version: baseVersion, made }) {
       const q = new URLSearchParams();
       if (note) q.set('note', note);
       const access = publishAccess(isPublic, team);
@@ -383,6 +400,7 @@ export const TOOLS = [
       const content = files ? JSON.stringify({ files }) : notebook ?? markdown ?? html;
       if (typeof content !== 'string' || !content) throw new Error('give the page content as `html` (`markdown` for a .md note, `notebook` for an .ipynb)');
       const a = await api('PUT', `/api/${files ? 'bundles' : 'artifacts'}/${enc(name)}?${q}`, { body: content, json: !!files, auth: 'required' });
+      await setMade(a.slug, made, a.latest_version);
       return {
         published: `v${a.latest_version} of ${a.slug}`,
         visibility: a.visibility,
@@ -469,7 +487,8 @@ export const TOOLS = [
       let html = source.toString('utf8');
       const truncated = html.length > MAX_SOURCE_CHARS;
       if (truncated) html = html.slice(0, MAX_SOURCE_CHARS);
-      return { ...brief(page), version: n, latest_version: page.latest_version, can_edit: page.can_edit, truncated, html };
+      const made = page.versions?.find((v) => v.n === n)?.made; // how its publisher says this version was made
+      return { ...brief(page), version: n, latest_version: page.latest_version, can_edit: page.can_edit, ...(made ? { made } : {}), truncated, html };
     },
   },
   {

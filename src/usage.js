@@ -84,6 +84,8 @@ Use a running server:
   team delete TEAM                       delete a team you maintain (admins can delete any team)
   team add TEAM USER [--maintainer] | team remove TEAM USER
                                         (a maintainer of the team, or an admin) its members; --maintainer: may do this too
+  made NAME [--prompt TEXT] [--model NAME] [--tool NAME] [--skill NAME]... [--trace PAGE]
+                                        show or say how a page was made (put takes the same options)
   pin NAME | unpin NAME                 feature a page at the top of the home page (owner or admin)
   tag add TAG NAME... | tag rm TAG NAME...   tag or untag many pages at once
   tags                                  every tag in use, with counts

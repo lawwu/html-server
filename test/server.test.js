@@ -2994,3 +2994,81 @@ test("a card's preview: sent once and reused while it's the same; a note's carri
   assert.match(whole, /@font-face[^}]*data:font\/woff2/);
   assert.ok(preview.length < 80_000 && whole.length > 150_000, `${preview.length} and ${whole.length}`);
 });
+
+test('how a page was made: its publisher says, readers see it, and "Make it my own" copies a prompt', async () => {
+  const pal = store.createUser('made-pal');
+  await put('made/chart.html', '<title>Sales chart</title><p>bars</p>');
+  await put('made/note.md', '# Made note\n\nWords.');
+  await put('made/trace.html', '<title>The session</title>', admin, '?visibility=private');
+  const set = (name, body, token = admin, qs = '') => req('PUT', `/api/artifacts/${name}/made${qs}`, { token, body: JSON.stringify(body) });
+  const get = async (name, token) => (await req('GET', `/api/artifacts/${name}`, { token }))[1];
+
+  assert.equal((await get('made/chart.html')).made, null);
+  // Whoever may add versions says how; nobody else.
+  assert.equal((await set('made/chart.html', { model: 'x' }, null))[0], 401);
+  assert.equal((await set('made/chart.html', { model: 'x' }, pal))[0], 403);
+  const [status, saved] = await set('made/chart.html', {
+    prompt: '  Chart <b>sales</b> by region.\nUse bars.  ', model: ' Claude  Opus 4.5 ', tool: 'Claude Code',
+    skills: ['dataviz', 'html-explainer', 'dataviz', ' '], trace: 'made/trace.html',
+  });
+  assert.equal(status, 200);
+  assert.deepEqual(saved, { slug: 'made/chart.html', version: 1, made: {
+    prompt: 'Chart <b>sales</b> by region.\nUse bars.', model: 'Claude Opus 4.5', tool: 'Claude Code', skills: ['dataviz', 'html-explainer'], trace: 'made/trace.html',
+  } });
+  // Readers see all of it but a trace they may not open.
+  const seen = await get('made/chart.html');
+  assert.deepEqual(seen.made, { prompt: 'Chart <b>sales</b> by region.\nUse bars.', model: 'Claude Opus 4.5', tool: 'Claude Code', skills: ['dataviz', 'html-explainer'] });
+  assert.deepEqual(seen.versions[0].made, seen.made);
+  assert.equal((await get('made/chart.html', admin)).made.trace, 'made/trace.html');
+
+  // It belongs to its version: a new one starts with none, and ?v= reaches an older one.
+  await put('made/chart.html', '<title>Sales chart</title><p>lines</p>');
+  let page = await get('made/chart.html');
+  assert.deepEqual([page.made, page.versions[0].made.model, page.versions[1].made], [null, 'Claude Opus 4.5', undefined]);
+  await set('made/chart.html', { model: 'Claude Sonnet 4.5', skills: 'a, b' });
+  await set('made/chart.html', { tool: 'Codex' }, admin, '?v=1'); // replaces what v1 said, whole
+  page = await get('made/chart.html');
+  assert.deepEqual([page.made, page.versions[0].made], [{ model: 'Claude Sonnet 4.5', skills: ['a', 'b'] }, { tool: 'Codex' }]);
+  assert.deepEqual((await set('made/chart.html', {}, admin, '?v=1'))[1].made, null); // nothing said takes it away
+  assert.equal((await get('made/chart.html')).versions[0].made, undefined);
+
+  // Refused: other fields, other shapes, too long, a version that isn't there.
+  for (const [body, qs] of [[{ cost: '1' }], [{ model: 7 }], [{ skills: [1] }], [{ prompt: 'x'.repeat(8001) }], [{ model: 'x'.repeat(121) }], [{ trace: '../etc' }], [{ model: 'x' }, '?v=9'], [{ model: 'x' }, '?v=0']]) {
+    const [code] = await set('made/chart.html', body, admin, qs ?? '');
+    assert.ok(code === 400 || code === 404, `${JSON.stringify(body).slice(0, 40)} ${qs ?? ''}: ${code}`);
+  }
+  assert.equal((await req('PUT', '/api/artifacts/made/chart.html/made', { token: admin, body: '[1]' }))[0], 400);
+
+  // The History page: the panel, the prompt as text, and the button with what it copies.
+  await set('made/chart.html', { prompt: 'Chart <b>sales</b> by region.', model: 'Claude Opus 4.5', tool: 'Claude Code', skills: ['dataviz'], trace: 'made/trace.html' });
+  const [, history] = await req('GET', '/history/made/chart.html');
+  assert.match(history, /<section class="made" id="made"[^]*<h2 id="made-h">How it was made<\/h2>/);
+  assert.match(history, /<dt>Model<\/dt><dd>Claude Opus 4\.5<\/dd><dt>Made in<\/dt><dd>Claude Code<\/dd>/);
+  assert.match(history, /<dt>Skills<\/dt><dd><span class="tag">dataviz<\/span><\/dd>/);
+  assert.match(history, /<pre class="made-prompt">Chart &lt;b&gt;sales&lt;\/b&gt; by region\.<\/pre>/);
+  assert.doesNotMatch(history, /Whole session|made\/trace/); // private, and nobody is signed in
+  assert.match(history, /<span class="meta made-with">Claude Opus 4\.5 · Claude Code<\/span>/);
+  const copied = (html) => JSON.parse(html.match(/<script id="remix-prompt" type="application\/json">([^]*?)<\/script>/)[1]);
+  const prompt = copied(history);
+  assert.ok(prompt.startsWith(`Make me my own version of this page: "Sales chart"\n${base}/made/chart.html\n`));
+  assert.match(prompt, /It was made from this prompt:\n\nChart <b>sales<\/b> by region\.\n\nIt was made with Claude Opus 4\.5 in Claude Code\.\nSkills used: dataviz\.\n\nWhat I want different: $/);
+  assert.doesNotMatch(history.match(/<script id="remix-prompt"[^]*?<\/script>/)[0], /<b>/); // never markup in the page
+  // A page nobody described still has the button: the prompt names the page.
+  const [, plain] = await req('GET', '/history/made/note.md');
+  assert.match(plain, /Nobody has said how this page was made\./);
+  assert.equal(copied(plain), `Make me my own version of this page: "Made note"\n${base}/made/note.md\n\nRead it first (with the html-server get_page tool if you have it, otherwise fetch ${base}/made/note.md?raw=1), then publish a new page of my own made from it. Leave the original as it is.\n\nWhat I want different: `);
+
+  // The same button under the page bar, in the site's frame and on a note; an older version copies its own.
+  const tab = { 'user-agent': BROWSER, 'sec-fetch-dest': 'document', 'sec-fetch-site': 'none' };
+  const open = async (path) => (await fetch(base + path, { headers: tab })).text();
+  const bar = await open('/pages/made/chart.html?bar=1');
+  assert.match(bar, /<a role="menuitem" href="\/history\/made\/chart\.html#made">How it was made<\/a>/);
+  assert.match(bar, /<li role="none"><button type="button" class="copy-source remix" data-copy-source="remix-prompt" role="menuitem" /);
+  assert.match(copied(bar), /Claude Opus 4\.5 in Claude Code/);
+  assert.doesNotMatch(copied(await open('/pages/made/chart.html?bar=1&v=1')), /It was made/);
+  assert.match(copied(await open('/pages/made/chart.html?frame=1')), /Skills used: dataviz\./);
+  await set('made/note.md', { model: 'Claude Haiku 4.5' });
+  assert.match(copied(await open('/pages/made/note.md')), /It was made with Claude Haiku 4\.5\./);
+  assert.doesNotMatch(await open('/pages/made/note.md?preview=1'), /remix-prompt/);
+
+});

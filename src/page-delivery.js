@@ -4,7 +4,7 @@
 import { fileText } from './files.js';
 import { MAX_INLINE_BYTES, TOC_MIN_HEADINGS } from './config.js';
 import { ACTIVE } from './lifecycle.js';
-import { barPage, diffPage, exampleFramePage, historyPage, htmlFramePage, notePage } from './pages.js';
+import { barPage, diffPage, exampleFramePage, historyPage, htmlFramePage, isStaticSite, notePage, remixPrompt } from './pages.js';
 import { exampleHtml, examples } from './examples.js';
 import { ASSET_RE, pageHref, parseFrontmatter, publishedRoot, renderMarkdown, safeDecode } from './markdown.js';
 import { bundleInfo, concept, frontmatter } from './okf.js';
@@ -81,7 +81,14 @@ export class PageDelivery {
   }
 
   history(slug) {
-    return { kind: 'site', body: historyPage(this.#store.describe(slug, this.#viewer()), { explorer: this.#store.explorer(this.#viewer()) }) };
+    const a = this.#store.describe(slug, this.#viewer());
+    return { kind: 'site', body: historyPage(a, { explorer: this.#store.explorer(this.#viewer()), remix: this.#remix(a, a.made) }) };
+  }
+
+  /** The prompt "Make it my own" copies for a page, given how its version was made. Not for a site built as files: it has no server to ask. */
+  #remix(page, made) {
+    if (isStaticSite() || !this.#origin) return '';
+    return remixPrompt({ url: new URL(pageUrl(page.slug), this.#origin).href, title: page.title, made });
   }
 
   changes(slug) {
@@ -163,6 +170,7 @@ export class PageDelivery {
       theme: this.#theme,
       sidebar: this.#sidebar,
       fonts: !this.#preview(), // a card's preview is too small to need the typefaces
+      remix: chrome ? this.#remix(page, this.#store.madeFor(page, n, viewer)) : '',
       path: this.#store.presentationPath(page), explorer: chrome ? this.#store.explorer(viewer) : [],
       graph: chrome ? this.#store.graph(viewer, { views: false }) : null,
     }));
@@ -286,6 +294,7 @@ export class PageDelivery {
       page: this.#store.summarize(a, viewer), n, backlinks, pinned: this.#query.has('v'), canEmbed: a.visibility === 'public' && !this.#sso, ...live(source),
       explorer: this.#store.explorer(viewer), graph: this.#store.graph(viewer, { views: false }),
       previews: this.#previews(backlinks.map((b) => b.slug), viewer),
+      remix: this.#remix(a, this.#store.madeFor(a, n, viewer)),
     });
     return this.#opened({ kind: 'site', body: this.#richLink(frame, a, n, source) }, a);
   }
@@ -300,7 +309,7 @@ export class PageDelivery {
     const viewer = this.#viewer();
     const n = this.#int('v') ?? a.latest_version;
     const source = this.#store.version(a, n);
-    const bar = barPage({ page: this.#store.summarize(a, viewer), n, pinned: this.#query.has('v'), query: this.#query, ...live(source) });
+    const bar = barPage({ page: this.#store.summarize(a, viewer), n, pinned: this.#query.has('v'), query: this.#query, ...live(source), remix: this.#remix(a, this.#store.madeFor(a, n, viewer)) });
     return this.#opened({ kind: 'site', body: this.#richLink(bar, a, n, source) }, a);
   }
 
