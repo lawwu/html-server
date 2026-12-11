@@ -8,6 +8,13 @@ couldn't be migrated would be a major version.
 
 ## Unreleased
 
+- **Faster card previews on the home page.** Each card's preview is the page itself, and the browser fetched every one again on each visit.
+  - A preview is now sent once and reused while it's the same: the browser still asks each time, so who may read a page is checked as before, and gets a short "unchanged" answer (an `ETag`, with `Cache-Control: private, no-cache`).
+  - A note's preview no longer carries the site's typefaces, and draws in the reader's own fonts: about 16 KB compressed for a short note, down from about 104 KB. The note itself is unchanged.
+  - **Changed: the home page and folders show 24 cards at a time, down from 48**, so a first visit loads half as many previews. Previous and Next reach the rest, as before.
+  - Each card of an HTML page still loads its whole page and whatever that page loads.
+- **Fixed:** the pager's inactive Previous or Next label was faded too faint to read. It now has a dashed border instead.
+
 ## 0.28.1 (2026-12-10)
 
 - **Fixed: starting 0.28.0 on a large site could run out of memory.** On its first start, 0.28.0 reads every page again for links and note types, and it loaded all of them into memory at once: about 620 MB for 400 MB of pages, enough to be stopped by a container's memory limit, and then to try again on every restart. These passes, and the search index's rebuild, now read 20 pages at a time; the same site takes about 230 MB.

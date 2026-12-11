@@ -581,10 +581,16 @@ ${barList(p.tools.map((r) => ({ label: `${label[r.client] ?? r.client} · ${r.na
 // to load stylesheets or fonts, so the site's styles are inlined into each note, with the
 // main typefaces as data: URIs (the rarer italic and mono bold keep their URLs). Read once;
 // responses are gzipped, which takes back most of the base64.
+//
+// A card's preview is the exception (`fonts: false`): a page of cards would carry the
+// typefaces once per note, about 100 KB each, for a picture too small to tell them by.
+// Its styles name no typefaces, so it draws in the reader's own. (Leaving them as URLs
+// is no better: a sandboxed frame shares no cache, and fetches them again on every visit.)
 const INLINE_FONTS = new Set(['schibsted-grotesk.woff2', 'source-sans-3.woff2', 'ibm-plex-mono-400.woff2']);
-let NOTE_CSS = null;
-const noteCss = () => (NOTE_CSS ??= ['style.css', 'note.css']
+const NOTE_CSS = {};
+const noteCss = (fonts = true) => (NOTE_CSS[fonts] ??= ['style.css', 'note.css']
   .map((f) => fileText(`public/${f}`)).join('\n')
+  .replace(/@font-face\s*\{[^}]*\}\s*/g, (rule) => (fonts ? rule : ''))
   .replace(/url\(\/_static\/fonts\/([\w.-]+)\)/g, (m, f) => (INLINE_FONTS.has(f)
     ? `url(data:font/woff2;base64,${fileBytes(`public/fonts/${f}`).toString('base64')})` : m))
   .replace(/<\/style/gi, '<\\/style'));
@@ -598,7 +604,7 @@ const noteCss = () => (NOTE_CSS ??= ['style.css', 'note.css']
  * that leave the note use target="_top", so they work inside the review page's frame too.
  */
 export function notePage({ slug, title, tags = [], html, backlinks = [], okf = null, updated, version, latest, description, chrome = true, canEmbed = false, embedPinned = false, editable = false,
-  explorer = [], path = '', graph = null, theme = null, sidebar = null, previews = {}, source = null, copyLabel, extra = '' }) {
+  explorer = [], path = '', graph = null, theme = null, sidebar = null, previews = {}, source = null, copyLabel, extra = '', fonts = true }) {
   const S = encodePath(slug);
   const day = updated ? new Date(updated * 1000).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' }) : '';
   const words = html.replace(/<[^>]+>/g, ' ').split(/\s+/).filter(Boolean).length;
@@ -622,7 +628,7 @@ ${backlinksSection(backlinks)}
   const main = `<main class="center note">${chrome ? head : `<h1 class="article-title">${esc(title)}</h1>`}<article class="content">${html}</article></main>`;
   return `<!doctype html><html lang="en"${theme === 'dark' || theme === 'light' ? ` data-theme="${theme}"` : ''}${sidebar === 'hidden' ? ' data-sidebar="hidden"' : ''}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(title)} · HTML Server</title>${description ? `<meta name="description" content="${esc(description)}">` : ''}
-${PREFS_HEAD}<style>${noteCss()}</style></head>
+${PREFS_HEAD}<style>${noteCss(fonts)}</style></head>
 <body class="note-body">${chrome ? `<div class="page">${siteNav('pages', { explorer, current: slug, menu: false })}${main}${right}${top(footer())}</div>${SIDEBAR_SCRIPT}
 ${previewData(previews)}${source != null ? sourceData(source) + inlined().copy : ''}${isStaticSite() ? '' : inlined().search}${inlined().popover}` : main}</body></html>`;
 }

@@ -772,7 +772,7 @@ test('upload refreshes partial successes after sign-in fails and retries only un
 
 test('bulk actions recover from rejected credentials', async () => {
   await page.addInitScript(() => { if (window === window.top) localStorage.setItem('artifact_token', 'expired'); });
-  await page.goto(base + '/');
+  await page.goto(base + '/?q=Alpha'); // the home page shows 24 cards, and this one isn't among the newest
   await page.locator('#select').click();
   await page.locator('.card[data-slug="alpha.md"] .pick input').check();
   await page.locator('#bulk-tag').fill('test');

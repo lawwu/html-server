@@ -2398,7 +2398,7 @@ test('a page in a folder needs its extension, so its name never reads as one of 
   assert.equal((await move([{ from: 'legacy/notes', to: 'legacy/notes.html' }]))[0], 200);
 });
 
-test('the home page and folders show 48 cards at a time, with Previous and Next that keep the search and order', async () => {
+test('the home page and folders show 24 cards at a time, with Previous and Next that keep the search and order', async () => {
   const id = store.userForToken(admin).id;
   for (let i = 1; i <= 502; i++) store.putVersion(id, `reports/r${String(i).padStart(3, '0')}.html`, Buffer.from(`<title>Report ${i}</title><p>quarterly figures</p>`));
   await put('reports/private.html', '<title>Private report</title><p>quarterly figures</p>', admin, '?visibility=private');
@@ -2409,35 +2409,35 @@ test('the home page and folders show 48 cards at a time, with Previous and Next 
   const pager = (html) => html.match(/<nav class="pager"[^]*?<\/nav>/)?.[0] ?? '';
 
   let [, html] = await req('GET', '/reports/');
-  assert.deepEqual([line(html), cards(html)], ['502 pages · page 1 of 11', 48]);
-  assert.match(pager(html), /<span class="off" aria-hidden="true">← Previous<\/span><span class="where" aria-current="page">Page 1 of 11<\/span><a href="\/reports\/\?page=2" rel="next">Next →<\/a>/);
+  assert.deepEqual([line(html), cards(html)], ['502 pages · page 1 of 21', 24]);
+  assert.match(pager(html), /<span class="off" aria-hidden="true">← Previous<\/span><span class="where" aria-current="page">Page 1 of 21<\/span><a href="\/reports\/\?page=2" rel="next">Next →<\/a>/);
   const first = slugsOn(html);
   [, html] = await req('GET', '/reports/?page=2');
-  assert.equal(line(html), '502 pages · page 2 of 11');
+  assert.equal(line(html), '502 pages · page 2 of 21');
   assert.match(pager(html), /<a href="\/reports\/" rel="prev">← Previous<\/a>[^]*href="\/reports\/\?page=3"/); // page 1 has no ?page=
-  assert.equal(slugsOn(html).filter((x) => first.includes(x)).length, 0); // the next 48, none repeated
-  [, html] = await req('GET', '/reports/?page=11');
+  assert.equal(slugsOn(html).filter((x) => first.includes(x)).length, 0); // the next 24, none repeated
+  [, html] = await req('GET', '/reports/?page=21');
   assert.deepEqual([cards(html), /<span class="off" aria-hidden="true">Next →<\/span>/.test(pager(html))], [502 - 480, true]);
-  [, html] = await req('GET', '/reports/?page=12');
+  [, html] = await req('GET', '/reports/?page=22');
   assert.match(html, /<p class="empty"[^>]*>Nothing on this page.<\/p><nav class="pager"/); // past the end: the way back
   assert.equal((await req('GET', '/reports/?page=0'))[0], 400);
   assert.equal((await req('GET', '/?page=two'))[0], 400);
 
   // Searching and sorting page too, and the links keep both.
   [, html] = await req('GET', '/reports/?q=quarterly&sort=title&page=2');
-  assert.equal(line(html), '502 matches · page 2 of 11');
+  assert.equal(line(html), '502 matches · page 2 of 21');
   assert.match(pager(html), /href="\/reports\/\?q=quarterly&amp;sort=title" rel="prev"[^]*href="\/reports\/\?q=quarterly&amp;sort=title&amp;page=3" rel="next"/);
-  assert.equal(line((await req('GET', '/?q=quarterly'))[1]), '503 matches · page 1 of 11');
-  assert.equal(line((await req('GET', '/'))[1]), '503 pages · page 1 of 11');
+  assert.equal(line((await req('GET', '/?q=quarterly'))[1]), '503 matches · page 1 of 21');
+  assert.equal(line((await req('GET', '/'))[1]), '503 pages · page 1 of 21');
   html = (await req('GET', '/?q=Other'))[1];
   assert.deepEqual([line(html), pager(html)], ['1 match', '']); // one page: no pager
   // Live search swaps in the cards with their line and pager, from the folder it was typed in.
   html = (await req('GET', '/reports/?q=quarterly&fragment=1'))[1];
-  assert.match(html, /^<div class="cards" data-count="502 matches · page 1 of 11">/);
+  assert.match(html, /^<div class="cards" data-count="502 matches · page 1 of 21">/);
   assert.match(pager(html), /href="\/reports\/\?q=quarterly&amp;page=2"/); // never ?fragment=
   assert.match((await req('GET', '/reports/?q=Report+7&fragment=1'))[1], /data-count="\d+ match(es)?/);
   assert.match((await req('GET', '/?q=zebra&fragment=1'))[1], /^<p class="empty" data-count="0 matches">No matches.<\/p>$/);
-  assert.equal(line((await req('GET', '/reports/', { token: admin }))[1]), '503 pages · page 1 of 11'); // your private page too
+  assert.equal(line((await req('GET', '/reports/', { token: admin }))[1]), '503 pages · page 1 of 21'); // your private page too
 });
 
 test('the review page shows history in place, and fetches changes with the saved token, to show them sandboxed', async () => {
@@ -2953,4 +2953,44 @@ test('the passes that read every page read them a few at a time, and miss none',
     assert.deepEqual(seen.slice(-2), ['batch/p44.md@1', 'batch/p44.md@2']);
     assert.equal(new Set(seen).size, 7);
   } finally { store.all = all; }
+});
+
+test("a card's preview: sent once and reused while it's the same; a note's carries no typefaces", async () => {
+  await put('thumbs/page.html', '<title>Thumb</title><p>one</p>');
+  await put('thumbs/note.md', '# Note\n\nA few words.');
+  await put('thumbs/secret.html', '<title>Secret</title>', admin, '?visibility=private');
+  const get = (path, headers = {}) => fetch(base + path, { headers });
+
+  const first = await get('/pages/thumbs/page.html?preview=1&v=1');
+  const tag = first.headers.get('etag');
+  assert.match(tag, /^W\/"[\w-]{27}"$/);
+  assert.equal(first.headers.get('cache-control'), 'private, no-cache'); // kept, and asked about every time
+  assert.match(await first.text(), /<p>one<\/p>/);
+  const again = await get('/pages/thumbs/page.html?preview=1&v=1', { 'if-none-match': tag });
+  assert.deepEqual([again.status, await again.text(), again.headers.get('etag')], [304, '', tag]);
+  assert.equal(again.headers.get('content-security-policy'), 'sandbox allow-scripts');
+  assert.equal((await get('/pages/thumbs/page.html?preview=1&v=1', { 'if-none-match': `"other", ${tag}` })).status, 304);
+  assert.equal((await get('/pages/thumbs/page.html?preview=1&v=1', { 'if-none-match': '"other"' })).status, 200);
+  // A new version is a different preview, and so is the same note in the other theme.
+  await put('thumbs/page.html', '<title>Thumb</title><p>two</p>');
+  const next = await get('/pages/thumbs/page.html?preview=1', { 'if-none-match': tag });
+  assert.equal(next.status, 200);
+  assert.notEqual(next.headers.get('etag'), tag);
+  const light = (await get('/pages/thumbs/note.md?preview=1')).headers.get('etag');
+  assert.equal((await get('/pages/thumbs/note.md?preview=1', { 'if-none-match': light, cookie: 'theme=dark' })).status, 200);
+  // Who may read it is checked before anything is reused.
+  const mine = await get('/pages/thumbs/secret.html?preview=1', { authorization: `Bearer ${admin}` });
+  assert.equal(mine.status, 200);
+  assert.equal((await get('/pages/thumbs/secret.html?preview=1', { 'if-none-match': mine.headers.get('etag') })).status, 404);
+  // Only previews: a page opened to read is as it was.
+  const page = await get('/pages/thumbs/page.html?raw=1');
+  assert.deepEqual([page.headers.get('etag'), page.headers.get('cache-control')], [null, null]);
+
+  // A note's preview carries no typefaces and asks for none; the note itself still carries them.
+  const preview = await (await get('/pages/thumbs/note.md?preview=1')).text();
+  const whole = await (await get('/pages/thumbs/note.md')).text();
+  assert.doesNotMatch(preview, /@font-face|woff2/);
+  assert.match(preview, /<h1 class="article-title">Note<\/h1>/);
+  assert.match(whole, /@font-face[^}]*data:font\/woff2/);
+  assert.ok(preview.length < 80_000 && whole.length > 150_000, `${preview.length} and ${whole.length}`);
 });

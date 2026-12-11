@@ -454,7 +454,7 @@ details[open] > summary > .chev { rotate: 90deg; }
 .pager a, .pager .off { padding: .4rem .8rem; border: 1px solid var(--line); border-radius: 999px; text-decoration: none; }
 .pager a { color: var(--fg); }
 .pager a:hover { border-color: var(--accent); color: var(--accent); }
-.pager .off { color: var(--mute); opacity: .5; }
+.pager .off { color: var(--mute); border-style: dashed; } /* no fading: faded text is too faint to read */
 .pager .where { color: var(--mute); font-variant-numeric: tabular-nums; }
 /* People: each signed-in user's activity; a name opens theirs below the table */
 .people-table { width: 100%; border-collapse: collapse; font-size: 13px; }

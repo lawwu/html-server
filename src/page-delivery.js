@@ -162,6 +162,7 @@ export class PageDelivery {
       extra: nb ? [nb.kernel, `${nb.cells.filter((c) => c.type === 'code').length} code cells`].filter(Boolean).join(' · ') : '',
       theme: this.#theme,
       sidebar: this.#sidebar,
+      fonts: !this.#preview(), // a card's preview is too small to need the typefaces
       path: this.#store.presentationPath(page), explorer: chrome ? this.#store.explorer(viewer) : [],
       graph: chrome ? this.#store.graph(viewer, { views: false }) : null,
     }));
