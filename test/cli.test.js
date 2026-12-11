@@ -90,6 +90,17 @@ test('client commands: put, ls, find, diff, restore, views, rm, whoami', async (
   assert.equal(store.describe('notes.html', store.userForToken(token).id).versions[0].note, 'café ✓ first');
 
   assert.match((await cli(['ls'], env)).out, /notes\.html +v2 .*\[private\]/);
+
+  // How a version was made: said with put, or afterwards with made, which also shows it.
+  assert.match((await cli(['made', 'notes.html'], env)).out, /nobody has said how notes\.html was made/);
+  r = await cli(['made', 'notes.html', '--prompt', 'Notes for the week', '--model', 'Claude Opus 4.5', '--tool', 'Claude Code', '--skill', 'dataviz', '--skill', 'docs'], env);
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /model:  Claude Opus 4\.5\ntool:   Claude Code\nskills: dataviz, docs\nprompt:\nNotes for the week/);
+  assert.match((await cli(['made', 'notes.html'], env)).out, /skills: dataviz, docs/);
+  const made = join(dir, 'made.html');
+  writeFileSync(made, '<title>Made</title><p>x</p>');
+  assert.match((await cli(['put', made, '--model', 'Claude Haiku 4.5'], env)).out, /made: +recorded how this version was made/);
+  assert.deepEqual(store.describe('made.html', store.userForToken(token).id).made, { model: 'Claude Haiku 4.5' });
   assert.doesNotMatch((await cli(['ls'])).out, /notes\.html/); // private: not listed anonymously
   assert.match((await cli(['find', 'secnd'], env)).out, /notes\.html/); // typo-tolerant
   assert.match((await cli(['diff', 'notes.html'], env)).out, /-first draft\n\+second draft/);
@@ -170,7 +181,7 @@ test('--version prints the package.json version', async () => {
 
 test('errors are one line with a non-zero exit', async () => {
   let r = (await cli(['put', '/nope.html']));
-  assert.deepEqual([r.code, r.err.trim()], [1, 'error: usage: put FILE_OR_DIR [NOTE] [--private | [--team NAME] [--team-only]] [--name PATH] [--folder FOLDER] [--base N]']);
+  assert.deepEqual([r.code, r.err.trim()], [1, 'error: usage: put FILE_OR_DIR [NOTE] [--private | [--team NAME] [--team-only]] [--name PATH] [--folder FOLDER] [--base N] [--prompt TEXT] [--model NAME] [--tool NAME] [--skill NAME]... [--trace PAGE]']);
   r = (await cli(['whoami'], { HTML_SERVER_HOME: join(dir, 'empty-home') })); // no token anywhere
   assert.equal(r.code, 1);
   assert.match(r.err, /^error: not signed in: run `html-server login`/);

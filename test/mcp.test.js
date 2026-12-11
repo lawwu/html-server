@@ -145,6 +145,22 @@ test('publish a Markdown note over MCP', async () => {
   assert.equal((await call('publish_page', { name: 'empty.md' })).isError, true);
 });
 
+test('publish with how it was made: the prompt, model, tool and skills go with the version, and get_page gives them back', async () => {
+  const made = { prompt: 'A chart of sales by region', model: 'Claude Opus 4.5', tool: 'Claude Code', skills: ['dataviz'] };
+  const r = data(await call('publish_page', { name: 'made-chart.html', html: '<title>Made chart</title><p>bars</p>', public: true, made }));
+  assert.match(r.published, /^v1 of made-chart\.html$/);
+  assert.deepEqual(data(await call('get_page', { name: 'made-chart.html' })).made, made);
+  // The next version says its own, or nothing.
+  data(await call('publish_page', { name: 'made-chart.html', html: '<title>Made chart</title><p>lines</p>', base_version: 1 }));
+  assert.equal(data(await call('get_page', { name: 'made-chart.html' })).made, undefined);
+  assert.deepEqual(data(await call('get_page', { name: 'made-chart.html', version: 1 })).made, made);
+  // A typed page too, and a field the server doesn't know is an error, not dropped.
+  const deck = data(await call('create_from_type', { type: 'slides', name: 'made-deck.html', content: { title: 'Deck', slides: [{ title: 'One' }] }, made: { model: 'Claude Sonnet 4.5' } }));
+  assert.match(deck.published, /^v1 of made-deck\.html$/);
+  assert.deepEqual(data(await call('get_page', { name: 'made-deck.html' })).made, { model: 'Claude Sonnet 4.5' });
+  assert.equal((await call('publish_page', { name: 'made-bad.html', html: '<p>x</p>', made: { cost: '1' } })).isError, true);
+});
+
 test('every request a tool call makes is labelled with that tool, for the usage stats', async () => {
   store.run('DELETE FROM api_calls');
   await rpc('tools/call', { name: 'search_pages', arguments: { query: 'anything' } });

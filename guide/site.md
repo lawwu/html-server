@@ -108,6 +108,30 @@ notebook's frontmatter tags are added automatically, and the chips filter by tag
 `html-server tag add trips plan.html notes.md` (`tag rm` to remove, `tags` to list them).
 Pages you can't edit are listed and skipped.
 
+## How a page was made
+
+Whoever publishes a page can say how it was made: the **prompt**, the **model**, the
+**tool** (Claude Code, Codex and so on), the **skills** used, and a
+[trace](traces.md) of the whole session. It goes with the version, so each version says its own.
+
+- **Where it shows:** a **How it was made** panel at the top of the page's History
+  (**How it was made** in a page's menu), and the model and tool beside each version.
+  Everyone who may read the page sees it; a trace is linked only for those who may read
+  the trace.
+- **It is the publisher's word.** Nothing checks the model's name, and a prompt may be a
+  summary. Leave out of a prompt what readers shouldn't see.
+- **Make it my own** copies a prompt to paste into your own agent: the page's address,
+  the prompt and model it was made with, and a line for what you want different. It's in
+  a page's menu, beside **Copy HTML** or **Copy markdown**, and on the panel. A page
+  nobody described has it too, with the address alone.
+- **Saying it:**
+  - An agent passes `made` to `publish_page`, `create_from_type` or `update_page_content`.
+  - `html-server put page.html --prompt "…" --model "…" --tool "…" --skill NAME --trace traces/session.html`,
+    or `html-server made NAME` with the same options afterwards; with none, it prints what's said.
+  - `PUT /api/artifacts/<name>/made` with JSON `{"prompt", "model", "tool", "skills", "trace"}`
+    (`?v=` for an older version; `{}` takes it away). `GET /api/artifacts/<name>` answers
+    `made`, and each of its `versions` has its own.
+
 ## Links between pages
 
 Links are read from each page's latest version: wikilinks, `/pages/x`, `/x` or a relative

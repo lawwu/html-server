@@ -49,6 +49,7 @@ export const TABLES = [
   { name: 'live_drafts', key: ['artifact_id'], binary: ['state'] },
   { name: 'recent_views', key: ['user_id', 'artifact_id'] },
   { name: 'user_pins', key: ['user_id', 'artifact_id'] },
+  { name: 'version_made', key: ['artifact_id', 'n'] },
   { name: 'page_data', key: ['artifact_id', 'scope:text', 'reader:text', 'key:text'] },
   { name: 'tags', key: ['artifact_id', 'tag:text'] },
   { name: 'aliases', key: ['artifact_id', 'alias:text'] },

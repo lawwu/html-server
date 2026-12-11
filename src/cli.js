@@ -18,7 +18,7 @@ import { noteSlug } from './markdown.js';
 import { encodePath } from './paths.js';
 import { isBuiltInName } from './types.js';
 import { packTrace, traceFromFile } from './trace.js';
-import { listTrash, restorePage, sharePage, readPage, restoreVersion, listAssets, putAsset, deleteAsset, resolveComment, listTypes, getType, publishType, pageContent, putContent, pageData, setPageData, deletePageData, openComments } from './manage.js';
+import { setMade, listTrash, restorePage, sharePage, readPage, restoreVersion, listAssets, putAsset, deleteAsset, resolveComment, listTypes, getType, publishType, pageContent, putContent, pageData, setPageData, deletePageData, openComments } from './manage.js';
 import { usage } from './usage.js';
 import { BACKUP_DIR, CREDENTIALS_FILE, DEFAULT_DB, DEFAULT_HOST, DEFAULT_PORT, FALLBACK_URL, HOME_DIR } from './config.js';
 
@@ -383,6 +383,9 @@ const printTeam = (t) => {
   if (!t.members.length) console.log('  (no members yet: team add ' + t.name + ' USER)');
 };
 /** `types put NAME TEMPLATE.html TYPE.json [NOTE]`: publish a page type of your own. */
+/** --prompt, --model, --tool, --skill (repeatable) and --trace: how a version was made. */
+const madeOptions = (opts) => ({ prompt: opts.prompt, model: opts.model, tool: opts.tool, skills: opts.skill, trace: opts.trace });
+
 async function putTypeCommand([name, template, file, note = '', ...extra], opts) {
   if (!name || !template || !file || extra.length || !existsSync(template) || !existsSync(file)) {
     fail('usage: types put NAME TEMPLATE.html TYPE.json [NOTE] [--private | [--team NAME] [--team-only]] [--base N]');
@@ -453,7 +456,7 @@ const clientCommands = {
     else console.log(`comment ${value} ${op === 'resolve' ? 'resolved' : 'reopened'}`);
   },
   async put([file, note = ''], opts) {
-    if (!file || !existsSync(file)) fail('usage: put FILE_OR_DIR [NOTE] [--private | [--team NAME] [--team-only]] [--name PATH] [--folder FOLDER] [--base N]');
+    if (!file || !existsSync(file)) fail('usage: put FILE_OR_DIR [NOTE] [--private | [--team NAME] [--team-only]] [--name PATH] [--folder FOLDER] [--base N] [--prompt TEXT] [--model NAME] [--tool NAME] [--skill NAME]... [--trace PAGE]');
     const isFolder = statSync(file).isDirectory();
     const defaultName = isFolder ? (noteSlug(basename(resolve(file))) || 'site') + '.html' : basename(file);
     const name = [opts.folder?.replace(/^\/+|\/+$/g, ''), opts.name || defaultName].filter(Boolean).join('/'); // upload to the base name, so out/page.html works
@@ -469,6 +472,7 @@ const clientCommands = {
     const a = await api('PUT', `/api/${isFolder ? 'bundles' : 'artifacts'}/${enc(name)}${q.size ? `?${q}` : ''}`, { body, json: isFolder, auth: 'required' });
     console.log(`published v${a.latest_version}: ${SERVER}${a.url}`);
     console.log(`review:       ${SERVER}/review/${encodePath(a.slug)}`);
+    if (await setMade(a.slug, madeOptions(opts))) console.log('made:         recorded how this version was made');
     if (a.team) {
       const access = { private: 'private to you', team: 'only its members and admins can read it', public: 'its members can edit it' };
       console.log(`team:         ${a.team} (${access[a.visibility]})`);
@@ -617,6 +621,16 @@ const clientCommands = {
     }
     console.log(Object.entries(count).filter(([, n]) => n).map(([k, n]) => `${n} ${k}`).join(', '));
     if (count.failed) process.exitCode = 1;
+  },
+  /** How a page's latest version was made: show it, or set it from the options. */
+  async made([name, ...extra], opts) {
+    if (!name || extra.length) fail('usage: made NAME [--prompt TEXT] [--model NAME] [--tool NAME] [--skill NAME]... [--trace PAGE]');
+    const set = await setMade(name, madeOptions(opts));
+    const made = set ? set.made : (await api('GET', `/api/artifacts/${enc(name)}`)).made;
+    if (!made) return console.log(`nobody has said how ${name} was made`);
+    for (const k of ['model', 'tool', 'skills', 'trace', 'prompt']) {
+      if (made[k]) console.log(k === 'prompt' ? `prompt:\n${made[k]}` : `${`${k}:`.padEnd(8)}${[].concat(made[k]).join(', ')}`);
+    }
   },
   async pin([name]) {
     if (!name) fail('usage: pin NAME');
@@ -846,6 +860,11 @@ export async function main(argv) {
     okf: { type: 'boolean', default: false },
     'concept-type': { type: 'string' },
     base: { type: 'string' },
+    prompt: { type: 'string' }, //          how a version was made: put and made
+    model: { type: 'string' },
+    tool: { type: 'string' },
+    skill: { type: 'string', multiple: true },
+    trace: { type: 'string' },
     keep: { type: 'string' },
     tag: { type: 'string' },
     owner: { type: 'string' },

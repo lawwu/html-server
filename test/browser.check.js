@@ -117,7 +117,7 @@ test('the page bar: a guest reads, the owner features, comments, duplicates and 
   // The page has the window under the bar and scrolls itself; the tab doesn't.
   assert.equal(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight), true);
   await button.click();
-  assert.deepEqual(await items(), ['Copy link', 'Download', 'Open in site', 'Page alone', 'History']); // a guest's
+  assert.deepEqual(await items(), ['Copy link', 'Download', 'Open in site', 'Page alone', 'History', 'How it was made', 'Make it my own']); // a guest's
   assert.match(await menu.locator('.meta').textContent(), /^Edited (just now|\d+ min ago) · v2$/);
   await page.keyboard.press('Escape');
   assert.equal(await menu.isHidden(), true);
@@ -137,7 +137,7 @@ test('the page bar: a guest reads, the owner features, comments, duplicates and 
   assert.equal(store.comments('barred.html', null, 2).length, 1);
   await button.click();
   await menu.getByRole('menuitem', { name: 'Feature' }).waitFor();
-  assert.deepEqual(await items(), ['Copy link', 'Download', 'Open in site', 'Page alone', 'History', 'Pin for me', 'Feature', 'Rename or move…', 'Duplicate…', 'Move to trash']);
+  assert.deepEqual(await items(), ['Copy link', 'Download', 'Open in site', 'Page alone', 'History', 'How it was made', 'Make it my own', 'Pin for me', 'Feature', 'Rename or move…', 'Duplicate…', 'Move to trash']);
   if (process.env.BAR_SHOTS) await page.screenshot({ path: join(process.env.BAR_SHOTS, 'bar-owner.png') });
   await new AxeBuilder({ page }).include('header.page-bar').include('#page-comments').analyze().then((r) => assert.deepEqual(r.violations.map((v) => v.id), []));
   await menu.getByRole('menuitem', { name: 'Feature' }).click();
@@ -1006,6 +1006,37 @@ test('upload: choose files, sign in, publish, fix a refused name, and drop more'
   // Dropped on the page itself: the drop overlay, then the dialog with the file in it.
   assert.equal(await drop([['dropped.html', '<p>Dropped</p>']]), true);
   assert.equal(await dialog.locator('.upload-list input').inputValue(), 'dropped.html');
+});
+
+test('how it was made: the History page shows it, and Make it my own copies a prompt from there and from the page bar', async () => {
+  const owner = store.userForToken(token).id;
+  store.putVersion(owner, 'made-here.html', Buffer.from('<title>Made here</title><p>x</p>'));
+  store.setMade(owner, 'made-here.html', { prompt: 'A page that says x.\nKeep it short.', model: 'Claude Opus 4.5', tool: 'Claude Code', skills: ['dataviz'] });
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
+
+  await page.goto(base + '/history/made-here.html');
+  const panel = page.getByRole('region', { name: 'How it was made' });
+  assert.match(await panel.locator('.made-facts').innerText(), /Model\s+Claude Opus 4\.5\s+Made in\s+Claude Code\s+Skills\s+dataviz/);
+  assert.equal(await panel.locator('.made-prompt').innerText(), 'A page that says x.\nKeep it short.');
+  const scan = await new AxeBuilder({ page }).include('.made').withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze();
+  assert.deepEqual(scan.violations.map((v) => v.id), []);
+  await panel.getByRole('button', { name: 'Make it my own' }).click();
+  await panel.getByRole('button', { name: 'Copied' }).waitFor();
+  const copied = await clipboard();
+  assert.ok(copied.startsWith(`Make me my own version of this page: "Made here"\n${base}/pages/made-here.html\n`));
+  assert.match(copied, /It was made from this prompt:\n\nA page that says x\.\nKeep it short\.\n\nIt was made with Claude Opus 4\.5 in Claude Code\.\nSkills used: dataviz\.\n\nWhat I want different: $/);
+
+  await page.evaluate(() => navigator.clipboard.writeText(''));
+  await page.goto(base + '/pages/made-here.html?bar=1');
+  await page.locator('#page-menu-btn').click();
+  await page.getByRole('menuitem', { name: 'Make it my own' }).click();
+  await page.getByRole('menuitem', { name: 'Copied' }).waitFor();
+  assert.equal(await clipboard(), copied);
+  await page.keyboard.press('Escape');
+  await page.locator('#page-menu-btn').click();
+  await page.getByRole('menuitem', { name: 'How it was made' }).click();
+  await page.waitForURL(base + '/history/made-here.html#made');
 });
 
 test('the menu at the top right: who is signed in, recent pages, your pins, the theme, and signing in and out', async () => {

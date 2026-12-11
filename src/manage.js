@@ -11,6 +11,15 @@ export async function listTrash() {
   }
 }
 export const restorePage = (name) => api('POST', `/api/artifacts/${enc(name)}/restore`, { auth: 'required' });
+/**
+ * Say how a page's version was made (the latest, unless `v`): {prompt, model, tool, skills, trace}.
+ * Nothing given is nothing sent: a server from before 0.29.0 has no such route.
+ */
+export async function setMade(name, made, v) {
+  if (!made || !Object.values(made).some((x) => (Array.isArray(x) ? x.length : x))) return null;
+  return api('PUT', `/api/artifacts/${enc(name)}/made${v ? `?v=${v}` : ''}`, { body: JSON.stringify(made), json: true, auth: 'required' });
+}
+
 export async function sharePage(name, rotate = false) {
   const page = await api(rotate ? 'POST' : 'GET', `/api/artifacts/${enc(name)}${rotate ? '/share' : ''}`, { auth: 'required' });
   if (!page.share_url) throw new ClientError('only the owner can retrieve a share link');

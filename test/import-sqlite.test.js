@@ -80,7 +80,7 @@ test('a preview checks both sides and imports nothing', { skip: live }, () => {
   const before = fileSha(source);
   const r = importSqlite(source, dest);
   assert.deepEqual([r.applied, r.problems], [false, []]);
-  assert.match(r.report[0], /^source: users 2, teams 1, team_members 2, folder_teams 1, artifacts 5, page_addresses 1, moves 1, versions 6, bundle_files 2, views 1, api_calls 1, api_calls_daily 1, api_calls_user_daily 1, search_queries_daily 1, comments 2, live_drafts 1, recent_views 0, user_pins 0, page_data 2, tags 1, aliases 1, assets 1, asset_grants 1, meta 4$/);
+  assert.match(r.report[0], /^source: users 2, teams 1, team_members 2, folder_teams 1, artifacts 5, page_addresses 1, moves 1, versions 6, bundle_files 2, views 1, api_calls 1, api_calls_daily 1, api_calls_user_daily 1, search_queries_daily 1, comments 2, live_drafts 1, recent_views 0, user_pins 0, version_made 0, page_data 2, tags 1, aliases 1, assets 1, asset_grants 1, meta 4$/);
   assert.deepEqual(destinationState(dest), { content: {}, settings: [], telemetry: {} });
   assert.equal(fileSha(source), before); // the source is only ever read
 });

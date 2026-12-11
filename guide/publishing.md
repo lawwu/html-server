@@ -44,7 +44,7 @@ paths, because apps don't see your shell's PATH:
 }
 ```
 
-Tools: `publish_page` (HTML, Markdown or a notebook), `search_pages`, `list_pages`,
+Tools: `publish_page` (HTML, Markdown or a notebook; with `made`, [how it was made](site.md#how-a-page-was-made)), `search_pages`, `list_pages`,
 `get_page`, `page_history`, `diff_versions`, `restore_version`, `list_comments`,
 `add_comment`, `tag_pages`, `move_pages`, `duplicate_page`, `feature_page`, `list_teams`, `server_info`, for [page data](page-data.md) `get_page_data`, `set_page_data` and `delete_page_data`, and for [page types](page-types.md) `list_page_types`, `create_from_type`, `get_page_content`, `update_page_content`, `publish_page_type` and `get_page_type`, and `publish_trace` to make an [agent trace](traces.md) from a Claude Code or Codex transcript on the machine the MCP server runs on. **Only `public: true` publishes a new MCP page publicly.** A new page with a named or
 inherited team defaults to team visibility. Other new pages are private. To keep a new

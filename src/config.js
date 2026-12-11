@@ -249,6 +249,11 @@ export const LIST_LIMIT = 500;
 // Recently viewed: the pages a browser last opened, kept in a cookie of that browser's (each
 // id with when, newest first). Signed in, they are saved to the account, the newest
 // RECENT_KEPT of them, for that person alone. The menu shows the first RECENT_SHOWN.
+// How a version was made (the prompt, model, tool and trace its publisher gave): the fields, and how long each may be.
+export const MADE_FIELDS = ['prompt', 'model', 'tool', 'skills', 'trace'];
+export const MADE_PROMPT_MAX = 8000;
+export const MADE_SKILLS_MAX = 400;
+export const MADE_FIELD_MAX = 120;
 export const RECENT_COOKIE = 'recent';
 export const RECENT_PAGES = 20;
 export const RECENT_KEPT = 200;
