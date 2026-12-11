@@ -358,6 +358,7 @@ const SEARCH_INDEX_VERSION = '3'; // 3: prefix indexes; script text, aliases and
 // worked out on every change (link_targets), Markdown links read from where a note lives,
 // and the images and PDFs each page shows (asset_refs); 3 (0.10.1), a folder's name means
 // its index note, and a "/pages/" link to something no page could be called isn't kept.
+const STARTUP_BATCH = 20; // pages read at a time by the passes that read them all
 const LINKS_VERSION = '4'; // 4: a link from the top of a note's folder, and a concept's path fields
 // Columns added after the first release, per table: [name, definition, backfill SQL].
 // Applied on startup if missing, so older databases upgrade in place.
@@ -649,14 +650,30 @@ export class Store {
   /** Close the database (a promise where closing takes time, as PostgreSQL's does). */
   close() { return this.db.close?.(); }
 
+  /**
+   * Call `fn` with each page's latest version (or every version), reading a few at a time.
+   * The passes below read every page's content; all of it in one query is all of it in
+   * memory, which on a large site is more than the server is given.
+   */
+  eachVersion(columns, { latest = true, where = '' } = {}, fn) {
+    let id = 0, n = 0;
+    for (;;) {
+      const rows = this.all(`SELECT ${columns}, v.artifact_id AS batch_id, v.n AS batch_n FROM artifacts a`
+        + ` JOIN versions v ON v.artifact_id = a.id${latest ? ' AND v.n = a.latest_version' : ''}`
+        + ` WHERE (v.artifact_id > ? OR (v.artifact_id = ? AND v.n > ?))${where ? ` AND (${where})` : ''}`
+        + ` ORDER BY v.artifact_id, v.n LIMIT ${STARTUP_BATCH}`, id, id, n);
+      for (const r of rows) fn(r);
+      if (rows.length < STARTUP_BATCH) return;
+      ({ batch_id: id, batch_n: n } = rows.at(-1));
+    }
+  }
+
   /** Create the search index, or rebuild it from every page's latest version if its layout changed. */
   ensureSearchIndex({ force = false } = {}) {
     if (!force && this.search.exists(this) && this.setting('search_index', '1') === this.search.version) return;
     this.tx(() => {
       this.search.create(this);
-      const rows = this.all('SELECT a.id, a.slug, a.description, v.html FROM artifacts a'
-        + ' JOIN versions v ON v.artifact_id = a.id AND v.n = a.latest_version');
-      for (const r of rows) this.index(r.id, `${r.description} ${pageMeta(r.slug, Buffer.from(r.html).toString('utf8')).body}`);
+      this.eachVersion('a.id, a.slug, a.description, v.html', {}, (r) => this.index(r.id, `${r.description} ${pageMeta(r.slug, Buffer.from(r.html).toString('utf8')).body}`));
       this.setSetting('search_index', this.search.version);
     });
     this.vocab = null;
@@ -674,13 +691,12 @@ export class Store {
     if (!force && this.setting('links_resolved') === LINKS_VERSION && Number(this.setting('links_upto', '0')) >= newest) return;
     this.tx(() => {
       this.db.exec('DELETE FROM links; DELETE FROM link_targets; DELETE FROM link_names; DELETE FROM asset_refs;');
-      const rows = this.all('SELECT a.id, a.slug, a.path, v.base_path, v.html FROM artifacts a JOIN versions v ON v.artifact_id = a.id AND v.n = a.latest_version');
-      for (const r of rows) {
+      this.eachVersion('a.id, a.slug, a.path, v.base_path, v.html', {}, (r) => {
         const path = r.base_path || r.path || r.slug;
         const meta = pageMeta(r.slug, Buffer.from(r.html).toString('utf8'), { path, root: publishedRoot(path, r.path) });
         this.setLinks(r.id, meta.links);
         this.setAssetRefs(r.id, meta.assets);
-      }
+      });
       for (const [k, v] of [['links_resolved', LINKS_VERSION], ['links_index', '1'], ['links_upto', String(newest)]]) this.setSetting(k, v);
     });
   }
@@ -689,13 +705,11 @@ export class Store {
   ensureConceptTypes() {
     if (this.setting('concept_types') === '1') return;
     this.tx(() => {
-      const rows = this.all('SELECT a.id, a.slug, v.base_path, v.html FROM artifacts a JOIN versions v ON v.artifact_id = a.id AND v.n = a.latest_version'
-        + " WHERE a.slug LIKE '%.md' OR a.slug LIKE '%.markdown'");
-      for (const r of rows) {
+      this.eachVersion('a.id, a.slug, v.base_path, v.html', { where: "a.slug LIKE '%.md' OR a.slug LIKE '%.markdown'" }, (r) => {
         const text = Buffer.from(r.html).toString('utf8');
         const type = conceptType(frontmatter(text) ?? parseFrontmatter(text).data, r.base_path || r.slug);
         if (type) this.run('UPDATE artifacts SET concept_type = ? WHERE id = ?', type, r.id);
-      }
+      });
       this.setSetting('concept_types', '1');
     });
   }
@@ -710,13 +724,11 @@ export class Store {
     if (this.setting('asset_grants') === '1') return;
     this.tx(() => {
       // Do not turn pre-upgrade edits by other users into owner-authorized grants.
-      const rows = this.all('SELECT a.id, a.slug, v.base_path, v.html FROM artifacts a'
-        + ' JOIN versions v ON v.artifact_id = a.id WHERE v.author_id = a.owner_id');
-      for (const r of rows) {
+      this.eachVersion('a.id, a.slug, v.base_path, v.html', { latest: false, where: 'v.author_id = a.owner_id' }, (r) => {
         for (const name of pageMeta(r.slug, Buffer.from(r.html).toString('utf8'), { path: r.base_path || r.slug }).assets) {
           this.run('INSERT OR IGNORE INTO asset_grants VALUES (?, ?)', r.id, name);
         }
-      }
+      });
       this.setSetting('asset_grants', '1');
     });
   }

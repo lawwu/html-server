@@ -8,6 +8,8 @@ couldn't be migrated would be a major version.
 
 ## Unreleased
 
+- **Fixed: starting 0.28.0 on a large site could run out of memory.** On its first start, 0.28.0 reads every page again for links and note types, and it loaded all of them into memory at once: about 620 MB for 400 MB of pages, enough to be stopped by a container's memory limit, and then to try again on every restart. These passes, and the search index's rebuild, now read 20 pages at a time; the same site takes about 230 MB.
+
 ## 0.28.0 (2026-12-10)
 
 - **A menu at the top right.** A person icon on every site page opens your menu: who you're signed in as, up to five pages each of Recently viewed, Recently added and Pinned by you, then History and your pages, Account, the light/dark switch and Sign out. Not signed in, it has Sign in: single sign-on where the server has it, or a box for your token. The top bar no longer shows the signed-in name and Sign out beside the switch.

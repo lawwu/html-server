@@ -2920,3 +2920,37 @@ test('recent pages: viewed is the browser\'s cookie, kept with the account when 
   assert.match(md, /data-theme-toggle/);
   assert.doesNotMatch(md, /data-user-menu/);
 });
+
+test('the passes that read every page read them a few at a time, and miss none', async () => {
+  const me = store.userForToken(admin).id;
+  await put('batch/hub.md', '# Hub');
+  // More pages than one batch holds, each linking to the hub, the last with two versions.
+  for (let i = 0; i < 45; i++) store.putVersion(me, `batch/p${i}.md`, Buffer.from(`---\ntype: metric\n---\n# P${i}\n\nzebrafish${i} [[batch/hub]]`));
+  store.putVersion(me, 'batch/p44.md', Buffer.from('---\ntype: metric\n---\n# P44\n\nzebrafish44 again [[batch/hub]]'));
+  const linked = () => store.backlinks(store.find('batch/hub.md'), me).filter((b) => b.slug.startsWith('batch/p')).length;
+  const typed = () => store.all("SELECT 1 FROM artifacts WHERE slug LIKE 'batch/p%' AND concept_type = 'metric'").length;
+  assert.deepEqual([linked(), typed()], [45, 45]);
+  let reads = 0, most = 0;
+  const all = store.all.bind(store);
+  store.all = (sql, ...args) => {
+    const rows = all(sql, ...args);
+    if (/v\.html/.test(sql)) { reads++; most = Math.max(most, rows.length); }
+    return rows;
+  };
+  try {
+    store.run("UPDATE artifacts SET concept_type = '' WHERE slug LIKE 'batch/p%'");
+    store.run("DELETE FROM meta WHERE key = 'concept_types'");
+    store.ensureConceptTypes();
+    store.ensureLinks({ force: true });
+    store.ensureSearchIndex({ force: true });
+    assert.ok(most <= 20 && reads >= 9, `${reads} reads, ${most} at most`); // three passes over 46 or more pages
+    assert.deepEqual([linked(), typed()], [45, 45]);
+    for (const i of [0, 20, 44]) assert.ok(JSON.stringify((await req('GET', `/api/search?q=zebrafish${i}`, { token: admin }))[1]).includes(`batch/p${i}.md`), `p${i} is searchable`);
+    // Every version, not only the latest, in order and once each.
+    const seen = [];
+    store.eachVersion('a.slug, v.n', { latest: false, where: "a.slug LIKE 'batch/p4%'" }, (r) => seen.push(`${r.slug}@${r.n}`));
+    assert.equal(seen.length, 7); // p4, p40 to p43, and both versions of p44
+    assert.deepEqual(seen.slice(-2), ['batch/p44.md@1', 'batch/p44.md@2']);
+    assert.equal(new Set(seen).size, 7);
+  } finally { store.all = all; }
+});
