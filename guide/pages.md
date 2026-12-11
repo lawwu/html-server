@@ -48,7 +48,7 @@ leave it off. `/research/` is an automatic contents page with subfolders, search
 sorting, and grid/list views. It shows direct children by default; **Include
 subfolders** shows descendants, and searches always include them. Folder names also
 become links in the explorer and breadcrumbs. The home page still shows all pages. The
-home page and folders show 48 cards at a time, featured pages first, with **Previous** and
+home page and folders show 24 cards at a time, featured pages first, with **Previous** and
 **Next** under them (`?page=2`); those keep the search, tag, order and layout, and a new
 search or order starts again at page 1. The line above the cards counts every page or match
 you can see, and says which page this is.

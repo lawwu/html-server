@@ -2,6 +2,7 @@
 // its handlers. The command line (serve, create-user, put, ls, ...) is src/cli.js.
 import { createServer } from 'node:http';
 import { gzipSync } from 'node:zlib';
+import { createHash } from 'node:crypto';
 import { fileBytes } from './files.js';
 import {
   CLI_FROM_GITHUB, CARD_SNIPPETS, LIST_LIMIT, MAX_BODY_BYTES, MAX_EXCERPTS, SEARCH_LIMIT, SEARCH_RATE, PAGE_SIZE, POPULAR_MAX_WEEKS, POPULAR_WEEKS, PREVIEW_CSP, RENDER_CSP, renderCsp,
@@ -363,9 +364,17 @@ class Ctx {
     if (result.kind === 'redirect') return this.send(302, 'text/plain', '', {
       Location: asciiLocation(result.location), ...(result.noStore ? { 'Cache-Control': 'no-store' } : {}),
     });
-    this.send(200, 'text/html; charset=utf-8', result.body, {
-      'Content-Security-Policy': result.preview ? PREVIEW_CSP : this.csp, 'X-Content-Type-Options': 'nosniff', ...seen,
-    });
+    const headers = { 'Content-Security-Policy': result.preview ? PREVIEW_CSP : this.csp, 'X-Content-Type-Options': 'nosniff', ...seen };
+    if (result.preview) {
+      // A page of cards asks for every preview again on each visit. The browser may keep
+      // one, but asks each time whether it still stands (no-cache), so who may read the
+      // page is checked as ever; when the preview is the same, nothing is sent again.
+      headers.ETag = `W/"${createHash('sha256').update(result.body).digest('base64url').slice(0, 27)}"`;
+      headers['Cache-Control'] = 'private, no-cache';
+      const asked = (this.req.headers['if-none-match'] || '').split(',').map((t) => t.trim());
+      if (asked.includes(headers.ETag)) return this.send(304, 'text/html; charset=utf-8', '', headers);
+    }
+    this.send(200, 'text/html; charset=utf-8', result.body, headers);
   }
 
   /**

@@ -241,8 +241,9 @@ export const SEARCH_RATE = { anonymous: 300, signedIn: 900 };
 export const SEARCH_MATCH = ['all', 'any'];
 export const CARD_SNIPPETS = 48;
 // How many cards the home page and a folder show at a time; Previous and Next (?page=N) for
-// the rest. The same as CARD_SNIPPETS, so every card on show has its snippet.
-export const PAGE_SIZE = 48;
+// the rest. No more than CARD_SNIPPETS, so every card on show has its snippet. Each card's
+// preview loads its whole page, so a smaller page of cards is a quicker one.
+export const PAGE_SIZE = 24;
 // The most pages one /api/artifacts request returns (`?offset=` for the next ones).
 export const LIST_LIMIT = 500;
 // Recently viewed: the pages a browser last opened, kept in a cookie of that browser's (each
