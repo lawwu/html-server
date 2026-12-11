@@ -414,6 +414,7 @@ export const TOOLS = [
       properties: {
         query: { type: 'string', description: 'Words to search for' },
         tag: { type: 'string', description: 'Only pages with this tag' },
+        concept_type: { type: 'string', description: 'Only notes whose frontmatter `type` is this (Open Knowledge Format concepts), e.g. "BigQuery Table"' },
         folder: { type: 'string', description: 'Only pages under this folder, including subfolders' },
         owner: { type: 'string', description: 'Only this user\'s pages' },
         team: { type: 'string', description: 'Only this team\'s pages' },
@@ -426,9 +427,9 @@ export const TOOLS = [
       required: ['query'],
     },
     annotations: { readOnlyHint: true },
-    async run({ query, tag, folder, owner, team, match, excerpts = 0, limit = 10, offset = 0, sort }) {
+    async run({ query, tag, concept_type, folder, owner, team, match, excerpts = 0, limit = 10, offset = 0, sort }) {
       const q = new URLSearchParams({ q: query, limit: String(Math.min(Math.max(limit, 1), 50)), offset: String(Math.max(offset, 0)) });
-      for (const [k, v] of Object.entries({ tag, sort, owner, team, match })) if (v) q.set(k, v);
+      for (const [k, v] of Object.entries({ tag, concept_type, sort, owner, team, match })) if (v) q.set(k, v);
       if (folder != null) q.set('folder', folder);
       if (excerpts > 0) q.set('excerpts', String(Math.min(excerpts, 5)));
       const r = await api('GET', `/api/search?${q}`);
@@ -587,6 +588,7 @@ function brief(a) {
     name: a.slug, title: a.title, url: `${SERVER}${a.url}`, owner: a.owner, tags: a.tags, version: a.latest_version,
     visibility: a.visibility, ...(a.team ? { team: a.team } : {}), featured: a.pinned, updated: iso(a.updated_at),
     ...(a.description ? { description: a.description } : {}),
+    ...(a.concept_type ? { concept_type: a.concept_type } : {}),
     ...(a.snippet ? { snippet: a.snippet, title_highlight: a.title_highlight } : {}),
     ...(a.excerpts?.length ? { excerpts: a.excerpts } : {}),
   };

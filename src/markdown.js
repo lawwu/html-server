@@ -6,6 +6,7 @@ import { Marked, Renderer } from 'marked';
 import { PAGE_EXT_RE } from './config.js';
 import { highlight } from './highlight.js';
 import { isPagePath, linkPath, pageUrl } from './paths.js';
+import { concept, conceptTags, conceptType, frontmatter, pathFields } from './okf.js';
 import { escapeHtml as esc } from './text.js';
 
 export const MARKDOWN_RE = /\.(md|markdown)$/i;
@@ -91,9 +92,12 @@ const SERVER_PATH_RE = /^\/((api|assets|v|review|history|gallery|graph|stats|doc
  * "/pages/x.md" and a bare "other" or "./other.md" name a page; a path to a file of the
  * folder the note was synced from ("../finance/profile.md", "/finance/profile.md", from
  * where the note lives, `path`) names the page sync made of that file ("finance-profile.md").
+ * A path from the top ("/tables/orders.md") starts at the folder the note's source folder
+ * was published under (`root`, see publishedRoot), as it does in that folder; `alt` is then
+ * the same path read from the server's top, for a link that was written as an address here.
  * Images, other sites and the server's own paths aren't pages.
  */
-export function pageHref(href, path = '') {
+export function pageHref(href, path = '', root = '') {
   const at = href.search(/[?#]/);
   const hash = at === -1 ? '' : href.slice(at).replace(/^\?[^#]*/, '');
   let h = safeDecode(at === -1 ? href : href.slice(0, at));
@@ -105,13 +109,26 @@ export function pageHref(href, path = '') {
   }
   if (!PAGE_EXT_RE.test(h)) return null; // a folder, or some other file
   // A file's path: from the folder the note is in, or from the top for "/finance/profile.md".
-  const parts = h.startsWith('/') ? [] : path.split('/').slice(0, -1);
+  const fromTop = h.startsWith('/');
+  const parts = fromTop ? [] : path.split('/').slice(0, -1);
   for (const p of h.split('/')) {
     if (p === '..') parts.pop();
     else if (p && p !== '.') parts.push(p);
   }
   const name = parts.map(noteSlug).filter(Boolean).join('/');
-  return name ? { name, hash } : null;
+  if (!name) return null;
+  return fromTop && root ? { name: `${root}/${name}`, alt: name, hash } : { name, hash };
+}
+
+/**
+ * The folder a synced note's source folder was published under: "catalog" for the page
+ * "catalog/tables/orders.md" made of the file "tables/orders.md" (`sync --folder catalog`).
+ * '' when it was published at the top, or the page didn't come from a folder.
+ */
+export function publishedRoot(pagePath, sourcePath) {
+  const tail = (sourcePath || '').split('/').map(noteSlug).filter(Boolean).join('/');
+  if (!tail || pagePath.length <= tail.length + 1) return '';
+  return pagePath.toLowerCase().endsWith(`/${tail.toLowerCase()}`) ? pagePath.slice(0, -(tail.length + 1)) : '';
 }
 
 /** Heading text → anchor id; the same rule the contents sidebar uses, so #links agree. */
@@ -154,6 +171,8 @@ export function parseFrontmatter(md) {
 
 /** Frontmatter tags in either form ("a, b", [a, b], a list), without leading #. */
 export function noteTags(data) {
+  // A concept's scalar `tags` is one tag, never split at commas (OKF §11.2).
+  if (conceptType(data) && data.tags != null && !Array.isArray(data.tags)) return conceptTags(data).map((x) => x.replace(/^#/, '')).filter(Boolean);
   const t = data.tags ?? data.tag ?? [];
   return (Array.isArray(t) ? t : String(t).split(/[,\s]+/)).map((x) => String(x).replace(/^#/, '').trim()).filter(Boolean);
 }
@@ -180,7 +199,7 @@ function withoutCode(md, { inline = true } = {}) {
 export function noteTitle(data, body, slug) {
   if (data.title) return String(data.title);
   const h1 = withoutCode(body, { inline: false }).match(/^#\s+(.+?)\s*#*\s*$/m);
-  return h1 ? h1[1].replace(/\[\[([^\]|]+)\|?([^\]]*)\]\]/g, (_, a, b) => b || a) : slug.replace(MARKDOWN_RE, '').replace(/-/g, ' ');
+  return h1 ? h1[1].replace(/\[\[([^\]|]+)\|?([^\]]*)\]\]/g, (_, a, b) => b || a) : slug.split('/').at(-1).replace(MARKDOWN_RE, '').replace(/-/g, ' ');
 }
 
 const WIKILINK_RE = /!?\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|[^\]]*)?\]\]/g;
@@ -205,9 +224,11 @@ export function noteAssets(md) {
 /**
  * Every page a note links to, once each: its wikilinks as linkName gives them
  * ("Launch-Plan", "plugins/Backlinks"), and its Markdown links to pages here (pageHref,
- * from where the note lives: `path`). Links in code, to images and to tags don't count.
+ * from where the note lives: `path`, under `root`). A concept's path fields that name a
+ * page (`superseded_by`, a source in its bundle; OKF §6.4) are links too. Links in code, to
+ * images and to tags don't count.
  */
-export function noteLinks(md, { path = '' } = {}) {
+export function noteLinks(md, { path = '', root = '' } = {}) {
   const body = withoutCode(parseFrontmatter(md).body);
   const out = new Set();
   for (const m of body.matchAll(WIKILINK_RE)) {
@@ -217,7 +238,13 @@ export function noteLinks(md, { path = '' } = {}) {
       out.add(names.length === 1 ? names[0] : JSON.stringify(names));
     }
   }
-  for (const m of body.matchAll(MD_LINK_RE)) out.add(pageHref(m[1], path)?.name);
+  const add = (href) => {
+    const page = pageHref(href, path, root);
+    if (page) out.add(page.alt ? JSON.stringify([page.name, page.alt]) : page.name);
+  };
+  for (const m of body.matchAll(MD_LINK_RE)) add(m[1]);
+  const data = frontmatter(md);
+  if (conceptType(data, path)) for (const value of pathFields(data)) add(value);
   return [...out].filter(Boolean);
 }
 
@@ -237,11 +264,23 @@ export const ASSET_RE = /\.(png|jpe?g|gif|webp|avif|svg|pdf)$/i;
  * Markdown → HTML. `resolve(name)` → { url, exists } finds pages; `asset(name)` →
  * { src, mime } finds images/PDFs (src may be a data: URI). Missing pages render as
  * dashed "not yet written" links, like Quartz; missing images as a muted note. Markdown
- * links to pages go to their page's URL, read from where the note lives (`path`, see
- * pageHref), so "../finance/profile.md" works as it does in the folder it came from.
+ * links to pages go to their page's URL, read from where the note lives (`path`, under
+ * `root`: see pageHref), so "../finance/profile.md" and "/finance/profile.md" work as they
+ * do in the folder it came from. Footnotes ([^label] and "[^label]: text") are numbered
+ * and listed at the end; one whose label is the `id` of a frontmatter source links to it.
  */
-export function renderMarkdown(md, { resolve = () => null, asset = () => null, title, path = '' } = {}) {
+export function renderMarkdown(md, { resolve = () => null, asset = () => null, title, path = '', root = '' } = {}) {
   let { body } = parseFrontmatter(md);
+  const pageUrlOf = (href) => {
+    const page = pageHref(href, path, root);
+    if (!page) return null;
+    const hit = resolve(page.name) ?? (page.alt ? resolve(page.alt) : null);
+    return (hit?.url ?? pageUrl(page.name)) + page.hash;
+  };
+  // Footnotes: the labels defined anywhere in the note, the order they are first cited in,
+  // and each definition's HTML once drawn.
+  const notes = { defined: new Set(), cited: [], html: new Map() };
+  const noteId = (label) => headingId(label);
   // Notes often open with their title as a # heading; the page already shows the title.
   const first = body.match(/^\s*#\s+(.+?)\s*#*\s*(?:\r?\n|$)/);
   if (title && first && first[1].trim().toLowerCase() === title.trim().toLowerCase()) body = body.slice(first[0].length);
@@ -283,6 +322,41 @@ export function renderMarkdown(md, { resolve = () => null, asset = () => null, t
         },
         renderer(t) { return `<mark>${this.parser.parseInline(t.tokens)}</mark>`; },
       },
+      {
+        // "[^label]: text", with indented lines continuing it. Drawn at the end of the note.
+        name: 'footnoteDef',
+        level: 'block',
+        start: (src) => src.match(/^ {0,3}\[\^[^\]\s]+\]:/m)?.index,
+        tokenizer(src) {
+          const m = src.match(/^ {0,3}\[\^([^\]\s]+)\]:[ \t]*([^\n]*(?:\n(?: {2,}|\t)[^\n]+)*)(?:\n+|$)/);
+          if (!m) return undefined;
+          notes.defined.add(m[1]);
+          const token = { type: 'footnoteDef', raw: m[0], label: m[1], tokens: [] };
+          this.lexer.inline(m[2].replace(/\n[ \t]+/g, ' ').trim(), token.tokens);
+          return token;
+        },
+        renderer(t) {
+          if (!notes.html.has(t.label)) notes.html.set(t.label, this.parser.parseInline(t.tokens));
+          return '';
+        },
+      },
+      {
+        name: 'footnoteRef',
+        level: 'inline',
+        start: (src) => src.indexOf('[^'),
+        tokenizer(src) {
+          const m = src.match(/^\[\^([^\]\s]+)\]/);
+          // Blocks are read before inline text, so every definition is known by now.
+          if (m && notes.defined.has(m[1])) return { type: 'footnoteRef', raw: m[0], label: m[1] };
+          return undefined;
+        },
+        renderer(t) {
+          const first = !notes.cited.includes(t.label);
+          if (first) notes.cited.push(t.label);
+          const n = notes.cited.indexOf(t.label) + 1, id = noteId(t.label);
+          return `<sup class="footnote-ref"><a href="#fn-${esc(id)}"${first ? ` id="fnref-${esc(id)}"` : ''} aria-label="Footnote ${n}">${n}</a></sup>`;
+        },
+      },
     ],
     renderer: {
       // Relative images point at uploaded assets, found by file name.
@@ -295,8 +369,7 @@ export function renderMarkdown(md, { resolve = () => null, asset = () => null, t
       },
       // A link to a page here goes to that page's URL (the default renderer draws it).
       link(token) {
-        const page = pageHref(token.href, path);
-        if (page) token.href = (resolve(page.name)?.url ?? pageUrl(page.name)) + page.hash;
+        token.href = pageUrlOf(token.href) ?? token.href;
         return false;
       },
       // Code blocks get the same highlighting as notebook code (src/highlight.js).
@@ -326,7 +399,20 @@ export function renderMarkdown(md, { resolve = () => null, asset = () => null, t
       },
     },
   });
-  return marked.parse(body);
+  const html = marked.parse(body);
+  if (!notes.cited.length) return html;
+  // A footnote labelled with a source's id is that source's (OKF §5.1): it links to it.
+  const sources = new Map((concept(frontmatter(md) ?? {}, { path })?.sources ?? []).filter((s) => s.id).map((s) => [s.id, s]));
+  const sourceLink = (label) => {
+    const src = sources.get(label);
+    const url = src && (/^https?:\/\//i.test(src.resource) ? src.resource : pageUrlOf(src.resource));
+    return url ? ` <a class="footnote-source" href="${esc(url)}"${/^https?:/i.test(url) ? ' rel="noopener noreferrer"' : ''}>source</a>` : '';
+  };
+  const items = notes.cited.map((label) => {
+    const id = noteId(label);
+    return `<li id="fn-${esc(id)}">${notes.html.get(label) ?? ''}${sourceLink(label)} <a class="footnote-back" href="#fnref-${esc(id)}" aria-label="Back to the text">↩</a></li>`;
+  });
+  return `${html}<section class="footnotes" aria-label="Footnotes"><ol>${items.join('')}</ol></section>\n`;
 
   // An embedded image (sized by "800" or "800x600" after the pipe), or a link to a PDF.
   function assetHtml(name, alias, embed, imgTitle) {

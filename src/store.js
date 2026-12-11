@@ -13,12 +13,13 @@ import {
   DEFAULT_TEAM_CREATION, TEAM_CREATION, TEAM_NAME, TEAM_ROLES, VIEW_REPORT_DAYS, VISIBILITIES,
   RECENT_KEPT, RECENT_SHOWN,
 } from './config.js';
-import { isPagePath, pageUrl, parentPath, validatePath } from './paths.js';
+import { encodePath, isPagePath, pageUrl, parentPath, validatePath } from './paths.js';
 import { ACTIVE, NONE, PURGED, TRASHED, transition } from './lifecycle.js';
 import { typeDefinition, typedContent } from './types.js';
 import {
-  assetPaths, indexFolder, isMarkdown, linkCandidates, pageNameKey, noteAssets, noteLines, noteLinks, noteTags, noteTitle, parseFrontmatter, renderMarkdown,
+  assetPaths, indexFolder, isMarkdown, linkCandidates, pageNameKey, noteAssets, noteLines, noteLinks, noteSlug, noteTags, noteTitle, pageHref, parseFrontmatter, publishedRoot, renderMarkdown, safeDecode,
 } from './markdown.js';
+import { bundleInfo, bundleRole, conceptType, frontmatter, indexSections } from './okf.js';
 import { isNotebook, markdownCells, notebookMarkdown, parseNotebook } from './notebook.js';
 import {
   ApiError, HIT, Vocabulary, bracketHits, excerpts, expansions, extractLines, extractLinks, extractText, ftsMatch, metaContent, queryWords, scriptText,
@@ -28,9 +29,10 @@ import {
 /**
  * What a page says about itself, for HTML and Markdown alike: title, description,
  * category, tags it declares, its searchable text, and the pages it links to (a note's
- * Markdown links are read from where it lives, `path`).
+ * Markdown links are read from where it lives, `path`, under `root`: see pageHref). A note
+ * whose frontmatter names a `type` is a concept (src/okf.js), and `conceptType` is that type.
  */
-export function pageMeta(slug, text, { path = slug } = {}) {
+export function pageMeta(slug, text, { path = slug, root = '' } = {}) {
   if (isNotebook(slug)) {
     // Title, tags and description: frontmatter cell, else notebook metadata; else the first
     // # heading of a Markdown cell, else the file name.
@@ -45,7 +47,7 @@ export function pageMeta(slug, text, { path = slug } = {}) {
       category: normalizeTag(data.category) || tags[0] || '',
       tags,
       body: extractText(renderMarkdown(md)).body,
-      links: noteLinks(markdownCells(nb), { path }),
+      links: noteLinks(markdownCells(nb), { path, root }),
       assets: noteAssets(markdownCells(nb)),
       aliases: (Array.isArray(data.aliases) ? data.aliases : data.aliases ? [data.aliases] : []).map((x) => String(x).trim()).filter(Boolean),
       draft: data.draft === true || data.publish === false,
@@ -61,7 +63,8 @@ export function pageMeta(slug, text, { path = slug } = {}) {
       category: normalizeTag(data.category) || tags[0] || '',
       tags,
       body: extractText(renderMarkdown(text)).body,
-      links: noteLinks(text, { path }),
+      links: noteLinks(text, { path, root }),
+      conceptType: conceptType(frontmatter(text) ?? data, path),
       assets: noteAssets(text),
       aliases: (Array.isArray(data.aliases) ? data.aliases : data.aliases ? [data.aliases] : []).map((x) => String(x).trim()).filter(Boolean),
       draft: data.draft === true || data.publish === false,
@@ -355,7 +358,7 @@ const SEARCH_INDEX_VERSION = '3'; // 3: prefix indexes; script text, aliases and
 // worked out on every change (link_targets), Markdown links read from where a note lives,
 // and the images and PDFs each page shows (asset_refs); 3 (0.10.1), a folder's name means
 // its index note, and a "/pages/" link to something no page could be called isn't kept.
-const LINKS_VERSION = '3';
+const LINKS_VERSION = '4'; // 4: a link from the top of a note's folder, and a concept's path fields
 // Columns added after the first release, per table: [name, definition, backfill SQL].
 // Applied on startup if missing, so older databases upgrade in place.
 const ADDED_COLUMNS = {
@@ -389,6 +392,11 @@ const ADDED_COLUMNS = {
     ['path', "TEXT NOT NULL DEFAULT ''"],
     // 1 while the page's latest version is a type page: a user's own page type (see types.js).
     ['is_type', 'INTEGER NOT NULL DEFAULT 0'],
+    // Open Knowledge Format: the `type` a note's frontmatter names ('' for a page that isn't a
+    // concept), and what the page is to the bundle it was synced with ('concept', 'index',
+    // 'log' or 'file'; '' for a page that wasn't synced as part of one). See src/okf.js.
+    ['concept_type', "TEXT NOT NULL DEFAULT ''"],
+    ['okf', "TEXT NOT NULL DEFAULT ''"],
     ['name_key', "TEXT NOT NULL DEFAULT ''",
       "UPDATE artifacts SET name_key = lower(CASE WHEN slug LIKE '%.markdown' THEN substr(slug, 1, length(slug) - 9) WHEN slug LIKE '%.html' THEN substr(slug, 1, length(slug) - 5) WHEN slug LIKE '%.htm' OR slug LIKE '%.md' THEN substr(slug, 1, length(slug) - (CASE WHEN slug LIKE '%.htm' THEN 4 ELSE 3 END)) ELSE slug END)"],
   ],
@@ -528,6 +536,8 @@ export function summary(a, viewerId = null, teams = NO_TEAMS) {
     title: a.title,
     description: a.description,
     category: a.category,
+    concept_type: a.concept_type || '',
+    okf: a.okf || '',
     state: a.state,
     visibility: a.visibility,
     team: a.team ?? null,
@@ -630,6 +640,7 @@ export class Store {
       });
     }
     this.ensureSearchIndex(); // after the tags: they're searchable
+    this.ensureConceptTypes();
     this.ensureLinks();
     this.ensureAssetGrants();
     this.dataVersion = this.db.transaction ? null : this.one('PRAGMA data_version').data_version;
@@ -665,11 +676,27 @@ export class Store {
       this.db.exec('DELETE FROM links; DELETE FROM link_targets; DELETE FROM link_names; DELETE FROM asset_refs;');
       const rows = this.all('SELECT a.id, a.slug, a.path, v.base_path, v.html FROM artifacts a JOIN versions v ON v.artifact_id = a.id AND v.n = a.latest_version');
       for (const r of rows) {
-        const meta = pageMeta(r.slug, Buffer.from(r.html).toString('utf8'), { path: r.base_path || r.path || r.slug });
+        const path = r.base_path || r.path || r.slug;
+        const meta = pageMeta(r.slug, Buffer.from(r.html).toString('utf8'), { path, root: publishedRoot(path, r.path) });
         this.setLinks(r.id, meta.links);
         this.setAssetRefs(r.id, meta.assets);
       }
       for (const [k, v] of [['links_resolved', LINKS_VERSION], ['links_index', '1'], ['links_upto', String(newest)]]) this.setSetting(k, v);
+    });
+  }
+
+  /** Once, for notes published before concept types were kept: read each note's `type` from its latest version. */
+  ensureConceptTypes() {
+    if (this.setting('concept_types') === '1') return;
+    this.tx(() => {
+      const rows = this.all('SELECT a.id, a.slug, v.base_path, v.html FROM artifacts a JOIN versions v ON v.artifact_id = a.id AND v.n = a.latest_version'
+        + " WHERE a.slug LIKE '%.md' OR a.slug LIKE '%.markdown'");
+      for (const r of rows) {
+        const text = Buffer.from(r.html).toString('utf8');
+        const type = conceptType(frontmatter(text) ?? parseFrontmatter(text).data, r.base_path || r.slug);
+        if (type) this.run('UPDATE artifacts SET concept_type = ? WHERE id = ?', type, r.id);
+      }
+      this.setSetting('concept_types', '1');
     });
   }
 
@@ -1538,7 +1565,7 @@ export class Store {
    * `renameFrom`: the uploader's page that this is, renamed in case only (sync sends it).
    * `create`: refuse if a page of this name exists (duplicate or typed-page creation).
    */
-  putVersion(userId, slug, doc, { title, note = '', visibility, team, newVisibility, base, source, nameKey, path, renameFrom, basePath, bundle, restoreFilesFrom, typePin, draft, create = false } = {}) {
+  putVersion(userId, slug, doc, { title, note = '', visibility, team, newVisibility, base, source, nameKey, path, renameFrom, basePath, bundle, restoreFilesFrom, typePin, draft, okf, create = false } = {}) {
     validatePath(slug);
     if (this.oldAddress(slug)) throw new ApiError(409, 'this address has moved; fetch the current page address before publishing');
     if (visibility != null && !VISIBILITIES.includes(visibility)) {
@@ -1598,8 +1625,10 @@ export class Store {
       }
       const state = transition(a ? a.state : NONE, a ? 'update' : 'create');
       const authoredPath = basePath || (source && a?.source === source && a.path === path ? this.versionBase(a) : slug.includes('/') ? slug : path ?? a?.path ?? slug);
-      const meta = pageMeta(slug, text, { path: authoredPath });
+      const meta = pageMeta(slug, text, { path: authoredPath, root: publishedRoot(authoredPath, path ?? a?.path) });
       const { title: htmlTitle, body, description, category } = meta;
+      // A page of a bundle stays one through versions made any other way (an edit, a restore).
+      const okfRole = okf ?? !!a?.okf ? bundleRole(authoredPath, { type: meta.conceptType }) : '';
       const grants = [];
       for (const name of meta.assets) {
         if (!a || a.owner_id === userId) { grants.push(name); continue; }
@@ -1653,6 +1682,7 @@ export class Store {
       const isType = meta.kind === 'html' && typeDefinition(doc) ? 1 : 0;
       if (isType !== (a?.is_type ?? 0)) this.run('UPDATE artifacts SET is_type = ? WHERE id = ?', isType, id);
       if (path != null) this.run('UPDATE artifacts SET path = ? WHERE id = ?', path, id);
+      this.run('UPDATE artifacts SET concept_type = ?, okf = ? WHERE id = ?', meta.conceptType ?? '', okfRole, id);
       // The bare name [[wikilinks]] find it by: what sync says, else the name without its
       // extension. Kept when not given, so a version from `put` or a restore keeps sync's.
       if (nameKey || !a) this.run('UPDATE artifacts SET name_key = ? WHERE id = ?', (nameKey || pageNameKey(slug)).toLowerCase(), id);
@@ -1876,11 +1906,11 @@ export class Store {
    * `snippets` results a snippet (default: all of them), and with `excerpts` up to that
    * many longer passages each. `any`: pages with any of the words, not only those with all.
    */
-  list(viewerId, { q, any = false, state = ACTIVE, limit = 50, offset = 0, owner, team, category, source, sort, snippets = limit, excerpts: passages = 0, folder, recursive = true, pinnedFirst = true } = {}, parsedWords) {
+  list(viewerId, { q, any = false, state = ACTIVE, limit = 50, offset = 0, owner, team, category, conceptType: type, listed = false, source, sort, snippets = limit, excerpts: passages = 0, folder, recursive = true, pinnedFirst = true } = {}, parsedWords) {
     validateSort(sort, q);
     const ranked = q && (!sort || sort === SEARCH_SORT);
     const reads = this.readsTeams(viewerId); // once for the whole list, not per page
-    const [where, args] = this.listFilter(viewerId, { state, owner, team, category, source, folder, recursive });
+    const [where, args] = this.listFilter(viewerId, { state, owner, team, category, conceptType: type, listed, source, folder, recursive });
     if (!q) {
       return this.all(`${SELECT} WHERE ${where} ORDER BY ${pinnedFirst ? `${PINNED_FIRST}, ` : ''}${SORT_ORDER[sort || 'updated']} LIMIT ? OFFSET ?`, ...args, limit, offset)
         .map((r) => summary(r, viewerId, reads));
@@ -2020,7 +2050,7 @@ export class Store {
   }
 
   /** Which pages a list() may give: the SQL condition on `a` (and its owner, `u`) and its values. */
-  listFilter(viewerId, { state = ACTIVE, owner, team, category, source, folder, recursive = true } = {}) {
+  listFilter(viewerId, { state = ACTIVE, owner, team, category, conceptType: type, listed = false, source, folder, recursive = true } = {}) {
     if (folder != null) validatePath(folder, { folder: true });
     let where, args;
     if (state === TRASHED) [where, args] = ['a.state = ? AND a.owner_id = ?', [TRASHED, viewerId ?? -1]];
@@ -2030,6 +2060,10 @@ export class Store {
     if (source) { where += ' AND a.source = ? AND a.owner_id = ?'; args.push(source, viewerId ?? -1); } // your synced pages
     // ?category= is the older name for a tag filter; both match a page's tags.
     if (category) { where += ' AND EXISTS (SELECT 1 FROM tags t WHERE t.artifact_id = a.id AND t.tag = ?)'; args.push(category); }
+    // A concept's type, as its frontmatter writes it (case aside).
+    if (type) { where += ' AND lower(a.concept_type) = ?'; args.push(type.toLowerCase()); }
+    // What a folder's cards list: not a bundle's index.md (the folder page shows it) or log.md.
+    if (listed) where += " AND a.okf NOT IN ('index', 'log')";
     if (folder != null) {
       const [inFolder, params] = this.#folderFilter(folder, recursive);
       where += ` AND ${inFolder}`; args.push(...params);
@@ -2062,12 +2096,15 @@ export class Store {
   /**
    * The links this viewer sees, worked out once per change to the site: every page they can
    * see (active), and each link on those pages going to the best page it may mean that they
-   * can see (link_targets). Edges are distinct, none from a page to itself.
+   * can see (link_targets). Edges are distinct, none from a page to itself. In a knowledge
+   * bundle only concepts link (OKF §6.4): a link from or to its index.md, log.md or a file
+   * that isn't a concept is a way to get around, not a relationship, so it makes no edge.
    */
   linkGraph(viewerId) {
     return this.cached(`links:${viewerId ?? ''}`, () => {
-      const pages = this.all(`SELECT a.id, a.slug, a.title, a.category, ${TAGS} FROM artifacts a`
+      const all = this.all(`SELECT a.id, a.slug, a.title, a.category, a.concept_type, a.okf, ${TAGS} FROM artifacts a`
         + ` WHERE a.state = 'active' AND ${CAN_READ} ORDER BY a.id`, ...viewerArgs(viewerId));
+      const pages = all.filter((p) => !p.okf || p.okf === 'concept');
       const ids = new Set(pages.map((p) => p.id));
       const best = new Map(); // "from_id link" → [rank, from_id, target_id]
       for (const r of this.all('SELECT from_id, to_slug, target_id, rank FROM link_targets')) {
@@ -2096,13 +2133,16 @@ export class Store {
         linksOut.set(source, (linksOut.get(source) || 0) + 1);
         linksIn.set(target, (linksIn.get(target) || 0) + 1);
       }
-      return { edges: all, nodes: pages.map((n) => ({ id: n.id, slug: n.slug, title: n.title, category: n.category, url: pageUrl(n.slug),
+      return { edges: all, nodes: pages.map((n) => ({ id: n.id, slug: n.slug, title: n.title, category: n.category, type: n.concept_type || undefined, url: pageUrl(n.slug),
         links_in: linksIn.get(n.id) || 0, links_out: linksOut.get(n.id) || 0, tags: n.tags_csv ? n.tags_csv.split(',').sort() : [] })) };
     });
     let focusId = null;
     if (focus) {
       // A local graph: the page plus everything within `depth` links of it, either direction.
-      focusId = this.readable(focus, viewerId).id;
+      const page = this.readable(focus, viewerId);
+      focusId = page.id;
+      // A bundle's index.md or log.md has no links of its own: it stands alone in its graph.
+      if (!nodes.some((n) => n.id === focusId)) nodes = [...nodes, { id: page.id, slug: page.slug, title: page.title, category: page.category, url: pageUrl(page.slug), links_in: 0, links_out: 0, tags: [] }];
       const near = new Map();
       for (const { source, target } of edges) for (const [x, y] of [[source, target], [target, source]]) (near.get(x) ?? near.set(x, []).get(x)).push(y);
       const keep = new Set([focusId]);
@@ -2131,7 +2171,7 @@ export class Store {
     const found = [];
     for (let i = 0; i < want.length; i += 90) {
       const part = want.slice(i, i + 90); // leave room for the viewer (bound three times) within Cloudflare's 100 bindings
-      found.push(...this.all(`SELECT a.id, a.slug, a.title, a.description, ${TAGS} FROM artifacts a`
+      found.push(...this.all(`SELECT a.id, a.slug, a.title, a.description, a.concept_type, ${TAGS} FROM artifacts a`
         + ` WHERE a.slug IN (${part.map(() => '?').join(',')}) AND a.state = 'active' AND ${CAN_READ}`,
       ...part, ...viewerArgs(viewerId)));
     }
@@ -2142,7 +2182,7 @@ export class Store {
       let text = (r.body || '').replace(/\s+/g, ' ').trim();
       if (r.description && text.startsWith(r.description)) text = text.slice(r.description.length).trim();
       if (text.startsWith(r.title)) text = text.slice(r.title.length).trim(); // the page's own heading
-      out[r.slug] = { title: r.title, description: r.description, tags: r.tags_csv ? r.tags_csv.split(',').sort() : [],
+      out[r.slug] = { title: r.title, description: r.description, ...(r.concept_type ? { type: r.concept_type } : {}), tags: r.tags_csv ? r.tags_csv.split(',').sort() : [],
         text: text.length > PREVIEW_CHARS ? `${text.slice(0, PREVIEW_CHARS).replace(/\s+\S*$/, '')}…` : text };
     }
     return out;
@@ -2150,9 +2190,54 @@ export class Store {
 
   /** Every page this viewer can see, lightly: what the explorer sidebar lists. */
   explorer(viewerId) {
-    return this.cached(`explorer:${viewerId ?? ''}`, () => this.all("SELECT a.slug, a.title, a.path, EXISTS (SELECT 1 FROM moves m WHERE m.artifact_id = a.id) AS moved FROM artifacts a WHERE a.state = 'active'"
+    return this.cached(`explorer:${viewerId ?? ''}`, () => this.all("SELECT a.slug, a.title, a.path, a.okf, EXISTS (SELECT 1 FROM moves m WHERE m.artifact_id = a.id) AS moved FROM artifacts a WHERE a.state = 'active'"
       + ` AND ${CAN_READ} ORDER BY lower(a.title)`, ...viewerArgs(viewerId))
-      .map((r) => ({ slug: r.slug, title: r.title, path: this.presentationPath(r), url: pageUrl(r.slug) })));
+      .map((r) => ({ slug: r.slug, title: r.title, path: this.presentationPath(r), url: pageUrl(r.slug), ...(r.okf ? { okf: r.okf } : {}) })));
+  }
+
+  /**
+   * The concept types in use among the pages a list() with these filters would give, with
+   * counts, most used first: what a folder or the home page offers to filter by.
+   */
+  conceptTypes(viewerId, filters = {}) {
+    const [where, args] = this.listFilter(viewerId, { ...filters, conceptType: undefined });
+    return this.all(`SELECT a.concept_type AS type, COUNT(*) AS count FROM artifacts a JOIN users u ON u.id = a.owner_id WHERE ${where} AND a.concept_type != ''`
+      + ' GROUP BY a.concept_type ORDER BY COUNT(*) DESC, a.concept_type', ...args).map((r) => ({ type: r.type, count: Number(r.count) }));
+  }
+
+  /**
+   * A folder's own index.md and log.md when they came with a knowledge bundle (OKF §8, §9),
+   * as this viewer sees them: { index, log }, either null. `index` is the listing the file
+   * is: its title and description, what a bundle-root index says of the bundle (`bundle`),
+   * and its `sections` of entries, each link going to the page or folder it means for this
+   * viewer (`href` null when there is no such page yet). `log` is where the history is.
+   */
+  folderFiles(folder, viewerId) {
+    const [where, args] = this.listFilter(viewerId, { folder, recursive: false });
+    const rows = this.all(`${SELECT} WHERE ${where} AND a.okf IN ('index', 'log')`, ...args);
+    const light = (a) => ({ slug: a.slug, title: a.title, url: pageUrl(a.slug) });
+    const log = rows.find((r) => r.okf === 'log'), idx = rows.find((r) => r.okf === 'index');
+    if (!idx) return { index: null, log: log ? light(log) : null };
+    const text = this.version(idx, idx.latest_version).toString('utf8');
+    const path = this.versionBase(idx), root = publishedRoot(path, idx.path);
+    const target = (href) => {
+      if (/^https?:\/\//i.test(href)) return href;
+      if (/^[a-z][a-z0-9+.-]*:|^\/\//i.test(href)) return null; // no other scheme is a link here
+      const page = pageHref(href, path, root);
+      if (page) {
+        const hit = this.linkTarget(page.name, viewerId) ?? (page.alt ? this.linkTarget(page.alt, viewerId) : null);
+        return hit ? pageUrl(hit.slug) + page.hash : null;
+      }
+      if (!href.endsWith('/')) return null;
+      // A subdirectory: from the top of the bundle, or from this folder.
+      const parts = href.startsWith('/') ? (root ? root.split('/') : []) : path.split('/').slice(0, -1);
+      for (const p of safeDecode(href).split('/')) { if (p === '..') parts.pop(); else if (p && p !== '.') parts.push(noteSlug(p)); }
+      const dir = parts.filter(Boolean).join('/');
+      try { return dir && this.folder(dir, viewerId) ? `/${encodePath(dir)}/` : null; } catch { return null; }
+    };
+    const data = frontmatter(text);
+    const sections = indexSections(text).map((s) => ({ heading: s.heading, items: s.items.map((it) => (it.href ? { ...it, href: target(it.href) } : it)) }));
+    return { index: { ...light(idx), description: idx.description, bundle: bundleInfo(data), sections }, log: log ? light(log) : null };
   }
 
   /** Categories in use among pages this viewer can see, with counts. */

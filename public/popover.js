@@ -28,20 +28,27 @@ function build(p, href) {
   h.target = '_top';
   h.textContent = p.title;
   el.append(h);
-  if (p.tags.length) {
+  if (p.tags.length || p.type) {
     const t = document.createElement('p');
     t.className = 'pop-tags';
-    t.textContent = p.tags.map((x) => `#${x}`).join('  ');
+    t.textContent = [p.type, ...p.tags.map((x) => `#${x}`)].filter(Boolean).join('  ');
     el.append(t);
   }
   const body = p.html ? clean(p.html) : null;
+  // A concept says what it is in one sentence (its description): that leads, before the note itself.
+  if (p.type && p.description) {
+    const lead = document.createElement('p');
+    lead.className = 'pop-lead';
+    lead.textContent = p.description;
+    el.append(lead);
+  }
   if (body?.childNodes.length) {
     const div = document.createElement('div');
     div.className = 'pop-body';
     div.append(body);
     el.append(div);
   } else {
-    for (const text of [p.description, p.text].filter(Boolean)) {
+    for (const text of [p.type ? '' : p.description, p.text].filter(Boolean)) {
       const para = document.createElement('p');
       para.textContent = text;
       el.append(para);

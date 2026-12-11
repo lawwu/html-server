@@ -16,6 +16,16 @@ couldn't be migrated would be a major version.
 - **Changed in `GET /api/recent`:** `added` is now everyone's newest pages, and your own moved to `added_by_you`. It also returns `pinned`, each viewed page has `viewed_at`, the default `limit` is 5, and the most is 200.
 - **Removed: the Graph page** (`/graph`) and its link in the top bar. The small graph beside a note or a framed page stays, and its button still opens the graph of every page over the current one. Backlinks and `GET /api/graph` are unchanged.
 - **Fixed:** the Stats page's Recent uploads chart was laid out as a grid since 0.27.0, by a style meant for the home page's recent lists.
+- **Knowledge bundles: the Open Knowledge Format.** A folder of Markdown concepts in the [Open Knowledge Format](https://okf.md/) (v0.3), such as an exported data catalog, is read as one. See [Knowledge bundles](guide/okf.md), which also lists what isn't handled.
+  - `sync` recognises a bundle by the `okf_version` in its root `index.md`, or with `--okf`.
+  - A note whose frontmatter names a `type` shows it as a badge, with its `description`, its `resource` as a link, `status`, `superseded_by`, its sources, and how far to trust it: human-reviewed, machine-confirmed or unverified, from the checks made since it last changed, and stale once past `stale_after`.
+  - **Type is a filter.** Folders and the home page offer the types in use, and `?concept_type=` narrows `/api/artifacts` and `/api/search` (`search --concept-type`, `concept_type` on `search_pages`). Results, cards, graph nodes and hover previews carry the type; pages answer `concept_type` and `okf`.
+  - **`index.md` is its folder's listing:** the folder page shows its sections and entries above the cards, and links `log.md` as the update log. Neither is a card, and in a bundle only concepts make backlinks and graph edges.
+  - The path fields `superseded_by` and a source's `resource` are links for backlinks and the graph.
+  - `[^label]` footnotes are drawn in every note, numbered and listed at its end.
+  - The server adds `concept_type` and `okf` columns on startup and reads each note's type once. A bundle synced before this is uploaded once more on its next sync, as new versions with the same text.
+- **Fixed: a link from the top of a synced folder under `--folder`.** `/tables/orders.md` in a note synced with `--folder catalog` went to `/tables/orders.md` on the server, not `/catalog/tables/orders.md`, and made no backlink. It is now read from the top of the folder it was synced from, then as an address here. Links are read again once on startup.
+- **Fixed:** a note in a folder with no title and no heading was titled with its folders (`metrics/net revenue`); it is now `net revenue`.
 
 ## 0.27.0 (2026-12-09)
 

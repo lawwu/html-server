@@ -30,6 +30,10 @@ HTML Server publishes pages, keeps their versions, and links them into a shared 
 
 **Sync**: Reconciliation of a source folder with its published pages and assets. A dry run previews changes; pruning moves missing pages from that source into the trash.
 
+**Concept**: A Markdown note whose frontmatter names its `type`, as the Open Knowledge Format defines it. The type is shown on the page and filters lists and search. Not a page type.
+
+**Knowledge bundle**: A source folder in the Open Knowledge Format: concepts, with an `index.md` that lists each folder and a `log.md` that records its changes. Those two are never concepts, and only concepts make backlinks and graph edges.
+
 **Page bar**: The site's one slim bar over an HTML page opened on its own: the page's name with its menu, whose it is, comments and Share. Trusted site chrome; the page under it is sandboxed and can't reach it.
 
 **Page data**: What an HTML page keeps of what its readers do, by key, in three scopes: a reader's own (mine), every reader's own read by all (each), and one value for everyone (shared). It belongs to the page, not to a version.
