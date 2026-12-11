@@ -239,6 +239,14 @@ CREATE TABLE IF NOT EXISTS user_pins (
     at REAL NOT NULL,
     PRIMARY KEY (user_id, artifact_id)
 );
+-- The pages people gave a heart: one each a page, and everyone who may read the page sees how many.
+CREATE TABLE IF NOT EXISTS hearts (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    artifact_id INTEGER NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
+    at REAL NOT NULL,
+    PRIMARY KEY (user_id, artifact_id)
+);
+CREATE INDEX IF NOT EXISTS hearts_by_page ON hearts (artifact_id);
 -- How a version was made, as whoever published it said: the prompt, the model, the tool, the
 -- skills it used, and a trace page of the whole session. Shown to whoever may read the page; nothing checks it.
 CREATE TABLE IF NOT EXISTS version_made (
@@ -466,7 +474,8 @@ const VIEWS = '(SELECT COUNT(*) FROM views v WHERE v.artifact_id = a.id) AS view
 const TAGS = "(SELECT group_concat(t.tag, ',') FROM tags t WHERE t.artifact_id = a.id) AS tags_csv";
 const PREVIEW_CHARS = 420; // how much of a page a hover preview shows
 const TEAM = '(SELECT tm.name FROM teams tm WHERE tm.id = a.team_id) AS team';
-const PAGE_COLS = `a.*, u.name AS owner, ${TEAM}, ${VIEWS}, ${TAGS}`;
+const HEARTS = '(SELECT COUNT(*) FROM hearts h WHERE h.artifact_id = a.id) AS hearts';
+const PAGE_COLS = `a.*, u.name AS owner, ${TEAM}, ${VIEWS}, ${HEARTS}, ${TAGS}`;
 const SELECT = `SELECT ${PAGE_COLS} FROM artifacts a JOIN users u ON u.id = a.owner_id`;
 const CANDIDATE = 'SELECT a.id, a.slug, a.owner_id, a.state, a.visibility, a.team_id FROM artifacts a'; // what choosing among candidates needs
 // A team's own page is read by the team's members, and by admins (who could join any team anyway).
@@ -488,6 +497,7 @@ const SORT_ORDER = {
   updated: 'a.updated_at DESC, a.id DESC',
   created: 'a.created_at DESC, a.id DESC',
   views: 'views DESC, a.updated_at DESC, a.id DESC', // `views` is the count selected with each page (VIEWS)
+  hearts: 'hearts DESC, a.updated_at DESC, a.id DESC', // counted with each page too (HEARTS)
   title: 'lower(a.title), a.id',
 };
 
@@ -559,6 +569,7 @@ export function summary(a, viewerId = null, teams = NO_TEAMS) {
     created_at: a.created_at,
     updated_at: a.updated_at,
     views: a.views ?? null,
+    hearts: Number(a.hearts ?? 0),
     tags: a.tags_csv ? a.tags_csv.split(',').sort() : [],
     pinned: a.pinned_at != null,
   };
@@ -1964,6 +1975,7 @@ export class Store {
       made: made.get(Number(a.latest_version)) ?? null, // how the latest version was made, if its publisher said
       can_move: a.owner_id === viewerId && a.state === ACTIVE,
       pinned_by_you: this.hasPin(viewerId, a), // the viewer's own pin; `pinned` is featured, for everyone
+      ...this.#hearts(a, viewerId),
       moves: this.all('SELECT old_path, new_path, created_at FROM moves WHERE artifact_id = ? ORDER BY id', a.id),
       can_edit: this.canEdit(a, viewerId), // for the viewer: may they add or restore versions?
       synced: !!a.source, // kept in step with a folder by `sync`: an edit made here is replaced by the next one
@@ -2066,6 +2078,32 @@ export class Store {
     if (on) this.run('INSERT INTO user_pins (user_id, artifact_id, at) VALUES (?, ?, ?) ON CONFLICT(user_id, artifact_id) DO NOTHING', userId, a.id, now());
     else this.run('DELETE FROM user_pins WHERE user_id = ? AND artifact_id = ?', userId, a.id);
     return { slug: a.slug, pinned_by_you: !!on };
+  }
+
+  /**
+   * Give a page a heart, or take yours back: any page you may read, one heart each.
+   * Everyone who may read the page sees how many it has; who gave them isn't shown.
+   */
+  heart(userId, slug, on) {
+    const a = this.readable(slug, userId);
+    if (a.state !== ACTIVE) throw new ApiError(404, 'no such artifact');
+    if (on) this.run('INSERT INTO hearts (user_id, artifact_id, at) VALUES (?, ?, ?) ON CONFLICT(user_id, artifact_id) DO NOTHING', userId, a.id, now());
+    else this.run('DELETE FROM hearts WHERE user_id = ? AND artifact_id = ?', userId, a.id);
+    this.changed(); // lists show the count
+    return { slug: a.slug, ...this.#hearts(a, userId) };
+  }
+
+  #hearts(a, viewerId) {
+    return {
+      hearts: Number(this.one('SELECT COUNT(*) AS n FROM hearts WHERE artifact_id = ?', a.id).n),
+      hearted_by_you: viewerId != null && !!this.one('SELECT 1 AS ok FROM hearts WHERE user_id = ? AND artifact_id = ?', viewerId, a.id),
+    };
+  }
+
+  /** The names of the pages a person gave a heart and may still read. */
+  heartsOf(userId) {
+    return this.all(`SELECT a.slug FROM hearts x JOIN artifacts a ON a.id = x.artifact_id WHERE x.user_id = ? AND a.state = ? AND ${CAN_READ} ORDER BY x.at DESC`,
+      userId, ACTIVE, ...viewerArgs(userId)).map((r) => r.slug);
   }
 
   /** Whether this person pinned the page for themself. */

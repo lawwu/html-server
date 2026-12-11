@@ -120,16 +120,28 @@ export function remixPrompt({ url, title, made }) {
 }
 const REMIX_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15v4M17 17h4"/></svg>';
 /** The "Make it my own" button with the prompt it copies (public/copy.js); nothing where there is no prompt to give. */
-const remixButton = (text, attrs = '') => (text ? `<button type="button" class="copy-source remix" data-copy-source="remix-prompt" ${attrs}title="Copy a prompt that makes your own version of this page">${REMIX_ICON}<span>Make it my own</span></button><script id="remix-prompt" type="application/json">${JSON.stringify(text).replace(/</g, '\\u003c')}</script>` : '');
+const HEART_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.5s-7.5-4.6-7.5-10.4A4.3 4.3 0 0 1 12 7.4a4.3 4.3 0 0 1 7.5 2.7c0 5.8-7.5 10.4-7.5 10.4z"/></svg>';
+/**
+ * The heart on a page: how many it has, and a button that gives or takes back the reader's
+ * own (public/heart.js, which also fills in whether they gave one). Not on a site built as files.
+ */
+const heartButton = (slug, title, count) => (isStaticSite() ? '' : `<button type="button" class="heart" data-slug="${esc(slug)}" aria-pressed="false" title="Give this page a heart">${HEART_ICON}<span class="sr-only">Heart ${esc(title)}</span><span class="heart-count">${count || ''}</span></button>`);
+const remixButton = (text, attrs = '', held = true) => (text ? `<button type="button" class="copy-source remix" data-copy-source="remix-prompt" ${attrs}title="Copy a prompt that makes your own version of this page">${REMIX_ICON}<span>Make it my own</span></button>${held ? `<script id="remix-prompt" type="application/json">${JSON.stringify(text).replace(/</g, '\\u003c')}</script>` : ''}` : '');
+
+/** What a publisher said of how a version was made: the facts, then the prompt. '' when they said nothing. */
+function madeFacts(made) {
+  if (!made) return '';
+  const row = (label, value) => (value ? `<dt>${label}</dt><dd>${value}</dd>` : '');
+  return `${made.prompt ? `<h3>Prompt</h3><pre class="made-prompt">${esc(made.prompt)}</pre>` : ''}
+<dl class="made-facts">${row('Model', esc(made.model ?? ''))}${row('Made in', esc(made.tool ?? ''))}
+${row('Skills', (made.skills ?? []).map((s) => `<span class="tag">${esc(s)}</span>`).join(' '))}
+${row('Whole session', made.trace ? `<a href="${esc(pageUrl(made.trace))}">${esc(made.trace)}</a>` : '')}</dl>`;
+}
 
 /** How a version was made, as its publisher said: the model, the tool, skills, the whole session's trace, and the prompt. */
 function madePanel(a, remix) {
   const made = a.made;
-  const row = (label, value) => (value ? `<dt>${label}</dt><dd>${value}</dd>` : '');
-  const facts = made ? `<dl class="made-facts">${row('Model', esc(made.model ?? ''))}${row('Made in', esc(made.tool ?? ''))}
-${row('Skills', (made.skills ?? []).map((s) => `<span class="tag">${esc(s)}</span>`).join(' '))}
-${row('Whole session', made.trace ? `<a href="${esc(pageUrl(made.trace))}">${esc(made.trace)}</a>` : '')}</dl>
-${made.prompt ? `<h3>Prompt</h3><pre class="made-prompt">${esc(made.prompt)}</pre>` : ''}` : '';
+  const facts = madeFacts(made);
   return `<section class="made" id="made" aria-labelledby="made-h"><h2 id="made-h">How it was made</h2>
 <p class="meta">${made ? `v${a.latest_version}, as whoever published it said. Nothing checks it.` : 'Nobody has said how this page was made.'}</p>
 ${facts}${remix ? `<p class="page-actions">${remixButton(remix)}</p>` : ''}</section>`;
@@ -264,6 +276,7 @@ export function galleryCards(items, q, { base = '/' } = {}) {
   ${tags.length || type ? `<span class="tags">${type}${tags.slice(0, 3).map(chip).join('')}${tags.length > 3 ? `<span class="more">+${tags.length - 3}</span>` : ''}</span>` : ''}</div>
   ${snippet ? `<p class="desc">${snippet}</p>` : ''}
   <p class="meta">${meta}</p>
+  ${i.example ? '' : heartButton(i.slug, i.title, i.hearts)}
 </article>`;
   }).join('\n');
 }
@@ -409,7 +422,7 @@ ${section === 'pages' ? `<div id="bulk" class="bulk" hidden role="region" aria-l
   <button type="button" data-act="move">Move…</button>
   <button type="button" data-act="done" class="ghost">Done</button>
   <p id="bulk-msg" class="bulk-msg"></p>
-</div>` : ''}</main>`, { scripts: isStaticSite() ? [] : ['gallery.js', ...(recent ? ['recent.js'] : [])] });
+</div>` : ''}</main>`, { scripts: isStaticSite() ? [] : ['gallery.js', 'heart.js', ...(recent ? ['recent.js'] : [])] });
 }
 
 /** /stats: headline numbers, then views and uploads over time, top pages, tags, recent changes; for admins, API usage. */
@@ -639,7 +652,7 @@ const noteCss = (fonts = true) => (NOTE_CSS[fonts] ??= ['style.css', 'note.css']
  * that leave the note use target="_top", so they work inside the review page's frame too.
  */
 export function notePage({ slug, title, tags = [], html, backlinks = [], okf = null, updated, version, latest, description, chrome = true, canEmbed = false, embedPinned = false, editable = false,
-  explorer = [], path = '', graph = null, theme = null, sidebar = null, previews = {}, source = null, copyLabel, extra = '', fonts = true, remix = '' }) {
+  explorer = [], path = '', graph = null, theme = null, sidebar = null, previews = {}, source = null, copyLabel, extra = '', fonts = true, remix = '', hearts = 0 }) {
   const S = encodePath(slug);
   const day = updated ? new Date(updated * 1000).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' }) : '';
   const words = html.replace(/<[^>]+>/g, ' ').split(/\s+/).filter(Boolean).length;
@@ -651,7 +664,7 @@ export function notePage({ slug, title, tags = [], html, backlinks = [], okf = n
   const head = `<nav class="breadcrumbs" aria-label="Breadcrumbs">${crumbs(path, title, explorer)}</nav>
 <h1 class="article-title">${esc(title)}</h1>
 <p class="content-meta">${day ? `${esc(day)}, ` : ''}${Math.max(1, Math.round(words / 200))} min read${extra ? ` · ${esc(extra)}` : ''}${versions}</p>
-${source != null ? `<p class="page-actions">${copyButton(copyLabel)} ${remixButton(remix)} ${canEmbed ? embedControl(slug, version, title, embedPinned) : ''} ${isStaticSite() ? '' : `${editable ? `<a href="/review/${S}?edit=1" target="_top">Edit</a> ` : ''}<a href="/review/${S}?move=1" target="_top">Move…</a>`}</p>` : ''}
+${source != null ? `<p class="page-actions">${copyButton(copyLabel)} ${isStaticSite() ? '' : `<a class="heart" href="/history/${S}" target="_top" title="Give this page a heart, on its History">${HEART_ICON}<span class="sr-only">Hearts</span><span class="heart-count">${hearts || ''}</span></a>`} ${remixButton(remix)} ${canEmbed ? embedControl(slug, version, title, embedPinned) : ''} ${isStaticSite() ? '' : `${editable ? `<a href="/review/${S}?edit=1" target="_top">Edit</a> ` : ''}<a href="/review/${S}?move=1" target="_top">Move…</a>`}</p>` : ''}
 ${tags.length ? `<ul class="note-tags">${tags.map((t) => `<li>${tag(t)}</li>`).join('')}</ul>` : ''}${okf ? conceptHead(okf, { description, previews }) : ''}`;
   const toc = [...html.matchAll(/<h([23]) id="([^"]+)">([\s\S]*?)<\/h\1>/g)]
     .map(([, d, id, inner]) => `<li class="d${d}"><a href="#${esc(id)}">${inner.replace(/<[^>]+>/g, '')}</a></li>`);
@@ -735,14 +748,15 @@ export function htmlFramePage({ page, n, pinned = false, canEmbed = false, data 
 <p class="content-meta">${old ? '' : `${esc(day)} · `}v${n}${old ? ` of ${page.latest_version}` : ''} · ${plural(page.views ?? 0, 'view')}
   · <a href="/history/${S}">history</a> · <a href="/review/${S}${old ? `?v=${n}` : ''}">comments</a>
   · <a href="${src}${pinned || old ? '&amp;' : '?'}raw=1">full page ↗</a></p>
-<p class="page-actions"><button type="button" class="copy-source" data-src="/api/artifacts/${S}/versions/${n}">${COPY_ICON}<span>Copy HTML</span></button> ${remixButton(remix)} ${canEmbed ? embedControl(page.slug, n, page.title, pinned) : ''} <a href="/review/${S}?move=1">Move…</a></p>
+<p class="page-actions"><button type="button" class="copy-source" data-src="/api/artifacts/${S}/versions/${n}">${COPY_ICON}<span>Copy HTML</span></button> ${heartButton(page.slug, page.title, page.hearts)} ${remixButton(remix)} ${canEmbed ? embedControl(page.slug, n, page.title, pinned) : ''} <a href="/review/${S}?move=1">Move…</a></p>
 </div>${page.tags.length ? `<ul class="note-tags">${page.tags.map((t) => `<li><a class="tag-link" href="/?category=${encodeURIComponent(t)}">${esc(t)}</a></li>`).join('')}</ul>` : ''}</header>
 <iframe class="page-frame auto" src="${esc(embed)}" title="${esc(page.title)}"${data ? ` data-keeps-data="${esc(page.slug)}"` : ''}${room ? ' data-keeps-room="1"' : ''}></iframe>
 <div class="frame-foot">${graph ? localGraph(graph, page.slug) : ''}${backlinksSection(backlinks)}</div>
-</main>${previewData(previews)}${inlined().popover}${inlined().copy}${FRAME_SCRIPT}`, { scripts: data ? ['data-bridge.js'] : [] });
+</main>${previewData(previews)}${inlined().popover}${inlined().copy}${FRAME_SCRIPT}`, { scripts: ['heart.js', ...(data ? ['data-bridge.js'] : [])] });
 }
 
 const BAR_ICONS = {
+  info: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5M12 7.6v.2"/></svg>',
   home: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11 12 4l8 7v8a1 1 0 0 1-1 1h-4v-6h-6v6H5a1 1 0 0 1-1-1z"/></svg>',
   comment: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-7l-5 4v-4H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z"/></svg>',
   link: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>',
@@ -755,7 +769,7 @@ const BAR_ICONS = {
  * are public/page-bar.js; what the viewer may not do stays hidden until the API says they
  * may. ?raw=1 is the page with nothing of the site's; ?frame=1 puts it in the site's frame.
  */
-export function barPage({ page, n, pinned = false, query = new URLSearchParams(), data = false, room = false, remix = '' }) {
+export function barPage({ page, n, pinned = false, query = new URLSearchParams(), data = false, room = false, remix = '', made = null }) {
   const S = encodePath(page.slug);
   const old = n !== page.latest_version;
   const v = pinned || old ? `v=${n}&amp;` : '';
@@ -767,7 +781,7 @@ export function barPage({ page, n, pinned = false, query = new URLSearchParams()
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(page.title)}</title>${PREFS_HEAD}<link rel="stylesheet" href="/_static/style.css"></head>
-<body class="bar-page" data-slug="${esc(page.slug)}" data-version="${n}" data-latest="${page.latest_version}">
+<body class="bar-page" data-slug="${esc(page.slug)}" data-version="${n}" data-latest="${page.latest_version}"${made?.prompt ? ' data-made' : ''}>
 <header class="page-bar">
 <a class="page-bar-home" href="/" title="All pages" aria-label="All pages">${BAR_ICONS.home}</a>
 <div class="page-bar-menu"><button type="button" id="page-menu-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="page-menu"><span class="page-bar-title">${esc(page.title)}</span>${ICONS.chevron}</button>
@@ -792,6 +806,9 @@ ${item('data-act="trash" class="danger" hidden', 'Move to trash')}
 ${old ? `<a class="page-bar-old" href="/pages/${S}?bar=1">v${n} of ${page.latest_version} · see current</a>` : ''}
 <span class="page-bar-status" role="status"></span>
 ${userMenu({ theme: false })}
+${remixButton(remix, '', false)}
+${heartButton(page.slug, page.title, page.hearts)}
+<button type="button" id="page-about-btn" aria-expanded="false" aria-controls="page-about">${BAR_ICONS.info}<span>About</span></button>
 <button type="button" id="page-comments-btn" aria-expanded="false" aria-controls="page-comments">${BAR_ICONS.comment}<span>Comments</span></button>
 <button type="button" id="page-share-btn" data-act="share">${BAR_ICONS.link}<span>Share</span></button>
 </header>
@@ -802,6 +819,14 @@ ${userMenu({ theme: false })}
   if (location.hash && location.hash !== '#comments') frame.setAttribute('src', frame.getAttribute('src') + location.hash);
   template.replaceWith(frame);
 })()</script>
+<aside id="page-about" aria-labelledby="atitle" hidden>
+<p class="meta">by ${esc(page.owner)} · edited ${new Date(page.updated_at * 1000).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}</p>
+<h2 id="atitle">${esc(page.title)}</h2>
+${page.description ? `<p class="about-desc">${esc(page.description)}</p>` : ''}
+<p class="page-actions">${remixButton(remix, '', false)} ${heartButton(page.slug, page.title, page.hearts)}</p>
+${madeFacts(made)}
+<p class="meta">${made ? `How v${n} was made, as whoever published it said. Nothing checks it. ` : 'Nobody has said how this page was made. '}<a href="/history/${S}#made">History</a></p>
+</aside>
 <aside id="page-comments" aria-labelledby="ctitle" hidden>
 <h2 id="ctitle">Comments</h2><p id="who" class="meta"></p>
 <details id="signin"><summary>Sign in to comment</summary>
@@ -810,7 +835,7 @@ ${userMenu({ theme: false })}
 <form id="new"><textarea id="body" placeholder="Comment on this version" aria-label="Comment"></textarea>
 <p><button>Post</button> <span id="err" class="err"></span></p></form>
 <div id="list"></div></aside></div>
-${BAR_SCRIPT}${inlined().search}${inlined().copy}<script src="/_static/session.js" type="module"></script><script src="/_static/page-bar.js" type="module"></script>${data ? '<script src="/_static/data-bridge.js" type="module"></script>' : ''}</body></html>`;
+${BAR_SCRIPT}${inlined().search}${inlined().copy}<script src="/_static/session.js" type="module"></script><script src="/_static/page-bar.js" type="module"></script><script src="/_static/heart.js" type="module"></script>${data ? '<script src="/_static/data-bridge.js" type="module"></script>' : ''}</body></html>`;
 }
 
 // The bar's half of public/in-frame.js: a link the page follows opens in the tab, on the
@@ -930,6 +955,7 @@ export function historyPage(a, { explorer, remix = '' } = {}) {
 <p class="meta"><a href="/pages/${S}">${esc(a.title)}</a></p>
 <h1>History</h1>
 <p class="meta">${esc(a.slug)} · ${a.versions.length} version${a.versions.length === 1 ? '' : 's'} · owned by ${esc(a.owner)}</p>
+<p class="page-actions">${heartButton(a.slug, a.title, a.hearts)}</p>
 ${madePanel(a, remix)}
 <h2>Versions</h2>
 ${a.versions.length > 1 ? `<form class="compare" action="/review/${S}/changes" method="get">
@@ -938,7 +964,7 @@ ${a.versions.length > 1 ? `<form class="compare" action="/review/${S}/changes" m
   <label><input type="checkbox" name="of" value="source"> HTML source</label> <input type="hidden" name="back" value="1">
   <button>Show changes</button></form>` : ''}
 <div class="scroll"><table class="versions"><thead><tr><th>Version</th><th>Uploaded</th><th>By</th><th>Note</th><th class="num">Size</th><th></th></tr></thead>
-<tbody>${rows}</tbody></table></div>${a.moves?.length ? `<h2>Moves</h2><ul>${a.moves.map((m) => `<li>${esc(when(m.created_at))}: ${esc(m.old_path)} → ${esc(m.new_path)}</li>`).join('')}</ul>` : ''}</main>${inlined().copy}`);
+<tbody>${rows}</tbody></table></div>${a.moves?.length ? `<h2>Moves</h2><ul>${a.moves.map((m) => `<li>${esc(when(m.created_at))}: ${esc(m.old_path)} → ${esc(m.new_path)}</li>`).join('')}</ul>` : ''}</main>${inlined().copy}`, { scripts: isStaticSite() ? [] : ['heart.js'] });
 }
 
 export function reviewPage(slug) {

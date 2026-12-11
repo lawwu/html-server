@@ -159,7 +159,7 @@ export class PageDelivery {
     const linked = [...html.matchAll(/href="\/(?:pages\/)?([^"?#]+)/g)].map((m) => safeDecode(m[1])).concat(backlinks.map((b) => b.slug), okf?.linked ?? []);
     return Buffer.from(notePage({
       okf,
-      slug: page.slug, chrome, latest: page.latest_version, embedPinned: this.#query.has('v'),
+      slug: page.slug, chrome, latest: page.latest_version, embedPinned: this.#query.has('v'), hearts: Number(page.hearts ?? 0),
       canEmbed: page.visibility === 'public' && !this.#sso,
       title: meta.title, description: meta.description, tags: meta.tags, version: n,
       updated: n === page.latest_version ? page.updated_at : null,
@@ -309,7 +309,8 @@ export class PageDelivery {
     const viewer = this.#viewer();
     const n = this.#int('v') ?? a.latest_version;
     const source = this.#store.version(a, n);
-    const bar = barPage({ page: this.#store.summarize(a, viewer), n, pinned: this.#query.has('v'), query: this.#query, ...live(source), remix: this.#remix(a, this.#store.madeFor(a, n, viewer)) });
+    const made = this.#store.madeFor(a, n, viewer);
+    const bar = barPage({ page: this.#store.summarize(a, viewer), n, pinned: this.#query.has('v'), query: this.#query, ...live(source), made, remix: this.#remix(a, made) });
     return this.#opened({ kind: 'site', body: this.#richLink(bar, a, n, source) }, a);
   }
 

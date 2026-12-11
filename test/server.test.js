@@ -1167,7 +1167,7 @@ test('sorting pages: by update, creation, views or title, featured pages first; 
 
   const [s, e] = await req('GET', '/api/artifacts?sort=popular');
   assert.equal(s, 400);
-  assert.match(e.error, /sort must be one of updated, created, views, title/);
+  assert.match(e.error, /sort must be one of updated, created, views, hearts, title/);
   assert.equal((await req('GET', '/api/artifacts?sort=relevance'))[0], 400); // best match needs a query
 
   const [, home] = await req('GET', '/?sort=views');
@@ -3132,4 +3132,49 @@ test("the site's categories: an admin lists them, a page is put in one, and the 
   assert.deepEqual((await mine()).map((c) => c.category), ['guides', 'scratch']);
   assert.ok((await list()).some((c) => c.category === 'tools' && !c.listed && c.count === 1));
   await setList([]);
+});
+
+test('hearts: one each on any page you may read, counted for everyone, and a sort by them', async () => {
+  const fan = store.createUser('heart-fan');
+  await put('hearts/loved.html', '<title>Loved</title><p>x</p>');
+  await put('hearts/plain.html', '<title>Plain</title><p>x</p>');
+  await put('hearts/note.md', '# A note');
+  await req('PUT', '/api/artifacts/hearts/hidden.html?visibility=private', { token: admin, body: '<title>Hidden</title>' });
+  const heart = (name, token, method = 'POST') => req(method, `/api/artifacts/${name}/heart`, { token });
+
+  assert.equal((await heart('hearts/loved.html', null))[0], 401);
+  assert.equal((await heart('hearts/hidden.html', fan))[0], 404);
+  assert.equal((await heart('hearts/nope.html', fan))[0], 404);
+  assert.deepEqual((await heart('hearts/loved.html', fan))[1], { slug: 'hearts/loved.html', hearts: 1, hearted_by_you: true });
+  assert.deepEqual((await heart('hearts/loved.html', fan))[1].hearts, 1); // one each
+  assert.deepEqual((await heart('hearts/loved.html', admin))[1].hearts, 2);
+  await heart('hearts/note.md', fan);
+
+  // A page says how many, and whether the reader gave one; a guest sees the count.
+  const page = async (token) => (await req('GET', '/api/artifacts/hearts/loved.html', { token }))[1];
+  assert.deepEqual([(await page(fan)).hearts, (await page(fan)).hearted_by_you], [2, true]);
+  assert.deepEqual([(await page(null)).hearts, (await page(null)).hearted_by_you], [2, false]);
+  assert.deepEqual((await req('GET', '/api/hearts', { token: fan }))[1], { pages: ['hearts/note.md', 'hearts/loved.html'] });
+  assert.equal((await req('GET', '/api/hearts'))[0], 401);
+
+  // Lists carry the count and can sort by it.
+  const [, listed] = await req('GET', '/api/artifacts?folder=hearts&sort=hearts');
+  assert.deepEqual(listed.map((i) => [i.slug, i.hearts]).slice(0, 3), [['hearts/loved.html', 2], ['hearts/note.md', 1], ['hearts/plain.html', 0]]);
+
+  // The button is on the card, the bar, the framed page and History; a note links to its History.
+  const button = (slug, count) => new RegExp(`<button type="button" class="heart" data-slug="${slug}" aria-pressed="false"[^>]*>.*?<span class="heart-count">${count}</span></button>`);
+  const [, home] = await req('GET', '/?folder=hearts');
+  assert.match(home, button('hearts/loved.html', 2));
+  assert.match(home, button('hearts/plain.html', ''));
+  assert.match(home, /<script src="\/_static\/heart\.js" type="module">/);
+  for (const path of ['/pages/hearts/loved.html?bar=1', '/pages/hearts/loved.html?frame=1', '/history/hearts/loved.html']) {
+    const html = await (await fetch(`${base}${path}`, { headers: { 'user-agent': BROWSER, 'sec-fetch-dest': 'document', 'sec-fetch-site': 'same-origin' } })).text();
+    assert.match(html, button('hearts/loved.html', 2), path);
+    assert.match(html, /_static\/heart\.js/, path);
+  }
+  assert.match((await req('GET', '/pages/hearts/note.md'))[1], /<a class="heart" href="\/history\/hearts\/note\.md" target="_top"[^>]*>.*?<span class="heart-count">1<\/span><\/a>/);
+
+  // Taken back; and a deleted account's hearts go with it.
+  assert.deepEqual((await heart('hearts/loved.html', fan, 'DELETE'))[1], { slug: 'hearts/loved.html', hearts: 1, hearted_by_you: false });
+  assert.deepEqual((await heart('hearts/loved.html', fan, 'DELETE'))[1].hearts, 1);
 });

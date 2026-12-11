@@ -135,7 +135,7 @@ export const ROUTES = [
   ['DELETE', '/api/recent', 'clearRecent', 'anyone*', 'Forget what you viewed: this browser\'s list and, signed in, your history'],
   ['GET', '/api/search', 'search', 'anyone*',
     'Search pages: `?q=` (required; typo-tolerant, titles rank first; `"quoted words"` match as a phrase and `-word` leaves pages out), `&tag=`, `&concept_type=` (the `type` in a note\'s frontmatter), `&folder=`, `&owner=`, `&team=`,'
-    + ' `&limit=` (default 20, up to 200) and `&offset=` for the next ones, `&sort=` (default `relevance`; or updated, created, views, title, after the pages whose title has the words),'
+    + ' `&limit=` (default 20, up to 200) and `&offset=` for the next ones, `&sort=` (default `relevance`; or updated, created, views, hearts, title, after the pages whose title has the words),'
     + ' `&match=all|any` (unasked: every word, or any of them when no page has them all), `&excerpts=N` (up to 5 longer passages a page). Answers `total` (every match, not only this page of them),'
     + ' `match`, and `expanded` (words matched through a typo or another form); results carry'
     + ' `title_highlight`, `snippet` and `excerpts` with matched words in [brackets]. Answers cross-origin requests (sandboxed'
@@ -157,6 +157,9 @@ export const ROUTES = [
   ['DELETE', `/api/artifacts/${SLUG}/pin`, 'unpin', 'owner or admin', 'Unpin a featured page'],
   ['POST', `/api/artifacts/${SLUG}/my-pin`, 'pinMine', 'token', 'Pin a page you may read for yourself: only you see your pins (`pinned` in `/api/recent`, `pinned_by_you` on a page)'],
   ['DELETE', `/api/artifacts/${SLUG}/my-pin`, 'unpinMine', 'token', 'Remove your own pin'],
+  ['POST', `/api/artifacts/${SLUG}/heart`, 'heart', 'token', 'Give a page you may read a heart, one each: answers `{slug, hearts, hearted_by_you}`. A page says how many it has (`hearts`), never who gave them'],
+  ['DELETE', `/api/artifacts/${SLUG}/heart`, 'unheart', 'token', 'Take your heart back'],
+  ['GET', '/api/hearts', 'hearts', 'token', 'The names of the pages you gave a heart: `{pages}`'],
   ['PUT', `/api/artifacts/${SLUG}/made`, 'setMade', 'whoever may edit it',
     'Say how a version was made (the latest, or `?v=`), as JSON: `prompt`, `model`, `tool`, `skills` (names) and `trace` (a trace page\'s name), each optional; `{}` takes it away. Readers of the page see it (`made` on the page and on each of its versions). It is the publisher\'s word: nothing checks it'],
   ['PUT', `/api/artifacts/${SLUG}`, 'put', 'token',
@@ -771,6 +774,9 @@ const handlers = {
     if (v != null && !/^[1-9]\d*$/.test(v)) throw new ApiError(400, 'v must be a version number');
     c.json(200, c.store.setMade(u.id, slug, await c.jsonBody(), v == null ? undefined : Number(v)));
   },
+  heart(c, { slug }) { c.json(200, c.store.heart(c.user().id, slug, true)); },
+  unheart(c, { slug }) { c.json(200, c.store.heart(c.user().id, slug, false)); },
+  hearts(c) { c.json(200, { pages: c.store.heartsOf(c.user().id) }); },
   pinMine(c, { slug }) { c.json(200, c.store.pinFor(c.user().id, slug, true)); },
   unpinMine(c, { slug }) { c.json(200, c.store.pinFor(c.user().id, slug, false)); },
   categories(c) { c.json(200, c.store.categories(c.viewerId())); },

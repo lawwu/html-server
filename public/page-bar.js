@@ -162,7 +162,17 @@ function openPanel(open) {
   try { sessionStorage.setItem('page-comments', open ? 'open' : ''); } catch { /* this visit only */ }
   if (open) { whoami(); loadComments(); }
 }
-panelBtn.onclick = () => openPanel(panel.hidden);
+panelBtn.onclick = () => { if (panel.hidden) openAbout(false, false); openPanel(panel.hidden); };
+
+// About: the page's title, who made it, the prompt it was made from, and Make it my own.
+// One side panel at a time. Closing it is remembered, so it stays out of the way.
+const about = $('page-about'), aboutBtn = $('page-about-btn');
+function openAbout(open, remember = true) {
+  about.hidden = !open;
+  aboutBtn.setAttribute('aria-expanded', String(open));
+  if (remember) try { localStorage.setItem('page-about', open ? 'open' : 'closed'); } catch { /* this visit only */ }
+}
+aboutBtn.onclick = () => { if (about.hidden) openPanel(false); openAbout(about.hidden); };
 $('save').onclick = () => { auth.save($('tok').value); $('tok').value = ''; };
 $('new').onsubmit = (e) => {
   e.preventDefault();
@@ -198,3 +208,8 @@ describe();
 let reopen = false;
 try { reopen = sessionStorage.getItem('page-comments') === 'open'; } catch { /* closed */ }
 if (reopen || location.hash === '#comments') openPanel(true); else loadComments();
+// A page whose publisher gave its prompt opens with About showing, where there is room,
+// until the reader closes it; they can also ask for it on every page by opening it once.
+let aboutPref = '';
+try { aboutPref = localStorage.getItem('page-about') || ''; } catch { /* closed */ }
+if (panel.hidden && innerWidth >= 1100 && (aboutPref === 'open' || (aboutPref !== 'closed' && 'made' in document.body.dataset))) openAbout(true, false);

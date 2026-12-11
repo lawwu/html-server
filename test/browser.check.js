@@ -1029,6 +1029,23 @@ test('how it was made: the History page shows it, and Make it my own copies a pr
 
   await page.evaluate(() => navigator.clipboard.writeText(''));
   await page.goto(base + '/pages/made-here.html?bar=1');
+  // A page whose publisher gave its prompt opens with About beside it: the prompt, and the button again.
+  const about = page.locator('#page-about');
+  await about.waitFor();
+  assert.equal(await about.locator('.made-prompt').innerText(), 'A page that says x.\nKeep it short.');
+  const aboutScan = await new AxeBuilder({ page }).include('#page-about').include('.page-bar').withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze();
+  assert.deepEqual(aboutScan.violations.map((v) => v.id), []);
+  await about.getByRole('button', { name: 'Make it my own' }).click();
+  await about.getByRole('button', { name: 'Copied' }).waitFor();
+  assert.equal(await clipboard(), copied);
+  await page.evaluate(() => navigator.clipboard.writeText(''));
+  // Closed, it stays closed on the next page; the bar's own button is always there.
+  await page.getByRole('button', { name: 'About' }).click();
+  await about.waitFor({ state: 'hidden' });
+  await page.reload();
+  await page.locator('.page-bar > .remix').waitFor();
+  assert.equal(await about.isHidden(), true);
+  await page.evaluate(() => localStorage.removeItem('page-about'));
   await page.locator('#page-menu-btn').click();
   await page.getByRole('menuitem', { name: 'Make it my own' }).click();
   await page.getByRole('menuitem', { name: 'Copied' }).waitFor();
@@ -1037,6 +1054,41 @@ test('how it was made: the History page shows it, and Make it my own copies a pr
   await page.locator('#page-menu-btn').click();
   await page.getByRole('menuitem', { name: 'How it was made' }).click();
   await page.waitForURL(base + '/history/made-here.html#made');
+});
+
+test('hearts: a card, the page bar and History each give and take back the reader\'s heart, and show the count', async () => {
+  const owner = store.userForToken(token).id;
+  store.putVersion(owner, 'hearted.html', Buffer.from('<title>Hearted page</title><p>x</p>'));
+  store.heart(store.userForToken(store.createUser('heart-other')).id, 'hearted.html', true);
+  const heart = (scope = page) => scope.locator('button.heart[data-slug="hearted.html"]').first();
+  const state = async () => [await heart().getAttribute('aria-pressed'), await heart().locator('.heart-count').innerText()];
+
+  await page.goto(base + '/');
+  await page.evaluate((t) => localStorage.setItem('artifact_token', t), token);
+  await page.goto(base + '/?q=Hearted');
+  assert.deepEqual(await state(), ['false', '1']);
+  await heart().click();
+  await page.locator('button.heart[data-slug="hearted.html"][aria-pressed="true"]').waitFor();
+  assert.deepEqual(await state(), ['true', '2']);
+  for (const scheme of ['light', 'dark']) {
+    await page.emulateMedia({ colorScheme: scheme });
+    const scan = await new AxeBuilder({ page }).include('button.heart').withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze();
+    assert.deepEqual(scan.violations.map((v) => v.id), [], scheme);
+  }
+  await page.emulateMedia({ colorScheme: null });
+
+  // The bar knows the reader gave one, and takes it back.
+  await page.goto(base + '/pages/hearted.html?bar=1');
+  await page.locator('.page-bar button.heart[aria-pressed="true"]').waitFor();
+  await heart().click();
+  await page.locator('.page-bar button.heart[aria-pressed="false"]').waitFor();
+  assert.deepEqual(await state(), ['false', '1']);
+  assert.equal(store.describe('hearted.html', owner).hearts, 1);
+
+  await page.goto(base + '/history/hearted.html');
+  await heart().click();
+  await page.locator('button.heart[aria-pressed="true"]').waitFor();
+  assert.deepEqual(await state(), ['true', '2']);
 });
 
 test('the menu at the top right: who is signed in, recent pages, your pins, the theme, and signing in and out', async () => {

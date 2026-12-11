@@ -132,7 +132,7 @@ export const RESERVED_SLUGS = new Set(['api', 'v', 'review', 'pages', 'history',
 // How lists of pages can be sorted (?sort=, ls --sort), with their labels on the home
 // page. Featured pages stay on top whichever is chosen. Searches sort by relevance
 // unless asked otherwise.
-export const SORTS = { updated: 'Recently updated', created: 'Newest', views: 'Most viewed', title: 'Title A–Z' };
+export const SORTS = { updated: 'Recently updated', created: 'Newest', views: 'Most viewed', hearts: 'Most hearts', title: 'Title A–Z' };
 export const SEARCH_SORT = 'relevance';
 
 // Usage of the API, for admins on /stats: one row per /api request, with who called

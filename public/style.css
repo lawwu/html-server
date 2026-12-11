@@ -220,8 +220,21 @@ details[open] > summary > .chev { rotate: 90deg; }
 .made-facts { display: grid; grid-template-columns: max-content 1fr; gap: .3rem 1.2rem; margin: .8rem 0 0; font-size: 14px; }
 .made-facts dt { color: var(--mute); }
 .made-facts dd { margin: 0; }
-.made-prompt { margin: 0; padding: .8rem 1rem; max-height: 22rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--code-bg, var(--line)); border-radius: 8px; font: 13px/1.5 var(--mono-font, ui-monospace, monospace); }
+.made-prompt { margin: 0; padding: .8rem 1rem; max-height: 22rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--line); border-radius: 8px; font: 13px/1.5 var(--code-font); }
 .made .page-actions { margin-top: 1rem; }
+/* The heart: an outline until the reader gives theirs. */
+.heart { display: inline-flex; align-items: center; gap: .3rem; padding: .2rem .5rem; border: 1px solid var(--line); border-radius: 999px;
+  background: none; color: var(--mute); font-size: 13px; line-height: 1.2; text-decoration: none; cursor: pointer; }
+.heart svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
+.heart:hover { color: var(--fg); background: var(--accent-soft); }
+.heart[aria-pressed="true"] { color: #d6336c; border-color: currentColor; }
+.heart[aria-pressed="true"] svg { fill: currentColor; }
+.heart-count:empty { display: none; }
+.heart-say { margin-left: .5rem; }
+.card { position: relative; }
+.card > .heart { position: absolute; right: .7rem; bottom: .6rem; background: var(--card); }
+.card .meta { padding-right: 3.2rem; }
+.page-bar .heart { border-color: transparent; }
 .versions .made-with { white-space: nowrap; }
 #page-menu .copy-source svg { display: none; }
 .history h1 { font: 700 2rem/1.1 var(--head-font); margin: .3rem 0; }
@@ -641,8 +654,19 @@ body.bar-page { display: flex; flex-direction: column; height: 100vh; height: 10
 #page-menu [role="separator"] { height: 1px; margin: .35rem .2rem; background: var(--line); }
 .page-bar-body { flex: 1; display: flex; min-height: 0; }
 .page-bar-body .page-frame { flex: 1; min-width: 0; width: auto; height: 100%; border: 0; background: #fff; }
-#page-comments { flex: none; width: min(24rem, 100vw); overflow: auto; padding: 1rem; border-left: 1px solid var(--line); background: var(--bg); }
+#page-comments, #page-about { flex: none; width: min(24rem, 100vw); overflow: auto; padding: 1rem; border-left: 1px solid var(--line); background: var(--bg); }
 #page-comments h2 { font: 700 1.1rem/1.2 var(--head-font); margin: 0 0 .5rem; }
+#page-about h2 { font: 700 1.35rem/1.2 var(--head-font); margin: .2rem 0 .5rem; }
+#page-about h3 { font: 600 .95rem/1.2 var(--head-font); margin: 1.4rem 0 .4rem; }
+#page-about .about-desc { color: var(--text); margin: 0 0 1rem; }
+#page-about .page-actions { display: flex; align-items: center; gap: .5rem; margin: 1rem 0; padding-bottom: 1rem; border-bottom: 1px solid var(--line); }
+#page-about .remix { flex: 1; justify-content: center; padding: .55rem 1rem; background: var(--fg); color: var(--bg); border-color: var(--fg); font-weight: 600; }
+#page-about .remix { display: inline-flex; align-items: center; gap: .4rem; }
+#page-about .remix svg { width: 1.05rem; height: 1.05rem; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+#page-about .remix:hover { background: var(--fg); opacity: .9; }
+#page-about .heart { padding: .5rem .8rem; border-color: var(--line); }
+#page-about .made-prompt { max-height: none; background: none; padding: 0; color: var(--text); font: inherit; }
+.page-bar > .remix { border-color: var(--line); font-weight: 600; }
 #page-comments textarea, #page-comments #tok { width: 100%; }
 #page-comments textarea { min-height: 4.5rem; }
 #page-comments .acts { display: flex; gap: .3rem; margin-top: .4rem; }
@@ -652,7 +676,7 @@ body.bar-page { display: flex; flex-direction: column; height: 100vh; height: 10
   .page-bar { gap: .3rem; padding: .3rem .4rem; }
   .page-bar-by, .page-bar .session, .page-bar button > svg + span { display: none; }
   .page-bar-body { position: relative; }
-  #page-comments { position: absolute; inset: 0 0 0 auto; z-index: 4; box-shadow: -8px 0 28px rgba(0, 0, 0, .16); }
+  #page-comments, #page-about { position: absolute; inset: 0 0 0 auto; z-index: 4; box-shadow: -8px 0 28px rgba(0, 0, 0, .16); }
 }
 
 /* The Markdown editor (the review page in edit mode): source and preview side by side, filling the window under the bars. */
