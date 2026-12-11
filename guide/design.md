@@ -70,8 +70,8 @@
   Object.
 - **Reserved names:** `api`, `v`, `review`, `pages`, `history`, `gallery`, `graph`, `stats`,
   `random`, `assets`, `docs`, `about`, `account`, `healthz`, `favicon.ico` and `robots.txt` can't be page names, because the server
-  uses those paths itself (browsers ask for `/favicon.ico` and crawlers for `/robots.txt`;
-  both get a plain 404 straight away).
+  uses those paths itself (browsers ask for `/favicon.ico`, which is the site's icon, and crawlers for
+  `/robots.txt`, which gets a plain 404 straight away).
 
 Not built yet: per-version deletion, promoting a user to admin, and
 per-user folders (`/alice/x.html`) if one shared namespace for names gets crowded.

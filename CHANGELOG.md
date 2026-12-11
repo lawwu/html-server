@@ -8,6 +8,8 @@ couldn't be migrated would be a major version.
 
 ## Unreleased
 
+- **A site icon.** Browser tabs and bookmarks show an icon for the site and every page on it: `</>` on the site's blue, lighter in dark mode. It is served at `/favicon.ico`, which used to answer 404.
+
 ## 0.29.0 (2026-12-11)
 
 - **Hearts.** Every page has a heart button and a count: on its card, in the bar over an HTML page, on a page opened in the site, and on its History.
