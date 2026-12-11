@@ -46,7 +46,7 @@
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",
     "parse5": "8.1.1",
-    "playwright": "1.65.1"
+    "playwright": "1.65.2"
   },
   "optionalDependencies": {
     "pg-native": "3.9.1"
