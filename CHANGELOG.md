@@ -8,6 +8,8 @@ couldn't be migrated would be a major version.
 
 ## Unreleased
 
+## 0.28.0 (2026-12-10)
+
 - **A menu at the top right.** A person icon on every site page opens your menu: who you're signed in as, up to five pages each of Recently viewed, Recently added and Pinned by you, then History and your pages, Account, the light/dark switch and Sign out. Not signed in, it has Sign in: single sign-on where the server has it, or a box for your token. The top bar no longer shows the signed-in name and Sign out beside the switch.
 - **A history of what you viewed, kept with your account.** Signed in, Recently viewed is your last 200 pages, the same on every device and read by you alone. It is saved from the browser's `recent` cookie, which now keeps when each page was opened. Not signed in, it's still the last 20 pages in that browser. **Recent pages** (`/account/recent`) shows it in full with Recently added, Recently added by you and your pins, and **Clear** forgets it (`DELETE /api/recent`). The server adds a `recent_views` table on startup.
 - **Pins of your own.** Any signed-in reader pins a page for themself with **Pin for me** in the page's menu (`POST` or `DELETE /api/artifacts/<name>/my-pin`). Your pins are in your menu, in a Pinned by you list on the home page and on Recent pages, and only you see them. Featured pages stay as they were: for everyone, set by the owner or an admin. A page's details gain `pinned_by_you`. The server adds a `user_pins` table on startup.
