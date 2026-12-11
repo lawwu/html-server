@@ -101,6 +101,20 @@ test('client commands: put, ls, find, diff, restore, views, rm, whoami', async (
   writeFileSync(made, '<title>Made</title><p>x</p>');
   assert.match((await cli(['put', made, '--model', 'Claude Haiku 4.5'], env)).out, /made: +recorded how this version was made/);
   assert.deepEqual(store.describe('made.html', store.userForToken(token).id).made, { model: 'Claude Haiku 4.5' });
+
+  // The site's categories: an admin keeps the list; anyone puts their own page in one.
+  assert.match((await cli(['categories'], env)).out, /no categories listed/);
+  assert.match((await cli(['categories', 'add', 'reports', 'Figures and findings.'], env)).err, /admin only/);
+  const boss = { HTML_SERVER_TOKEN: store.createUser('cat-boss', true) };
+  assert.match((await cli(['categories', 'add', 'Reports', 'Figures', 'and findings.'], boss)).out, /^reports +0  Figures and findings\.$/m);
+  await cli(['categories', 'add', 'guides', 'How to do something.'], boss);
+  assert.match((await cli(['put', made, '--category', 'reports'], env)).out, /category: +reports/);
+  assert.match((await cli(['categories', 'set', 'made.html', 'guides'], env)).out, /^made\.html: guides$/m);
+  assert.match((await cli(['categories'], env)).out, /^reports +0  Figures and findings\.\nguides +1  How to do something\.$/m);
+  assert.match((await cli(['categories', 'set', 'made.html', 'memes'], env)).err, /isn't one of this site's categories/);
+  assert.match((await cli(['categories', 'set', 'made.html'], env)).out, /^made\.html: \(no category\)$/m);
+  await cli(['categories', 'rm', 'reports'], boss);
+  assert.match((await cli(['categories', 'rm', 'guides'], boss)).out, /no categories listed/);
   assert.doesNotMatch((await cli(['ls'])).out, /notes\.html/); // private: not listed anonymously
   assert.match((await cli(['find', 'secnd'], env)).out, /notes\.html/); // typo-tolerant
   assert.match((await cli(['diff', 'notes.html'], env)).out, /-first draft\n\+second draft/);
@@ -181,7 +195,7 @@ test('--version prints the package.json version', async () => {
 
 test('errors are one line with a non-zero exit', async () => {
   let r = (await cli(['put', '/nope.html']));
-  assert.deepEqual([r.code, r.err.trim()], [1, 'error: usage: put FILE_OR_DIR [NOTE] [--private | [--team NAME] [--team-only]] [--name PATH] [--folder FOLDER] [--base N] [--prompt TEXT] [--model NAME] [--tool NAME] [--skill NAME]... [--trace PAGE]']);
+  assert.deepEqual([r.code, r.err.trim()], [1, 'error: usage: put FILE_OR_DIR [NOTE] [--private | [--team NAME] [--team-only]] [--name PATH] [--folder FOLDER] [--base N] [--prompt TEXT] [--model NAME] [--tool NAME] [--skill NAME]... [--trace PAGE] [--category NAME]']);
   r = (await cli(['whoami'], { HTML_SERVER_HOME: join(dir, 'empty-home') })); // no token anywhere
   assert.equal(r.code, 1);
   assert.match(r.err, /^error: not signed in: run `html-server login`/);

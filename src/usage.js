@@ -89,6 +89,9 @@ Use a running server:
   pin NAME | unpin NAME                 feature a page at the top of the home page (owner or admin)
   tag add TAG NAME... | tag rm TAG NAME...   tag or untag many pages at once
   tags                                  every tag in use, with counts
+  categories [add NAME [DESCRIPTION] | rm NAME | set PAGE [CATEGORY]]
+                                        the site's own categories: list them, change the list (admin), or put a page in one
+                                        (put takes --category NAME)
   import DIR [--private | --team NAME [--team-only]]
                                         upload every .html file in DIR (re-runnable: unchanged files are skipped;
                                         --private and --team apply to the pages it creates)

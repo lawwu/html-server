@@ -3072,3 +3072,64 @@ test('how a page was made: its publisher says, readers see it, and "Make it my o
   assert.doesNotMatch(await open('/pages/made/note.md?preview=1'), /remix-prompt/);
 
 });
+
+test("the site's categories: an admin lists them, a page is put in one, and the chips lead with them", async () => {
+  const pal = store.createUser('cat-pal');
+  await put('cats/chart.html', '<title>Chart</title><meta name="category" content="scratch"><p>x</p>');
+  await put('cats/guide.md', '# Guide');
+  await put('cats/pals.html', '<title>Pals</title>', pal);
+  const list = async (token) => (await req('GET', '/api/categories', { token }))[1];
+  const setList = (categories, token = admin) => req('PUT', '/api/categories', { token, body: JSON.stringify({ categories }) });
+  const place = (name, category, token = admin) => req('PUT', `/api/artifacts/${name}/category`, { token, body: JSON.stringify({ category }) });
+  const mine = async () => (await list()).filter((c) => c.listed || c.category === 'scratch');
+
+  // With no list, categories are the tags in use, as before; and any tag's name is a category.
+  assert.deepEqual(await mine(), [{ category: 'scratch', count: 1 }]);
+  assert.deepEqual((await place('cats/guide.md', 'How To'))[1], { slug: 'cats/guide.md', category: 'how-to', tags: ['how-to'] });
+  await place('cats/guide.md', '');
+
+  // An admin lists them, in the order to show, each with what belongs in it.
+  assert.equal((await setList([{ name: 'x' }], pal))[0], 403);
+  assert.equal((await setList([{ name: 'x' }], null))[0], 401);
+  for (const bad of [[{ name: '!!' }], [{ name: 'a' }, { name: 'A' }], [{ name: 'a', description: 'x'.repeat(201) }], 'reports', Array.from({ length: 41 }, (_, i) => ({ name: `c${i}` }))]) {
+    assert.equal((await setList(bad))[0], 400, JSON.stringify(bad).slice(0, 40));
+  }
+  const [status, saved] = await setList([{ name: 'Reports', description: '  Figures  and findings. ' }, { name: 'guides', description: 'How to do something.' }, { name: 'tools' }]);
+  assert.equal(status, 200);
+  assert.deepEqual(saved.categories, [{ name: 'reports', description: 'Figures and findings.' }, { name: 'guides', description: 'How to do something.' }, { name: 'tools', description: '' }]);
+  assert.deepEqual(await mine(), [
+    { category: 'reports', count: 0, listed: true, description: 'Figures and findings.' },
+    { category: 'guides', count: 0, listed: true, description: 'How to do something.' },
+    { category: 'tools', count: 0, listed: true, description: '' },
+    { category: 'scratch', count: 1 },
+  ]);
+
+  // A page goes in one of them: whoever may edit it, and only a listed one.
+  assert.equal((await place('cats/chart.html', 'reports', null))[0], 401);
+  assert.equal((await place('cats/chart.html', 'reports', pal))[0], 403);
+  const [refused, why] = await place('cats/chart.html', 'memes');
+  assert.deepEqual([refused, why.error], [400, "'memes' isn't one of this site's categories: reports, guides, tools"]);
+  assert.equal((await req('PUT', '/api/artifacts/cats/chart.html/category', { token: admin, body: '{}' }))[0], 400);
+  assert.deepEqual((await place('cats/chart.html', 'Reports'))[1], { slug: 'cats/chart.html', category: 'reports', tags: ['reports', 'scratch'] });
+  // One at most: another takes the first off. Its other tags stay, and so they do across versions.
+  assert.deepEqual((await place('cats/chart.html', 'tools'))[1].tags, ['scratch', 'tools']);
+  await put('cats/chart.html', '<title>Chart</title><meta name="category" content="scratch"><p>y</p>');
+  assert.deepEqual((await req('GET', '/api/artifacts/cats/chart.html'))[1].tags, ['scratch', 'tools']);
+  await place('cats/guide.md', 'guides');
+  await place('cats/pals.html', 'guides', pal);
+  assert.deepEqual(slugs((await req('GET', '/api/artifacts?category=guides'))[1]).sort(), ['cats/guide.md', 'cats/pals.html']);
+  assert.deepEqual((await place('cats/pals.html', '', pal))[1], { slug: 'cats/pals.html', category: '', tags: [] });
+
+  // The home page's chips: the site's own first, in its order, with what each is for; none for an empty one.
+  const [, home] = await req('GET', '/');
+  const chips = [...home.matchAll(/<a class="chip[^"]*" data-category="([^"]*)"( title="([^"]*)")?/g)].map((m) => [m[1], m[3] ?? '']);
+  assert.deepEqual(chips.slice(0, 3), [['', ''], ['guides', 'How to do something.'], ['tools', '']]);
+  assert.ok(!chips.some(([name]) => name === 'reports'));
+  assert.ok(chips.some(([name]) => name === 'scratch'));
+
+  // Dropped from the list, a category is a tag like any other on the pages that had it.
+  await setList([{ name: 'guides', description: 'How to do something.' }]);
+  assert.deepEqual((await mine()).map((c) => c.category), ['guides', 'scratch']);
+  assert.ok((await list()).some((c) => c.category === 'tools' && !c.listed && c.count === 1));
+  await setList([]);
+});

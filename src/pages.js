@@ -362,7 +362,7 @@ export function galleryPage(items, { q = '', category = '', categories = [], con
     const p = new URLSearchParams(Object.entries({ q, category, concept_type: conceptType, team, view, sort, recursive: recursive ? '1' : '', ...over }).filter(([k, v]) => v && !(k === 'view' && v === 'grid')));
     return `${base}${p.size ? `?${p}` : ''}`;
   };
-  const chip = (value, label, count) => `<a class="chip${value === category ? ' on' : ''}" data-category="${esc(value)}"
+  const chip = (value, label, count, about = '') => `<a class="chip${value === category ? ' on' : ''}" data-category="${esc(value)}"${about ? ` title="${esc(about)}"` : ''}
     href="${esc(link({ category: value, q: '' }))}">${esc(label)}${count != null ? ` <span>${count}</span>` : ''}</a>`;
   const typeChip = (value, label, count) => `<a class="chip${value === conceptType ? ' on' : ''}"
     href="${esc(link({ concept_type: value, q: '' }))}">${esc(label)}${count != null ? ` <span>${count}</span>` : ''}</a>`;
@@ -386,7 +386,7 @@ ${conceptType ? `<input type="hidden" name="concept_type" value="${esc(conceptTy
 ${team ? `<input type="hidden" name="team" value="${esc(team)}">` : ''}
 ${view !== 'grid' ? `<input type="hidden" name="view" value="${esc(view)}">` : ''}
 ${sort ? `<input type="hidden" name="sort" value="${esc(sort)}">` : ''}</form>
-<div class="bar2"><nav class="chips" aria-label="Categories">${chip('', 'All')}${categories.map((c) => chip(c.category, categoryLabel(c.category), c.count)).join('')}</nav>
+<div class="bar2"><nav class="chips" aria-label="Categories">${chip('', 'All')}${categories.filter((c) => c.count).map((c) => chip(c.category, categoryLabel(c.category), c.count, c.description)).join('')}</nav>
 <div class="tools">${section === 'pages' ? sortControl({ q, category, conceptType, view, sort, base, recursive, team })
   + `<button type="button" id="upload" class="select-btn" data-max-bytes="${MAX_BODY_BYTES}" data-max-files="${MAX_BUNDLE_FILES}"${folder ? ` data-folder="${esc(folder)}"` : ''}>Upload</button>`
   + '<button type="button" id="select" class="select-btn">Select</button>' : ''}

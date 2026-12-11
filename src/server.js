@@ -146,7 +146,9 @@ export const ROUTES = [
   ['GET', '/api/assets', 'assets', 'token', 'Your assets (images, PDFs; an admin: every one) with their size and sha256'],
   ['PUT', `/api/assets/${FILE}`, 'putAsset', 'token', 'Upload or replace an asset (png, jpg, gif, webp, avif, svg, pdf; up to 10 MB). Notes embed it by file name'],
   ['DELETE', `/api/assets/${FILE}`, 'deleteAsset', 'owner', 'Delete an asset'],
-  ['GET', '/api/categories', 'categories', 'anyone', 'Tags in use, with counts, as `{category, count}` (older name)'],
+  ['GET', '/api/categories', 'categories', 'anyone', 'Categories, with counts: the site\'s own list first (`listed`, each with its `description`), then every other tag in use, as `{category, count}`'],
+  ['PUT', '/api/categories', 'setCategories', 'admin', 'Set the site\'s list of categories: `{"categories": [{"name", "description"}]}`, in the order to show them. A description says what belongs there: it is what people and agents choose by'],
+  ['PUT', `/api/artifacts/${SLUG}/category`, 'setCategory', 'whoever may edit it', 'Put a page in one of the site\'s categories: `{"category": "name"}`, or `""` for none. A page has one at most; its other tags stay'],
   ['GET', '/api/tags', 'tags', 'anyone*', 'Tags in use on pages you can see, with counts'],
   ['POST', '/api/tags', 'tagPages', 'token',
     'Tag many pages at once: body `{"pages": ["a.html", "b"], "add": ["trips"], "remove": ["draft"]}`.'
@@ -772,6 +774,16 @@ const handlers = {
   pinMine(c, { slug }) { c.json(200, c.store.pinFor(c.user().id, slug, true)); },
   unpinMine(c, { slug }) { c.json(200, c.store.pinFor(c.user().id, slug, false)); },
   categories(c) { c.json(200, c.store.categories(c.viewerId())); },
+  async setCategories(c) {
+    const u = c.user({ admin: true });
+    c.json(200, { categories: c.store.setSiteCategories(u, (await c.jsonBody()).categories) });
+  },
+  async setCategory(c, { slug }) {
+    const u = c.user();
+    const { category } = await c.jsonBody();
+    if (typeof category !== 'string') throw new ApiError(400, 'send {"category": "name"}, or "" for none');
+    c.json(200, c.store.setCategory(u.id, slug, category));
+  },
   assetFile(c, { slug }) {
     const a = c.store.asset(slug);
     // A private note's file links carry its share id (?from=), like its share link. With SSO,
