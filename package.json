@@ -34,11 +34,11 @@
     "test:browser": "node --test test/browser.check.js test/sso.check.js"
   },
   "dependencies": {
-    "@excalidraw/excalidraw": "0.18.1",
+    "@excalidraw/excalidraw": "0.17.6",
     "marked": "18.4.0",
     "openid-client": "6.9.1",
-    "react": "19.3.1",
-    "react-dom": "19.3.1",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
     "ws": "8.23.1",
     "yaml": "2.9.1",
     "yjs": "13.6.33"
@@ -46,7 +46,7 @@
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",
     "parse5": "8.1.1",
-    "playwright": "1.65.1"
+    "playwright": "1.65.2"
   },
   "optionalDependencies": {
     "pg-native": "3.9.1"

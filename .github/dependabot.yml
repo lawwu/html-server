@@ -17,6 +17,17 @@ updates:
       interval: weekly
     cooldown:
       default-days: 7
+    # The whiteboard (types/whiteboard.html) loads React and Excalidraw as plain scripts
+    # from node_modules (src/vendor.js), with no build step. React 19 and Excalidraw 0.18
+    # ship no such build (no umd/ folder, ES modules with bare imports only), so those
+    # versions wait until the board is moved to modules.
+    ignore:
+      - dependency-name: react
+        update-types: ['version-update:semver-major']
+      - dependency-name: react-dom
+        update-types: ['version-update:semver-major']
+      - dependency-name: '@excalidraw/excalidraw'
+        versions: ['>=0.18.0']
     groups:
       npm-patch:
         patterns: ['*']
