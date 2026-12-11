@@ -8,6 +8,15 @@ couldn't be migrated would be a major version.
 
 ## Unreleased
 
+- **A menu at the top right.** A person icon on every site page opens your menu: who you're signed in as, up to five pages each of Recently viewed, Recently added and Pinned by you, then History and your pages, Account, the light/dark switch and Sign out. Not signed in, it has Sign in: single sign-on where the server has it, or a box for your token. The top bar no longer shows the signed-in name and Sign out beside the switch.
+- **A history of what you viewed, kept with your account.** Signed in, Recently viewed is your last 200 pages, the same on every device and read by you alone. It is saved from the browser's `recent` cookie, which now keeps when each page was opened. Not signed in, it's still the last 20 pages in that browser. **Recent pages** (`/account/recent`) shows it in full with Recently added, Recently added by you and your pins, and **Clear** forgets it (`DELETE /api/recent`). The server adds a `recent_views` table on startup.
+- **Pins of your own.** Any signed-in reader pins a page for themself with **Pin for me** in the page's menu (`POST` or `DELETE /api/artifacts/<name>/my-pin`). Your pins are in your menu, in a Pinned by you list on the home page and on Recent pages, and only you see them. Featured pages stay as they were: for everyone, set by the owner or an admin. A page's details gain `pinned_by_you`. The server adds a `user_pins` table on startup.
+- **Recently added, by anyone.** A new list of the newest pages you may read, whoever made them, each with its owner.
+- **Changed: the home page no longer shows the recent lists.** They are in the menu and on Recent pages. The home page keeps only Pinned by you.
+- **Changed in `GET /api/recent`:** `added` is now everyone's newest pages, and your own moved to `added_by_you`. It also returns `pinned`, each viewed page has `viewed_at`, the default `limit` is 5, and the most is 200.
+- **Removed: the Graph page** (`/graph`) and its link in the top bar. The small graph beside a note or a framed page stays, and its button still opens the graph of every page over the current one. Backlinks and `GET /api/graph` are unchanged.
+- **Fixed:** the Stats page's Recent uploads chart was laid out as a grid since 0.27.0, by a style meant for the home page's recent lists.
+
 ## 0.27.0 (2026-12-09)
 
 - **Traces show the whole session.** A trace now has the full input and result of every tool call, however long, in files kept beside the page.

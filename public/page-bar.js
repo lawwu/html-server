@@ -46,12 +46,15 @@ async function describe() {
   request.finish();
   const owner = !!meta?.can_move;
   show('pin', owner);
+  show('mypin', auth.signedIn && !!meta);
   show('move', owner);
   show('trash', owner);
   show('duplicate', auth.signedIn && !!meta);
   menu.querySelector('[data-owner]').hidden = !owner;
   const pin = menu.querySelector('[data-act="pin"]');
   if (pin && meta) pin.textContent = meta.pinned ? 'Stop featuring' : 'Feature';
+  const mine = menu.querySelector('[data-act="mypin"]');
+  if (mine && meta) mine.textContent = meta.pinned_by_you ? 'Unpin for me' : 'Pin for me';
 }
 
 function openMenu(open) {
@@ -83,6 +86,11 @@ async function copyLink() {
 
 const ACTIONS = {
   share: copyLink,
+  mypin: () => writing.run(async () => {
+    await api(`/api/artifacts/${S}/my-pin`, { method: meta.pinned_by_you ? 'DELETE' : 'POST' });
+    say(meta.pinned_by_you ? 'Unpinned' : 'Pinned for you: it\'s in your menu and on the home page');
+    await describe();
+  }),
   pin: () => writing.run(async () => {
     await api(`/api/artifacts/${S}/pin`, { method: meta.pinned ? 'DELETE' : 'POST' });
     say(meta.pinned ? 'No longer featured' : 'Featured on the home page');

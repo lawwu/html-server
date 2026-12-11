@@ -17,7 +17,7 @@ notes, and saves what it answers: the README is the home page and each guide pag
 beside it, with the explorer, local graph, contents and backlinks,
 and the Docs page is built from the code as on every server. Links are made relative, so
 the site works under any path. What needs a running server is left out: ⌘K search, page
-versions, history and comments, the Pages, Graph and Stats sections, and the gallery's
+versions, history and comments, the Pages and Stats sections, and the gallery's
 search, filters and layouts. Hover previews, the local graph, **Copy markdown** and
 light/dark work as on a server, since what they need is in the page. Then every link is
 checked for static HTML `href`/`src`/`action` attributes, CSS URLs and generated graph/preview

@@ -1,7 +1,7 @@
 // Server-rendered pages: your pages at /, the example gallery at /gallery, history,
 // the API docs, the review shell, and the side-by-side diff. Browser behaviour lives in public/*.js; shared styles in public/style.css.
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { CLI_FROM_GITHUB, CLAIM_LINK_MINUTES, DEFAULT_TEAM_CREATION, MAX_BODY_BYTES, POPULAR_CHOICES, RELEASE_URL, REPO_URL, RESERVED_SLUGS, SEARCH_SORT, SORTS, VERSION } from './config.js';
+import { CLI_FROM_GITHUB, CLAIM_LINK_MINUTES, DEFAULT_TEAM_CREATION, MAX_BODY_BYTES, POPULAR_CHOICES, RECENT_KEPT, RECENT_PAGES, RELEASE_URL, REPO_URL, RESERVED_SLUGS, SEARCH_SORT, SORTS, VERSION } from './config.js';
 import { MAX_BUNDLE_FILES } from './bundle.js';
 import { fileBytes, fileText } from './files.js';
 import { barList, columnChart, heroTile, sparkline, stackedColumnChart } from './charts.js';
@@ -29,7 +29,7 @@ export const categoryLabel = (c) => CATEGORY_LABELS[c] || c.replace(/-/g, ' ').r
 
 // The docs site on GitHub Pages (scripts/build-site.js) is drawn by these same templates,
 // with no server behind it. withStaticSite leaves out what needs one: search, page
-// versions, history and comments, the Pages, Graph and Stats sections, and the gallery's
+// versions, history and comments, the Pages and Stats sections, and the gallery's
 // search, filters and layouts. The build makes the remaining links relative.
 const staticRendering = new AsyncLocalStorage();
 export const withStaticSite = (render) => staticRendering.run(true, render);
@@ -45,10 +45,27 @@ export const footer = () => `<footer class="site-foot"><a href="${RELEASE_URL}">
 // and `sidebar`). Runs in <head> so the page never flashes the other way.
 export const PREFS_HEAD = `<script>try{const r=document.documentElement,t=localStorage.getItem('theme');if(t)r.dataset.theme=t;
 if(localStorage.getItem('sidebar')==='hidden')r.dataset.sidebar='hidden'}catch{}</script>`;
-// session.js activates this line on trusted site pages. Sandboxed notes leave it
-// hidden; credential selection and storage belong to signin.js.
-const SESSION_LINE = '<span class="session" data-session hidden><span class="sr-only" data-session-as></span><span data-session-who>Signed in</span> · '
-  + '<a href="/account" data-session-account hidden>Account</a><span data-session-account hidden> · </span><button type="button" class="link-btn" data-sign-out>Sign out</button></span>';
+// The menu at the top right of trusted site pages, behind a person icon: who is signed in,
+// the pages they viewed last, the newest pages and their own pins (public/session.js fills
+// these from /api/recent when it opens), then Account, the theme and signing in or out.
+// Sandboxed notes leave it closed; credential selection and storage belong to signin.js.
+const USER_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.5" r="3.5"/><path d="M5 19.5c.9-3.1 3.6-4.8 7-4.8s6.1 1.7 7 4.8"/></svg>';
+const userMenu = ({ theme = true } = {}) => {
+  const list = (kind, title, more) => `<section data-recent="${kind}" hidden><h2>${title}</h2><ul></ul>${more ? `<a class="more" href="${more}" target="_top">See all</a>` : ''}</section>`;
+  return `<div class="user-menu" data-user-menu>
+<button type="button" class="icon-btn user-menu-btn" aria-haspopup="true" aria-expanded="false" aria-controls="user-menu" aria-label="Your menu" title="Your menu">${USER_ICON}</button>
+<div id="user-menu" class="user-menu-panel" hidden>
+<p class="user-menu-who"><span class="sr-only" data-session-as></span><span data-session-who>Not signed in</span></p>
+${list('viewed', 'Recently viewed', '/account/recent')}${list('added', 'Recently added', '/account/recent#added')}${list('pinned', 'Pinned by you', '/account/recent#pinned')}
+<ul class="user-menu-links">
+<li><a href="/account/recent" target="_top">History and your pages</a></li>
+<li data-session-account hidden><a href="/account" target="_top">Account</a></li>
+${theme ? '<li><button type="button" data-theme-toggle>Switch light or dark</button></li>' : ''}
+<li data-signed-out><a href="/api/oidc/login" data-sign-in hidden>Sign in</a>
+<form data-token-form hidden><label>Sign in with your token<input type="password" name="token" autocomplete="off"></label><button>Sign in</button><span class="err" role="status"></span></form></li>
+<li data-session hidden><button type="button" data-sign-out>Sign out</button></li>
+</ul></div></div>`;
+};
 // The switches, and on a phone the explorer starts closed. The sidebar's button says which way it goes.
 const SIDEBAR_SCRIPT = `<script>document.querySelectorAll('[data-theme-toggle]').forEach((b)=>b.addEventListener('click',()=>{
 const r=document.documentElement,dark=(r.dataset.theme||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'))==='dark';
@@ -118,25 +135,29 @@ const ICONS = {
  * note too. A page without a sidebar (the review page) keeps the button's room, so the bar's
  * contents sit in the same place on every page.
  */
-export function topBar(active, { sidebar = true } = {}) {
+export function topBar(active, { sidebar = true, menu = true } = {}) {
   const search = !isStaticSite();
   const item = (href, label, key) => `<li><a href="${href}" target="_top"${key === active ? ' class="on" aria-current="page"' : ''}>${label}</a></li>`;
-  const live = isStaticSite() ? '' : item('/', 'Pages', 'pages') + item('/graph', 'Graph', 'graph') + item('/stats', 'Stats', 'stats');
-  const theme = `<button type="button" class="icon-btn" data-theme-toggle aria-label="Switch light or dark">${ICONS.sun}${ICONS.moon}</button>`;
+  const live = isStaticSite() ? '' : item('/', 'Pages', 'pages') + item('/stats', 'Stats', 'stats');
+  // The menu holds the theme switch. The exported site has nobody signed in, and a note is
+  // sandboxed (its scripts can't sign in), so they keep the switch in the bar, and a note
+  // links to the recent pages instead of opening the menu.
+  const theme = isStaticSite() || !menu ? `<button type="button" class="icon-btn" data-theme-toggle aria-label="Switch light or dark">${ICONS.sun}${ICONS.moon}</button>` : '';
   const hide = sidebar ? `<button type="button" class="icon-btn sidebar-toggle" data-sidebar-toggle aria-controls="left-sidebar" aria-expanded="true"
   aria-label="Hide the sidebar" title="Hide the sidebar">${ICONS.sidebar}</button>` : '<span class="icon-btn sidebar-toggle toggle-slot" aria-hidden="true"></span>'; // its room, so the name stays put
   const find = search ? `<form class="side-search" action="/" method="get" target="_top" role="search">${ICONS.search}<input name="q" placeholder="Search" aria-label="Search pages (⌘K)" autocomplete="off"><kbd>⌘K</kbd></form>` : '';
   return `<header class="topbar">${hide}<a class="brand" href="/" target="_top">HTML Server</a>
 <nav class="site-nav" aria-label="Site"><ul>${live}${item('/gallery', 'Gallery', 'gallery')}${item('/docs', 'Docs', 'docs')}${item('/about', 'About', 'about')}</ul></nav>
-<div class="top-tools">${find}${theme}${isStaticSite() ? '' : SESSION_LINE}</div></header>`;
+<div class="top-tools">${find}${theme}${isStaticSite() ? '' : menu ? userMenu()
+    : `<a class="icon-btn user-menu-btn" href="/account/recent" target="_top" aria-label="Recent pages and your account" title="Recent pages and your account">${USER_ICON}</a>`}</div></header>`;
 }
 
 /**
  * The top bar, then the left sidebar with your pages' explorer: the same frame on every
  * page, so moving between them shifts nothing.
  */
-export function siteNav(active, { explorer = [], current = null } = {}) {
-  return `${topBar(active)}<aside class="sidebar left" id="left-sidebar">
+export function siteNav(active, { explorer = [], current = null, menu = true } = {}) {
+  return `${topBar(active, { menu })}<aside class="sidebar left" id="left-sidebar">
 ${explorerNav(explorer, current)}
 </aside>`;
 }
@@ -294,7 +315,7 @@ export function galleryPage(items, { q = '', category = '', categories = [], vie
   const intro = section === 'gallery'
     ? `<p class="intro">Example pages that ship with HTML Server: what single-file HTML can do, from explainers and diagrams to small tools. Many were made with the <a href="${SKILLS_REPO}" target="_blank" rel="noopener">effective-html</a> skills, and those name their skill at the top. Open one, or use it as a starting point for your own. <a href="/about">Why HTML?</a></p>`
     : '';
-  // Recently viewed and recently added by you (public/recent.js): the plain home page only.
+  // The pages you pinned for yourself (public/recent.js fills it): the plain home page only.
   const recent = !isStaticSite() && section === 'pages' && base === '/' && !q && !category && !team && page === 1;
   // Search, filters, sorting and layouts ask the server for the cards again.
   const controls = isStaticSite() ? '' : `<form id="search" role="search" data-base="${base}"><input id="q" name="q" value="${esc(q)}" placeholder="${folder ? 'Search this folder' : section === 'gallery' ? 'Search examples' : 'Search pages'}" autocomplete="off" autofocus>
@@ -314,7 +335,7 @@ ${folderTeam ? `<p class="meta folder-team">The <a href="/?team=${encodeURICompo
 ${folders.length ? `<nav class="folder-list" aria-label="Subfolders">${folders.map((f) => `<a href="/${encodePath(f.path)}/">▸ ${esc(f.name)}</a>`).join('')}</nav>` : ''}
 <p><a href="${esc(link({ recursive: recursive ? '' : '1' }))}">${recursive ? 'Show direct contents' : 'Include subfolders'}</a>${q ? ' · Search includes subfolders' : ''}</p>` : ''}
 ${intro}${controls}
-${recent ? '<section id="recent" class="recent" aria-label="Recent pages" hidden></section>' : ''}
+${recent ? '<section class="recent-lists" data-recent-full="pinned" data-hide-empty data-hide-searching hidden><h2 class="section-title">Pinned by you</h2><ul></ul></section>' : ''}
 <p id="count" class="meta">${esc(countLabel(items, { q, total, found, section, page, pages }))}</p>
 <section id="results" class="${view}">${resultsBody(items, q, { base, page, pager, count: countLabel(items, { q, total, found, section, page, pages }) })}</section>
 ${section === 'pages' ? `<div id="bulk" class="bulk" hidden role="region" aria-label="Selected pages">
@@ -326,32 +347,6 @@ ${section === 'pages' ? `<div id="bulk" class="bulk" hidden role="region" aria-l
   <button type="button" data-act="done" class="ghost">Done</button>
   <p id="bulk-msg" class="bulk-msg"></p>
 </div>` : ''}</main>`, { scripts: isStaticSite() ? [] : ['gallery.js', ...(recent ? ['recent.js'] : [])] });
-}
-
-/**
- * Pages and the links between them, drawn by public/graph.js. The data is embedded
- * (it's the same as /api/graph), so the page draws without a second request.
- */
-export function graphPage(data, { explorer } = {}) {
-  const cats = [...new Set(data.nodes.map((n) => n.category).filter(Boolean))].sort();
-  const json = JSON.stringify({ ...data, labels: Object.fromEntries(cats.map((c) => [c, categoryLabel(c)])) })
-    .replace(/</g, '\\u003c');
-  const linked = new Set(data.edges.flatMap((e) => [e.source, e.target])).size;
-  const focus = data.focus != null ? data.nodes.find((n) => n.id === data.focus) : null;
-  const intro = focus
-    ? `<p class="intro">Pages linked to or from <a href="${esc(focus.url)}">${esc(focus.title)}</a> (ringed).
-<a href="/graph">See all pages</a> · <a href="/history/${encodePath(focus.slug)}">History</a></p>`
-    : `<p class="intro">Your pages, and the links between them. A dot is a page, sized by how many links it has; a line is
-a link from one page to another (<code>/pages/x</code>, <code>/x</code> or a relative <code>x.html</code>); a small ring is a
-tag, joined to the pages that carry it. Hover to see a node's neighbours, click to open it, drag dots or the background,
-scroll to zoom.</p>`;
-  return shell(focus ? `Graph: ${focus.title} · HTML Server` : 'Graph · HTML Server', `${siteNav('graph', { explorer })}<main class="wrap graph-wrap">
-${intro}
-<p class="meta">${plural(data.nodes.length, 'page')} · ${plural(data.edges.length, 'link')} · ${plural(linked, 'page')} with links</p>
-<div id="graph-frame" class="graph-frame"><div id="graph-tools" class="graph-tools"></div>
-<div id="graph" class="graph" role="img" aria-label="Graph of pages, tags and links"></div></div>
-<div id="legend" class="legend"></div>
-<script id="graph-data" type="application/json">${json}</script></main>`, { scripts: ['graph.js'] });
 }
 
 /** /stats: headline numbers, then views and uploads over time, top pages, tags, recent changes; for admins, API usage. */
@@ -600,7 +595,7 @@ ${backlinksSection(backlinks)}
   return `<!doctype html><html lang="en"${theme === 'dark' || theme === 'light' ? ` data-theme="${theme}"` : ''}${sidebar === 'hidden' ? ' data-sidebar="hidden"' : ''}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(title)} · HTML Server</title>${description ? `<meta name="description" content="${esc(description)}">` : ''}
 ${PREFS_HEAD}<style>${noteCss()}</style></head>
-<body class="note-body">${chrome ? `<div class="page">${siteNav('pages', { explorer, current: slug })}${main}${right}${top(footer())}</div>${SIDEBAR_SCRIPT}
+<body class="note-body">${chrome ? `<div class="page">${siteNav('pages', { explorer, current: slug, menu: false })}${main}${right}${top(footer())}</div>${SIDEBAR_SCRIPT}
 ${previewData(previews)}${source != null ? sourceData(source) + inlined().copy : ''}${isStaticSite() ? '' : inlined().search}${inlined().popover}` : main}</body></html>`;
 }
 
@@ -673,6 +668,7 @@ ${item(`href="/pages/${S}?${v}frame=1"`, 'Open in site')}
 ${item(`href="/pages/${S}?${v}raw=1"`, 'Page alone')}
 <li role="separator"></li>
 ${item(`href="/history/${S}"`, 'History')}
+${item('data-act="mypin" hidden', 'Pin for me')}
 ${item('data-act="pin" hidden', 'Feature')}
 ${item('data-act="move" hidden', 'Rename or move…')}
 ${item('data-act="duplicate" hidden', 'Duplicate…')}
@@ -682,7 +678,7 @@ ${item('data-act="trash" class="danger" hidden', 'Move to trash')}
 <span class="page-bar-by">by ${esc(page.owner)}</span>
 ${old ? `<a class="page-bar-old" href="/pages/${S}?bar=1">v${n} of ${page.latest_version} · see current</a>` : ''}
 <span class="page-bar-status" role="status"></span>
-${SESSION_LINE}
+${userMenu({ theme: false })}
 <button type="button" id="page-comments-btn" aria-expanded="false" aria-controls="page-comments">${BAR_ICONS.comment}<span>Comments</span></button>
 <button type="button" id="page-share-btn" data-act="share">${BAR_ICONS.link}<span>Share</span></button>
 </header>
@@ -792,8 +788,8 @@ export function localGraph(data, slug) {
     return `<a href="${esc(n.url)}" target="_top" class="${n === me ? 'me' : ''}"><title>${esc(n.title)}</title>
 <circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${n === me ? 5.5 : 4}"/><text x="${x.toFixed(1)}" y="${(y + 13).toFixed(1)}">${esc(short(n.title))}</text></a>`;
   };
-  // The full graph is a page of the server's (the overlay the button opens links to it too).
-  const expand = isStaticSite() ? '' : `<a class="graph-expand" href="/graph?page=${encodeURIComponent(slug)}" target="_top" aria-label="Open the full graph" title="Open the full graph">${ICONS.expand}</a>`;
+  // The whole graph opens in an overlay over the page (public/minigraph.js draws it there).
+  const expand = isStaticSite() ? '' : `<button type="button" class="graph-expand" aria-label="Open the graph of all pages" title="Open the graph of all pages">${ICONS.expand}</button>`;
   return `<section class="graph-view"><h3>Graph View</h3><div class="graph-box${two ? ' crowded' : ''}">
 ${expand}
 <svg viewBox="0 0 ${W} ${H}" role="group" aria-label="Pages linked to or from this one"><g class="edges">${edges}</g><g class="nodes">${others.map(node).join('')}${node(me)}</g></svg>
@@ -818,7 +814,7 @@ export function historyPage(a, { explorer } = {}) {
   const opts = (sel) => a.versions.slice().reverse()
     .map((v) => `<option value="${v.n}"${v.n === sel ? ' selected' : ''}>v${v.n}</option>`).join('');
   return shell(`History: ${a.title} · HTML Server`, `${siteNav(null, { explorer })}<main class="wrap history">
-<p class="meta"><a href="/pages/${S}">${esc(a.title)}</a> · <a href="/graph?page=${S}">Graph</a></p>
+<p class="meta"><a href="/pages/${S}">${esc(a.title)}</a></p>
 <h1>History</h1>
 <p class="meta">${esc(a.slug)} · ${a.versions.length} version${a.versions.length === 1 ? '' : 's'} · owned by ${esc(a.owner)}</p>
 ${a.versions.length > 1 ? `<form class="compare" action="/review/${S}/changes" method="get">
@@ -937,6 +933,23 @@ ${plural(mins, 'minute')}. If you already have a token, the new one replaces it.
  */
 /** The command to install the command line: from this server when it offers its package, else from GitHub. */
 export const cliInstall = (server, cli) => (cli ? `npm install -g ${server}/api/cli/html-server.tgz` : CLI_FROM_GITHUB);
+
+/**
+ * /account/recent: the pages you viewed, the newest pages, your own newest and your pins,
+ * in full. public/recent.js fills it as whoever is signed in in this browser: the server
+ * draws the same page for everyone.
+ */
+export function recentPage() {
+  const part = (kind, id, title, note, extra = '') => `<section class="recent-lists" data-recent-full="${kind}" aria-labelledby="${id}">
+<h2 id="${id}">${title}${extra}</h2><p class="meta">${note}</p><ul></ul><p class="empty" hidden>Nothing here yet.</p></section>`;
+  return shell('Recent pages · HTML Server', `${topBar(null, { sidebar: false })}<main class="wrap recent-page"><h1>Recent pages</h1>
+${part('viewed', 'viewed', 'Recently viewed', `The last ${RECENT_KEPT} pages you opened, kept with your account when you're signed in and seen by you alone. Not signed in, it's the last ${RECENT_PAGES} in this browser.`,
+    ' <button type="button" class="link-btn" data-clear-recent>Clear</button>')}
+${part('pinned', 'pinned', 'Pinned by you', 'Pages you pinned for yourself, from a page\'s menu. Only you see them.')}
+${part('added_by_you', 'yours', 'Recently added by you', 'Your own newest pages.')}
+${part('added', 'added', 'Recently added', 'The newest pages you may read, whoever made them. <a href="/?sort=created">All pages, newest first</a>.')}
+</main>`, { scripts: ['recent.js'], bodyAttrs: `data-recent-limit="${RECENT_KEPT}"`, frame: false });
+}
 
 export function accountPage({ user = null, sso = null, server = '', cli = false, users = null, teams = [], teamCreation = DEFAULT_TEAM_CREATION, trackPeople = false, trackSearches = false }) {
   const bar = topBar(null, { sidebar: false });

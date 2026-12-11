@@ -47,6 +47,8 @@ export const TABLES = [
   { name: 'search_queries_daily', key: ['day:text', 'query:text'] },
   { name: 'comments', key: ['id'] }, // by id, so a reply comes after the comment it answers
   { name: 'live_drafts', key: ['artifact_id'], binary: ['state'] },
+  { name: 'recent_views', key: ['user_id', 'artifact_id'] },
+  { name: 'user_pins', key: ['user_id', 'artifact_id'] },
   { name: 'page_data', key: ['artifact_id', 'scope:text', 'reader:text', 'key:text'] },
   { name: 'tags', key: ['artifact_id', 'tag:text'] },
   { name: 'aliases', key: ['artifact_id', 'alias:text'] },

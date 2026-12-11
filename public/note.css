@@ -99,7 +99,7 @@
 .graph-box .nodes text { font: 400 8.5px var(--body-font); fill: var(--text); text-anchor: middle; pointer-events: none; }
 .graph-box.crowded .nodes a:not(.me) text { opacity: 0; transition: opacity .15s; }
 .graph-box.crowded .nodes a:hover text { opacity: 1; }
-.graph-expand { position: absolute; top: .4rem; right: .4rem; display: grid; place-items: center; width: 1.6rem; height: 1.6rem;
+.graph-expand { padding: 0; border: 0; cursor: pointer; position: absolute; top: .4rem; right: .4rem; display: grid; place-items: center; width: 1.6rem; height: 1.6rem;
   border-radius: 5px; color: var(--mute); background: color-mix(in srgb, var(--bg) 80%, transparent); }
 .graph-expand svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
 .graph-expand:hover { color: var(--accent); }

@@ -284,7 +284,7 @@ test('SSO: a made-up token gets nowhere; a real one still does, and a claims-onl
   store.putVersion(store.userForToken(admin).id, 'plan.html', Buffer.from('<title>Plan</title><p>budget</p>'));
   const share = store.exact('plan.html', store.userForToken(admin).id).share_id;
   const made = { Authorization: 'Bearer not-a-token' };
-  for (const path of ['/?fragment=1&q=budget', `/v/${share}`, '/api/search?q=budget', '/graph', '/docs']) {
+  for (const path of ['/?fragment=1&q=budget', `/v/${share}`, '/api/search?q=budget', '/api/graph', '/docs']) {
     assert.equal((await get(path, made)).status, 401, path); // was: any Authorization header skipped the sign-in
     assert.equal((await get(path, { Authorization: 'Basic eDp5' })).status, 401, path);
   }

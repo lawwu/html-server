@@ -64,8 +64,11 @@ test('SSO in Chromium: sign in, upload without a token, and an uploaded page get
   idp.st.next = { sub: 'v-1', email: 'viewer@example.com', email_verified: true };
   await page.goto(`${base}/stats`);
   await page.waitForURL(`${base}/stats`);
-  await page.waitForFunction(() => document.querySelector('.session:not([hidden])')?.textContent.includes('Signed in as viewer'));
-  assert.equal(await page.locator('.session a[href="/account"]').isVisible(), true);
+  await page.locator('.user-menu.signed-in .user-menu-btn[title="Signed in as viewer"]').waitFor();
+  await page.locator('.user-menu-btn').click();
+  assert.equal(await page.locator('#user-menu a[href="/account"]').isVisible(), true);
+  assert.equal(await page.locator('#user-menu [data-token-form]').isHidden(), true); // sign-in is the provider's
+  await page.keyboard.press('Escape');
   const cookie = (await context.cookies(base)).find((c) => c.name === 'html_server_session');
   assert.deepEqual([cookie.httpOnly, cookie.sameSite], [true, 'Lax']);
   assert.equal(await page.evaluate(() => document.cookie.includes('html_server_session')), false); // scripts can't read it
