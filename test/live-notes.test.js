@@ -23,7 +23,8 @@ async function start() {
   base = `http://127.0.0.1:${server.address().port}`;
 }
 async function stop() {
-  for (const c of clients.splice(0)) c.ws.close();
+  // Wait for each socket to close, so the server hears the last reader leave before the database closes.
+  await Promise.all(clients.splice(0).map(({ ws }) => ws.readyState === ws.CLOSED ? null : new Promise((r) => { ws.once('close', r); ws.once('error', r); ws.close(); })));
   server.closeAllConnections?.();
   await new Promise((r) => server.close(r));
   await store.close();

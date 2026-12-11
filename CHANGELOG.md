@@ -16,6 +16,7 @@ couldn't be migrated would be a major version.
 - **Changed in `GET /api/recent`:** `added` is now everyone's newest pages, and your own moved to `added_by_you`. It also returns `pinned`, each viewed page has `viewed_at`, the default `limit` is 5, and the most is 200.
 - **Removed: the Graph page** (`/graph`) and its link in the top bar. The small graph beside a note or a framed page stays, and its button still opens the graph of every page over the current one. Backlinks and `GET /api/graph` are unchanged.
 - **Fixed:** the Stats page's Recent uploads chart was laid out as a grid since 0.27.0, by a style meant for the home page's recent lists.
+- **Fixed:** a co-edited note's last reader leaving just as the server stopped could end the process with an error, when its unsaved draft could no longer be written. The error is now logged.
 - **Knowledge bundles: the Open Knowledge Format.** A folder of Markdown concepts in the [Open Knowledge Format](https://okf.md/) (v0.3), such as an exported data catalog, is read as one. See [Knowledge bundles](guide/okf.md), which also lists what isn't handled.
   - `sync` recognises a bundle by the `okf_version` in its root `index.md`, or with `--okf`.
   - A note whose frontmatter names a `type` shows it as a badge, with its `description`, its `resource` as a link, `status`, `superseded_by`, its sources, and how far to trust it: human-reviewed, machine-confirmed or unverified, from the checks made since it last changed, and stale once past `stale_after`.
