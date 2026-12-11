@@ -1945,17 +1945,18 @@ test('rendering an untrusted note never lends it the viewer\'s private data, eve
   assert.match((await req('GET', '/', { token: admin }))[1], /Private title canary/);
 });
 
-test('responses: nosniff on text, Vary always, favicon.ico and robots.txt answered without a lookup', async () => {
+test('responses: nosniff on text, Vary always, the site icon at favicon.ico, robots.txt answered without a lookup', async () => {
   await put('page.html', '<p>tiny</p>');
   for (const path of ['/api/tags', '/pages/page.html', '/docs.md', '/_static/style.css']) {
     const [, , h] = await req('GET', path);
     assert.equal(h.get('x-content-type-options'), 'nosniff', path);
     assert.equal(h.get('vary'), 'Accept-Encoding', path); // also when this response wasn't gzipped
   }
-  for (const path of ['/favicon.ico', '/robots.txt']) {
-    const [s, body, h] = await req('GET', path);
-    assert.deepEqual([s, body, h.get('cache-control')], [404, { error: 'not found' }, 'public, max-age=86400'], path);
-  }
+  const [s, body, h] = await req('GET', '/robots.txt');
+  assert.deepEqual([s, body, h.get('cache-control')], [404, { error: 'not found' }, 'public, max-age=86400']);
+  const icon = await fetch(`${base}/favicon.ico`);
+  assert.deepEqual([icon.status, icon.headers.get('content-type'), icon.headers.get('cache-control')], [200, 'image/svg+xml', 'public, max-age=86400']);
+  assert.match(await icon.text(), /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg"/);
   assert.equal((await req('GET', '/assets/x.png', { raw: true }))[2].get('vary'), 'Accept-Encoding'); // not text, still Vary
 });
 

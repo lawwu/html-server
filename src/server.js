@@ -110,8 +110,8 @@ export const ROUTES = [
   ['GET', '/api/cli/html-server-(?<version>[\\w.-]+)\\.tgz', 'cliTarball', 'anyone', null],
   ['GET', '/healthz', 'health', 'anyone',
     'For load balancers and uptime monitors (HEAD works too): `{"status":"ok"}` once the database answers, else a 503. Not counted in the usage stats'],
-  // Asked for by browsers and crawlers on every visit: a 404 straight away, never a page lookup.
-  ['GET', '/favicon\\.ico', 'notFound', 'anyone', null],
+  // Asked for by browsers and crawlers on every visit: answered straight away, never a page lookup.
+  ['GET', '/favicon\\.ico', 'favicon', 'anyone', null],
   ['GET', '/robots\\.txt', 'notFound', 'anyone', null],
   ['GET', `/pages/${SLUG}`, 'render', 'anyone*',
     'The page itself, e.g. `/pages/trip-plan` or `/pages/trip-plan.html` (`.html` optional). `?v=n` for an old version.'
@@ -244,7 +244,7 @@ const CLAIMS_OK = new Set(['me', 'rotateOwnToken', 'claimLink']);
 // the files the sign-in pages need, claim links (they carry their own proof), and the
 // command line's package (npm can't sign in), and bundle files whose scoped,
 // revocable version key is validated by Store before returning any bytes.
-const OPEN_WITH_SSO = new Set(['oidcLogin', 'oidcCallback', 'oidcLogout', 'health', 'static', 'font', 'vendor', 'notFound',
+const OPEN_WITH_SSO = new Set(['oidcLogin', 'oidcCallback', 'oidcLogout', 'health', 'static', 'font', 'vendor', 'notFound', 'favicon',
   'bundleFile', 'claimPage', 'claim', 'claimCallback', 'cliInfo', 'cliLatest', 'cliTarball']);
 
 /**
@@ -833,6 +833,8 @@ const handlers = {
     if (c.req.headers['if-none-match'] === etag) return c.send(304, 'application/gzip', '', headers);
     c.send(200, 'application/gzip', pkg.data, headers);
   },
+  /** The site's icon (public/favicon.svg), at the path every browser asks for, so pages need no <link> for it. */
+  favicon(c) { c.send(200, 'image/svg+xml', fileBytes('public/favicon.svg'), { 'Cache-Control': 'public, max-age=86400', 'X-Content-Type-Options': 'nosniff' }); },
   notFound(c) { c.send(404, 'application/json', `${JSON.stringify({ error: 'not found' })}\n`, { 'Cache-Control': 'public, max-age=86400' }); },
   async putAsset(c, { slug }) { const u = c.user(); c.json(200, c.store.putAsset(u.id, slug, await c.body())); },
   deleteAsset(c, { slug }) { c.store.deleteAsset(c.user().id, slug); c.json(200, { deleted: slug }); },
