@@ -1029,7 +1029,7 @@ test('how it was made: the History page shows it, and Make it my own copies a pr
 
   await page.evaluate(() => navigator.clipboard.writeText(''));
   await page.goto(base + '/pages/made-here.html?bar=1');
-  // A page whose publisher gave its prompt opens with About beside it: the prompt, and the button again.
+  // A page whose publisher gave its prompt opens with the Prompt panel beside it: the prompt, and the button again.
   const about = page.locator('#page-about');
   await about.waitFor();
   assert.equal(await about.locator('.made-prompt').innerText(), 'A page that says x.\nKeep it short.');
@@ -1040,7 +1040,7 @@ test('how it was made: the History page shows it, and Make it my own copies a pr
   assert.equal(await clipboard(), copied);
   await page.evaluate(() => navigator.clipboard.writeText(''));
   // Closed, it stays closed on the next page; the bar's own button is always there.
-  await page.getByRole('button', { name: 'About' }).click();
+  await page.getByRole('button', { name: 'Prompt' }).click();
   await about.waitFor({ state: 'hidden' });
   await page.reload();
   await page.locator('.page-bar > .remix').waitFor();

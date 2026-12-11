@@ -24,7 +24,7 @@ couldn't be migrated would be a major version.
 
 - **How a page was made, and Make it my own.** Whoever publishes a page can say how: the prompt, the model, the tool, the skills used, and a trace page of the whole session.
   - It shows in a **How it was made** panel at the top of the page's History, linked from the page's menu, with the model and tool beside each version. Everyone who may read the page sees it; it is the publisher's word, and nothing checks it.
-  - The bar over an HTML page has **Make it my own** and an **About** panel beside the page: its title, who made it, the prompt, model, tool and skills. On a wide window the panel is open already when the publisher gave a prompt, until the reader closes it.
+  - The bar over an HTML page has **Make it my own** and, when the publisher said how the page was made, a **Prompt** panel beside the page: its title, who made it, the prompt, model, tool and skills. On a wide window the panel is open already when the publisher gave a prompt, until the reader closes it.
   - **Make it my own** copies a prompt for your own agent: the page's address, the prompt and model it was made with, and a line for what you want different. It's in a page's menu, beside Copy HTML and Copy markdown, and on the panel.
   - Agents pass `made` to `publish_page`, `create_from_type` and `update_page_content`, and `get_page` gives it back. On the command line: `put --prompt --model --tool --skill --trace`, and a new `made NAME` command.
   - `PUT /api/artifacts/<name>/made`; `made` on a page and on each of its versions. The server adds a `version_made` table on startup.

@@ -805,12 +805,12 @@ ${item('data-act="trash" class="danger" hidden', 'Move to trash')}
 <span class="page-bar-by">by ${esc(page.owner)}</span>
 ${old ? `<a class="page-bar-old" href="/pages/${S}?bar=1">v${n} of ${page.latest_version} · see current</a>` : ''}
 <span class="page-bar-status" role="status"></span>
-${userMenu({ theme: false })}
 ${remixButton(remix, '', false)}
 ${heartButton(page.slug, page.title, page.hearts)}
-<button type="button" id="page-about-btn" aria-expanded="false" aria-controls="page-about">${BAR_ICONS.info}<span>About</span></button>
+${made ? `<button type="button" id="page-about-btn" aria-expanded="false" aria-controls="page-about">${BAR_ICONS.info}<span>Prompt</span></button>` : ''}
 <button type="button" id="page-comments-btn" aria-expanded="false" aria-controls="page-comments">${BAR_ICONS.comment}<span>Comments</span></button>
 <button type="button" id="page-share-btn" data-act="share">${BAR_ICONS.link}<span>Share</span></button>
+${userMenu({ theme: false })}
 </header>
 <div class="page-bar-body"><template id="bar-frame">${iframe}</template><noscript>${iframe}</noscript>
 <script>(() => {
@@ -819,14 +819,14 @@ ${heartButton(page.slug, page.title, page.hearts)}
   if (location.hash && location.hash !== '#comments') frame.setAttribute('src', frame.getAttribute('src') + location.hash);
   template.replaceWith(frame);
 })()</script>
-<aside id="page-about" aria-labelledby="atitle" hidden>
+${made ? `<aside id="page-about" aria-labelledby="atitle" hidden>
 <p class="meta">by ${esc(page.owner)} · edited ${new Date(page.updated_at * 1000).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}</p>
 <h2 id="atitle">${esc(page.title)}</h2>
 ${page.description ? `<p class="about-desc">${esc(page.description)}</p>` : ''}
 <p class="page-actions">${remixButton(remix, '', false)} ${heartButton(page.slug, page.title, page.hearts)}</p>
 ${madeFacts(made)}
-<p class="meta">${made ? `How v${n} was made, as whoever published it said. Nothing checks it. ` : 'Nobody has said how this page was made. '}<a href="/history/${S}#made">History</a></p>
-</aside>
+<p class="meta">How v${n} was made, as whoever published it said. Nothing checks it. <a href="/history/${S}#made">History</a></p>
+</aside>` : ''}
 <aside id="page-comments" aria-labelledby="ctitle" hidden>
 <h2 id="ctitle">Comments</h2><p id="who" class="meta"></p>
 <details id="signin"><summary>Sign in to comment</summary>

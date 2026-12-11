@@ -153,8 +153,8 @@ Whoever publishes a page can say how it was made: the **prompt**, the **model**,
   the trace.
 - **It is the publisher's word.** Nothing checks the model's name, and a prompt may be a
   summary. Leave out of a prompt what readers shouldn't see.
-- **On the page itself:** the bar over an HTML page has **Make it my own** and an **About**
-  button. About opens a panel beside the page with its title, who made it, the prompt, the
+- **On the page itself:** the bar over an HTML page has **Make it my own** and, when the
+  publisher said how the page was made, a **Prompt** button. It opens a panel beside the page with its title, who made it, the prompt, the
   model, tool and skills, a heart and the button again. On a wide window it is open already
   when the publisher gave a prompt, until you close it; closing it is remembered.
 - **Make it my own** copies a prompt to paste into your own agent: the page's address,
