@@ -8,6 +8,8 @@ couldn't be migrated would be a major version.
 
 ## Unreleased
 
+## 0.29.0 (2026-12-11)
+
 - **Hearts.** Every page has a heart button and a count: on its card, in the bar over an HTML page, on a page opened in the site, and on its History.
   - Anyone signed in gives one heart to any page they may read, and can take it back. Everyone who may read the page sees the count; who gave them isn't shown.
   - **Most hearts** joins the home page's Sort menu (`sort=hearts` in the API and for agents).
