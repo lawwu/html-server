@@ -40,7 +40,7 @@ contents list for each.
 
 **Using it**
 
-- [The site](guide/site.md): the explorer, search, hover previews, backlinks, the graph, stats and the page bar.
+- [The site](guide/site.md): the explorer, search, your menu and recent pages, hover previews, backlinks, stats and the page bar.
 - [Versions, history and review](guide/versions.md): every upload is a version; diff, restore, comment, and open editing.
 - [Page types](guide/page-types.md): slide decks and dashboards published as a small JSON document.
 - [Page data](guide/page-data.md): pages that keep what their readers do: votes, sign-ups, checklists.

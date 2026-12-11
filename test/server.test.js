@@ -754,11 +754,9 @@ test('graph: pages and the links between them, visibility-aware, local or global
   await put('c.html', '<title>C</title><p>no links now</p>');
   assert.equal((await req('GET', '/api/graph?page=c'))[1].nodes.length, 2); // only a links to c
 
-  const [s, page] = await req('GET', '/graph?page=a');
-  assert.equal(s, 200);
-  assert.match(page, /<title>Graph: A · HTML Server<\/title>/);
-  assert.match(page, /<script id="graph-data" type="application\/json">/);
-  assert.match((await req('GET', '/history/a'))[1], /href="\/graph\?page=a.html">Graph<\/a>/);
+  // The graph page is gone (0.28.0); the data, and the small graph beside a page, stay.
+  assert.equal((await req('GET', '/graph?page=a'))[0], 404);
+  assert.doesNotMatch((await req('GET', '/history/a'))[1], /href="\/graph/);
   assert.equal((await put('graph', '<p>x</p>'))[0], 400); // reserved
 });
 
@@ -845,7 +843,7 @@ test('tags: categories become tags; tag many pages at once; filter by tag', asyn
   const [, home] = await req('GET', '/');
   assert.match(home, /<button type="button" id="select"/);
   assert.match(home, /<button type="button" id="upload" class="select-btn"[^>]*>Upload<\/button>/); // public/upload.js
-  assert.match(home, /<span class="session" data-session hidden>.*data-sign-out>Sign out<\/button><\/span><\/div><\/header>/); // the top bar's last; shown by the page's script when signed in
+  assert.match(home, /<div class="user-menu" data-user-menu>[\s\S]*data-sign-out>Sign out<\/button><\/li>\s*<\/ul><\/div><\/div><\/div><\/header>/); // the top bar's last: the menu, opened by the page's script
   assert.match(home, /<input type="checkbox" value="b.html"/);
   assert.match(home, /data-category="trip-plans"/); // tag chips in the filter bar
 });
@@ -1293,7 +1291,7 @@ test('an HTML page opened from the site or with ?frame=1 gets the frame; other t
   // ⌘K inside the page opens search, and links it follows open in the tab: the page tells the frame, which checks the viewer clicked.
   assert.match(embedded, /<script data-html-server-in-frame>[^]*tell\('search'\)[^]*tell\('go', \{ href: url.href \}\)/);
   assert.match(frame, /if\(d.htmlServer==='go'\)[^<]*navigator.userActivation\?.isActive===true\)location.assign\(u.href\)/);
-  assert.match(frame, /<nav class="site-nav" aria-label="Site"><ul><li><a href="\/" target="_top" class="on" aria-current="page">Pages<\/a><\/li><li><a href="\/graph"/); // no Random link: /random still works
+  assert.match(frame, /<nav class="site-nav" aria-label="Site"><ul><li><a href="\/" target="_top" class="on" aria-current="page">Pages<\/a><\/li><li><a href="\/stats"/); // no Random or Graph link: /random still works
   assert.doesNotMatch(embedded, /data-artifact-toc-script|data-artifact-version-badge/);
   await put('app.html', '<html><head><meta name="html-server-frame" content="window"></head><body>app</body></html>');
   const [app] = await get('/pages/app?embed=1', 'iframe'); // a page can ask to stay at window height
@@ -2795,7 +2793,7 @@ test('a page made from a type keeps files beside it, served next to the page, un
   assert.equal((await req('GET', '/api/artifacts/traces/s.html/content', { token: admin }))[1].files, undefined);
 });
 
-test('recently viewed is the browser\'s own cookie, and recently added is your own newest pages', async () => {
+test('recent pages: viewed is the browser\'s cookie, kept with the account when signed in; added by anyone and by you; pins of your own', async () => {
   const pal = store.createUser('recent-pal');
   await put('recent/one.html', '<title>One</title>');
   await put('recent/two.md', '# Two');
@@ -2814,17 +2812,20 @@ test('recently viewed is the browser\'s own cookie, and recently added is your o
   const recent = async (token, qs = '') => {
     const r = await fetch(`${base}/api/recent${qs}`, { headers: { ...(jar ? { cookie: jar } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}) } });
     const body = await r.json();
-    return { viewed: slugs(body.viewed), added: slugs(body.added) };
+    return { viewed: slugs(body.viewed), added: slugs(body.added), mine: slugs(body.added_by_you), pinned: slugs(body.pinned), body };
   };
-  assert.deepEqual(await recent(), { viewed: [], added: [] });
+  const first = await recent();
+  assert.deepEqual([first.viewed, first.added, first.mine, first.pinned], [[], ['recent/pal.html', 'recent/two.md', 'recent/one.html'], [], []]);
 
   const set = await open('/pages/recent/one.html');
-  assert.match(set, /^recent=\d+; Path=\/; Max-Age=31536000; HttpOnly; SameSite=Lax$/);
+  assert.match(set, /^recent=\d+-[0-9a-z]+; Path=\/; Max-Age=31536000; HttpOnly; SameSite=Lax$/); // the page's id and when
   await open('/pages/recent/two.md');
   await open('/pages/recent/pal.html');
   assert.deepEqual((await recent()).viewed, ['recent/pal.html', 'recent/two.md', 'recent/one.html']);
   await open('/pages/recent/one.html'); // again: it moves to the front, once
-  assert.deepEqual((await recent()).viewed, ['recent/one.html', 'recent/pal.html', 'recent/two.md']);
+  const anon = await recent();
+  assert.deepEqual(anon.viewed, ['recent/one.html', 'recent/pal.html', 'recent/two.md']);
+  assert.ok(Math.abs(anon.body.viewed[0].viewed_at - Date.now() / 1000) < 60);
   assert.deepEqual((await recent(null, '?limit=1')).viewed, ['recent/one.html']);
 
   // Not a view of the browser's: a card's preview, the iframe inside the page bar, curl.
@@ -2838,23 +2839,84 @@ test('recently viewed is the browser\'s own cookie, and recently added is your o
   const share = store.find('recent/secret.html').share_id;
   assert.ok(await open(`/v/${share}`));
   assert.deepEqual((await recent()).viewed, ['recent/one.html', 'recent/pal.html', 'recent/two.md']);
+
+  // Signed in, the browser's list is saved to the account: the same list with no cookie (another device).
   assert.deepEqual((await recent(admin)).viewed, ['recent/secret.html', 'recent/one.html', 'recent/pal.html', 'recent/two.md']);
-  await req('DELETE', '/api/artifacts/recent/two.md', { token: admin });
-  assert.deepEqual((await recent()).viewed, ['recent/one.html', 'recent/pal.html']);
-
-  // Added: only your own, newest first, whoever viewed what.
-  assert.deepEqual((await recent(admin)).added.filter((s) => s.startsWith('recent/')), ['recent/secret.html', 'recent/one.html']);
-  assert.deepEqual((await recent(pal)).added, ['recent/pal.html']);
-
-  // At most 20 are kept, and a cookie that isn't ids is ignored.
-  jar = `recent=${Array.from({ length: 30 }, (_, i) => i + 1).join('.')}`;
-  assert.equal((await open('/pages/recent/one.html')).split(';')[0].split('.').length, 20);
+  const browser = jar;
+  jar = '';
+  assert.deepEqual((await recent(admin)).viewed, ['recent/secret.html', 'recent/one.html', 'recent/pal.html', 'recent/two.md']);
+  assert.deepEqual((await recent(pal)).viewed, []); // each person's own
+  assert.deepEqual((await recent()).viewed, []);
+  // Pal's browser said it opened the private page (by its link): the history never keeps what pal can't read.
+  jar = browser;
+  assert.deepEqual((await recent(pal)).viewed, ['recent/one.html', 'recent/pal.html', 'recent/two.md']);
+  assert.equal(store.all('SELECT 1 FROM recent_views WHERE user_id = ?', store.userForToken(pal).id).length, 3);
+  // A cookie from 0.27.0 is ids alone; one that isn't ids is ignored.
+  jar = `recent=${store.find('recent/two.md').id}`;
+  assert.deepEqual((await recent()).viewed, ['recent/two.md']);
   jar = 'recent=abc';
   assert.deepEqual((await recent()).viewed, []);
+  jar = `recent=${Array.from({ length: 30 }, (_, i) => `${i + 1}-zz`).join('.')}`;
+  assert.equal((await open('/pages/recent/one.html')).split(';')[0].split('.').length, 20); // the browser keeps 20
 
-  // The home page asks for them; a search, a tag, a folder or the gallery doesn't.
+  // The account keeps the newest 200.
+  const me = store.userForToken(admin).id;
+  store.noteViewed(me, Array.from({ length: 4 }, (_, i) => ({ id: store.find('recent/one.html').id, at: 5000 + i })));
+  assert.equal(store.all('SELECT 1 FROM recent_views WHERE user_id = ?', me).length, 4); // a page is in it once
+  for (let i = 0; i < 205; i++) store.putVersion(me, `recent/bulk-${i}.html`, Buffer.from('<p>x</p>'));
+  store.noteViewed(me, Array.from({ length: 205 }, (_, i) => ({ id: store.find(`recent/bulk-${i}.html`).id, at: 9e9 + i })));
+  assert.equal(store.all('SELECT 1 FROM recent_views WHERE user_id = ?', me).length, 200);
+  assert.equal((await recent(admin, '?limit=500')).viewed.length, 200);
+  assert.equal((await recent(admin)).viewed.length, 5); // the menu's
+
+  // A page that's deleted drops out. Clearing forgets the browser's list and the account's.
+  jar = browser;
+  await req('DELETE', '/api/artifacts/recent/two.md', { token: admin });
+  assert.deepEqual((await recent(pal)).viewed, ['recent/one.html', 'recent/pal.html']);
+  const cleared = await fetch(`${base}/api/recent`, { method: 'DELETE', headers: { cookie: jar, authorization: `Bearer ${pal}` } });
+  assert.match(cleared.headers.get('set-cookie'), /^recent=; Path=\/; Max-Age=0;/);
+  jar = '';
+  assert.deepEqual((await recent(pal)).viewed, []);
+
+  // Added: the newest pages you may read, whoever made them; and your own alone.
+  assert.deepEqual((await recent(null, '?limit=200')).added.filter((s) => !s.includes('bulk')), []); // admin's 205 are newer
+  assert.deepEqual((await recent(null, '?limit=1')).added, ['recent/bulk-204.html']);
+  assert.deepEqual((await recent(pal)).mine, ['recent/pal.html']);
+  assert.equal((await recent(pal)).added.length, 5);
+  assert.equal((await recent(admin, '?limit=500')).mine.length, 200); // a list is at most 200
+
+  // Pins of your own: any page you may read, seen by you alone; featuring is still the owner's.
+  assert.equal((await req('POST', '/api/artifacts/recent/one.html/my-pin'))[0], 401);
+  assert.equal((await req('POST', '/api/artifacts/recent/secret.html/my-pin', { token: pal }))[0], 404);
+  assert.deepEqual((await req('POST', '/api/artifacts/recent/one.html/my-pin', { token: pal }))[1], { slug: 'recent/one.html', pinned_by_you: true });
+  await req('POST', '/api/artifacts/recent/one.html/my-pin', { token: pal }); // twice is once
+  await req('POST', '/api/artifacts/recent/pal.html/my-pin', { token: pal });
+  assert.deepEqual((await recent(pal)).pinned, ['recent/pal.html', 'recent/one.html']);
+  assert.deepEqual((await recent(admin)).pinned, []);
+  assert.equal((await req('GET', '/api/artifacts/recent/one.html', { token: pal }))[1].pinned_by_you, true);
+  assert.equal((await req('GET', '/api/artifacts/recent/one.html', { token: admin }))[1].pinned_by_you, false);
+  assert.equal((await req('GET', '/api/artifacts/recent/pal.html', { token: pal }))[1].pinned, false); // not featured
+  await req('DELETE', '/api/artifacts/recent/one.html/my-pin', { token: pal });
+  assert.deepEqual((await recent(pal)).pinned, ['recent/pal.html']);
+  await req('POST', '/api/artifacts/recent/one.html/visibility', { token: admin, body: JSON.stringify({ visibility: 'private' }) });
+  await req('POST', '/api/artifacts/recent/one.html/my-pin', { token: admin });
+  assert.deepEqual((await recent(admin)).pinned, ['recent/one.html']);
+
+  // The pages: the menu on every site page, the lists in full, and your pins on the plain home page.
   const [, home] = await req('GET', '/');
-  assert.match(home, /<section id="recent" class="recent" aria-label="Recent pages" hidden>/);
+  assert.match(home, /<section class="recent-lists" data-recent-full="pinned" data-hide-empty data-hide-searching hidden>/);
   assert.match(home, /\/_static\/recent\.js/);
-  for (const path of ['/?q=one', '/?category=x', '/recent/', '/gallery']) assert.doesNotMatch((await req('GET', path))[1], /id="recent"/, path);
+  for (const path of ['/?q=one', '/?category=x', '/recent/', '/gallery']) assert.doesNotMatch((await req('GET', path))[1], /data-recent-full/, path);
+  const [status, full] = await req('GET', '/account/recent');
+  assert.equal(status, 200);
+  for (const kind of ['viewed', 'pinned', 'added_by_you', 'added']) assert.match(full, new RegExp(`data-recent-full="${kind}"`));
+  assert.match(full, /data-recent-limit="200"/);
+  // A note is sandboxed and can't sign in: its bar links to that page, and keeps the theme switch.
+  const note = await (await fetch(`${base}/pages/recent/pal.html`, { headers: { 'user-agent': BROWSER } })).text();
+  assert.doesNotMatch(note, /data-user-menu/);
+  await put('recent/note.md', '# Note');
+  const md = (await req('GET', '/pages/recent/note.md'))[1];
+  assert.match(md, /<a class="icon-btn user-menu-btn" href="\/account\/recent" target="_top"/);
+  assert.match(md, /data-theme-toggle/);
+  assert.doesNotMatch(md, /data-user-menu/);
 });

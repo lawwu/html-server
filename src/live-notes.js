@@ -196,7 +196,8 @@ export function attachLiveNotes(hub, { draftMs = DRAFT_SAVE_MS, autosaveMs = AUT
     const room = conn.room, n = room.note;
     if (!n || room.conns.size) return;
     // Keep the generation even when clean: the last editor may keep typing offline.
-    if (n.draftTimer) writeDraft(room, n);
+    // A socket can close after the database has (the server stopping): that mustn't throw out of the socket's event.
+    if (n.draftTimer) { try { writeDraft(room, n); } catch (e) { console.error('live draft not kept:', e.message); } }
     if (n.unsaved && n.by != null && n.idleTimer) detached.set(room.id, n);
     else { clearTimeout(n.idleTimer); n.doc.destroy(); }
   });

@@ -1,12 +1,9 @@
-// The home page's "Recently viewed" and "Recently added by you": two short lists above the
-// cards. The server knows what this browser opened from its `recent` cookie, and whose
-// pages are yours from the sign-in, so one request brings both. Shown only on the plain
-// home page: a search hides them.
+// Recent pages: what you viewed, the newest pages, your own newest and your pins, all from
+// /api/recent as whoever is signed in in this browser. session.js uses these for the menu
+// at the top right; as a page's own script, this fills every [data-recent-full] section:
+// the lists on /account/recent, and "Pinned by you" on the home page.
 import { browserSignIn } from './signin.js';
-const section = document.getElementById('recent');
-const box = document.getElementById('q');
 const auth = browserSignIn();
-let asked = 0;
 
 function ago(t) {
   const s = Math.max(Date.now() / 1000 - t, 0);
@@ -16,44 +13,66 @@ function ago(t) {
   return new Date(t * 1000).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
 }
 
-function group(title, pages, meta) {
-  const el = document.createElement('div');
-  el.className = 'recent-group';
-  const h = Object.assign(document.createElement('h2'), { className: 'section-title', textContent: title });
-  const list = document.createElement('ul');
-  for (const p of pages) {
+/** The small print beside a page, by the list it's in. */
+const META = {
+  viewed: (p) => (p.viewed_at ? ago(p.viewed_at) : p.slug), // a list from before the cookie kept times
+  added: (p) => `${p.owner} · ${ago(p.created_at)}`,
+  added_by_you: (p) => ago(p.created_at),
+  pinned: (p) => p.slug,
+};
+
+/** { viewed, added, added_by_you, pinned }: up to `limit` of each, as this browser's viewer. */
+export async function recent(limit) {
+  const r = await auth.request(`/api/recent?limit=${limit}`);
+  if (!r.ok) throw new Error(r.statusText);
+  return r.json();
+}
+
+/** Put `pages` in a <ul>, a link and its small print each. */
+export function fill(list, pages, kind) {
+  list.replaceChildren(...pages.map((p) => {
     const li = document.createElement('li');
     // As a card opens it: an HTML page on its own under the page bar, a note in the site's view.
     const a = Object.assign(document.createElement('a'), { href: /\.(md|ipynb)$/i.test(p.slug) ? p.url : `${p.url}?bar=1`, textContent: p.title || p.slug });
-    li.append(a, Object.assign(document.createElement('span'), { className: 'meta', textContent: meta(p) }));
-    list.append(li);
+    a.target = '_top';
+    li.append(a, Object.assign(document.createElement('span'), { className: 'meta', textContent: META[kind](p) }));
+    return li;
+  }));
+}
+
+const sections = [...document.querySelectorAll('[data-recent-full]')];
+const box = document.getElementById('q');
+let asked = 0, data = null;
+
+function sync() {
+  for (const s of sections) {
+    const n = s.querySelector('ul').children.length;
+    const empty = s.querySelector('.empty');
+    if (empty) empty.hidden = !data || n > 0;
+    if ('hideEmpty' in s.dataset) s.hidden = !n || ('hideSearching' in s.dataset && !!box?.value.trim());
   }
-  el.append(h, list);
-  return el;
 }
 
 async function load() {
   const mine = ++asked;
-  let data;
-  try {
-    const r = await auth.request('/api/recent');
-    if (!r.ok) return;
-    data = await r.json();
-  } catch { return; }
+  let next;
+  try { next = await recent(Number(document.body.dataset.recentLimit) || 50); } catch { return; }
   if (mine !== asked) return;
-  section.replaceChildren(
-    ...(data.viewed.length ? [group('Recently viewed', data.viewed, (p) => p.slug)] : []),
-    ...(data.added.length ? [group('Recently added by you', data.added, (p) => ago(p.created_at))] : []),
-  );
+  data = next;
+  for (const s of sections) fill(s.querySelector('ul'), data[s.dataset.recentFull] ?? [], s.dataset.recentFull);
   sync();
 }
 
-function sync() { section.hidden = !section.children.length || !!box?.value.trim(); }
-
-if (section) {
+if (sections.length) {
   box?.addEventListener('input', sync);
   auth.subscribe(load);
   // Back from a page (the browser may show this one as it was): that page is now the most recent.
   addEventListener('pageshow', (e) => { if (e.persisted) load(); });
+  document.addEventListener('click', async (e) => {
+    if (!e.target.closest('[data-clear-recent]')) return;
+    if (!confirm('Forget the pages you viewed?')) return;
+    await auth.request('/api/recent', { method: 'DELETE' });
+    load();
+  });
   load();
 }

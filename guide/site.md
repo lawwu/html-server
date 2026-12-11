@@ -7,8 +7,14 @@ the SIL Open Font License, licences in `public/fonts`) and its three-column layo
 ## Navigation and search
 
 - **Top bar** on every page: the title, the running version (linking to its release), the
-  site's sections (Pages, Graph, Stats, Gallery, Docs, About), search, a light/dark switch,
-  and who you're signed in as, with **Sign out**. It's on the review page too.
+  site's sections (Pages, Stats, Gallery, Docs, About), search, and **your menu** behind the
+  person icon at the right. It's on the review page too.
+- **Your menu** shows who you're signed in as, then up to five pages each of **Recently
+  viewed**, **Recently added** and **Pinned by you**, each with **See all**. Under them are
+  **History and your pages**, **Account** (with single sign-on), the light/dark switch, and
+  **Sign out**. Not signed in, it has **Sign in**: through single sign-on where the server
+  has it, or a box to paste your token into. A note's page is sandboxed and can't sign in,
+  so its icon is a link to the recent pages, and its light/dark switch stays in the bar.
 - **Left sidebar** under it on every page: an **explorer** of your folders and pages. Every
   page has the same frame, so nothing shifts as you move between them. The button at the
   top bar's left hides it and
@@ -50,7 +56,7 @@ the SIL Open Font License, licences in `public/fonts`) and its three-column layo
 - **Graph view:** on notes and pages, a live local graph of the pages linked to or from
   this one (drag, zoom, hover for neighbours, click to open); its expand button opens the
   graph of every page over the current one.
-- **Light and dark:** follows the system unless you pick one with the switch.
+- **Light and dark:** follows the system unless you pick one with the switch in your menu.
 
 ## Browse and organize pages
 
@@ -67,18 +73,30 @@ first, then the newer pages that mention it. The same works elsewhere:
 `html-server ls --sort views`, `html-server search WORDS --sort updated`, `?sort=` on
 `/api/artifacts` and `/api/search`, and the MCP `list_pages` and `search_pages` tools.
 
-**Recent pages** sit above the cards on the home page, as two short lists of up to six:
+**Recent pages** (`/account/recent`, **See all** in your menu) lists four things in full:
 
-- **Recently viewed:** the pages this browser opened last, newest first. The server keeps
-  their ids in a cookie of that browser's (`recent`, the last 20, for a year), not in the
-  database, so it works signed in or not and nobody else sees it. A card's preview doesn't
-  count, and a page you can no longer read drops out.
-- **Recently added by you:** your own newest pages, when you're signed in.
+- **Recently viewed:** the pages you opened last, newest first, each with when.
+  - Signed in, it's a history kept with your account: your last 200 pages, the same on every
+    device, read by you alone. Admins have no page that shows it.
+  - Not signed in, it's the last 20 pages opened in this browser, kept in a cookie of that
+    browser's (`recent`, for a year) and nowhere on the server.
+  - The server learns what a browser opened from that cookie, and saves it to your history
+    the next time a page of the site asks for your recent pages while you're signed in.
+  - A card's preview doesn't count, and a page you can no longer read drops out.
+  - **Clear** forgets the history and the browser's list.
+- **Pinned by you:** the pages you pinned for yourself (below).
+- **Recently added by you:** your own newest pages.
+- **Recently added:** the newest pages you may read, whoever made them, each with its owner.
 
-A search, a tag, a team or a folder hides both. `GET /api/recent` gives the same two lists
-(`?limit=` up to 20).
+`GET /api/recent` gives the same lists as `viewed`, `pinned`, `added_by_you` and `added`
+(`?limit=`, 5 unless said, up to 200), and `DELETE /api/recent` is **Clear**.
 
-**Featured pages** are pinned to the top: their own section on the home page, first in
+**Your own pins.** Any signed-in reader can pin a page for themself: open the page, then its
+menu (the title in the page bar) and **Pin for me**. Your pins show in your menu, in a
+**Pinned by you** list above the cards on the home page, and on Recent pages. Nobody else
+sees them. Over HTTP: `POST` or `DELETE /api/artifacts/<name>/my-pin`.
+
+**Featured pages** are pinned to the top for everyone: their own section on the home page, first in
 `html-server ls` (marked `[featured]`) and in lists over the API, in the order they were
 pinned. Pin with `html-server pin NAME` (`unpin` to undo), or press **Select** on the home
 page, tick pages and press **Feature** (**Unfeature** to undo). A page's owner or an admin
@@ -90,15 +108,13 @@ notebook's frontmatter tags are added automatically, and the chips filter by tag
 `html-server tag add trips plan.html notes.md` (`tag rm` to remove, `tags` to list them).
 Pages you can't edit are listed and skipped.
 
-## Graph
+## Links between pages
 
-**Graph** (`/graph`) is the full graph page: pages as dots sized by their links, links as
-arrows, and tags as small rings joined to their pages, so pages that share a tag cluster
-(switch them off with **Tags**); unconnected pages wait on an outer ring. **Fit** and
-**Full screen** are in the corner. `/graph?page=<name>` shows one page's neighbourhood.
 Links are read from each page's latest version: wikilinks, `/pages/x`, `/x` or a relative
-`x.html`. What each one means is worked out when pages change, the same way for the graph,
-backlinks and a note's links, and each reader sees the links to pages they can see.
+`x.html`. What each one means is worked out when pages change, the same way for backlinks,
+a note's links and the graph beside a page, and each reader sees the links to pages they
+can see. `GET /api/graph` gives the pages and links as data (`?page=<name>` for one page's
+neighbourhood). The separate Graph page was removed in 0.28.0.
 
 ## Usage and activity
 

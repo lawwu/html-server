@@ -137,7 +137,7 @@ test('the page bar: a guest reads, the owner features, comments, duplicates and 
   assert.equal(store.comments('barred.html', null, 2).length, 1);
   await button.click();
   await menu.getByRole('menuitem', { name: 'Feature' }).waitFor();
-  assert.deepEqual(await items(), ['Copy link', 'Download', 'Open in site', 'Page alone', 'History', 'Feature', 'Rename or move…', 'Duplicate…', 'Move to trash']);
+  assert.deepEqual(await items(), ['Copy link', 'Download', 'Open in site', 'Page alone', 'History', 'Pin for me', 'Feature', 'Rename or move…', 'Duplicate…', 'Move to trash']);
   if (process.env.BAR_SHOTS) await page.screenshot({ path: join(process.env.BAR_SHOTS, 'bar-owner.png') });
   await new AxeBuilder({ page }).include('header.page-bar').include('#page-comments').analyze().then((r) => assert.deepEqual(r.violations.map((v) => v.id), []));
   await menu.getByRole('menuitem', { name: 'Feature' }).click();
@@ -504,11 +504,7 @@ test('⌘Enter, ⌘-click and a middle click on a search result open it alone in
   }
 });
 
-test('graph links activate with Enter and its dialog restores focus', async () => {
-  await page.goto(base + '/graph');
-  const node = page.locator('a.node.page').first(); await node.waitFor();
-  const href = await node.getAttribute('href'); await node.focus();
-  await page.keyboard.press('Enter'); await page.waitForURL(base + href);
+test('the graph beside a note opens the graph of all pages in a dialog that restores focus', async () => {
   await page.goto(base + '/pages/alpha.md');
   const expand = page.locator('.graph-expand'); await expand.click();
   assert.equal(await page.evaluate(() => !!document.activeElement.closest('.graph-panel')), true);
@@ -987,7 +983,7 @@ test('upload: choose files, sign in, publish, fix a refused name, and drop more'
   await page.locator('.card[data-slug="Browser-Trip.html"]').waitFor(); // the cards behind are redrawn
   assert.equal(await page.evaluate(() => localStorage.getItem('artifact_token')), token);
   assert.equal(await dialog.getByLabel('Sign-in token').isHidden(), true);
-  assert.equal(await page.locator('.session').isVisible(), true); // Sign out, from now on
+  assert.equal(await page.locator('.user-menu.signed-in').count(), 1); // the menu says who, from now on
 
   // Files dropped while it's open join it; a refused name stays to be fixed and sent again.
   assert.equal(await drop([['plan.md', '# Private plan']]), true);
@@ -1012,48 +1008,110 @@ test('upload: choose files, sign in, publish, fix a refused name, and drop more'
   assert.equal(await dialog.locator('.upload-list input').inputValue(), 'dropped.html');
 });
 
-test('sign out: the top bar names who is signed in and forgets the token; notes never show it', async () => {
-  const signedIn = (name) => page.waitForFunction((n) => document.querySelector('.session:not([hidden])')?.textContent.startsWith(`Signed in as ${n} ·`), name);
+test('the menu at the top right: who is signed in, recent pages, your pins, the theme, and signing in and out', async () => {
+  const signedIn = (name) => page.locator(`.user-menu.signed-in .user-menu-btn[title="Signed in as ${name}"]`).waitFor();
+  const menu = page.locator('#user-menu');
+  const openMenu = async () => { await page.locator('.user-menu-btn').click(); await menu.waitFor(); };
   const me = [];
   page.on('request', (r) => { if (r.url().endsWith('/api/me')) me.push(r.url()); });
+  await page.goto(base + '/pages/links.html?bar=1'); // opened in a tab: the first of this browser's recent pages
   await page.goto(base + '/');
-  assert.equal(await page.locator('.session').isHidden(), true); // nobody signed in
-  await page.evaluate((t) => localStorage.setItem('artifact_token', t), token);
-  await page.goto(base + '/');
-  await signedIn('browser-owner'); // "Signed in as" is for screen readers; the bar shows the name
-  assert.equal(await page.locator('.session [data-session-who]').textContent(), 'browser-owner');
+  assert.equal(await page.locator('.user-menu.signed-in').count(), 0); // nobody signed in
+  assert.equal(await page.locator('.site-nav a[href="/graph"]').count(), 0);
+  await openMenu();
+  assert.equal(await menu.locator('[data-session-who]').textContent(), 'Not signed in');
+  await menu.locator('[data-recent="viewed"] a', { hasText: 'Links' }).waitFor();
+  assert.equal(await menu.locator('[data-recent="added"]').isVisible(), true);
+  assert.equal(await menu.locator('[data-recent="pinned"]').isHidden(), true);
+  assert.equal(await menu.getByRole('button', { name: 'Sign out' }).isHidden(), true);
+  const scan = async () => (await new AxeBuilder({ page }).include('.user-menu').withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations.map((v) => v.id);
+  assert.deepEqual(await scan(), []);
+  // The theme switch lives here now.
+  const dark = () => page.evaluate(() => document.documentElement.dataset.theme);
+  await menu.getByRole('button', { name: 'Switch light or dark' }).click();
+  const chosen = await dark();
+  await menu.getByRole('button', { name: 'Switch light or dark' }).click();
+  assert.notEqual(await dark(), chosen);
+  await page.keyboard.press('Escape');
+  assert.equal(await menu.isHidden(), true);
+  assert.equal(await page.locator('.user-menu-btn').evaluate((el) => document.activeElement === el), true);
+
+  // Sign in with a token, from the menu: a wrong one is refused and nothing is kept.
+  await openMenu();
+  await menu.getByLabel('Sign in with your token').fill('ak_wrong');
+  await menu.getByRole('button', { name: 'Sign in' }).click();
+  await menu.getByText('That token isn\'t accepted.').waitFor();
+  assert.equal(await page.evaluate(() => localStorage.getItem('artifact_token')), null);
+  await menu.getByLabel('Sign in with your token').fill(token);
+  await menu.getByRole('button', { name: 'Sign in' }).click();
+  await signedIn('browser-owner'); // "Signed in as" is for screen readers; the menu shows the name
+  assert.equal(await menu.locator('[data-session-who]').textContent(), 'browser-owner');
+  assert.equal(await menu.locator('[data-token-form]').isHidden(), true);
+  assert.deepEqual(await scan(), []);
   await page.goto(base + '/stats');
   await signedIn('browser-owner');
-  assert.equal(me.length, 1); // the name is asked once per token, not on every page
-  const axe = await new AxeBuilder({ page }).include('.session').withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze();
-  assert.deepEqual(axe.violations.map((v) => v.id), []);
-  await page.goto(base + '/pages/alpha.md'); // sandboxed: can't read the token, so says nothing
-  assert.equal(await page.locator('.session').isHidden(), true);
+  assert.equal(me.length, 3); // each pasted token is checked, then the name is asked once: not on every page
+
+  // Pin a page for yourself from its menu: it's in the menu, on the home page and on the full list.
+  await page.goto(base + '/pages/links.html?bar=1');
+  await page.locator('#page-menu-btn').click();
+  await page.getByRole('menuitem', { name: 'Pin for me' }).click();
+  await page.locator('.page-bar-status', { hasText: 'Pinned for you' }).waitFor();
+  await page.locator('#page-menu-btn').click();
+  await page.getByRole('menuitem', { name: 'Unpin for me' }).waitFor();
+  await page.keyboard.press('Escape');
+  await openMenu(); // the page bar has the menu too
+  await menu.locator('[data-recent="pinned"] a', { hasText: 'Links' }).waitFor();
+  await page.goto(base + '/');
+  await page.locator('[data-recent-full="pinned"] a', { hasText: 'Links' }).waitFor();
+  await page.locator('#q').fill('alpha'); // a search hides it
+  await page.locator('[data-recent-full="pinned"]').waitFor({ state: 'hidden' });
+
+  // The full lists, and Clear.
+  await page.goto(base + '/account/recent');
+  await page.locator('[data-recent-full="viewed"] a', { hasText: 'Links' }).waitFor();
+  await page.locator('[data-recent-full="pinned"] a', { hasText: 'Links' }).waitFor();
+  await page.locator('[data-recent-full="added_by_you"] li').first().waitFor();
+  const full = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze();
+  assert.deepEqual(full.violations.map((v) => v.id), []);
+  page.once('dialog', (d) => d.accept());
+  await page.getByRole('button', { name: 'Clear' }).click();
+  await page.locator('[data-recent-full="viewed"] .empty').waitFor();
+  assert.equal(await page.locator('[data-recent-full="viewed"] li').count(), 0);
+
+  await page.goto(base + '/pages/alpha.md'); // sandboxed: can't read the token, so it links to the lists instead
+  assert.equal(await page.locator('[data-user-menu]').count(), 0);
+  assert.equal(await page.locator('a.user-menu-btn').getAttribute('href'), '/account/recent');
 
   await page.goto(base + '/');
-  await page.locator('.session').getByRole('button', { name: 'Sign out' }).click();
+  await signedIn('browser-owner');
+  await openMenu();
+  await menu.getByRole('button', { name: 'Sign out' }).click();
   await page.waitForLoadState('load');
   assert.deepEqual(await page.evaluate(() => [localStorage.getItem('artifact_token'), localStorage.getItem('artifact_user')]), [null, null]);
-  assert.equal(await page.locator('.session').isHidden(), true);
+  assert.equal(await page.locator('.user-menu.signed-in').count(), 0);
 
   // The review page has the top bar too.
   await page.evaluate((t) => localStorage.setItem('artifact_token', t), token);
   await page.goto(base + '/review/alpha.md');
   await page.locator('#who').getByText('Signed in as browser-owner').waitFor();
   await signedIn('browser-owner');
-  await page.locator('.session').getByRole('button', { name: 'Sign out' }).click();
+  await openMenu();
+  await menu.getByRole('button', { name: 'Sign out' }).click();
   await page.locator('#who').getByText('Reading as a guest.').waitFor();
   assert.equal(await page.evaluate(() => localStorage.getItem('artifact_token')), null);
 
-  // A token the server no longer takes still shows the line, so it can be signed out.
+  // A token the server no longer takes still says so, so it can be signed out.
   await page.evaluate(() => localStorage.setItem('artifact_token', 'ak_revoked'));
   await page.goto(base + '/');
-  await page.locator('.session [data-session-who]').getByText('Token not accepted').waitFor();
+  await openMenu();
+  await menu.locator('[data-session-who]').getByText('Token not accepted').waitFor();
+  assert.equal(await menu.getByRole('button', { name: 'Sign out' }).isVisible(), true);
 });
 
 test('the top bar: the same sections on every page, and still there with the sidebar hidden', async () => {
   const sections = () => page.getByRole('navigation', { name: 'Site' }).getByRole('link').allTextContents();
-  const want = ['Pages', 'Graph', 'Stats', 'Gallery', 'Docs', 'About'];
+  const want = ['Pages', 'Stats', 'Gallery', 'Docs', 'About'];
   for (const path of ['/', '/stats', '/docs', '/pages/alpha.md', '/pages/links.html?frame=1', '/review/alpha.md']) {
     await page.goto(base + path);
     assert.deepEqual(await sections(), want, path);
@@ -1075,7 +1133,7 @@ test('moving between pages shifts nothing: the bar, its links and the page start
   });
   await page.goto(base + '/');
   const home = await where();
-  for (const path of ['/pages/alpha.md', '/pages/links.html?frame=1', '/gallery', '/gallery/ab-test-readout.html?frame=1', '/stats', '/graph', '/docs', '/about', '/history/alpha.md']) {
+  for (const path of ['/pages/alpha.md', '/pages/links.html?frame=1', '/gallery', '/gallery/ab-test-readout.html?frame=1', '/stats', '/docs', '/about', '/history/alpha.md']) {
     await page.goto(base + path);
     assert.deepEqual(await where(), home, path);
   }
@@ -1118,7 +1176,7 @@ test('claim link: a button shows the token once; Sign in here keeps it for this 
   await page.reload(); // a reload re-sends the form: the link is used up, and says so
   await page.getByRole('heading', { name: 'This link has been used or has expired' }).waitFor();
   await page.goto(base + '/');
-  await page.waitForFunction(() => document.querySelector('.session:not([hidden])')?.textContent.startsWith('Signed in as octo-cat'));
+  await page.locator('.user-menu.signed-in .user-menu-btn[title="Signed in as octo-cat"]').waitFor();
 });
 
 test('claim link with GitHub sign-in: Continue with GitHub, and nothing shown before it', async () => {
@@ -1170,15 +1228,6 @@ for (const colorScheme of ['light', 'dark']) {
     assert.deepEqual(result.violations.map((v) => ({ id: v.id, targets: v.nodes.map((n) => n.target) })), [], 'upload dialog');
   });
 }
-
-test("the graph draws a page's category as text, never as markup", async () => {
-  await page.goto(base + '/graph');
-  const legend = page.locator('#legend button', { hasText: '<img src=x' });
-  await legend.waitFor(); // the category, shown as the text it is
-  await page.waitForTimeout(200); // an <img> with a broken src would have fired its onerror by now
-  assert.equal(await page.evaluate(() => !!window.pwned), false);
-  assert.equal(await page.locator('#legend img').count(), 0);
-});
 
 test("Copy HTML never copies an error as if it were the page", async () => {
   await page.goto(base + '/pages/links.html?frame=1');

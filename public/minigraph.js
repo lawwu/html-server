@@ -4,7 +4,7 @@
 // so this works in a sandboxed note with no requests. No libraries: a small force
 // simulation (pages repel, links pull, a gentle pull to the middle), drag a dot or the
 // background, scroll to zoom, hover to see a page's neighbours, click to open it.
-// /graph remains the full page, with tags, colours and the legend.
+// The button on it opens the graph of all pages in an overlay.
 import { trapModal } from './modal.js';
 const raw = JSON.parse(document.getElementById('site-graph')?.textContent || 'null');
 const NS = 'http://www.w3.org/2000/svg';
@@ -198,7 +198,7 @@ if (raw) {
       overlay = document.createElement('div');
       overlay.className = 'graph-overlay';
       overlay.innerHTML = '<div class="graph-panel" role="dialog" aria-modal="true" aria-label="Graph of all pages">'
-        + '<div class="graph-panel-bar"><span>Graph of all pages</span><a href="/graph" target="_top">Open the graph page</a>'
+        + '<div class="graph-panel-bar"><span>Graph of all pages</span>'
         + '<button type="button" class="icon-btn" aria-label="Close">✕</button></div><div class="graph-stage"></div></div>';
       document.body.append(overlay);
       overlay.addEventListener('mousedown', (e) => { if (e.target === overlay) close(); });

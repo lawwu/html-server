@@ -11,7 +11,7 @@ import {
   DATA_SCOPES, LIST_LIMIT, MAX_DATA_BATCH, MAX_DATA_PAGE_BYTES, MAX_DATA_READER_KEYS, MAX_DATA_SHARED_KEYS, MAX_DATA_VALUE_BYTES,
   PAGE_EXT_RE, POPULAR_WEEKS, SEARCH_SORT, SLUG_HINT, SLUG_RE, SORTS, USERNAME_RULES,
   DEFAULT_TEAM_CREATION, TEAM_CREATION, TEAM_NAME, TEAM_ROLES, VIEW_REPORT_DAYS, VISIBILITIES,
-  RECENT_PAGES, RECENT_SHOWN,
+  RECENT_KEPT, RECENT_SHOWN,
 } from './config.js';
 import { encodePath, isPagePath, pageUrl, parentPath, validatePath } from './paths.js';
 import { ACTIVE, NONE, PURGED, TRASHED, transition } from './lifecycle.js';
@@ -223,6 +223,21 @@ CREATE TABLE IF NOT EXISTS page_data (
 CREATE TABLE IF NOT EXISTS room_tickets (
     nonce TEXT PRIMARY KEY,
     expires_at REAL NOT NULL
+);
+-- A signed-in person's own history: the pages they opened last, read by them alone (0.28.0).
+CREATE TABLE IF NOT EXISTS recent_views (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    artifact_id INTEGER NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
+    at REAL NOT NULL,
+    PRIMARY KEY (user_id, artifact_id)
+);
+CREATE INDEX IF NOT EXISTS recent_views_by_time ON recent_views (user_id, at);
+-- The pages a person pinned for themself: theirs alone to see, unlike a featured page (artifacts.pinned_at).
+CREATE TABLE IF NOT EXISTS user_pins (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    artifact_id INTEGER NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
+    at REAL NOT NULL,
+    PRIMARY KEY (user_id, artifact_id)
 );
 -- A Markdown note being edited live (src/live-notes.js): its Yjs document, the version it
 -- started from, and whether it differs from that version. Kept so a restart or a hibernating
@@ -1876,6 +1891,7 @@ export class Store {
     return {
       ...this.summarize(a, viewerId),
       can_move: a.owner_id === viewerId && a.state === ACTIVE,
+      pinned_by_you: this.hasPin(viewerId, a), // the viewer's own pin; `pinned` is featured, for everyone
       moves: this.all('SELECT old_path, new_path, created_at FROM moves WHERE artifact_id = ? ORDER BY id', a.id),
       can_edit: this.canEdit(a, viewerId), // for the viewer: may they add or restore versions?
       synced: !!a.source, // kept in step with a folder by `sync`: an edit made here is replaced by the next one
@@ -1917,18 +1933,87 @@ export class Store {
     });
   }
 
-  /** The pages with these ids that this viewer may read now, in the order given (the browser's recently viewed). */
-  pagesById(viewerId, ids) {
-    ids = [...new Set(ids)].filter((id) => Number.isSafeInteger(id) && id > 0).slice(0, RECENT_PAGES);
+  /**
+   * The pages a browser says it opened (`views`: [{ id, at }], newest first, from its cookie)
+   * that this viewer may read now, in that order, each with `viewed_at`.
+   */
+  pagesViewed(viewerId, views) {
+    const at = new Map();
+    for (const v of views) if (Number.isSafeInteger(v.id) && v.id > 0 && !at.has(v.id)) at.set(v.id, v.at);
+    const ids = [...at.keys()].slice(0, RECENT_KEPT);
     if (!ids.length) return [];
     const reads = this.readsTeams(viewerId);
     const rows = this.all(`${SELECT} WHERE a.id IN (${ids.map(() => '?').join(',')}) AND a.state = ? AND ${CAN_READ}`, ...ids, ACTIVE, ...viewerArgs(viewerId));
     const found = new Map(rows.map((r) => [Number(r.id), r]));
-    return ids.map((id) => found.get(id)).filter(Boolean).map((r) => summary(r, viewerId, reads));
+    return ids.map((id) => found.get(id)).filter(Boolean).map((r) => ({ ...summary(r, viewerId, reads), viewed_at: at.get(Number(r.id)) }));
   }
 
-  /** The viewer's own newest pages, newest first, featured or not. */
-  recentlyAdded(viewerId, limit = RECENT_SHOWN) {
+  /**
+   * Save what a signed-in person's browser opened (pagesViewed's `views`) to their own
+   * history: each page once, at its latest time, the newest RECENT_KEPT kept. Pages they
+   * can't read are skipped, so the history never says a private page exists.
+   */
+  noteViewed(userId, views) {
+    const at = new Map();
+    for (const v of views) if (Number.isSafeInteger(v.id) && v.id > 0 && !at.has(v.id)) at.set(v.id, v.at);
+    const ids = [...at.keys()].slice(0, RECENT_KEPT);
+    if (!ids.length) return;
+    const readable = this.all(`SELECT a.id FROM artifacts a WHERE a.id IN (${ids.map(() => '?').join(',')}) AND a.state = ? AND ${CAN_READ}`, ...ids, ACTIVE, ...viewerArgs(userId));
+    if (!readable.length) return;
+    const ok = new Set(readable.map((r) => Number(r.id)));
+    this.tx(() => {
+      // Oldest first, each a moment after the one before: the cookie's times are whole seconds,
+      // and its order is the order they were opened in.
+      let last = 0;
+      for (const id of ids.filter((x) => ok.has(x)).reverse()) {
+        last = Math.max(at.get(id) ?? now(), last + 0.001);
+        this.run('INSERT INTO recent_views (user_id, artifact_id, at) VALUES (?, ?, ?)'
+          + ' ON CONFLICT(user_id, artifact_id) DO UPDATE SET at = CASE WHEN excluded.at > recent_views.at THEN excluded.at ELSE recent_views.at END',
+        userId, id, last);
+      }
+      const oldest = this.one('SELECT at FROM recent_views WHERE user_id = ? ORDER BY at DESC LIMIT 1 OFFSET ?', userId, RECENT_KEPT - 1);
+      if (oldest) this.run('DELETE FROM recent_views WHERE user_id = ? AND at < ?', userId, oldest.at);
+    });
+  }
+
+  /** A person's own history, newest first: the pages they opened and may still read, each with `viewed_at`. */
+  recentlyViewed(userId, limit = RECENT_SHOWN) {
+    return this.#mine(userId, 'recent_views', 'viewed_at', limit);
+  }
+
+  /** Forget a person's history. */
+  clearViewed(userId) { this.run('DELETE FROM recent_views WHERE user_id = ?', userId); }
+
+  /** The pages a person pinned for themself and may still read, newest pin first, each with `pinned_at`. */
+  pinsOf(userId, limit = RECENT_KEPT) { return this.#mine(userId, 'user_pins', 'pinned_at', limit); }
+
+  /** Pin a page for yourself, or unpin it: any page you may read. Nobody else sees it. */
+  pinFor(userId, slug, on) {
+    const a = this.readable(slug, userId);
+    if (a.state !== ACTIVE) throw new ApiError(404, 'no such artifact');
+    if (on) this.run('INSERT INTO user_pins (user_id, artifact_id, at) VALUES (?, ?, ?) ON CONFLICT(user_id, artifact_id) DO NOTHING', userId, a.id, now());
+    else this.run('DELETE FROM user_pins WHERE user_id = ? AND artifact_id = ?', userId, a.id);
+    return { slug: a.slug, pinned_by_you: !!on };
+  }
+
+  /** Whether this person pinned the page for themself. */
+  hasPin(userId, a) { return userId != null && !!this.one('SELECT 1 AS ok FROM user_pins WHERE user_id = ? AND artifact_id = ?', userId, a.id); }
+
+  /** Pages a person's own table (recent_views, user_pins) names, that they may read now, newest first; `as` names each row's time. */
+  #mine(userId, table, as, limit) {
+    if (userId == null) return [];
+    const reads = this.readsTeams(userId);
+    return this.all(`SELECT ${PAGE_COLS}, x.at AS x_at FROM ${table} x JOIN artifacts a ON a.id = x.artifact_id JOIN users u ON u.id = a.owner_id`
+      + ` WHERE x.user_id = ? AND a.state = ? AND ${CAN_READ} ORDER BY x.at DESC, a.id DESC LIMIT ?`, userId, ACTIVE, ...viewerArgs(userId), limit)
+      .map((r) => ({ ...summary(r, userId, reads), [as]: r.x_at }));
+  }
+
+  /**
+   * The newest pages this viewer may read, newest first, featured or not: anyone's, or with
+   * `mine` only the viewer's own (none when nobody is signed in).
+   */
+  recentlyAdded(viewerId, { mine = false, limit = RECENT_SHOWN } = {}) {
+    if (!mine) return this.list(viewerId, { sort: 'created', pinnedFirst: false, limit });
     const me = viewerId == null ? null : this.one('SELECT name FROM users WHERE id = ?', viewerId);
     return me ? this.list(viewerId, { owner: me.name, sort: 'created', pinnedFirst: false, limit }) : [];
   }

@@ -8,13 +8,13 @@ import {
   githubSignIn,
   publicOrigin,
   sso,
-  RECENT_COOKIE, RECENT_PAGES, RECENT_SHOWN,
+  RECENT_COOKIE, RECENT_KEPT, RECENT_PAGES, RECENT_SHOWN,
 } from './config.js';
 import { bundleMime, decodeBundle, typedFiles } from './bundle.js';
 import { ACTIVE, TRASHED } from './lifecycle.js';
 import { cliPackage } from './package.js';
 import { SESSION_COOKIE, clearLoginCookie, clearSessionCookie, finishLogin, logoutUrl, sessionCookie, startLogin } from './sso.js';
-import { VIEWS, aboutMarkdown, accountPage, claimPage, claimProblemPage, claimedPage, countLabel, docsMarkdown, editPage, galleryPage, graphPage, markdownPage, pagerNav, personSection, resultsBody, reviewPage, statsPage, usageSection } from './pages.js';
+import { VIEWS, aboutMarkdown, accountPage, claimPage, claimProblemPage, claimedPage, countLabel, docsMarkdown, editPage, galleryPage, markdownPage, pagerNav, personSection, recentPage, resultsBody, reviewPage, statsPage, usageSection } from './pages.js';
 import { exampleCategories, findExamples } from './examples.js';
 import { encodePath, pageUrl, parentPath, validatePath } from './paths.js';
 import { Store } from './store.js';
@@ -88,8 +88,6 @@ export const ROUTES = [
     'One user\'s activity over the same `?days=`: API calls by kind of client, errors, the MCP tools and CLI commands they used most,'
     + ' and the pages they viewed while signed in, most recent first (viewers are recorded only with `html-server config track-people on`)'],
   ['GET', '/stats/usage/people/(?<name>[^/]+)', 'person', 'admin', null], // the same, as /stats shows it
-  ['GET', '/graph', 'graph', 'anyone*',
-    'Your pages and the links between them, as an interactive graph. `?page=<name>` (and `&depth=2`) for one page\'s neighbourhood'],
   ['GET', '/api/graph', 'graphData', 'anyone*',
     'The graph as JSON: `nodes` (pages, with links in and out) and `edges` (`source` → `target` page ids); same `?page=` and `?depth=`'],
   ['GET', '/gallery/?', 'examples', 'anyone', 'The example pages that ship with HTML Server, with the same filters and search'],
@@ -131,7 +129,9 @@ export const ROUTES = [
   ['GET', '/api/artifacts/?', 'list', 'anyone*',
     'List pages, featured first, then recently updated. `?sort=updated|created|views|title`, `?q=` search, `?category=`, `?concept_type=` (the `type` in a note\'s frontmatter), `?owner=`, `?team=`, `?limit=` (up to 500) and `?offset=` for the next ones, `?state=trashed` (your own trash, token required)'],
   ['GET', '/api/recent', 'recent', 'anyone*',
-    'What the home page shows first: `viewed`, the pages this browser opened last (from its `recent` cookie, newest first, those you may still read), and `added`, your own newest pages (signed in). `?limit=` (default 6, up to 20)'],
+    'What the menu at the top right shows: `viewed`, the pages you opened last (signed in, your own history, which this browser\'s `recent` cookie is saved into; otherwise that cookie), `added`, the newest pages you may read, whoever made them,'
+    + ' `added_by_you`, your own newest, and `pinned`, the pages you pinned for yourself. Newest first; `?limit=` (default 5, up to 200)'],
+  ['DELETE', '/api/recent', 'clearRecent', 'anyone*', 'Forget what you viewed: this browser\'s list and, signed in, your history'],
   ['GET', '/api/search', 'search', 'anyone*',
     'Search pages: `?q=` (required; typo-tolerant, titles rank first; `"quoted words"` match as a phrase and `-word` leaves pages out), `&tag=`, `&concept_type=` (the `type` in a note\'s frontmatter), `&folder=`, `&owner=`, `&team=`,'
     + ' `&limit=` (default 20, up to 200) and `&offset=` for the next ones, `&sort=` (default `relevance`; or updated, created, views, title, after the pages whose title has the words),'
@@ -152,6 +152,8 @@ export const ROUTES = [
     + ' Each page needs edit rights; the result reports each page\'s tags or its error'],
   ['POST', `/api/artifacts/${SLUG}/pin`, 'pin', 'owner or admin', 'Feature a page: pin it to the top of the home page'],
   ['DELETE', `/api/artifacts/${SLUG}/pin`, 'unpin', 'owner or admin', 'Unpin a featured page'],
+  ['POST', `/api/artifacts/${SLUG}/my-pin`, 'pinMine', 'token', 'Pin a page you may read for yourself: only you see your pins (`pinned` in `/api/recent`, `pinned_by_you` on a page)'],
+  ['DELETE', `/api/artifacts/${SLUG}/my-pin`, 'unpinMine', 'token', 'Remove your own pin'],
   ['PUT', `/api/artifacts/${SLUG}`, 'put', 'token',
     'Upload a page, or add a version (yours, your team\'s, or anyone\'s public page under open editing). `?note=` / `X-Note`,'
     + ' `X-Title`, `X-Visibility: private` (or `team`), `?team=` / `X-Team` (a team you are in: its members may add versions; a new page in a team\'s folder is that team\'s unless you say otherwise, and only its members make one there); use `?new_visibility=team-or-private` or `private` in place of `visibility` to set access only on creation. The former uses team visibility when the new page has a team, otherwise private. `?base=n` refuses if the page has moved past version n. The name is exact: a'
@@ -207,6 +209,7 @@ export const ROUTES = [
   ['GET', '/api/oidc/login', 'oidcLogin', 'anyone', 'Sign in through the OIDC provider (single sign-on, when it\'s set up); `?next=` is where to go after'],
   ['GET', '/api/oidc/callback', 'oidcCallback', 'anyone', 'Where the OIDC provider sends the browser back after signing in'],
   ['POST', '/api/oidc/logout', 'oidcLogout', 'anyone', 'Sign out: ends this browser\'s session, and the provider\'s too if it offers that'],
+  ['GET', '/account/recent', 'recentPage', 'anyone', 'The pages you viewed last, the newest pages, your own newest and your pins, in full (filled in the browser from `/api/recent`)'],
   ['GET', '/account', 'account', 'signed in', 'Your account: make or replace your API token (for the CLI, MCP and scripts); an admin also sees the users'],
   ['GET', '/api/claim/callback', 'claimCallback', 'anyone', 'Where GitHub sends someone back after signing in for a claim link (with GitHub sign-in on)'],
   ['GET', '/api/claim/(?<code>[\\w-]+)', 'claimPage', 'anyone with the link', 'The claim link: whose token it shows, and a button that shows it'],
@@ -337,6 +340,7 @@ class Ctx {
   /** A page of the site's own. Signed in through SSO, its <body> says as whom, for its scripts (the top bar, Upload, comments). */
   html(body, headers = {}) {
     const u = this.sessionUser();
+    if (sso()) body = body.replace('<body ', '<body data-sso="1" '); // the menu's Sign in goes through it
     if (u) body = body.replace('<body ', `<body data-sso-user="${u.name.replace(/[&"<>]/g, (ch) => `&#${ch.charCodeAt(0)};`)}" `);
     this.send(200, 'text/html; charset=utf-8', body, headers);
   }
@@ -353,9 +357,8 @@ class Ctx {
       sidebar: cookie.match(/(?:^|;\s*)sidebar=(hidden)(?:;|$)/)?.[1],
     });
     const result = delivery[kind](key);
-    // A page opened in a tab goes first in this browser's recently viewed (see recentIds).
-    const seen = result.viewed == null ? {} : { 'Set-Cookie': `${RECENT_COOKIE}=${[result.viewed, ...this.recentIds().filter((id) => id !== result.viewed)].slice(0, RECENT_PAGES).join('.')}`
-      + `; Path=/; Max-Age=${365 * 86400}; HttpOnly; SameSite=Lax${this.origin().startsWith('https:') ? '; Secure' : ''}` };
+    // A page opened in a tab goes first in this browser's recently viewed (see recentViews).
+    const seen = result.viewed == null ? {} : { 'Set-Cookie': this.recentCookie([{ id: result.viewed, at: Math.floor(Date.now() / 1000) }, ...this.recentViews().filter((v) => v.id !== result.viewed)]) };
     if (result.kind === 'site') return this.html(result.body, seen);
     if (result.kind === 'redirect') return this.send(302, 'text/plain', '', {
       Location: asciiLocation(result.location), ...(result.noStore ? { 'Cache-Control': 'no-store' } : {}),
@@ -365,10 +368,22 @@ class Ctx {
     });
   }
 
-  /** The ids of the pages this browser opened last, newest first: its `recent` cookie, which only the server reads. */
-  recentIds() {
-    const value = (this.req.headers.cookie || '').match(new RegExp(`(?:^|;\\s*)${RECENT_COOKIE}=([\\d.]+)`))?.[1] || '';
-    return value.split('.').filter(Boolean).slice(0, RECENT_PAGES).map(Number).filter(Number.isSafeInteger);
+  /**
+   * The pages this browser opened last, newest first: its `recent` cookie, which only the
+   * server reads. Each is `<id>-<when, seconds in base 36>`; one from 0.27.0 is the id alone.
+   */
+  recentViews() {
+    const value = (this.req.headers.cookie || '').match(new RegExp(`(?:^|;\\s*)${RECENT_COOKIE}=([\\w.-]+)`))?.[1] || '';
+    return value.split('.').filter(Boolean).slice(0, RECENT_PAGES).map((part) => {
+      const [id, at] = part.split('-');
+      return { id: /^\d+$/.test(id) ? Number(id) : NaN, at: at && /^[0-9a-z]+$/.test(at) ? parseInt(at, 36) : null };
+    }).filter((v) => Number.isSafeInteger(v.id));
+  }
+
+  /** The Set-Cookie that keeps `views` (recentViews' shape) as this browser's list; none of them, and it's forgotten. */
+  recentCookie(views) {
+    const value = views.slice(0, RECENT_PAGES).map((v) => (v.at == null ? `${v.id}` : `${v.id}-${v.at.toString(36)}`)).join('.');
+    return `${RECENT_COOKIE}=${value}; Path=/; Max-Age=${value ? 365 * 86400 : 0}; HttpOnly; SameSite=Lax${this.origin().startsWith('https:') ? '; Secure' : ''}`;
   }
 
   /** ?page=<name>[&depth=n]: a local graph around one page (depth 1-3, default 1). */
@@ -647,7 +662,6 @@ const handlers = {
   usage(c) { c.user({ admin: true }); countSearches(c.store, (log) => log.settled()); c.html(usageSection(c.store.usage({ days: c.usageDays() }))); },
   personData(c, { name }) { const u = c.user({ admin: true }); c.json(200, c.store.personActivity(name, { days: c.usageDays() }, u.id)); },
   person(c, { name }) { const u = c.user({ admin: true }); c.html(personSection(c.store.personActivity(name, { days: c.usageDays() }, u.id))); },
-  graph(c) { c.html(graphPage(c.store.graph(c.viewerId(), c.graphScope()), { explorer: c.explorer() })); },
   graphData(c) { c.json(200, c.store.graph(c.viewerId(), c.graphScope())); },
   examples(c) {
     const q = (c.query.get('q') || '').trim();
@@ -722,9 +736,24 @@ const handlers = {
     }));
   },
   recent(c) {
-    const viewer = c.viewerId(), limit = Math.min(Math.max(c.int('limit') ?? RECENT_SHOWN, 1), RECENT_PAGES);
-    c.json(200, { viewed: c.store.pagesById(viewer, c.recentIds()).slice(0, limit), added: c.store.recentlyAdded(viewer, limit) });
+    const viewer = c.viewerId(), limit = Math.min(Math.max(c.int('limit') ?? RECENT_SHOWN, 1), RECENT_KEPT);
+    // Signed in, what this browser opened joins the person's own history, the same on every device.
+    if (viewer != null) c.store.noteViewed(viewer, c.recentViews());
+    c.json(200, {
+      viewed: viewer != null ? c.store.recentlyViewed(viewer, limit) : c.store.pagesViewed(null, c.recentViews()).slice(0, limit),
+      added: c.store.recentlyAdded(viewer, { limit }),
+      added_by_you: c.store.recentlyAdded(viewer, { mine: true, limit }),
+      pinned: c.store.pinsOf(viewer),
+    });
   },
+  /** Forget what was viewed: the browser's list, and signed in, the account's. */
+  clearRecent(c) {
+    const viewer = c.viewerId();
+    if (viewer != null) c.store.clearViewed(viewer);
+    c.send(200, 'application/json', '{"ok":true}\n', { 'Set-Cookie': c.recentCookie([]) });
+  },
+  pinMine(c, { slug }) { c.json(200, c.store.pinFor(c.user().id, slug, true)); },
+  unpinMine(c, { slug }) { c.json(200, c.store.pinFor(c.user().id, slug, false)); },
   categories(c) { c.json(200, c.store.categories(c.viewerId())); },
   assetFile(c, { slug }) {
     const a = c.store.asset(slug);
@@ -930,6 +959,7 @@ const handlers = {
     c.store.endSession((c.req.headers.cookie || '').match(new RegExp(`(?:^|;\\s*)${SESSION_COOKIE}=([\\w-]+)`))?.[1]);
     c.send(303, 'text/plain; charset=utf-8', '', { Location: sso() ? await logoutUrl(c.origin()) : '/', 'Set-Cookie': clearSessionCookie(secure), 'Cache-Control': 'no-store' });
   },
+  recentPage(c) { c.html(recentPage()); },
   account(c) {
     const s = sso();
     if (!s) return c.html(accountPage({ sso: null }));

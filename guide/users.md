@@ -18,8 +18,8 @@ stores only its hash.
 - **In a browser,** reading needs no sign-in. To upload, comment or change pages, paste the
   token once: into **Upload** or **Select** on the home page, or **Sign in to comment** on
   a review page. It's kept in that browser's storage for this site only, out of reach of
-  the sandboxed pages. While it's there the top bar says who you're signed in as, with
-  **Sign out** to forget it. The token
+  the sandboxed pages. Or paste it into **Sign in** in the menu at the top right. While it's
+  there that menu says who you're signed in as, with **Sign out** to forget it. The token
   still works everywhere else; to stop it working, replace it (`POST /api/me/token`).
 
 **A new user:** an admin runs `html-server create-user bob` (on the server) or
