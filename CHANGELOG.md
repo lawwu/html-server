@@ -8,6 +8,8 @@ couldn't be migrated would be a major version.
 
 ## Unreleased
 
+## 0.28.1 (2026-12-10)
+
 - **Fixed: starting 0.28.0 on a large site could run out of memory.** On its first start, 0.28.0 reads every page again for links and note types, and it loaded all of them into memory at once: about 620 MB for 400 MB of pages, enough to be stopped by a container's memory limit, and then to try again on every restart. These passes, and the search index's rebuild, now read 20 pages at a time; the same site takes about 230 MB.
 
 ## 0.28.0 (2026-12-10)
