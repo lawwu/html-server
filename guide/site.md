@@ -29,11 +29,11 @@ the SIL Open Font License, licences in `public/fonts`) and its three-column layo
 - **A random page:** `/random` opens a random page you can see (there's no link to it;
   bookmark it). `/random?folder=research` or `/random?category=trips` picks one in a
   folder or with a tag, and `?not=NAME` skips a page.
-- **Search from anywhere:** ⌘K, Ctrl+K or `/` opens a search box with live results;
-  arrows move, Enter opens. ⌘Enter, Ctrl+Enter, ⌘-click or a middle click opens a result in a
-  new tab, an HTML page on its own (under the page bar) rather than in the frame. Inside an HTML page in the frame, ⌘K and Ctrl+K do too. On
-  the home page the same keys go to its own search box, which filters the cards instead,
-  keeping each card's live preview as it is rather than loading it again. Search is typo-tolerant (including in the start of a longer word:
+- **Search all pages** with ⌘K or Ctrl+K, including inside a framed HTML page.
+  Use the arrow keys to select a result and Enter to open it. ⌘Enter, Ctrl+Enter,
+  ⌘-click or a middle click opens a new tab. If only titles are available, Enter
+  searches all pages unless you choose a title first. Press `/` to focus the filter
+  on a listing or to search all pages elsewhere. Search is typo-tolerant (including in the start of a longer word:
   "gardn" finds "gardening"), finds other forms of a word ("studies" finds "study"), ranks
   title matches first and marks the matched words. It also covers text a page writes
   with JavaScript, tags and aliases. From the terminal: `html-server search WORDS`
@@ -60,8 +60,9 @@ the SIL Open Font License, licences in `public/fonts`) and its three-column layo
 
 ## Browse and organize pages
 
-**Pages** (`/`) shows every page as a card with a live preview, filterable by tag chips,
-with live search; the grid/list toggle switches to one compact row per page (remembered in
+**Pages** (`/`) shows public pages as cards with live previews. Combine **Filter this view**
+with tags and note types. **Clear filters** returns to the unfiltered listing.
+The grid/list toggle switches to one compact row per page (remembered in
 that browser; `?view=list` puts it in a link). Previews don't count as views.
 
 **Sort** the pages by **Recently updated** (the default), **Newest**, **Most viewed** or

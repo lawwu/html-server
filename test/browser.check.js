@@ -548,6 +548,51 @@ test('the graph beside a note opens the graph of all pages in a dialog that rest
   assert.equal(await expand.evaluate((el) => document.activeElement === el), true);
 });
 
+test('an empty library offers upload and examples, while a filtered miss offers Clear filters', async () => {
+  const fresh = new Store(join(home, 'empty.db')), app = makeServer(fresh);
+  await new Promise((r) => app.listen(0, '127.0.0.1', r));
+  const site = `http://127.0.0.1:${app.address().port}`;
+  try {
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.goto(site + '/');
+    assert.equal(await page.locator('#q, #sort, #select, .vt').evaluateAll((els) => els.some((el) => el.offsetWidth)), false);
+    assert.equal(await page.locator('[data-publish-signin]').isVisible(), true);
+    await page.getByRole('button', { name: 'Upload your first page' }).click();
+    await page.locator('.upload-dialog').waitFor();
+    await page.keyboard.press('Escape');
+    await page.getByRole('link', { name: 'Browse examples' }).click();
+    await page.locator('.card').first().waitFor();
+    await page.goto(site + '/?concept_type=Metric');
+    await page.getByText('No matches.', { exact: true }).waitFor();
+    await page.getByRole('link', { name: 'Clear filters' }).click();
+    await page.waitForURL(site + '/');
+    await page.locator('[data-first-upload]').waitFor();
+  } finally {
+    await page.goto('about:blank');
+    await new Promise((r) => app.close(r));
+    fresh.close();
+  }
+});
+
+test('fallback search leaves Enter for all pages until a title is selected', async () => {
+  await page.route('**/api/search?*', (r) => r.fulfill({ status: 429, headers: { 'Retry-After': '12' }, body: '' }));
+  await page.goto(base + '/');
+  await page.keyboard.press('Control+k');
+  await page.locator('.search-modal input').fill('Beta');
+  await page.locator('.search-status', { hasText: 'Retry in 12s' }).waitFor();
+  assert.equal(await page.locator('.search-results [aria-selected=true]').count(), 0);
+  await page.keyboard.press('Enter');
+  await page.waitForURL(base + '/?q=Beta');
+  await page.unroute('**/api/search?*');
+  await page.route('**/api/search?*', (r) => r.abort());
+  await page.keyboard.press('Control+k');
+  await page.locator('.search-modal input').fill('Beta');
+  await page.locator('.search-status', { hasText: 'Titles only' }).waitFor();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await page.waitForURL(base + '/pages/beta.md');
+});
+
 test('a search starting with no results reports its newly inserted card', async () => {
   await page.goto(base + '/?q=zzznomatches');
   await page.locator('#q').fill('Alpha');
@@ -793,7 +838,7 @@ test('gallery keeps the latest results when older reads fail, and recovers from 
   await page.locator('#q').fill('Gamma');
   await page.waitForFunction(() => testReads.length === 3);
   await page.evaluate(() => testReads[2].fail());
-  await page.getByText('Search failed. Try again.', { exact: true }).waitFor();
+  await page.getByText('Search failed. Showing previous results. Press Enter to retry.', { exact: true }).waitFor();
   await page.locator('#q').press('Enter');
   await page.waitForFunction(() => testReads.length === 4);
   await page.evaluate(() => testReads[3].respond('<div data-count="Recovered"></div><div class="cards"></div>'));
@@ -1647,4 +1692,50 @@ test('a whiteboard reconciles a conflicting move and fetches changes missed duri
   await current.waitForFunction(() => window.htmlServer.room.me() && window.boardAPI?.getSceneElements().some((e) => e.id === 'other'));
   await page.goto(base + '/docs');
   await until(() => !hub.connections(id).length, 'room stayed open after the board left');
+});
+
+test('gallery types, tags and layout survive search, sorting, pagination and reload', async () => {
+  const owner = store.userForToken(token).id;
+  for (let i = 0; i < 26; i++) store.putVersion(owner, 'measure-' + i + '.md', Buffer.from(
+    '---\ntype: ' + (i === 25 ? 'Table' : 'Metric') + '\ntags: [analytics]\n---\n# Datalog ' + i));
+  await page.goto(base + '/?category=analytics');
+  await page.locator('#q').fill('Datalog');
+  await page.locator('[data-view=list]').click();
+  const metric = page.locator('.chip[data-concept-type="Metric"]');
+  const url = new URL(await metric.getAttribute('href'), base);
+  assert.deepEqual(Object.fromEntries(url.searchParams), { category: 'analytics', q: 'Datalog', view: 'list', concept_type: 'Metric' });
+  await metric.click();
+  await page.waitForURL(url.href);
+  await page.locator('#sort').selectOption('title');
+  await page.locator('#results[aria-busy=false]').waitFor();
+  assert.equal(await page.locator('.card:visible').count(), 24);
+  await page.locator('.pager [rel=next]').click();
+  await page.waitForURL(/page=2/);
+  await page.reload();
+  assert.deepEqual(Object.fromEntries(new URL(page.url()).searchParams), { ...Object.fromEntries(url.searchParams), sort: 'title', page: '2' });
+  assert.equal(await page.locator('.chip.on[data-concept-type="Metric"]').count(), 1);
+  assert.equal(await page.locator('.card:visible').count(), 1);
+  assert.equal(await page.locator('.card:visible .concept-type').textContent(), 'Metric');
+  await page.locator('#q').fill('doesnotexist');
+  await page.locator('.empty').waitFor();
+  assert.equal(await page.locator('#count').textContent(), '0 matches');
+  await page.getByText('Clear filters', { exact: true }).click();
+  await page.waitForURL(base + '/?view=list&sort=title');
+});
+
+test('gallery releases older hidden frames and restores a selection after eviction', async () => {
+  const owner = store.userForToken(token).id;
+  const search = page.locator('#q');
+  const words = 'brachiosaurus fernwood limestone pottery kitchen typewriter alpine evergreen cyclone knapsack observatory satellite sunset chestnut lightning feather archivebox raspberry capybara telescope'.split(' ');
+  words.forEach((word, i) => store.putVersion(owner, 'evict-' + i + '.html', Buffer.from('<title>' + word + '</title>')));
+  await page.goto(base + '/?q=' + words[0]);
+  await page.locator('#select').click();
+  await page.locator('.card:visible input').check();
+  for (const i of [...Array.from({ length: words.length - 1 }, (_, i) => i + 1), 0]) {
+    await search.fill(words[i]);
+    await page.locator('.card:visible[data-slug="evict-' + i + '.html"]').waitFor();
+    assert.ok((await page.locator('.card iframe').count()) <= 2);
+  }
+  assert.equal(await page.locator('.card:visible input').isChecked(), true);
+  assert.equal(await page.locator('#bulk-count').textContent(), '1 selected');
 });

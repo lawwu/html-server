@@ -196,7 +196,7 @@ export function topBar(active, { sidebar = true, menu = true } = {}) {
   const theme = isStaticSite() || !menu ? `<button type="button" class="icon-btn" data-theme-toggle aria-label="Switch light or dark">${ICONS.sun}${ICONS.moon}</button>` : '';
   const hide = sidebar ? `<button type="button" class="icon-btn sidebar-toggle" data-sidebar-toggle aria-controls="left-sidebar" aria-expanded="true"
   aria-label="Hide the sidebar" title="Hide the sidebar">${ICONS.sidebar}</button>` : '<span class="icon-btn sidebar-toggle toggle-slot" aria-hidden="true"></span>'; // its room, so the name stays put
-  const find = search ? `<form class="side-search" action="/" method="get" target="_top" role="search">${ICONS.search}<input name="q" placeholder="Search" aria-label="Search pages (⌘K)" autocomplete="off"><kbd>⌘K</kbd></form>` : '';
+  const find = search ? `<form class="side-search" action="/" method="get" target="_top" role="search" aria-label="Search all pages">${ICONS.search}<input name="q" placeholder="Search all pages" aria-label="Search all pages (⌘K)" autocomplete="off"><kbd>⌘K</kbd></form>` : '';
   return `<header class="topbar">${hide}<a class="brand" href="/" target="_top">HTML Server</a>
 <nav class="site-nav" aria-label="Site"><ul>${live}${item('/gallery', 'Gallery', 'gallery')}${item('/docs', 'Docs', 'docs')}${item('/about', 'About', 'about')}</ul></nav>
 <div class="top-tools">${find}${theme}${isStaticSite() ? '' : menu ? userMenu()
@@ -292,9 +292,18 @@ export function galleryCards(items, q, { base = '/' } = {}) {
  * reorder the cards without moving them (a preview moved in the document reloads).
  * `count`, the line above the cards (countLabel), travels with them for live search.
  */
-export function resultsBody(items, q, { base = '/', count, pager = '', page = 1 } = {}) {
+export function resultsBody(items, q, { base = '/', count, pager = '', page = 1, category, conceptType, team } = {}) {
   const c = count ? ` data-count="${esc(count)}"` : '';
-  if (!items.length) return `<p class="empty"${c}>${q ? 'No matches.' : page > 1 ? 'Nothing on this page.' : 'Nothing here yet.'}</p>${pager}`;
+  if (!items.length) {
+    const filtered = q || category || conceptType || team;
+    if (base === '/' && !filtered && page === 1 && !isStaticSite()) {
+      return `<div class="empty first-publish"${c}><h1>Upload your first page</h1>
+<p>Drop an HTML file, a Markdown note or a Jupyter notebook here. You can also publish a folder with its images and styles.</p>
+<p data-publish-signin>Sign in from your menu or enter your token when you upload.</p>
+<div><button type="button" data-first-upload>Upload your first page</button> <a href="/gallery">Browse examples</a></div></div>`;
+    }
+    return `<p class="empty"${c}>${page > 1 ? 'Nothing on this page.' : filtered ? 'No matches.' : 'Nothing here yet.'}</p>${pager}`;
+  }
   const pinned = !q && base === '/' ? items.filter((i) => i.pinned) : [];
   if (!pinned.length) return `<div class="cards"${c}>${galleryCards(items, q, { base })}</div>${pager}`;
   return `<div class="cards"${c}><h2 class="section-title" data-section="featured">${PIN}Featured</h2>${galleryCards(pinned, q, { base })}
@@ -380,13 +389,13 @@ export function galleryPage(items, { q = '', category = '', categories = [], con
     return `${base}${p.size ? `?${p}` : ''}`;
   };
   const chip = (value, label, count, about = '') => `<a class="chip${value === category ? ' on' : ''}" data-category="${esc(value)}"${about ? ` title="${esc(about)}"` : ''}
-    href="${esc(link({ category: value, q: '' }))}">${esc(label)}${count != null ? ` <span>${count}</span>` : ''}</a>`;
-  const typeChip = (value, label, count) => `<a class="chip${value === conceptType ? ' on' : ''}"
-    href="${esc(link({ concept_type: value, q: '' }))}">${esc(label)}${count != null ? ` <span>${count}</span>` : ''}</a>`;
+    href="${esc(link({ category: value }))}">${esc(label)}${count != null ? ` <span>${count}</span>` : ''}</a>`;
+  const typeChip = (value, label, count) => `<a class="chip${value.toLowerCase() === conceptType.toLowerCase() ? ' on' : ''}" data-concept-type="${esc(value)}"
+    href="${esc(link({ concept_type: value }))}">${esc(label)}${count != null ? ` <span>${count}</span>` : ''}</a>`;
   // What a note's frontmatter calls itself (`type`, as in the Open Knowledge Format), when any page here does.
   const types = conceptTypes.length || conceptType
     ? `<nav class="chips type-chips" aria-label="Types"><span class="chips-label">Type</span>${typeChip('', 'All')}${conceptTypes.map((t) => typeChip(t.type, t.type, t.count)).join('')}${conceptType && !conceptTypes.some((t) => t.type.toLowerCase() === conceptType.toLowerCase()) ? typeChip(conceptType, conceptType) : ''}</nav>` : '';
-  const toggle = (v, label, icon) => `<a class="vt${v === view ? ' on' : ''}" data-view="${v}" href="${esc(link({ view: v }))}"
+  const toggle = (v, label, icon) => `<a class="vt${v === view ? ' on' : ''}" data-view="${v}" href="${esc(link({ view: v, page: page > 1 ? page : '' }))}"
     aria-label="${label}" aria-current="${v === view}" title="${label}">${icon}</a>`;
   const grid = '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1" y="1" width="6" height="6" rx="1.5"/><rect x="9" y="1" width="6" height="6" rx="1.5"/><rect x="1" y="9" width="6" height="6" rx="1.5"/><rect x="9" y="9" width="6" height="6" rx="1.5"/></svg>';
   const list = '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1" y="2" width="14" height="2.5" rx="1.2"/><rect x="1" y="6.75" width="14" height="2.5" rx="1.2"/><rect x="1" y="11.5" width="14" height="2.5" rx="1.2"/></svg>';
@@ -394,9 +403,11 @@ export function galleryPage(items, { q = '', category = '', categories = [], con
     ? `<p class="intro">Example pages that ship with HTML Server: what single-file HTML can do, from explainers and diagrams to small tools. Many were made with the <a href="${SKILLS_REPO}" target="_blank" rel="noopener">effective-html</a> skills, and those name their skill at the top. Open one, or use it as a starting point for your own. <a href="/about">Why HTML?</a></p>`
     : '';
   // The pages you pinned for yourself (public/recent.js fills it): the plain home page only.
-  const recent = !isStaticSite() && section === 'pages' && base === '/' && !q && !category && !team && page === 1;
+  const recent = !isStaticSite() && section === 'pages' && base === '/' && !q && !category && !conceptType && !team && page === 1;
   // Search, filters, sorting and layouts ask the server for the cards again.
-  const controls = isStaticSite() ? '' : `<form id="search" role="search" data-base="${base}"><input id="q" name="q" value="${esc(q)}" placeholder="${folder ? 'Search this folder' : section === 'gallery' ? 'Search examples' : 'Search pages'}" autocomplete="off" autofocus>
+  const scope = folder ? 'Filter this folder' : section === 'gallery' ? 'Filter examples' : 'Filter this view';
+  const filters = [team && `Team ${team}`, category && `Tag ${categoryLabel(category)}`, conceptType && `Type ${conceptType}`].filter(Boolean).join(' · ');
+  const controls = isStaticSite() ? '' : `<form id="search" role="search" aria-label="${scope}" data-base="${base}"><input id="q" name="q" value="${esc(q)}" placeholder="${scope}" aria-label="${scope}" autocomplete="off"${items.length || filters || q ? ' autofocus' : ''}>
 ${recursive ? '<input type="hidden" name="recursive" value="1">' : ''}
 ${category ? `<input type="hidden" name="category" value="${esc(category)}">` : ''}
 ${conceptType ? `<input type="hidden" name="concept_type" value="${esc(conceptType)}">` : ''}
@@ -407,7 +418,8 @@ ${sort ? `<input type="hidden" name="sort" value="${esc(sort)}">` : ''}</form>
 <div class="tools">${section === 'pages' ? sortControl({ q, category, conceptType, view, sort, base, recursive, team })
   + `<button type="button" id="upload" class="select-btn" data-max-bytes="${MAX_BODY_BYTES}" data-max-files="${MAX_BUNDLE_FILES}"${folder ? ` data-folder="${esc(folder)}"` : ''}>Upload</button>`
   + '<button type="button" id="select" class="select-btn">Select</button>' : ''}
-<div class="views" role="group" aria-label="Layout">${toggle('grid', 'Grid view', grid)}${toggle('list', 'List view', list)}</div></div></div>${types}`;
+<div class="views" role="group" aria-label="Layout">${toggle('grid', 'Grid view', grid)}${toggle('list', 'List view', list)}</div></div></div>${types}
+<p id="filters" class="meta"${filters || q ? '' : ' hidden'}><span>${esc(filters)}</span> <a href="${esc(link({ q: '', team: '', category: '', concept_type: '', sort: sort === 'relevance' ? '' : sort }))}">Clear filters</a></p>`;
   return shell(folder ? `${folder} · HTML Server` : section === 'gallery' ? 'Gallery · HTML Server' : 'HTML Server', `${siteNav(section, { explorer })}<main class="wrap">
 ${folder ? `<nav class="breadcrumbs" aria-label="Breadcrumbs">${crumbs(folder + '/_', folder.split('/').at(-1), explorer || [], true)}</nav><h1>${esc(folder.split('/').at(-1))}</h1>
 ${folderTeam ? `<p class="meta folder-team">The <a href="/?team=${encodeURIComponent(folderTeam.team)}">${esc(folderTeam.team)}</a> team's folder${folderTeam.folder.split('/').length < folder.split('/').length ? ` (with <a href="/${encodePath(folderTeam.folder)}/">${esc(folderTeam.folder)}</a>)` : ''}: its members add pages here${folderTeam.team_only ? ', and a new page is theirs alone to read unless set otherwise' : ''}.</p>` : ''}
@@ -416,8 +428,8 @@ ${folderFiles ? folderIndex(folderFiles) : ''}
 <p><a href="${esc(link({ recursive: recursive ? '' : '1' }))}">${recursive ? 'Show direct contents' : 'Include subfolders'}</a>${q ? ' · Search includes subfolders' : ''}</p>` : ''}
 ${intro}${controls}
 ${recent ? '<section class="recent-lists" data-recent-full="pinned" data-hide-empty data-hide-searching hidden><h2 class="section-title">Pinned by you</h2><ul></ul></section>' : ''}
-<p id="count" class="meta">${esc(countLabel(items, { q, total, found, section, page, pages }))}</p>
-<section id="results" class="${view}">${resultsBody(items, q, { base, page, pager, count: countLabel(items, { q, total, found, section, page, pages }) })}</section>
+<div role="status"><p id="count" class="meta">${esc(countLabel(items, { q, total, found, section, page, pages }))}</p></div>
+<section id="results" class="${view}">${resultsBody(items, q, { base, page, pager, category, conceptType, team, count: countLabel(items, { q, total, found, section, page, pages }) })}</section>
 ${section === 'pages' ? `<div id="bulk" class="bulk" hidden role="region" aria-label="Selected pages">
   <span id="bulk-count">0 selected</span>
   <input id="bulk-tag" placeholder="tag, e.g. trips" autocomplete="off" aria-label="Tag">

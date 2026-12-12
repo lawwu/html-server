@@ -173,6 +173,14 @@ details[open] > summary > .chev { rotate: 90deg; }
   text-decoration: none; color: var(--accent); background: var(--accent-soft); padding: .05rem .5rem; border-radius: 999px; }
 .tag:hover { text-decoration: underline; }
 .empty { color: var(--mute); grid-column: 1 / -1; }
+.wrap:has(.first-publish) > :is(#search, .bar2, .chips, #filters, [role="status"]) { display: none; }
+.first-publish { margin: 1rem 0; padding: clamp(1.25rem, 4vw, 3rem); background: var(--card); border: 1px solid var(--line); border-radius: 14px; }
+.first-publish h1 { font: 600 clamp(1.4rem, 3vw, 2rem)/1.2 var(--head-font); color: var(--fg); margin: 0; }
+.first-publish p { max-width: 52ch; }
+.first-publish > div { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; margin-top: 1.5rem; }
+.first-publish button { background: var(--fg); color: var(--bg); padding: .65rem 1rem; }
+#filters { overflow-wrap: anywhere; }
+#filters span:not(:empty) { margin-right: .55rem; }
 
 /* list view: the same cards, one compact row each */
 .list .cards { display: flex; flex-direction: column; margin-top: .6rem; border-top: 1px solid var(--line); }
@@ -509,7 +517,7 @@ details[open] > summary > .chev { rotate: 90deg; }
 /* ⌘K search, like Quartz's: a dimmed page and a centred panel of results */
 .side-search kbd { position: absolute; right: .55rem; top: 50%; translate: 0 -50%; font: 11px var(--code-font); color: var(--mute);
   border: 1px solid var(--line); border-radius: 4px; padding: .05rem .3rem; pointer-events: none; }
-.side-search input { cursor: pointer; }
+.side-search input { cursor: pointer; padding-right: 2.8rem; }
 .search-modal { position: fixed; inset: 0; z-index: 20; background: color-mix(in srgb, var(--bg) 40%, rgba(0, 0, 0, .45));
   backdrop-filter: blur(3px); display: flex; justify-content: center; align-items: flex-start;
   padding: max(10vh, env(safe-area-inset-top, 0px)) max(1rem, env(safe-area-inset-right, 0px)) 1rem max(1rem, env(safe-area-inset-left, 0px)); }

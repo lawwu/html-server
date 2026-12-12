@@ -428,7 +428,7 @@ class Ctx {
         return `${base}${p.size ? `?${p}` : ''}`;
       });
     }
-    if (this.query.get('fragment')) return this.html(resultsBody(items, opts.q, { base, page: opts.page, pager: opts.pager, count: countLabel(items, opts) }));
+    if (this.query.get('fragment')) return this.html(resultsBody(items, opts.q, { ...opts, base, count: countLabel(items, opts) }));
     const view = VIEWS.includes(this.query.get('view')) ? this.query.get('view') : 'grid';
     this.html(galleryPage(items, { ...opts, ...page(), view, explorer: this.explorer() }));
   }

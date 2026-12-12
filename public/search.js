@@ -36,8 +36,8 @@ function open() {
     modal = document.createElement('div');
     modal.className = 'search-modal';
     modal.innerHTML = '<div class="search-panel" role="dialog" aria-modal="true" aria-label="Search">'
-      + '<input type="search" placeholder="Search for something" aria-label="Search pages" autocomplete="off">'
-      + '<p class="search-status" aria-live="polite"></p><ul class="search-results" role="listbox" aria-label="Search results"></ul></div>';
+      + '<input type="search" placeholder="Search for something" aria-label="Search all pages" autocomplete="off" role="combobox" aria-controls="global-results" aria-expanded="true" aria-autocomplete="list">'
+      + '<p class="search-status" aria-live="polite"></p><ul id="global-results" class="search-results" role="listbox" aria-label="Search results"></ul></div>';
     document.body.append(modal);
     input = modal.querySelector('input');
     list = modal.querySelector('ul');
@@ -52,12 +52,16 @@ function open() {
     input.addEventListener('keydown', (e) => {
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault();
-        select(Math.max(0, Math.min(items.length - 1, at + (e.key === 'ArrowDown' ? 1 : -1))));
+        if (items.length) select(at < 0 && e.key === 'ArrowUp' ? items.length - 1
+          : Math.max(0, Math.min(items.length - 1, at + (e.key === 'ArrowDown' ? 1 : -1))));
       } else if (e.key === 'Enter') {
         e.preventDefault();
         if (items[at] && (e.metaKey || e.ctrlKey)) goAlone(items[at].url);
         else if (items[at]) go(items[at].url);
-        else if (input.value.trim()) go(`/?q=${encodeURIComponent(input.value.trim())}`);
+        else if (input.value.trim()) {
+          const path = `/?q=${encodeURIComponent(input.value.trim())}`;
+          if (e.metaKey || e.ctrlKey) window.open(path, '_blank', 'noopener'); else go(path);
+        }
       }
     });
   }
@@ -84,13 +88,16 @@ function close() {
 function select(i) {
   at = i;
   [...list.children].forEach((li, k) => li.setAttribute('aria-selected', String(k === i)));
+  if (items[i]) input.setAttribute('aria-activedescendant', list.children[i].id);
+  else input.removeAttribute('aria-activedescendant');
   list.children[i]?.scrollIntoView({ block: 'nearest' });
 }
 
-function show(results, message) {
+function show(results, message, selectFirst = true) {
   items = results;
   list.replaceChildren(...results.map((r, i) => {
     const li = document.createElement('li');
+    li.id = `global-result-${i}`;
     li.setAttribute('role', 'option');
     const a = document.createElement('a');
     a.href = r.url;
@@ -114,11 +121,11 @@ function show(results, message) {
     a.addEventListener('click', (e) => { if (e.metaKey || e.ctrlKey) { e.preventDefault(); goAlone(r.url); } });
     a.addEventListener('auxclick', (e) => { if (e.button === 1) { e.preventDefault(); goAlone(r.url); } });
     li.append(a);
-    li.addEventListener('mousemove', () => { if (at !== i) select(i); });
+    if (selectFirst) li.addEventListener('mousemove', () => { if (at !== i) select(i); });
     return li;
   }));
   status.textContent = message;
-  select(results.length ? 0 : -1);
+  select(selectFirst && results.length ? 0 : -1);
 }
 
 // What the line under the box says of an answer: nothing, unless it isn't what was asked for.
@@ -135,18 +142,17 @@ async function run() {
   show([], 'Searching…');
   try {
     const r = await fetch(`/api/search?q=${encodeURIComponent(q)}&limit=12`, { signal: request.signal });
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    if (!r.ok) throw Object.assign(new Error(), { status: r.status, retry: Number(r.headers.get('Retry-After')) });
     const data = await r.json();
     if (!request.current) return;
-    if (r.ok) {
-      cache.set(q, data);
-      if (cache.size > 200) cache.delete(cache.keys().next().value);
-    }
+    cache.set(q, data);
+    if (cache.size > 200) cache.delete(cache.keys().next().value);
     show(data.results || [], said(data));
   } catch (e) {
     if (!request.current) return;
     const hits = titleMatches(q);
-    show(hits, hits.length ? 'Titles only here. Press Enter to search everything.' : 'Press Enter to search all pages.');
+    const limit = e.status === 429 ? (e.retry > 0 ? `Search limited. Retry in ${e.retry}s. ` : 'Search limited. ') : '';
+    show(hits, limit + (hits.length ? 'Titles only. Use arrows to select a title. ' : '') + 'Press Enter to search all pages.', false);
   } finally { request.finish(); }
 }
 
@@ -168,10 +174,10 @@ function titleMatches(q) {
 addEventListener('keydown', (e) => {
   const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName) || document.activeElement?.isContentEditable;
   if ((e.key === 'k' && (e.metaKey || e.ctrlKey)) || (e.key === '/' && !typing)) {
-    // On the home page, its own live search box is the search.
+    // Slash focuses the visible filter. The shortcut advertised in the top bar is global.
     const home = document.getElementById('q');
     e.preventDefault();
-    if (home) { home.focus(); home.select(); } else if (modal && !modal.hidden) close(); else open();
+    if (e.key === '/' && home?.getClientRects().length && modal?.hidden !== false) { home.focus(); home.select(); } else if (modal && !modal.hidden) close(); else open();
   } else if (e.key === 'Escape') close();
 });
 box?.addEventListener('focus', () => { if (!restoringFocus) open(); });

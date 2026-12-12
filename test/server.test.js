@@ -641,7 +641,7 @@ test('site header, title and search box', async () => {
   assert.match(page, /<title>HTML Server<\/title>/);
   assert.match(page, /<header class="topbar">[^]*<a class="brand" href="\/" target="_top">HTML Server<\/a>/);
   assert.match(page, /<a href="\/gallery" target="_top">Gallery<\/a>/);
-  assert.match(page, /placeholder="Search pages"/);
+  assert.match(page, /placeholder="Filter this view"/);
   assert.doesNotMatch(page, /typos are fine/);
   assert.match((await req('GET', '/docs'))[1], /<a href="\/docs" target="_top" class="on"/);
 });
