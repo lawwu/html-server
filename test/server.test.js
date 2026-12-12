@@ -979,7 +979,8 @@ test('People: who made API calls and, with track-people on, who viewed which pag
   const palId = store.one("SELECT id FROM users WHERE name = 'people-pal'").id;
   const [, page] = await put('read-me.html', '<title>Read me</title><p>hello</p>');
   await put('pal-private.html', '<title>Pal private</title><p>mine</p>', pal, '?visibility=private');
-  const viewers = () => store.all('SELECT viewer_id FROM views ORDER BY at').map((r) => r.viewer_id);
+  // Requests can share a timestamp. Check membership after each step instead of assuming a tie order.
+  const viewers = () => store.all('SELECT viewer_id FROM views ORDER BY viewer_id IS NOT NULL, viewer_id').map((r) => r.viewer_id);
 
   // Off (the default): views stay anonymous, as before.
   assert.equal(store.trackPeople, false);
@@ -990,11 +991,13 @@ test('People: who made API calls and, with track-people on, who viewed which pag
   store.setTrackPeople('on');
   await req('GET', '/read-me.html', { token: pal });
   await req('GET', '/pal-private.html', { token: pal });
+  assert.deepEqual(viewers(), [null, palId, palId]);
   await req('GET', page.share_url, { token: pal }); // a share link knows who's signed in too
+  assert.deepEqual(viewers(), [null, palId, palId, palId]);
   assert.equal((await req('GET', page.share_url, { token: 'ak_not-a-token' }))[0], 200); // and still opens with a bad token
   await req('GET', '/read-me.html'); // not signed in: anonymous, as ever
   await req('GET', '/read-me.html', { token: pal, ua: 'curl/8.7' }); // tools still aren't views
-  assert.deepEqual(viewers(), [null, palId, palId, palId, null, null]);
+  assert.deepEqual(viewers(), [null, null, null, palId, palId, palId]);
   await fetch(`${base}/api/tags`, { headers: { authorization: `Bearer ${pal}`, 'x-html-server-client': 'cli/tags' } });
 
   const u = (await req('GET', '/api/stats/usage', { token: admin }))[1];
