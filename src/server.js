@@ -1221,10 +1221,10 @@ const handlers = {
  * `sandboxAllow`: extra sandbox permissions for this server's rendered pages, on top of
  * the default (see renderCsp in config.js). Checked here, so a typo fails at startup.
  */
-export function makeServer(store, { sandboxAllow = [] } = {}) {
+export function makeServer(store, { sandboxAllow = [], accessLog } = {}) {
   const csp = renderCsp(sandboxAllow);
   const server = createServer((req, res) => {
-    handleRequest(store, req, res, { csp }).catch((e) => {
+    handleRequest(store, req, res, { csp, accessLog }).catch((e) => {
       console.error(e);
       if (!res.headersSent) res.writeHead(500, { 'Content-Type': 'application/json', 'X-Content-Type-Options': 'nosniff' }).end('{"error":"internal error"}');
       else res.destroy();
@@ -1240,7 +1240,8 @@ export function makeServer(store, { sandboxAllow = [] } = {}) {
  * node:http; other runtimes adapt their own requests to it (cloudflare/worker.js).
  * `csp`: the policy rendered pages are sent with (default: RENDER_CSP).
  */
-export async function handleRequest(store, req, res, { csp = RENDER_CSP } = {}) {
+export async function handleRequest(store, req, res, { csp = RENDER_CSP, accessLog = (line) => console.info(line) } = {}) {
+  const started = Date.now();
   {
     let url;
     try { url = new URL(req.url, 'http://localhost'); } catch {
@@ -1274,7 +1275,10 @@ export async function handleRequest(store, req, res, { csp = RENDER_CSP } = {}) 
       if (!res.headersSent) c.json(e.status || 500, { error: e.status ? e.message : 'internal error' });
     } finally {
       // Health checks come every few seconds: neither logged nor counted as API use.
-      if (c.route?.handler !== 'health') console.error(`${req.method} ${logPath(c, url)}`);
+      if (c.route?.handler !== 'health') {
+        const line = `${req.method} ${logPath(c, url)} ${c.status ?? 500} ${Date.now() - started}ms`;
+        accessLog(line);
+      }
       if (url.pathname.startsWith('/api/') && !['docsSource', 'health'].includes(c.route?.handler)) recordApiCall(store, req, c);
     }
   }
@@ -1288,8 +1292,8 @@ export async function handleRequest(store, req, res, { csp = RENDER_CSP } = {}) 
 function logPath(c, url) {
   const h = c.route?.handler;
   if (h === 'bundleFile' || url.pathname.startsWith('/_bundle/')) return '/_bundle/…';
-  if (h === 'renderShare') return '/v/…';
-  if (h?.startsWith('claim') && h !== 'claimLink' && h !== 'claimCallback') return '/api/claim/…';
+  if (h === 'renderShare' || url.pathname.startsWith('/v/')) return '/v/…';
+  if (h === 'claim' || h === 'claimPage' || (url.pathname.startsWith('/api/claim/') && h !== 'claimCallback')) return '/api/claim/…';
   return url.pathname;
 }
 

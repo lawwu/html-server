@@ -1500,7 +1500,7 @@ test('page data: the page gets its script only when it asks, and its frame the b
 test('page types: a page made from content alone, changed by sending new content, and read back', async () => {
   const [, list] = await req('GET', '/api/types');
   assert.deepEqual(list.map((t) => t.name), ['dashboard', 'slides', 'trace', 'whiteboard']);
-  for (const t of list) assert.deepEqual([typeof t.description, t.version, t.schema.type, typeof t.example.title, t.template], ['string', t.name === 'trace' ? 2 : 1, 'object', 'string', undefined]);
+  for (const t of list) assert.deepEqual([typeof t.description, t.version, t.schema.type, typeof t.example.title, t.template], ['string', ['trace', 'whiteboard'].includes(t.name) ? 2 : 1, 'object', 'string', undefined]);
   const deck = { title: 'Q3 <review>', subtitle: 'What shipped and what slipped', slides: [{ title: 'Latency fell by a third', bullets: ['p95 down </script><script>window.pwned=1</script>'], notes: 'Pause here' }] };
   const send = (name, body, token = admin, query = '') => req('PUT', `/api/artifacts/${name}/content${query}`, { token, body: JSON.stringify(body) });
   assert.equal((await send('deck.html', { type: 'slides', content: deck }, null))[0], 401);
@@ -2600,16 +2600,16 @@ test('claim links: the token is shown once, in the browser, never to whatever as
   }
   // The button: the token, once.
   const lines = [];
-  const log = console.error;
-  console.error = (...a) => lines.push(a.join(' '));
+  const log = console.info;
+  console.info = (...a) => lines.push(a.join(' '));
   let shown;
-  try { shown = await req('POST', link.claim_path); } finally { console.error = log; }
+  try { shown = await req('POST', link.claim_path); } finally { console.info = log; }
   assert.equal(shown[0], 200);
   assert.equal(shown[2].get('cache-control'), 'no-store');
   const token = shown[1].match(/id="claim-token" readonly value="(ak_[\w-]+)"/)[1];
   assert.match(shown[1], /<code>html-server login<\/code>, give it <code>http:\/\/127\.0\.0\.1:\d+<\/code>/);
   assert.deepEqual(await (await fetch(`${base}/api/me`, { headers: { Authorization: `Bearer ${token}` } })).json(), { name: 'octo-cat', is_admin: false });
-  assert.ok(lines.some((l) => l === 'POST /api/claim/…'), lines.join('\n')); // the code stays out of the server's log
+  assert.ok(lines.some((l) => /^POST \/api\/claim\/… 200 \d+ms$/.test(l)), lines.join('\n')); // the code stays out of the server's log
   assert.ok(!lines.some((l) => l.includes(link.claim_path.split('/').pop())));
   for (const method of ['POST', 'GET']) { // used: gone
     const [s, page] = await req(method, link.claim_path);
@@ -2704,10 +2704,10 @@ test("the server's log never shows a share link's id", async () => {
   const [, a] = await put('secret.html', '<title>Secret</title><p>shh</p>', admin, '?visibility=private');
   const id = a.share_url.split('/').pop();
   const lines = [];
-  const log = console.error;
-  console.error = (...x) => lines.push(x.join(' '));
-  try { assert.equal((await req('GET', a.share_url))[0], 200); } finally { console.error = log; }
-  assert.ok(lines.includes('GET /v/…'), lines.join('\n'));
+  const log = console.info;
+  console.info = (...x) => lines.push(x.join(' '));
+  try { assert.equal((await req('GET', a.share_url))[0], 200); } finally { console.info = log; }
+  assert.ok(lines.some((l) => /^GET \/v\/… 200 \d+ms$/.test(l)), lines.join('\n'));
   assert.ok(!lines.some((l) => l.includes(id)), lines.join('\n'));
 });
 

@@ -307,4 +307,13 @@ test('at the top of the server a bundle\'s root links are the server\'s own; a f
   assert.equal(store.find('tables/index.md').okf, 'index');
   assert.ok(!backlinks('tables/orders.md').includes('index.md'));
   assert.equal((await sync(copy, { okf: true })).counts.unchanged, 10);
+  assert.equal((await sync(copy, { dryRun: true })).counts.updated, 10);
+  assert.equal(store.find('tables/index.md').okf, 'index');
+  writeFileSync(join(copy, 'index.md'), '# Updated plain notes\n');
+  assert.equal((await sync(copy)).counts.updated, 10);
+  assert.equal(store.find('tables/index.md').okf, '');
+  assert.equal(store.find('index.md').okf, '');
+  assert.match(await page('/tables/'), /data-slug="tables\/index\.md"/);
+  assert.doesNotMatch(await page('/tables/'), /folder-index/);
+  assert.equal((await sync(copy)).counts.unchanged, 10);
 });

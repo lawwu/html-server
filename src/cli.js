@@ -154,7 +154,7 @@ const serverCommands = {
     if (sso()) console.error(`single sign-on: ${sso().issuer} (every page and API call needs a sign-in or a token)`);
     if (publicOrigin()) console.error(`public address: ${publicOrigin()}`);
     const { makeServer } = await import('./server.js');
-    makeServer(store, { sandboxAllow }).listen(Number(opts.port), opts.host, () =>
+    makeServer(store, { sandboxAllow, accessLog: (line) => process.stderr.write(line + '\n') }).listen(Number(opts.port), opts.host, () =>
       console.error(`html-server ${VERSION} on http://${opts.host}:${opts.port}  (db: ${where})`));
   },
   async 'create-user'([name], opts) {

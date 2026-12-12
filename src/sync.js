@@ -152,14 +152,15 @@ export class FolderSync {
         if (page?.slug !== at && !renamed) page = null; // another page answering to the name isn't this file's
         checkTrash(page);
         const latest = page?.versions.at(-1);
-        // A page synced before its folder was read as a bundle is uploaded again, to become part of it.
-        const joins = okf && latest && !page.okf && page.okf !== undefined;
-        if (latest?.sha256 === sha && !renamed && !joins) { count.unchanged++; continue; }
+        // Membership changes the folder listing even when the file bytes did not
+        // change. Servers predating OKF omit the field altogether.
+        const membershipChanged = latest && page.okf !== undefined && !!page.okf !== okf;
+        if (latest?.sha256 === sha && !renamed && !membershipChanged) { count.unchanged++; continue; }
         const what = renamed ? 'renamed' : latest ? 'updated' : 'new';
         if (opts.dryRun) { count[what]++; changed(what, rel, { target: pageUrl(name) }); continue; }
         const metadata = { note: commitNote(rel) || (renamed ? `renamed from ${renamed}` : latest ? 'synced' : 'imported'), source: root, name: nameKey, path: rel };
         if (renamed) metadata.rename_from = renamed;
-        if (okf) metadata.okf = '1';
+        if (okf || page?.okf) metadata.okf = okf ? '1' : '0';
         // Who reads a page is set when it is made; after that it's its owner's to change on the server.
         if (!latest) {
           if (opts.visibility ?? (opts.private ? 'private' : null)) metadata.visibility = opts.visibility ?? 'private';

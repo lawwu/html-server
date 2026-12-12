@@ -11,7 +11,10 @@ html-server sync ~/catalog --folder catalog --prune    # the bundle, under /cata
 ```
 
 [`sync`](sync.md) recognises a bundle by its root `index.md`, whose frontmatter declares
-`okf_version`. For a bundle that doesn't say, add `--okf`.
+`okf_version`. For a bundle that doesn't say, add `--okf`. To return to ordinary folder
+listings, remove the declaration and sync without `--okf`. Changing membership
+creates a version of each affected page, even when its bytes are unchanged.
+Use `--dry-run` to see the affected files first.
 
 ```markdown
 ---
