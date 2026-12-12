@@ -5,6 +5,7 @@
 // Each card leads with a live preview, and a preview put back into the document loads
 // its page again, so new results never replace the cards on show: those stay where
 // they are, take the new highlights, and are reordered (CSS order) or hidden.
+import { galleryHref, galleryParams } from './gallery-links.js';
 import { openMove } from './move.js';
 import { browserSignIn } from './signin.js';
 import { acceptDrops, openUpload } from './upload.js';
@@ -14,6 +15,7 @@ const results = document.getElementById('results');
 const count = document.getElementById('count');
 const toggles = [...document.querySelectorAll('.vt')];
 const url = new URLSearchParams(location.search);
+const recursive = url.get('recursive') === '1';
 const category = url.get('category') || '';
 const conceptType = url.get('concept_type') || '';
 const team = url.get('team') || ''; // a team's pages: kept through search, sorting, tags and layouts
@@ -35,20 +37,20 @@ let view = [url.get('view'), pref()].find((v) => v === 'grid' || v === 'list') |
 
 /** The URL for the current state; grid is the default, so it stays implicit. */
 function stateParams(q = box.value.trim(), over = {}) {
-  const p = new URLSearchParams();
-  const state = { recursive: url.get('recursive') === '1' ? '1' : '', team, q, category,
-    concept_type: conceptType, view, sort: sortFor(q), page, ...over };
-  for (const [name, value] of Object.entries(state)) {
-    if (value && !(name === 'view' && value === 'grid')) p.set(name, value);
-  }
-  return p;
+  return galleryParams({ q, category, conceptType, team, view, sort, recursive, page }, over);
 }
-function href(params) { return params.size ? `${BASE}?${params}` : BASE; }
+const href = (params) => galleryHref(BASE, params);
 
 // Keep normal, middle and modified clicks identical. Navigation is the browser's job.
 const filters = document.getElementById('filters');
+const depth = document.querySelector('[data-folder-depth]');
 function syncLinks(q = box.value.trim()) {
-  for (const chip of document.querySelectorAll('.chip')) {
+  if (depth) {
+    depth.hidden = !!q;
+    document.querySelector('[data-folder-search]').hidden = !q;
+    depth.href = href(stateParams('', { recursive: recursive ? '' : '1', page: '' }));
+  }
+  for (const chip of document.querySelectorAll('.chip, .card:not([hidden]) .tags a')) {
     const choice = chip.hasAttribute('data-category') ? { category: chip.dataset.category } : { concept_type: chip.dataset.conceptType };
     chip.href = href(stateParams(q, { ...choice, page: '' }));
   }

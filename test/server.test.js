@@ -733,7 +733,7 @@ test('footer and docs link to the GitHub release that is running, not the reposi
 test('cards put the category chip beside the title', async () => {
   await put('c.html', '<title>Chart</title><meta name="category" content="data-viz">');
   assert.match((await req('GET', '/'))[1],
-    /<div class="head"><h2><a href="\/pages\/c.html\?bar=1">Chart<\/a><\/h2>\s*<span class="tags"><a class="tag" href="\/\?category=data-viz">Data visualization<\/a><\/span><\/div>/);
+    /<div class="head"><h2><a href="\/pages\/c.html\?bar=1">Chart<\/a><\/h2>\s*<span class="tags"><a class="tag" data-category="data-viz" href="\/\?category=data-viz">Data visualization<\/a><\/span><\/div>/);
 });
 
 test('graph: pages and the links between them, visibility-aware, local or global', async () => {

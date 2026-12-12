@@ -1743,11 +1743,43 @@ test('gallery types, tags and layout survive search, sorting, pagination and rel
   assert.equal(await page.locator('.chip.on[data-concept-type="Metric"]').count(), 1);
   assert.equal(await page.locator('.card:visible').count(), 1);
   assert.equal(await page.locator('.card:visible .concept-type').textContent(), 'Metric');
+  for (const href of await page.locator('.card:visible .tags a').evaluateAll((links) => links.map((a) => a.href))) {
+    assert.deepEqual(Object.fromEntries(new URL(href).searchParams), { ...Object.fromEntries(url.searchParams), sort: 'title' });
+  }
   await page.locator('#q').fill('doesnotexist');
   await page.locator('.empty').waitFor();
   assert.equal(await page.locator('#count').textContent(), '0 matches');
   await page.getByText('Clear filters', { exact: true }).click();
   await page.waitForURL(base + '/?view=list&sort=title');
+});
+
+test('card filters and folder depth track the current search and preserve the chosen layout', async () => {
+  const owner = store.userForToken(token).id;
+  store.putVersion(owner, 'branching/sub/topic.md', Buffer.from('---\ntype: Notebook\ntags: [research]\n---\n# My journal'));
+  store.putVersion(owner, 'branching/intro.md', Buffer.from('# Intro'));
+  await page.goto(base + '/branching/');
+  const depth = page.getByRole('link', { name: 'Include subfolders' });
+  await page.getByRole('link', { name: 'List view' }).click();
+  assert.equal(await depth.getAttribute('href'), '/branching/?view=list&recursive=1');
+  await page.locator('#q').fill('journal');
+  await page.getByText('Search includes subfolders', { exact: true }).waitFor();
+  assert.equal(await depth.count(), 0);
+  await page.locator('.card:visible .concept-type').waitFor();
+  await page.getByRole('link', { name: 'Grid view' }).click();
+  await page.getByRole('link', { name: 'List view' }).click();
+  const tag = page.locator('.card:visible .tag:not(.concept-type)');
+  const link = new URL(await tag.getAttribute('href'), base);
+  assert.deepEqual(Object.fromEntries(link.searchParams), { q: 'journal', category: 'research', view: 'list' });
+  await tag.click();
+  await page.waitForURL(link.href);
+  await page.getByText('Clear filters', { exact: true }).click();
+  await page.waitForURL(base + '/branching/?view=list');
+  await depth.waitFor();
+  assert.equal(await page.locator('.card:visible').count(), 1);
+  await depth.click();
+  await page.getByRole('link', { name: 'Show direct contents' }).waitFor();
+  assert.equal(await page.locator('.card:visible').count(), 2);
+  assert.match(await page.locator('.card:visible .concept-type').getAttribute('href'), /concept_type=Notebook&view=list&recursive=1/);
 });
 
 test('gallery releases older hidden frames and restores a selection after eviction', async () => {

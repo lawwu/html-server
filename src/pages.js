@@ -11,6 +11,7 @@ import { isNote } from './notebook.js';
 import { SKILLS, SKILLS_REPO } from './examples.js';
 import { encodePath, pageUrl } from './paths.js';
 import { usage } from './usage.js';
+import { galleryHref, galleryParams } from '../public/gallery-links.js';
 
 const CATEGORY_LABELS = {
   featured: 'Featured',
@@ -254,7 +255,7 @@ const PIN = '<svg class="pin" viewBox="0 0 16 16" aria-hidden="true"><path d="M9
  * beside the title; a checkbox (shown in select mode) is how pages are picked for bulk
  * tagging and pinning.
  */
-export function galleryCards(items, q, { base = '/' } = {}) {
+function galleryCards(items, link) {
   return items.map((i) => {
     const hits = i[HIT];
     const title = hits?.title ? markHits(esc(hits.title)) : esc(i.title);
@@ -266,9 +267,9 @@ export function galleryCards(items, q, { base = '/' } = {}) {
     const preview = `${i.url}?preview=1${i.example ? '' : `&v=${i.latest_version}&created=${i.created_at}`}`;
     const tags = i.tags ?? (i.category ? [i.category] : []);
     const type = i.concept_type ? (isStaticSite() ? `<span class="tag concept-type">${esc(i.concept_type)}</span>`
-      : `<a class="tag concept-type" href="${base}?concept_type=${encodeURIComponent(i.concept_type)}">${esc(i.concept_type)}</a>`) : '';
+      : `<a class="tag concept-type" data-concept-type="${esc(i.concept_type)}" href="${esc(link({ concept_type: i.concept_type }))}">${esc(i.concept_type)}</a>`) : '';
     const chip = (t) => (isStaticSite() ? `<span class="tag">${esc(categoryLabel(t))}</span>`
-      : `<a class="tag" href="${base}?category=${encodeURIComponent(t)}">${esc(categoryLabel(t))}</a>`);
+      : `<a class="tag" data-category="${esc(t)}" href="${esc(link({ category: t }))}">${esc(categoryLabel(t))}</a>`);
     const meta = i.example
       ? `example page · ${esc(i.slug)}`
       : `${esc(i.slug)} · ${esc(i.owner)} · v${i.latest_version} · ${day(i.updated_at)} · ${plural(i.views, 'view')}${i.visibility === 'private' ? ' · private' : ''}${i.team ? ` · ${i.visibility === 'team' ? 'only ' : ''}team ${esc(i.team)}` : ''}
@@ -293,7 +294,8 @@ export function galleryCards(items, q, { base = '/' } = {}) {
  * reorder the cards without moving them (a preview moved in the document reloads).
  * `count`, the line above the cards (countLabel), travels with them for live search.
  */
-export function resultsBody(items, q, { base = '/', count, pager = '', page = 1, category, conceptType, team } = {}) {
+export function resultsBody(items, q, { base = '/', count, pager = '', page = 1, category, conceptType, team, view, sort, recursive } = {}) {
+  const link = (over) => galleryHref(base, galleryParams({ q, category, conceptType, team, view, sort, recursive }, over));
   const c = count ? ` data-count="${esc(count)}"` : '';
   if (!items.length) {
     const filtered = q || category || conceptType || team;
@@ -306,9 +308,9 @@ export function resultsBody(items, q, { base = '/', count, pager = '', page = 1,
     return `<p class="empty"${c}>${page > 1 ? 'Nothing on this page.' : filtered ? 'No matches.' : 'Nothing here yet.'}</p>${pager}`;
   }
   const pinned = !q && base === '/' ? items.filter((i) => i.pinned) : [];
-  if (!pinned.length) return `<div class="cards"${c}>${galleryCards(items, q, { base })}</div>${pager}`;
-  return `<div class="cards"${c}><h2 class="section-title" data-section="featured">${PIN}Featured</h2>${galleryCards(pinned, q, { base })}
-<h2 class="section-title" data-section="all">All pages</h2>${galleryCards(items.filter((i) => !i.pinned), q, { base })}</div>${pager}`;
+  if (!pinned.length) return `<div class="cards"${c}>${galleryCards(items, link)}</div>${pager}`;
+  return `<div class="cards"${c}><h2 class="section-title" data-section="featured">${PIN}Featured</h2>${galleryCards(pinned, link)}
+<h2 class="section-title" data-section="all">All pages</h2>${galleryCards(items.filter((i) => !i.pinned), link)}</div>${pager}`;
 }
 
 /**
@@ -385,10 +387,8 @@ export function galleryPage(items, { q = '', category = '', categories = [], con
   found = items.length, explorer = null, sort = '', base: customBase, folder = '', folders = [], recursive = false, page = 1, pages = 1, pager = '', team = '', folderTeam = null }) {
   const base = customBase || (section === 'gallery' ? '/gallery' : '/');
   // Links keep the other settings, so the page works fully without JS.
-  const link = (over) => {
-    const p = new URLSearchParams(Object.entries({ q, category, concept_type: conceptType, team, view, sort, recursive: recursive ? '1' : '', ...over }).filter(([k, v]) => v && !(k === 'view' && v === 'grid')));
-    return `${base}${p.size ? `?${p}` : ''}`;
-  };
+  const settings = { q, category, conceptType, team, view, sort, recursive };
+  const link = (over) => galleryHref(base, galleryParams(settings, over));
   const chip = (value, label, count, about = '') => `<a class="chip${value === category ? ' on' : ''}" data-category="${esc(value)}"${about ? ` title="${esc(about)}"` : ''}
     href="${esc(link({ category: value }))}">${esc(label)}${count != null ? ` <span>${count}</span>` : ''}</a>`;
   const typeChip = (value, label, count) => `<a class="chip${value.toLowerCase() === conceptType.toLowerCase() ? ' on' : ''}" data-concept-type="${esc(value)}"
@@ -426,12 +426,12 @@ ${folder ? `<nav class="breadcrumbs" aria-label="Breadcrumbs">${crumbs(folder + 
 ${folderTeam ? `<p class="meta folder-team">The <a href="/?team=${encodeURIComponent(folderTeam.team)}">${esc(folderTeam.team)}</a> team's folder${folderTeam.folder.split('/').length < folder.split('/').length ? ` (with <a href="/${encodePath(folderTeam.folder)}/">${esc(folderTeam.folder)}</a>)` : ''}: its members add pages here${folderTeam.team_only ? ', and a new page is theirs alone to read unless set otherwise' : ''}.</p>` : ''}
 ${folders.length ? `<nav class="folder-list" aria-label="Subfolders">${folders.map((f) => `<a href="/${encodePath(f.path)}/">▸ ${esc(f.name)}</a>`).join('')}</nav>` : ''}
 ${folderFiles ? folderIndex(folderFiles) : ''}
-<p><a href="${esc(link({ recursive: recursive ? '' : '1' }))}">${recursive ? 'Show direct contents' : 'Include subfolders'}</a>${q ? ' · Search includes subfolders' : ''}</p>` : ''}
+<p><a data-folder-depth href="${esc(link({ recursive: recursive ? '' : '1' }))}"${q ? ' hidden' : ''}>${recursive ? 'Show direct contents' : 'Include subfolders'}</a><span data-folder-search${q ? '' : ' hidden'}>Search includes subfolders</span></p>` : ''}
 ${folder ? '' : `<h1 class="sr-only">${section === 'gallery' ? 'Example gallery' : 'Pages'}</h1>`}
 ${intro}${controls}
 ${recent ? '<section class="recent-lists" data-recent-full="pinned" data-hide-empty data-hide-searching hidden><h2 class="section-title">Pinned by you</h2><ul></ul></section>' : ''}
 <div role="status"><p id="count" class="meta">${esc(countLabel(items, { q, total, found, section, page, pages }))}</p></div>
-<section id="results" class="${view}">${resultsBody(items, q, { base, page, pager, category, conceptType, team, count: countLabel(items, { q, total, found, section, page, pages }) })}</section>
+<section id="results" class="${view}">${resultsBody(items, q, { base, page, pager, ...settings, count: countLabel(items, { q, total, found, section, page, pages }) })}</section>
 ${section === 'pages' ? `<div id="bulk" class="bulk" hidden role="region" aria-label="Selected pages">
   <span id="bulk-count">0 selected</span>
   <input id="bulk-tag" placeholder="tag, e.g. trips" autocomplete="off" aria-label="Tag">

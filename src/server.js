@@ -430,8 +430,8 @@ class Ctx {
         return `${base}${p.size ? `?${p}` : ''}`;
       });
     }
-    if (this.query.get('fragment')) return this.html(resultsBody(items, opts.q, { ...opts, base, count: countLabel(items, opts) }));
     const view = VIEWS.includes(this.query.get('view')) ? this.query.get('view') : 'grid';
+    if (this.query.get('fragment')) return this.html(resultsBody(items, opts.q, { ...opts, base, view, count: countLabel(items, opts) }));
     this.html(galleryPage(items, { ...opts, ...page(), view, explorer: this.explorer() }));
   }
 
@@ -650,18 +650,18 @@ const handlers = {
     const viewer = c.viewerId();
     const { folders } = c.store.folder(folder, viewer);
     const q = (c.query.get('q') || '').trim(), sort = c.query.get('sort') || '';
-    const recursive = !!q || c.query.get('recursive') === '1';
+    const recursive = c.query.get('recursive') === '1';
     const category = c.query.get('category') || '';
     const conceptType = c.query.get('concept_type') || '';
     const page = c.pageNumber();
     // A bundle's index.md is shown above the cards and its log.md linked beside it, so neither is a card.
-    const filters = { folder, recursive, category, conceptType: conceptType || undefined, listed: true };
+    const filters = { folder, recursive: !!q || recursive, category, conceptType: conceptType || undefined, listed: true };
     const items = c.store.list(viewer, { ...filters, q, sort: sort || undefined, limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE });
     const total = c.store.count(viewer, filters);
     const found = q ? c.store.count(viewer, { ...filters, q }) : total;
     c.listing(items, { q, sort, category, conceptType, section: 'pages', base: `/${encodePath(folder)}/`, folder, folders, folderTeam: c.store.folderInfo(folder),
       recursive, total, found, page, pages: Math.ceil(found / PAGE_SIZE) },
-    () => ({ conceptTypes: c.store.conceptTypes(viewer, { folder, recursive, listed: true }), folderFiles: c.store.folderFiles(folder, viewer) }));
+    () => ({ conceptTypes: c.store.conceptTypes(viewer, { folder, recursive: filters.recursive, listed: true }), folderFiles: c.store.folderFiles(folder, viewer) }));
   },
   async movePages(c) {
     const user = c.user();
