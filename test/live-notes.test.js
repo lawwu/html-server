@@ -80,11 +80,11 @@ async function open(slug, token, doc = new Y.Doc()) {
       return;
     }
     const bytes = new Uint8Array(d), body = bytes.subarray(1);
-    if (bytes[0] === SYNC1) { const missing = Y.encodeStateAsUpdate(c.doc, body); if (missing.length > 2) send(missing); }
-    else if (bytes[0] === SYNC2 || bytes[0] === UPDATE) {
-      Y.applyUpdate(c.doc, body, 'remote');
-      if (bytes[0] === SYNC2) c.synced = true;
-    }
+    if (bytes[0] === SYNC1) {
+      const missing = Y.encodeStateAsUpdate(c.doc, body);
+      if (missing.length > 2) send(missing);
+      c.synced = true; // the vector completes the handshake, after the snapshot
+    } else if (bytes[0] === SYNC2 || bytes[0] === UPDATE) Y.applyUpdate(c.doc, body, 'remote');
   });
   clients.push(c); // closed after the test, whatever happens to it
   await new Promise((r, j) => { ws.on('open', r); ws.on('error', j); });
@@ -169,7 +169,7 @@ test('durable edit acknowledgements, a clean replacement, and delayed edit and s
   await publish('old');
   const c = await open('edits.md', ann), id = store.find('edits.md').id;
   typeAt(c, 0, 'local ');
-  await until(() => c.msgs.some((m) => m.t === 'kept' && m.seq === 1 && m.gen === c.state.gen));
+  await until(() => c.msgs.some((m) => m.t === 'kept' && m.seq === 1 && m.gen === c.state.gen), 'durable acknowledgement of the first edit');
   assert.equal(store.liveDraft(id).unsaved, true);
   c.ws.send(JSON.stringify({ ...c.state, t: 'save' }));
   await until(() => c.state.base === 2);

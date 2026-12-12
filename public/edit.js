@@ -58,7 +58,7 @@ const live = {
   ws: null, doc: null, text: null, gen: null, state: null, me: null, peers: new Map(), retry: 0, retryTimer: null, opened: false, lastSaved: '',
 
   epoch: 0, seq: 0, pending: null, synced: false, stale: false, kept: false,
-  /** Join the room, again after a drop. Resolves true once the note's text has arrived. */
+  /** Join the room, again after a drop. Resolves after both the text and its state vector have arrived. */
   async connect() {
     const epoch = this.epoch;
     clearTimeout(this.retryTimer);
@@ -77,7 +77,7 @@ const live = {
         else {
           const data = new Uint8Array(e.data);
           this.bytes(data);
-          if (data[0] === SYNC2) settle(true);
+          if (data[0] === SYNC1) settle(true);
         }
       };
       ws.onclose = (e) => { settle(false); if (this.ws === ws) this.closed(e); };
@@ -101,7 +101,9 @@ const live = {
       this.stale = false;
       this.state = msg; this.retry = 0; this.opened = true;
       if (msg.editor && !drafts) { load(); return; }
-      setEditor(msg.editor && msg.latest === msg.base);
+      // The old text may still be in the field between a replacement's
+      // announcement and its snapshot. Wait for the complete handshake.
+      setEditor(this.synced && msg.editor && msg.latest === msg.base);
       if (conflict && pending) offerLocalDraft(true);
       status();
       if (msg.latest > msg.base && msg.unsaved) newer(msg.latest);
@@ -152,6 +154,7 @@ const live = {
     const kind = data[0], body = data.subarray(1);
     if (kind === SYNC1) {
       this.synced = true;
+      setEditor(this.state.editor && this.state.latest === this.state.base);
       if (this.pending && this.state.editor) this.sendEdit(Y.encodeStateAsUpdate(this.doc, body));
       status();
     } else if (kind === SYNC2 || kind === UPDATE) {

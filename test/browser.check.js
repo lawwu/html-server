@@ -1747,13 +1747,13 @@ test('gallery releases older hidden frames and restores a selection after evicti
   const owner = store.userForToken(token).id;
   const search = page.locator('#q');
   const words = 'brachiosaurus fernwood limestone pottery kitchen typewriter alpine evergreen cyclone knapsack observatory satellite sunset chestnut lightning feather archivebox raspberry capybara telescope'.split(' ');
-  words.forEach((word, i) => store.putVersion(owner, 'evict-' + i + '.html', Buffer.from('<title>' + word + '</title>')));
-  await page.goto(base + '/?q=' + words[0]);
+  words.forEach((word, i) => store.putVersion(owner, 'eviction/evict-' + i + '.html', Buffer.from('<title>' + word + '</title>')));
+  await page.goto(base + '/eviction/?q=' + words[0]);
   await page.locator('#select').click();
   await page.locator('.card:visible input').check();
   for (const i of [...Array.from({ length: words.length - 1 }, (_, i) => i + 1), 0]) {
     await search.fill(words[i]);
-    await page.locator('.card:visible[data-slug="evict-' + i + '.html"]').waitFor();
+    await page.locator('.card:visible[data-slug="eviction/evict-' + i + '.html"]').waitFor();
     assert.ok((await page.locator('.card iframe').count()) <= 2);
   }
   assert.equal(await page.locator('.card:visible input').isChecked(), true);
