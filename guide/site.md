@@ -124,8 +124,8 @@ a line saying what belongs in it; that line is what a person or an agent chooses
 - Adding a listed tag replaces the previous category. A source or bulk edit that adds
   multiple listed categories is refused. When making a category list, remove any
   overlaps on existing pages first. Unlisted tags stay on the page. On upgrade, a
-  legacy page with several listed tags shows the first in alphabetical order and
-  keeps its tags until an editor explicitly chooses one category.
+  legacy page with several listed tags appears under only the first in alphabetical
+  order. All its tags stay available to the editor until they choose a category.
 
 **Tags** label pages. Manual tagging permits at most 20 tags per page. An HTML page's `category` and a note's or
 notebook's frontmatter tags are added automatically, and the chips filter by tag. To tag many pages at once, press

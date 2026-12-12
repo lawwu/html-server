@@ -2254,8 +2254,13 @@ export class Store {
     if (owner) { where += ' AND u.name = ?'; args.push(owner.toLowerCase()); }
     if (team) { where += ' AND a.team_id = (SELECT tm.id FROM teams tm WHERE tm.name = ?)'; args.push(team.toLowerCase()); }
     if (source) { where += ' AND a.source = ? AND a.owner_id = ?'; args.push(source, viewerId ?? -1); } // your synced pages
-    // ?category= is the older name for a tag filter; both match a page's tags.
-    if (category) { where += ' AND EXISTS (SELECT 1 FROM tags t WHERE t.artifact_id = a.id AND t.tag = ?)'; args.push(category); }
+    // An upgraded page can still carry two formerly ordinary tags that became
+    // categories. Match only its chosen one for a listed category, as the chips do.
+    if (category) {
+      where += this.siteCategories().some((c) => c.name === category)
+        ? ' AND a.category = ?' : ' AND EXISTS (SELECT 1 FROM tags t WHERE t.artifact_id = a.id AND t.tag = ?)';
+      args.push(category);
+    }
     // A concept's type, as its frontmatter writes it (case aside).
     if (type) { where += ' AND lower(a.concept_type) = ?'; args.push(type.toLowerCase()); }
     // What a folder's cards list: not a bundle's index.md (the folder page shows it) or log.md.
@@ -2442,9 +2447,9 @@ export class Store {
    * other tag in use.
    */
   categories(viewerId) {
-    const counts = new Map(this.tags(viewerId).map(({ tag, count }) => [tag, Number(count)]));
     const listed = this.siteCategories();
     const names = new Set(listed.map((c) => c.name));
+    const counts = new Map(this.tags(viewerId, [...names]).map(({ tag, count }) => [tag, Number(count)]));
     return [
       ...listed.map((c) => ({ category: c.name, count: counts.get(c.name) ?? 0, listed: true, description: c.description })),
       ...[...counts].filter(([tag]) => !names.has(tag)).map(([tag, count]) => ({ category: tag, count })),
@@ -2625,9 +2630,12 @@ export class Store {
   }
 
   /** Tags in use on pages this viewer can see, with counts, alphabetical. */
-  tags(viewerId) {
+  tags(viewerId, categories = []) {
+    // Keep the full tag inventory for editors. Category counts use the single
+    // indexed choice even before an editor resolves any pre-upgrade overlap.
+    const selected = categories.length ? ` AND (t.tag = a.category OR t.tag NOT IN (${categories.map(() => '?').join(', ')}))` : '';
     return this.all('SELECT t.tag, COUNT(*) AS count FROM tags t JOIN artifacts a ON a.id = t.artifact_id'
-      + ` WHERE a.state = ? AND ${CAN_READ} GROUP BY t.tag ORDER BY t.tag`, ACTIVE, ...viewerArgs(viewerId))
+      + ` WHERE a.state = ? AND ${CAN_READ}${selected} GROUP BY t.tag ORDER BY t.tag`, ACTIVE, ...viewerArgs(viewerId), ...categories)
       .map((r) => ({ ...r }));
   }
 

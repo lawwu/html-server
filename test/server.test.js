@@ -3131,7 +3131,12 @@ test('upgrades preserve shared boards, untouched layouts and older category choi
   assert.equal(snapshot(untouched).initialized, false);
   assert.equal(store.describe(board, user.id).category, 'home');
   assert.deepEqual(store.describe(board, user.id).tags, ['home', 'notes', 'work']);
+  const counts = () => store.categories(null).map(({ category, count }) => [category, count]);
+  assert.deepEqual(counts(), [['work', 0], ['home', 1], ['notes', 1]]);
+  assert.deepEqual(store.list(null, { category: 'home' }).map((p) => p.slug), [board]);
+  assert.equal(store.count(null, { category: 'work' }), 0);
   store.setCategory(user.id, board, 'work');
+  assert.deepEqual(counts(), [['work', 1], ['home', 0], ['notes', 1]]);
   store.deletePageData(board, user.id, 'shared');
   store.close();
   store = db.open();
