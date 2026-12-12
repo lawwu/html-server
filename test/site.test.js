@@ -58,7 +58,7 @@ test('the README is the home page, as a note: explorer, graph, previews, backlin
   assert.deepEqual(Object.keys(previews).sort(), ['changelog.html', ...GUIDE.map((f) => `guide/${f}.html`)].sort());
   assert.match(previews['changelog.html'].html, /<h2 id="unreleased">/);
   assert.deepEqual(data(home, 'site-graph').nodes.map((n) => n[2]).sort(), ['changelog.html', ...GUIDE.map((f) => `guide/${f}.html`), 'index.html'].sort());
-  assert.match(read('changelog.html'), /<section class="backlinks"><h3>Backlinks<\/h3><ul>.*?<li><a href="index\.html" target="_top">HTML Server<\/a>/s);
+  assert.match(read('changelog.html'), /<section class="backlinks"><h2>Backlinks<\/h2><ul>.*?<li><a href="index\.html" target="_top">HTML Server<\/a>/s);
 });
 
 test('the guide: a page per topic, each listed in the README and linked to its neighbours', () => {
@@ -76,7 +76,7 @@ test('the guide: a page per topic, each listed in the README and linked to its n
   }
   // Links between topics are relative, to the page and the heading in it.
   assert.match(read('guide/teams.html'), /<a href="versions\.html#open-editing">open editing<\/a>/);
-  assert.match(read('guide/teams.html'), /<section class="backlinks"><h3>Backlinks<\/h3><ul>.*?<a href="\.\.\/index\.html" target="_top">HTML Server<\/a>/s);
+  assert.match(read('guide/teams.html'), /<section class="backlinks"><h2>Backlinks<\/h2><ul>.*?<a href="\.\.\/index\.html" target="_top">HTML Server<\/a>/s);
   assert.match(read('guide/development.html'), /<h3 id="stability">/); // what the changelog's first lines link to
   assert.match(read('changelog.html'), /<a href="guide\/development\.html#stability">Stability<\/a>/);
 });

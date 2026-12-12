@@ -1196,7 +1196,7 @@ test('markdown notes: rendered pages, wikilinks across kinds, backlinks, tags, s
   assert.match(page, /<a class="wikilink" href="\/pages\/launch-plan.html">Launch Plan<\/a>/); // wikilink to an HTML page
   assert.match(page, /wikilink missing[^>]*>Missing Note</);
   assert.match(page, /class="callout callout-tip"/);
-  assert.match(page, /<section class="backlinks"><h3>Backlinks<\/h3><ul><li><a href="\/pages\/launch-plan.html" target="_top">Launch plan<\/a>/);
+  assert.match(page, /<section class="backlinks"><h2>Backlinks<\/h2><ul><li><a href="\/pages\/launch-plan.html" target="_top">Launch plan<\/a>/);
   assert.match(page, /<a class="tag-link" href="\/\?category=planning" target="_top">planning<\/a>/);
   assert.match(page, /<section class="graph-view">[^]*href="\/pages\/launch-plan.html"/); // the local graph: its linked page
   assert.match(page, /<a class="wikilink" href="\/pages\/launch-plan.html"/);
@@ -1259,7 +1259,7 @@ test('an HTML page opened from the site or with ?frame=1 gets the frame; other t
   assert.match(frame, /<aside class="sidebar left" id="left-sidebar">/);
   assert.match(frame, /<a class="tag-link" href="\/\?category=trips">trips<\/a>/);
   assert.match(frame, /data-src="\/api\/artifacts\/framed.html\/versions\/1">.*<span>Copy HTML<\/span>/);
-  assert.match(frame, /<section class="backlinks"><h3>Backlinks<\/h3><ul><li><a href="\/pages\/Points.md"/);
+  assert.match(frame, /<section class="backlinks"><h2>Backlinks<\/h2><ul><li><a href="\/pages\/Points.md"/);
   assert.match(frame, /"Points.md":\{"title":"Points"/); // its hover preview
   assert.equal(fh.get('content-security-policy'), null); // the frame is the server's own page; the page inside stays sandboxed
   for (const [path, dest] of [['/pages/framed', 'iframe'], ['/pages/framed', undefined], ['/pages/framed?raw=1', 'document']]) {
@@ -1710,7 +1710,7 @@ test('notes are pages of the site: sidebars, footer and stylesheet; previews wit
   assert.match(note, /<style>[^<]*\.sidebar \{[^<]*\.article-title/s); // the site's styles and the note's, inlined
   assert.match(note, /<header class="topbar">[^]*<a class="brand" href="\/" target="_top">HTML Server<\/a>[^]*<\/header><aside class="sidebar left" id="left-sidebar">/);
   assert.match(note, /<details class="explorer" open>[^]*<a href="\/pages\/Note.md" target="_top" class="on" aria-current="page">Note<\/a>/);
-  assert.match(note, /<aside class="sidebar right">/);
+  assert.match(note, /<aside class="sidebar right" aria-label="On this page">/);
   assert.match(note, /<footer class="site-foot">/);
   assert.match(note, /<a href="\/history\/Note.md" target="_top">history<\/a>/);
   assert.match(note, /<span>Copy markdown<\/span>/);

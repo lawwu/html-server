@@ -116,7 +116,7 @@ test('a notebook is a page of the site: title, tags, search, links, diffs, copy'
   assert.match(page, /<h1 class="article-title">Ride analysis<\/h1>/);
   assert.match(page, /Python 3 · 4 code cells/);
   assert.match(page, /<a class="wikilink" href="\/pages\/Trip-Plan.md">Trip Plan<\/a>/);
-  assert.match(page, /<section class="backlinks"><h3>Backlinks<\/h3><ul><li><a href="\/pages\/Trip-Plan.md"/); // [[rides]] from the note
+  assert.match(page, /<section class="backlinks"><h2>Backlinks<\/h2><ul><li><a href="\/pages\/Trip-Plan.md"/); // [[rides]] from the note
   assert.match(page, /<span>Copy notebook<\/span>/);
   assert.equal(JSON.parse(JSON.parse(page.match(/<script id="page-source" type="application\/json">([^<]*)<\/script>/)[1])).nbformat, 4);
   assert.doesNotMatch(page, /class="page-frame/); // rendered by the server, not framed

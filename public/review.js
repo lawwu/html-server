@@ -102,7 +102,7 @@ function showHistory() {
 ${vs.length > 1 ? `<form class="compare">Compare <select name="from" aria-label="From version">${opts(meta.latest_version - 1)}</select>
   with <select name="to" aria-label="To version">${opts(meta.latest_version)}</select>
   <label><input type="checkbox" name="source"> HTML source</label> <button>Show changes</button></form>` : ''}
-<div class="scroll"><table class="versions"><thead><tr><th>Version</th><th>Uploaded</th><th>By</th><th>Note</th><th class="num">Size</th><th></th></tr></thead>
+<div class="scroll"><table class="versions"><thead><tr><th>Version</th><th>Uploaded</th><th>By</th><th>Note</th><th class="num">Size</th><th>Changes</th></tr></thead>
 <tbody>${rows}</tbody></table></div>
 ${meta.moves?.length ? `<h3>Moves</h3><ul>${meta.moves.map((m) => `<li>${esc(when(m.created_at))}: ${esc(m.old_path)} → ${esc(m.new_path)}</li>`).join('')}</ul>` : ''}`;
 }

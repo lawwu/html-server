@@ -1462,6 +1462,18 @@ for (const colorScheme of ['light', 'dark']) {
   });
 }
 
+test('trusted pages have distinct landmarks, headings and table headers', async () => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  for (const path of ['/', '/docs', '/pages/alpha.md', '/pages/links.html?bar=1', '/review/alpha.md']) {
+    await page.goto(base + path);
+    if (path.startsWith('/review/')) await page.locator('#hist').click();
+    const result = await new AxeBuilder({ page }).options({ iframes: false, runOnly: {
+      type: 'rule', values: ['landmark-one-main', 'landmark-no-duplicate-banner', 'landmark-unique', 'page-has-heading-one', 'heading-order', 'empty-table-header'],
+    } }).analyze();
+    assert.deepEqual(result.violations.map((v) => ({ id: v.id, targets: v.nodes.map((n) => n.target) })), [], path);
+  }
+});
+
 test("Copy HTML never copies an error as if it were the page", async () => {
   await page.goto(base + '/pages/links.html?frame=1');
   await page.route('**/api/artifacts/links.html/versions/*', (r) => r.fulfill({ status: 401, contentType: 'application/json', body: '{"error":"sign in, or send a bearer token"}' }));

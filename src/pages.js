@@ -297,7 +297,7 @@ export function resultsBody(items, q, { base = '/', count, pager = '', page = 1,
   if (!items.length) {
     const filtered = q || category || conceptType || team;
     if (base === '/' && !filtered && page === 1 && !isStaticSite()) {
-      return `<div class="empty first-publish"${c}><h1>Upload your first page</h1>
+      return `<div class="empty first-publish"${c}><h2>Start your page library</h2>
 <p>Drop an HTML file, a Markdown note or a Jupyter notebook here. You can also publish a folder with its images and styles.</p>
 <p data-publish-signin>Sign in from your menu or enter your token when you upload.</p>
 <div><button type="button" data-first-upload>Upload your first page</button> <a href="/gallery">Browse examples</a></div></div>`;
@@ -426,6 +426,7 @@ ${folderTeam ? `<p class="meta folder-team">The <a href="/?team=${encodeURICompo
 ${folders.length ? `<nav class="folder-list" aria-label="Subfolders">${folders.map((f) => `<a href="/${encodePath(f.path)}/">▸ ${esc(f.name)}</a>`).join('')}</nav>` : ''}
 ${folderFiles ? folderIndex(folderFiles) : ''}
 <p><a href="${esc(link({ recursive: recursive ? '' : '1' }))}">${recursive ? 'Show direct contents' : 'Include subfolders'}</a>${q ? ' · Search includes subfolders' : ''}</p>` : ''}
+${folder ? '' : `<h1 class="sr-only">${section === 'gallery' ? 'Example gallery' : 'Pages'}</h1>`}
 ${intro}${controls}
 ${recent ? '<section class="recent-lists" data-recent-full="pinned" data-hide-empty data-hide-searching hidden><h2 class="section-title">Pinned by you</h2><ul></ul></section>' : ''}
 <div role="status"><p id="count" class="meta">${esc(countLabel(items, { q, total, found, section, page, pages }))}</p></div>
@@ -684,9 +685,9 @@ ${source != null ? `<p class="page-actions">${copyButton(copyLabel)} ${isStaticS
 ${tags.length ? `<ul class="note-tags">${tags.map((t) => `<li>${tag(t)}</li>`).join('')}</ul>` : ''}${okf ? conceptHead(okf, { description, previews }) : ''}`;
   const toc = [...html.matchAll(/<h([23]) id="([^"]+)">([\s\S]*?)<\/h\1>/g)]
     .map(([, d, id, inner]) => `<li class="d${d}"><a href="#${esc(id)}">${inner.replace(/<[^>]+>/g, '')}</a></li>`);
-  const right = `<aside class="sidebar right">
+  const right = `<aside class="sidebar right" aria-label="On this page">
 ${graph ? localGraph(graph, slug) : ''}
-${toc.length > 1 ? `<details class="toc" open><summary><h3>Table of Contents</h3>${ICONS.chevron}</summary><ul>${toc.join('')}</ul></details>` : ''}
+${toc.length > 1 ? `<details class="toc" open><summary><h2>Table of Contents</h2>${ICONS.chevron}</summary><ul>${toc.join('')}</ul></details>` : ''}
 ${backlinksSection(backlinks)}
 </aside>`;
   const main = `<main class="center note">${chrome ? head : `<h1 class="article-title">${esc(title)}</h1>`}<article class="content">${html}</article></main>`;
@@ -739,7 +740,7 @@ ${rows.length ? `<dl class="okf-facts">${rows.map(([k, v]) => `<div><dt>${k}</dt
 }
 const safeDecodePath = (href) => { try { return decodeURIComponent(href.replace(/[?#].*$/, '').replace(/^\/(?:pages\/)?/, '')); } catch { return ''; } };
 
-const backlinksSection = (backlinks) => `<section class="backlinks"><h3>Backlinks</h3>${backlinks.length
+const backlinksSection = (backlinks) => `<section class="backlinks"><h2>Backlinks</h2>${backlinks.length
   ? `<ul>${backlinks.map((b) => `<li><a href="${esc(b.url)}" target="_top">${esc(b.title)}</a></li>`).join('')}</ul>`
   : '<p class="none">No backlinks found</p>'}</section>`;
 
@@ -840,7 +841,7 @@ ${made ? `<button type="button" id="page-about-btn" aria-expanded="false" aria-c
 <button type="button" id="page-share-btn" data-act="share">${BAR_ICONS.link}<span>Share</span></button>
 ${userMenu({ theme: false })}
 </header>
-<div class="page-bar-body">${pageIframe(page, n, query, 'bar', data, room)}
+<main class="page-bar-body"><h1 class="sr-only">${esc(page.title)}</h1>${pageIframe(page, n, query, 'bar', data, room)}
 ${made ? `<aside id="page-about" aria-labelledby="atitle" hidden>
 <p class="meta">by ${esc(page.owner)} · edited ${new Date(page.updated_at * 1000).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}</p>
 <h2 id="atitle">${esc(page.title)}</h2>
@@ -856,7 +857,7 @@ ${madeFacts(made)}
 <input id="tok" type="password" autocomplete="off" aria-label="Token"> <p><button type="button" id="save">Save</button></p></details>
 <form id="new"><textarea id="body" placeholder="Comment on this version" aria-label="Comment"></textarea>
 <p><button>Post</button> <span id="err" class="err" role="status"></span></p></form>
-<div id="list"></div></aside></div>
+<div id="list"></div></aside></main>
 ${BAR_SCRIPT}${inlined().search}${inlined().copy}<script src="/_static/session.js" type="module"></script><script src="/_static/page-bar.js" type="module"></script><script src="/_static/heart.js" type="module"></script>${data ? '<script src="/_static/data-bridge.js" type="module"></script>' : ''}</body></html>`;
 }
 
@@ -950,7 +951,7 @@ export function localGraph(data, slug) {
   };
   // The whole graph opens in an overlay over the page (public/minigraph.js draws it there).
   const expand = isStaticSite() ? '' : `<button type="button" class="graph-expand" aria-label="Open the graph of all pages" title="Open the graph of all pages">${ICONS.expand}</button>`;
-  return `<section class="graph-view"><h3>Graph View</h3><div class="graph-box${two ? ' crowded' : ''}">
+  return `<section class="graph-view"><h2>Graph View</h2><div class="graph-box${two ? ' crowded' : ''}">
 ${expand}
 <svg viewBox="0 0 ${W} ${H}" role="group" aria-label="Pages linked to or from this one"><g class="edges">${edges}</g><g class="nodes">${others.map(node).join('')}${node(me)}</g></svg>
 </div></section>
@@ -985,16 +986,16 @@ ${a.versions.length > 1 ? `<form class="compare" action="/review/${S}/changes" m
   with <select name="to" aria-label="To version">${opts(a.latest_version)}</select>
   <label><input type="checkbox" name="of" value="source"> HTML source</label> <input type="hidden" name="back" value="1">
   <button>Show changes</button></form>` : ''}
-<div class="scroll"><table class="versions"><thead><tr><th>Version</th><th>Uploaded</th><th>By</th><th>Note</th><th class="num">Size</th><th></th></tr></thead>
+<div class="scroll"><table class="versions"><thead><tr><th>Version</th><th>Uploaded</th><th>By</th><th>Note</th><th class="num">Size</th><th>Changes</th></tr></thead>
 <tbody>${rows}</tbody></table></div>${a.moves?.length ? `<h2>Moves</h2><ul>${a.moves.map((m) => `<li>${esc(when(m.created_at))}: ${esc(m.old_path)} → ${esc(m.new_path)}</li>`).join('')}</ul>` : ''}</main>${inlined().copy}`, { scripts: isStaticSite() ? [] : ['heart.js'] });
 }
 
 export function reviewPage(slug) {
-  return shell('Review', `${topBar(null, { sidebar: false })}<header class="bar"><h1><span id="title"></span></h1>
+  return shell('Review', `${topBar(null, { sidebar: false })}<main><div class="bar"><h1><span id="title"></span></h1>
 <select id="ver" aria-label="Version"></select>
 <button id="move-page" hidden>Move…</button>
 <button id="changes">Show changes</button><button id="restore" hidden>Make this version current</button>
-<a id="open" target="_blank" rel="noopener">Open page</a> <button id="hist" aria-expanded="false" aria-controls="history">History</button> <a id="jump" href="#comments">Comments</a></header>
+<a id="open" target="_blank" rel="noopener">Open page</a> <button id="hist" aria-expanded="false" aria-controls="history">History</button> <a id="jump" href="#comments">Comments</a></div>
 <div class="review"><div id="frame-slot"><iframe id="frame" title="Page"></iframe></div><section id="history" hidden></section><aside id="comments">
 <h2 id="ctitle">Comments</h2><p id="who" class="meta"></p>
 <details id="signin"><summary>Sign in to comment</summary>
@@ -1008,7 +1009,7 @@ export function reviewPage(slug) {
 <textarea readonly id="feedback-text" aria-label="Feedback preview" hidden></textarea>
 <button type="button" id="copy-feedback" hidden>Copy text</button> <button type="button" id="hide-feedback">Close</button>
 <p id="feedback-status" role="status"></p></section>
-<div id="list"></div></aside></div>`, { scripts: ['review.js'], bodyAttrs: `data-slug="${esc(slug)}"`, frame: false, search: true });
+<div id="list"></div></aside></div></main>`, { scripts: ['review.js'], bodyAttrs: `data-slug="${esc(slug)}"`, frame: false, search: true });
 }
 
 /**
@@ -1338,7 +1339,7 @@ Other apps take the same command in their MCP settings:
 team defaults to team visibility. Other new pages are private. With no named team, \`public: false\`
 keeps a new page owner-private in a team folder.
 
-| Tool | | What it does |
+| Tool | Name | What it does |
 | --- | --- | --- |
 ${toolRows}
 
@@ -1434,6 +1435,6 @@ export function markdownPage({ title, md, active, sourceUrl, explorer }) {
 <p class="content-meta">HTML Server v${esc(VERSION)} · <a href="${esc(sourceUrl)}">Markdown</a></p>
 <p class="page-actions">${copyButton()}</p>
 <article class="content">${html}</article></main>
-<aside class="sidebar right">${toc.length > 1 ? `<details class="toc" open><summary><h3>Table of Contents</h3>${ICONS.chevron}</summary><ul>${toc.join('')}</ul></details>` : ''}</aside>
+<aside class="sidebar right" aria-label="On this page">${toc.length > 1 ? `<details class="toc" open><summary><h2>Table of Contents</h2>${ICONS.chevron}</summary><ul>${toc.join('')}</ul></details>` : ''}</aside>
 ${sourceData(md)}${inlined().copy}`);
 }
