@@ -49,8 +49,8 @@ function restoreButton(item, label) {
       const page = await api(url, { method: 'POST' });
       if (current !== generation) return;
       if (matches(item)) try { sessionStorage.removeItem('last-trash'); } catch { /* no storage */ }
-      showRestored(page);
       await load(offset);
+      if (current === generation) showRestored(page);
     } catch (e) {
       if (current !== generation) return;
       status.textContent = 'Could not restore ' + item.slug + '. ' + e.message;
@@ -106,5 +106,4 @@ $('next').onclick = () => load(offset + size);
 $('prev').onclick = () => load(Math.max(0, offset - size));
 auth.subscribe(reset);
 addEventListener('pageshow', (e) => { if (e.persisted) reset(); });
-addEventListener('storage', (e) => { if (e.key === 'artifact_token' || !e.key) reset(); });
 reset();
