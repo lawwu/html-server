@@ -762,7 +762,7 @@ const handlers = {
       viewed: viewer != null ? c.store.recentlyViewed(viewer, limit) : c.store.pagesViewed(null, c.recentViews()).slice(0, limit),
       added: c.store.recentlyAdded(viewer, { limit }),
       added_by_you: c.store.recentlyAdded(viewer, { mine: true, limit }),
-      pinned: c.store.pinsOf(viewer),
+      pinned: c.store.pinsOf(viewer, limit),
     });
   },
   /** Forget what was viewed: the browser's list, and signed in, the account's. */

@@ -476,6 +476,15 @@ const usageWindow = (days) => {
 };
 /** Local midnight `back` days before today. Counted on the calendar (setDate), so a DST change can't skip a day or repeat one. */
 const dayStart = (back) => { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - back); return d; };
+// The cookie is newest first. Keep the first occurrence and bound the SQL list.
+function recentIds(views) {
+  const at = new Map();
+  for (const v of views) {
+    if (Number.isSafeInteger(v.id) && v.id > 0 && !at.has(v.id)) at.set(v.id, v.at);
+    if (at.size >= RECENT_KEPT) break;
+  }
+  return { at, ids: [...at.keys()] };
+}
 const VIEWS = '(SELECT COUNT(*) FROM views v WHERE v.artifact_id = a.id) AS views';
 const TAGS = "(SELECT group_concat(t.tag, ',') FROM tags t WHERE t.artifact_id = a.id) AS tags_csv";
 const PREVIEW_CHARS = 420; // how much of a page a hover preview shows
@@ -2052,9 +2061,7 @@ export class Store {
    * that this viewer may read now, in that order, each with `viewed_at`.
    */
   pagesViewed(viewerId, views) {
-    const at = new Map();
-    for (const v of views) if (Number.isSafeInteger(v.id) && v.id > 0 && !at.has(v.id)) at.set(v.id, v.at);
-    const ids = [...at.keys()].slice(0, RECENT_KEPT);
+    const { at, ids } = recentIds(views);
     if (!ids.length) return [];
     const reads = this.readsTeams(viewerId);
     const rows = this.all(`${SELECT} WHERE a.id IN (${ids.map(() => '?').join(',')}) AND a.state = ? AND ${CAN_READ}`, ...ids, ACTIVE, ...viewerArgs(viewerId));
@@ -2068,9 +2075,7 @@ export class Store {
    * can't read are skipped, so the history never says a private page exists.
    */
   noteViewed(userId, views) {
-    const at = new Map();
-    for (const v of views) if (Number.isSafeInteger(v.id) && v.id > 0 && !at.has(v.id)) at.set(v.id, v.at);
-    const ids = [...at.keys()].slice(0, RECENT_KEPT);
+    const { at, ids } = recentIds(views);
     if (!ids.length) return;
     const readable = this.all(`SELECT a.id FROM artifacts a WHERE a.id IN (${ids.map(() => '?').join(',')}) AND a.state = ? AND ${CAN_READ}`, ...ids, ACTIVE, ...viewerArgs(userId));
     if (!readable.length) return;

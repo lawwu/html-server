@@ -22,8 +22,8 @@ const META = {
 };
 
 /** { viewed, added, added_by_you, pinned }: up to `limit` of each, as this browser's viewer. */
-export async function recent(limit) {
-  const r = await auth.request(`/api/recent?limit=${limit}`);
+export async function recent(limit, signal) {
+  const r = await auth.request(`/api/recent?limit=${limit}`, { signal });
   if (!r.ok) throw new Error(r.statusText);
   return r.json();
 }
@@ -32,8 +32,12 @@ export async function recent(limit) {
 export function fill(list, pages, kind) {
   list.replaceChildren(...pages.map((p) => {
     const li = document.createElement('li');
-    // As a card opens it: an HTML page on its own under the page bar, a note in the site's view.
-    const a = Object.assign(document.createElement('a'), { href: /\.(md|ipynb)$/i.test(p.slug) ? p.url : `${p.url}?bar=1`, textContent: p.title || p.slug });
+    // A normal link cannot send a saved bearer token. Review authenticates on
+    // behalf of the viewer and keeps both user and share tokens out of this list.
+    const restricted = p.visibility !== 'public' && !auth.session;
+    const href = restricted ? `/review/${p.slug.split('/').map(encodeURIComponent).join('/')}`
+      : /\.(md|markdown|ipynb)$/i.test(p.slug) ? p.url : `${p.url}?bar=1`;
+    const a = Object.assign(document.createElement('a'), { href, textContent: p.title || p.slug });
     a.target = '_top';
     li.append(a, Object.assign(document.createElement('span'), { className: 'meta', textContent: META[kind](p) }));
     return li;
@@ -65,7 +69,12 @@ async function load() {
 
 if (sections.length) {
   box?.addEventListener('input', sync);
-  auth.subscribe(load);
+  auth.subscribe(() => {
+    data = null;
+    for (const s of sections) s.querySelector('ul').replaceChildren();
+    sync();
+    load();
+  });
   // Back from a page (the browser may show this one as it was): that page is now the most recent.
   addEventListener('pageshow', (e) => { if (e.persisted) load(); });
   document.addEventListener('click', async (e) => {

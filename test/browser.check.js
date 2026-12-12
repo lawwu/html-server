@@ -707,6 +707,64 @@ test('typing invalidates the pending preview before the next debounced request',
   await page.frameLocator('#preview').getByText('Changed').waitFor();
 });
 
+test('late sign-in and guest menu responses cannot replace the latest account or its pins', async () => {
+  const second = store.createUser('latest-sign-in');
+  store.pinFor(store.userForToken(second).id, 'links.html', true);
+  await deferReads(['/api/me', '/api/recent?limit=5']);
+  await page.goto(base + '/docs');
+  await page.locator('.user-menu-btn').click();
+  const input = page.getByLabel('Sign in with your token');
+  await input.fill(token);
+  await input.press('Enter');
+  await page.waitForFunction(() => testReads.length === 2);
+  await input.fill(second);
+  await input.press('Enter');
+  await page.waitForFunction(() => testReads.length === 3);
+  await page.evaluate(() => testReads[2].respond('{}'));
+  await page.waitForFunction(() => testReads.length === 5);
+  await page.evaluate(() => {
+    for (const r of testReads.slice(3)) r.respond(JSON.stringify(r.path === '/api/me' ? { name: 'latest-sign-in' }
+      : { pinned: [{ title: 'Links', slug: 'links.html', url: '/pages/links.html', visibility: 'public' }] }));
+    testReads[1].respond('{}');
+    testReads[0].respond('{"pinned":[]}');
+  });
+  await page.locator('[data-session-who]', { hasText: 'latest-sign-in' }).waitFor();
+  await page.locator('[data-recent=pinned] a', { hasText: 'Links' }).waitFor();
+  assert.equal(await page.evaluate((t) => localStorage.getItem('artifact_token') === t, second), true);
+});
+
+test('a heart mutation wins over an older read on both copies, and changes with the account', async () => {
+  const owner = store.userForToken(token).id, slug = 'heart-delay.html';
+  store.putVersion(owner, slug, Buffer.from('<title>Heart delay</title>'), { made: { prompt: 'Example' } });
+  await page.goto(base + '/docs');
+  await page.evaluate((t) => localStorage.setItem('artifact_token', t), token);
+  await deferReads(['/api/hearts']);
+  await page.goto(base + '/pages/' + slug + '?bar=1');
+  await page.waitForFunction(() => testReads.length === 1);
+  await page.locator('.page-bar > .heart').click();
+  await page.waitForFunction(() => document.querySelectorAll('button.heart[aria-pressed=true]').length === 2);
+  await page.evaluate(() => testReads[0].respond('{"pages":[]}'));
+  assert.equal(await page.locator('button.heart[aria-pressed=true]').count(), 2);
+  assert.equal(store.describe(slug, owner).hearted_by_you, true);
+  await page.evaluate(async () => (await import('/_static/signin.js')).browserSignIn().save(''));
+  assert.equal(await page.locator('button.heart[aria-pressed=true]').count(), 0);
+});
+
+test('pinned private pages open from Recent through an authenticated review without a token in the link', async () => {
+  const owner = store.userForToken(token).id, name = 'recent/private-note.md';
+  store.putVersion(owner, name, Buffer.from('# Pinned private note'), { visibility: 'private' });
+  store.pinFor(owner, name, true);
+  await page.goto(base + '/docs');
+  await page.evaluate((t) => localStorage.setItem('artifact_token', t), token);
+  await page.goto(base + '/account/recent');
+  const link = page.locator('[data-recent-full=pinned] a', { hasText: 'Pinned private note' });
+  assert.equal(await link.getAttribute('href'), '/review/' + name);
+  await link.click();
+  await page.frameLocator('#frame').getByRole('heading', { name: 'Pinned private note' }).first().waitFor();
+  assert.equal(new URL(page.url()).pathname, '/review/' + name);
+  store.pinFor(owner, name, false);
+});
+
 test('changing the token invalidates the page bar’s pending identity lookup', async () => {
   await deferReads(['/api/me']);
   await page.goto(base + '/pages/links.html?bar=1#comments');

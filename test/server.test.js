@@ -2891,6 +2891,7 @@ test('recent pages: viewed is the browser\'s cookie, kept with the account when 
   await req('POST', '/api/artifacts/recent/one.html/my-pin', { token: pal }); // twice is once
   await req('POST', '/api/artifacts/recent/pal.html/my-pin', { token: pal });
   assert.deepEqual((await recent(pal)).pinned, ['recent/pal.html', 'recent/one.html']);
+  assert.equal((await req('GET', '/api/recent?limit=1', { token: pal }))[1].pinned.length, 1);
   assert.deepEqual((await recent(admin)).pinned, []);
   assert.equal((await req('GET', '/api/artifacts/recent/one.html', { token: pal }))[1].pinned_by_you, true);
   assert.equal((await req('GET', '/api/artifacts/recent/one.html', { token: admin }))[1].pinned_by_you, false);
