@@ -418,6 +418,8 @@ const ADDED_COLUMNS = {
     // 'log' or 'file'; '' for a page that wasn't synced as part of one). See src/okf.js.
     ['concept_type', "TEXT NOT NULL DEFAULT ''"],
     ['okf', "TEXT NOT NULL DEFAULT ''"],
+    // New page-data keys must start beyond every deleted revision, even after clearing a scope.
+    ['data_rev_floor', 'INTEGER NOT NULL DEFAULT 0'],
     ['name_key', "TEXT NOT NULL DEFAULT ''",
       "UPDATE artifacts SET name_key = lower(CASE WHEN slug LIKE '%.markdown' THEN substr(slug, 1, length(slug) - 9) WHEN slug LIKE '%.html' THEN substr(slug, 1, length(slug) - 5) WHEN slug LIKE '%.htm' OR slug LIKE '%.md' THEN substr(slug, 1, length(slug) - (CASE WHEN slug LIKE '%.htm' THEN 4 ELSE 3 END)) ELSE slug END)"],
   ],
@@ -2966,7 +2968,7 @@ export class Store {
    */
   setPageData(slug, viewerId, scope, key, value, { anon, ifRev } = {}) {
     const { a, reader } = this.#dataAccess(slug, viewerId, scope, anon, true);
-    const row = this.tx(() => this.#setOne(a, reader, viewerId, scope, { key, value, ifRev }));
+    const [row] = this.#writeData(a, reader, viewerId, scope, [{ key, value, ifRev }], false);
     this.#dataChanged({ artifactId: a.id, scope, items: [this.#eventItem(row)] });
     return this.#dataItem(row, reader, viewerId);
   }
@@ -2994,13 +2996,7 @@ export class Store {
     if (!Array.isArray(items) || !items.length) throw new ApiError(400, 'items must be a list of {key, value} (or {key, delete: true})');
     if (items.length > MAX_DATA_BATCH) throw new ApiError(413, `at most ${MAX_DATA_BATCH} items at once`);
     const { a, reader } = this.#dataAccess(slug, viewerId, scope, anon, true);
-    const rows = this.tx(() => items.map((item, i) => {
-      if (item === null || typeof item !== 'object' || Array.isArray(item)) throw new ApiError(400, `items[${i}] must be {key, value} or {key, delete: true}`);
-      const ifRev = item.if_rev ?? item.ifRev;
-      try {
-        return item.delete === true ? this.#deleteOne(a, reader, scope, item.key, ifRev) : this.#setOne(a, reader, viewerId, scope, { key: item.key, value: item.value, ifRev });
-      } catch (e) { if (e instanceof ApiError) throw new ApiError(e.status, `items[${i}]: ${e.message}`); throw e; }
-    }));
+    const rows = this.#writeData(a, reader, viewerId, scope, items, true);
     const done = rows.filter(Boolean);
     if (done.length) this.#dataChanged({ artifactId: a.id, scope, items: done.map((r) => this.#eventItem(r)) });
     return rows.map((r, i) => (r?.deleted ? { key: items[i].key, deleted: true } : r ? this.#dataItem(r, reader, viewerId) : { key: items[i].key, deleted: false }));
@@ -3011,42 +3007,71 @@ export class Store {
       : { key: r.key, reader: r.reader, value: JSON.parse(r.value), rev: r.rev, updated_at: r.updated_at, author: r.author };
   }
 
-  /** One set, inside a transaction; returns the row as stored. */
-  #setOne(a, reader, viewerId, scope, { key, value, ifRev }) {
-    if (typeof key !== 'string' || !/^[\w.:/-]{1,200}$/.test(key)) throw new ApiError(400, 'a key is 1-200 letters, digits or _ . : / -');
-    if (value === undefined) throw new ApiError(400, 'give a value (any JSON)');
-    if (ifRev != null && !Number.isSafeInteger(ifRev)) throw new ApiError(400, 'if_rev must be a whole number');
-    const json = JSON.stringify(value);
-    const bytes = Buffer.byteLength(json);
-    if (bytes > MAX_DATA_VALUE_BYTES) throw new ApiError(413, `a value is at most ${MAX_DATA_VALUE_BYTES / 1024} KB as JSON`);
-    const where = 'artifact_id = ? AND scope = ? AND reader = ? AND key = ?', at = [a.id, scope, reader, key];
-    const old = this.one(`SELECT rev, value FROM page_data WHERE ${where}`, ...at);
-    if (ifRev != null && (old?.rev ?? 0) !== ifRev) {
-      throw new ApiError(409, old ? `'${key}' is at rev ${old.rev} now, but you read rev ${ifRev}; read it again` : `'${key}' is no longer there; read it again`);
-    }
-    if (!old) {
-      const keys = this.one('SELECT COUNT(*) AS n FROM page_data WHERE artifact_id = ? AND scope = ? AND reader = ?', a.id, scope, reader).n;
+  // One quota calculation for the whole transaction. Each change sees the previous
+  // item's effect, including a delete and recreation of the same key in one batch.
+  #writeData(a, reader, viewerId, scope, items, batch) {
+    return this.tx(() => {
+      const usage = this.one('SELECT COALESCE(SUM(octet_length(value)), 0) AS bytes,'
+        + ' COUNT(CASE WHEN scope = ? AND reader = ? THEN 1 END) AS keys,'
+        + ' (SELECT data_rev_floor FROM artifacts WHERE id = ?) AS floor FROM page_data WHERE artifact_id = ?', scope, reader, a.id, a.id);
       const most = scope === 'shared' ? MAX_DATA_SHARED_KEYS : MAX_DATA_READER_KEYS;
-      if (keys >= most) throw new ApiError(413, `this page keeps at most ${most} ${scope === 'shared' ? 'shared keys' : 'keys for each reader'}`);
-    }
-    const size = this.one('SELECT COALESCE(SUM(octet_length(value)), 0) AS n FROM page_data WHERE artifact_id = ?', a.id).n;
-    if (Number(size) - (old ? Buffer.byteLength(old.value) : 0) + bytes > MAX_DATA_PAGE_BYTES) throw new ApiError(413, `this page's data is full (${MAX_DATA_PAGE_BYTES / 1024 / 1024} MB)`);
-    const rev = (old?.rev ?? 0) + 1, t = now();
-    if (old) this.run(`UPDATE page_data SET value = ?, rev = ?, author_id = ?, updated_at = ? WHERE ${where}`, json, rev, viewerId, t, ...at);
-    else this.run('INSERT INTO page_data (artifact_id, scope, reader, key, value, rev, author_id, updated_at) VALUES (?,?,?,?,?,?,?,?)', ...at, json, rev, viewerId, t);
-    return this.one('SELECT d.scope, d.reader, d.key, d.value, d.rev, d.updated_at, u.name AS author FROM page_data d'
-      + ` LEFT JOIN users u ON u.id = d.author_id WHERE d.${where.replace(/ AND /g, ' AND d.')}`, ...at);
+      const author = viewerId == null ? null : this.userName(viewerId);
+      const keys = [...new Set(items.map((item) => item?.key).filter((key) => typeof key === 'string'))];
+      const existing = new Map();
+      // Stay below the Worker's bound-parameter limit, even for a full batch.
+      for (let i = 0; i < keys.length; i += 90) {
+        const part = keys.slice(i, i + 90);
+        for (const r of this.all('SELECT key, rev, octet_length(value) AS bytes FROM page_data'
+          + ` WHERE artifact_id = ? AND scope = ? AND reader = ? AND key IN (${part.map(() => '?').join(',')})`,
+        a.id, scope, reader, ...part)) existing.set(r.key, r);
+      }
+      let floor = usage.floor;
+      const rows = items.map((item, i) => {
+        try {
+          if (!item || typeof item !== 'object' || Array.isArray(item)) throw new ApiError(400, 'give {key, value} or {key, delete: true}');
+          const { key, value } = item;
+          if (typeof key !== 'string' || !/^[\w.:/-]{1,200}$/.test(key)) throw new ApiError(400, 'a key is 1-200 letters, digits or _ . : / -');
+          const ifRev = item.if_rev ?? item.ifRev;
+          if (ifRev != null && !Number.isSafeInteger(ifRev)) throw new ApiError(400, 'if_rev must be a whole number');
+          const old = existing.get(key);
+          if (ifRev != null && (old?.rev ?? 0) !== ifRev) {
+            throw new ApiError(409, old ? `'${key}' is at rev ${old.rev} now, but you read rev ${ifRev}; read it again` : `'${key}' is no longer there; read it again`);
+          }
+          usage.bytes -= old?.bytes ?? 0;
+          if (item.delete === true) {
+            if (!old) return null;
+            this.run('DELETE FROM page_data WHERE artifact_id = ? AND scope = ? AND reader = ? AND key = ?', a.id, scope, reader, key);
+            floor = Math.max(floor, old.rev);
+            usage.keys--;
+            existing.delete(key);
+            return { key, reader, deleted: true, rev: old.rev };
+          }
+          if (value === undefined) throw new ApiError(400, 'give a value (any JSON)');
+          const json = JSON.stringify(value);
+          const bytes = Buffer.byteLength(json);
+          if (bytes > MAX_DATA_VALUE_BYTES) throw new ApiError(413, `a value is at most ${MAX_DATA_VALUE_BYTES / 1024} KB as JSON`);
+          if (!old) usage.keys++;
+          if (usage.keys > most) throw new ApiError(413, `this page keeps at most ${most} ${scope === 'shared' ? 'shared keys' : 'keys for each reader'}`);
+          usage.bytes += bytes;
+          if (usage.bytes > MAX_DATA_PAGE_BYTES) throw new ApiError(413, `this page's data is full (${MAX_DATA_PAGE_BYTES / 1024 / 1024} MB)`);
+          const rev = (old?.rev ?? floor) + 1, updated_at = now();
+          this.run('INSERT INTO page_data (artifact_id, scope, reader, key, value, rev, author_id, updated_at) VALUES (?,?,?,?,?,?,?,?)'
+            + ' ON CONFLICT(artifact_id, scope, reader, key) DO UPDATE SET value = excluded.value, rev = excluded.rev, author_id = excluded.author_id, updated_at = excluded.updated_at',
+          a.id, scope, reader, key, json, rev, viewerId, updated_at);
+          existing.set(key, { rev, bytes });
+          return { key, reader, scope, value: json, rev, author, updated_at };
+        } catch (e) {
+          if (batch && e instanceof ApiError) throw new ApiError(e.status, `items[${i}]: ${e.message}`);
+          throw e;
+        }
+      });
+      if (floor > usage.floor) this.#rememberDeleted(a.id, floor);
+      return rows;
+    });
   }
 
-  /** One delete, inside a transaction; returns { key, reader, deleted: true } or null if it wasn't there. */
-  #deleteOne(a, reader, scope, key, ifRev) {
-    if (typeof key !== 'string' || !key.length) throw new ApiError(400, 'give a key');
-    const where = 'FROM page_data WHERE artifact_id = ? AND scope = ? AND reader = ? AND key = ?', at = [a.id, scope, reader, key];
-    const old = this.one(`SELECT rev ${where}`, ...at);
-    if (ifRev != null && (old?.rev ?? 0) !== ifRev) throw new ApiError(409, old ? `'${key}' is at rev ${old.rev} now, but you read rev ${ifRev}; read it again` : `'${key}' is no longer there; read it again`);
-    if (!old) return null;
-    this.run(`DELETE ${where}`, ...at);
-    return { key, reader, deleted: true, rev: old.rev };
+  #rememberDeleted(id, rev) {
+    if (rev) this.run('UPDATE artifacts SET data_rev_floor = ? WHERE id = ? AND data_rev_floor < ?', rev, id, rev);
   }
 
   /**
@@ -3058,11 +3083,16 @@ export class Store {
     if (key == null) {
       if (!owner) throw new ApiError(403, `only ${a.owner} can empty this page's data; give a key to delete your own`);
       const where = 'FROM page_data WHERE artifact_id = ? AND scope = ?';
-      const n = this.tx(() => { const { n } = this.one(`SELECT COUNT(*) AS n ${where}`, a.id, scope); this.run(`DELETE ${where}`, a.id, scope); return Number(n); });
+      const n = this.tx(() => {
+        const row = this.one(`SELECT COUNT(*) AS n, MAX(rev) AS rev ${where}`, a.id, scope);
+        this.#rememberDeleted(a.id, row.rev);
+        this.run(`DELETE ${where}`, a.id, scope);
+        return Number(row.n);
+      });
       if (n) this.#dataChanged({ artifactId: a.id, scope, cleared: true });
       return n;
     }
-    const gone = this.tx(() => this.#deleteOne(a, reader, scope, key));
+    const [gone] = this.#writeData(a, reader, viewerId, scope, [{ key, delete: true }], false);
     if (gone) this.#dataChanged({ artifactId: a.id, scope, items: [this.#eventItem(gone)] });
     return gone ? 1 : 0;
   }

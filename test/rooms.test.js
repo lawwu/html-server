@@ -200,6 +200,25 @@ test('batch page data writes are all or none', async () => {
   assert.equal((await put({ items: 'nope' }))[0], 400);
 });
 
+test('old revisions stay invalid across delete, recreation, batch rollback and a scope clear', async () => {
+  await publish('board.html');
+  const path = '/api/artifacts/board.html/data';
+  const put = (body) => req('PUT', path, { token: ann, body: { scope: 'shared', ...body } });
+  const [, first] = await put({ key: 'a', value: 'one', if_rev: 0 });
+  assert.equal((await req('DELETE', path + '?key=a', { token: bob }))[0], 200);
+  const [, next] = await put({ key: 'a', value: 'two', if_rev: 0 });
+  assert.ok(next.rev > first.rev);
+  assert.equal((await put({ key: 'a', value: 'stale', if_rev: first.rev }))[0], 409);
+  assert.equal((await put({ items: [{ key: 'b', value: 'extra' }, { key: 'a', delete: true, if_rev: first.rev }] }))[0], 409);
+  assert.deepEqual((await req('GET', path, { token: ann }))[1].items.map(i => i.value), ['two']);
+  const [, batch] = await put({ items: [{ key: 'a', delete: true, if_rev: next.rev }, { key: 'a', value: '三', if_rev: 0 }] });
+  const rev = batch.items[1].rev;
+  assert.ok(rev > next.rev);
+  assert.equal((await req('DELETE', path + '?scope=shared', { token: ann }))[0], 200);
+  assert.ok((await put({ key: 'a', value: 'four', if_rev: 0 }))[1].rev > rev);
+  assert.equal((await put({ key: 'a', value: 'stale', if_rev: rev }))[0], 409);
+});
+
 test('the whiteboard type: its example is valid, its page joins a room, and the board is page data', async () => {
   const type = typeNamed('whiteboard');
   validateContent(type.example, type.schema);
