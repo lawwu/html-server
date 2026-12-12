@@ -3282,3 +3282,30 @@ test('upload checks track folder ownership and referenced asset visibility even 
   assert.equal(asset().replace, true);
   assert.throws(() => store.putAsset(owner.id, file.path, PNG, linked.check), { status: 409 });
 });
+
+test('access logs include status and duration while actual server failures reach the error channel', async () => {
+  const access = [], errors = [], failure = new Error('controlled database failure');
+  const { info, error } = console, describe = store.describe;
+  console.info = (line) => access.push(line);
+  console.error = (e) => errors.push(e);
+  try {
+    await put('status.html', '<p>ok</p>');
+    assert.equal((await req('GET', '/api/artifacts/missing.html?x=hidden-query'))[0], 404);
+    assert.equal((await req('GET', '/v/hidden-link?x=hidden-query'))[0], 404);
+    assert.deepEqual(errors, []);
+    store.describe = () => { throw failure; };
+    const [status, body] = await req('GET', '/api/artifacts/status.html?x=hidden-query');
+    assert.deepEqual([status, body.error], [500, 'internal error']);
+  } finally {
+    store.describe = describe;
+    console.info = info;
+    console.error = error;
+  }
+  assert.deepEqual(errors, [failure]);
+  assert.equal(access.length, 4);
+  assert.match(access[0], /^PUT \/api\/artifacts\/status\.html 201 \d+ms$/);
+  assert.match(access[1], /^GET \/api\/artifacts\/missing\.html 404 \d+ms$/);
+  assert.match(access[2], /^GET \/v\/… 404 \d+ms$/);
+  assert.match(access[3], /^GET \/api\/artifacts\/status\.html 500 \d+ms$/);
+  assert.doesNotMatch(access.join('\n'), /hidden-link|hidden-query/);
+});
