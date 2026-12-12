@@ -176,7 +176,10 @@ const live = {
     if (!this.opened) return;
     status();
     const wait = Math.min(30000, 500 * 2 ** this.retry++);
-    this.retryTimer = setTimeout(() => this.connect().catch(() => this.closed({ code: 1006 })), wait);
+    const epoch = this.epoch;
+    this.retryTimer = setTimeout(() => this.connect().catch(() => {
+      if (epoch === this.epoch) this.closed({ code: 1006 });
+    }), wait);
   },
 };
 
@@ -350,6 +353,7 @@ const classic = {
       const next = await json(await auth.request(`${api(meta.slug)}?${q}`, { method: 'PUT', body: text }));
       if (meta !== page) return;
       drafts.classic(null);
+      if (recovery?.text === text) drafts.remove(recovery);
       this.original = text;
       location.href = readingPath(next, auth.session);
     } catch (e) {
@@ -420,8 +424,10 @@ async function load() {
   live.doc?.destroy();
   drafts = recovery = null;
   Object.assign(live, { pending: null, synced: false, stale: false, kept: false, state: null, gen: null, doc: null, text: null, lastSaved: '' });
-  live.peers.clear(); carets.clear();
-  meta = null; src.disabled = true; src.value = ''; $('save').disabled = true;
+  live.peers.clear(); carets.clear(); who(); $('carets')?.replaceChildren();
+  meta = null; src.disabled = true; src.value = ''; setEditor(false);
+  document.title = 'Edit';
+  $('title').textContent = ''; $('cancel').removeAttribute('href'); $('note').value = ''; say('');
   $('local-draft').hidden = true; $('local-text').value = ''; $('preview').srcdoc = '';
   delete $('problem').dataset.keep; problem('');
   $('signin').hidden = auth.signedIn;

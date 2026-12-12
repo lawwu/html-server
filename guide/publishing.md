@@ -19,7 +19,9 @@ files it embeds.
 
 If the version or audience changes before a file is saved, review its updated row
 and choose **Upload** again. Successes stay in the list with links to the saved
-revision and its review. Only unfinished files are sent again.
+revision and its review. Only unfinished files are sent again. If another tab changes
+the signed-in account, a request already sent can finish. Upload stops before the
+next file so you can review the remaining destinations and sharing.
 
 ## The CLI
 

@@ -784,6 +784,31 @@ test('late sign-in and guest menu responses cannot replace the latest account or
   assert.equal(await page.evaluate((t) => localStorage.getItem('artifact_token') === t, second), true);
 });
 
+test('account changes in another tab close the previous editor and keep its draft with its author', async () => {
+  const owner = store.userForToken(token).id, slug = 'tab-change.md';
+  const other = store.createUser('other-editor');
+  store.putVersion(owner, slug, Buffer.from('# Private journal'), { visibility: 'private' });
+  const signIn = await context.newPage();
+  await signIn.goto(base + '/docs');
+  const change = (value) => signIn.evaluate(async (v) => (await import('/_static/signin.js')).browserSignIn().save(v), value);
+  await change(token);
+  await page.route('**/room-ticket', (route) => route.abort());
+  await page.goto(base + '/review/' + slug + '?edit=1');
+  await page.locator('#source').fill('# Unsent entry');
+  await page.locator('#note').fill('Private note');
+  await change(other);
+  await page.locator('#problem', { hasText: 'private' }).waitFor();
+  assert.equal(await page.locator('#source').inputValue(), '');
+  assert.equal(await page.locator('#note').inputValue(), '');
+  assert.equal(await page.locator('#title').textContent(), '');
+  assert.equal(await page.locator('#save').isDisabled(), true);
+  assert.equal(await page.locator('#cancel').getAttribute('href'), null);
+  assert.equal(await page.locator('#local-draft').isVisible(), false);
+  await change(token);
+  await page.locator('#status', { hasText: 'Unsaved changes from before' }).waitFor();
+  assert.equal(await page.locator('#source').inputValue(), '# Unsent entry');
+});
+
 test('a heart mutation wins over an older read on both copies, and changes with the account', async () => {
   const owner = store.userForToken(token).id, slug = 'heart-delay.html';
   store.putVersion(owner, slug, Buffer.from('<title>Heart delay</title>'), { made: { prompt: 'Example' } });
@@ -1583,6 +1608,29 @@ test('a replacement never absorbs offline typing, including after leaving the ed
   assert.equal(store.liveDraft(store.find(slug).id).unsaved, true);
 });
 
+test('saving an exact recovered live copy in the classic editor retires only that copy', async () => {
+  const owner = store.userForToken(token).id, slug = 'classic-recovery.md';
+  store.putVersion(owner, slug, Buffer.from('Published'));
+  const key = store.describe(slug, owner).draft_key;
+  await page.goto(base + '/docs');
+  await page.evaluate(({ token, key }) => {
+    localStorage.setItem('artifact_token', token);
+    localStorage.setItem('live-edit:' + key + ':first', JSON.stringify({ base: 1, text: 'Other tab', at: 1 }));
+    localStorage.setItem('live-edit:' + key + ':second', JSON.stringify({ base: 1, text: 'Recovered', at: 2 }));
+  }, { token, key });
+  await page.route('**/room-ticket', (route) => route.abort());
+  await page.goto(base + '/review/' + slug + '?edit=1');
+  await page.locator('#local-draft summary').click();
+  page.once('dialog', (d) => d.accept());
+  await page.getByRole('button', { name: 'Use this text' }).click();
+  await page.locator('#save').click();
+  await page.waitForURL(base + '/pages/' + slug);
+  assert.equal(store.version(store.find(slug), 2).toString(), 'Recovered');
+  await page.goto(base + '/docs');
+  assert.deepEqual(await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('live-edit:'))
+    .map((k) => JSON.parse(localStorage.getItem(k)).text)), ['Other tab']);
+});
+
 test('a tab draft can be recovered into a live note while a reader watches', async () => {
   const slug = 'live-recovery.md', path = `/review/${slug}?edit=1`;
   store.putVersion(store.userForToken(token).id, slug, Buffer.from('Published'));
@@ -1979,6 +2027,39 @@ test('two upload rows cannot silently publish to the same name', async () => {
   await d.getByLabel('Name for Plan-a.md').fill('Plan-b.md');
   await d.getByText('Plan-b.md · New page · Public').waitFor();
   assert.equal(await d.locator('[type=submit]').isEnabled(), true);
+});
+
+test('a change of account stops an upload batch after the current request without restoring old credentials', async () => {
+  const first = 'switch-first.html', second = 'switch-next.html';
+  const other = store.createUser('other-uploader');
+  const signIn = await context.newPage();
+  await signIn.goto(base + '/docs');
+  const change = (value) => signIn.evaluate(async (v) => (await import('/_static/signin.js')).browserSignIn().save(v), value);
+  await change(token);
+  await page.goto(base + '/');
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  await page.route('**/api/artifacts/' + first, async (route) => {
+    const response = await route.fetch();
+    await gate;
+    await route.fulfill({ response });
+  });
+  await drop([[first, '<title>First</title>'], [second, '<title>Second</title>']]);
+  const d = page.locator('.upload-dialog');
+  const submit = d.locator('button[type=submit]');
+  await Promise.all([page.waitForRequest('**/api/artifacts/' + first), submit.click()]);
+  try {
+    await change(other);
+    await page.waitForFunction(() => document.querySelector('[data-session-who]').textContent === 'other-uploader');
+  } finally { release(); }
+  await d.locator('.upload-status', { hasText: 'Sign-in changed' }).waitFor();
+  assert.ok(!store.find(second));
+  assert.equal(await page.evaluate((t) => localStorage.getItem('artifact_token') === t, other), true);
+  assert.equal(await d.locator('.upload-out a').count(), 0);
+  await submit.click();
+  await d.getByRole('link', { name: 'Open ' + second }).waitFor();
+  assert.equal(store.find(first).owner, 'browser-owner');
+  assert.equal(store.find(second).owner, 'other-uploader');
 });
 
 test('a delayed upload preview cannot replace a new name and an unavailable check can be retried', async () => {

@@ -87,6 +87,16 @@ export function openUpload({ files = [], folder = '', maxBytes, maxFiles, onUplo
   // The teams the person is in: a page given to one is its members' to edit.
   const teamBox = dialog.querySelector('.upload-team');
   let teamsFor = null;
+  const foldersRead = latestRequest();
+  async function loadFolders() {
+    const request = foldersRead.start();
+    try {
+      const r = await auth.request('/api/folders', { token: tokenInput.value, signal: request.signal });
+      const names = r.ok ? await r.json() : [];
+      if (request.current) dialog.querySelector('datalist').replaceChildren(...names.map((value) => new Option(value, value)));
+    } catch { /* typing a new folder still works */ }
+    finally { request.finish(); }
+  }
   const teamsRead = latestRequest(); // a lookup for a token since replaced never fills the choices
   async function loadTeams() {
     const token = tokenInput.value.trim(), who = auth.session ? 'session' : token || null;
@@ -116,17 +126,20 @@ export function openUpload({ files = [], folder = '', maxBytes, maxFiles, onUplo
   form.elements.folder.oninput = () => refresh(100);
 
   form.elements.folder.value = folder;
-  tokenInput.value = auth.token;
+  let signedAs = auth.token, switched = false;
+  tokenInput.value = signedAs;
   signin.hidden = auth.signedIn;
-  tokenInput.addEventListener('input', () => {
+  function resetChoices() {
     teamsRead.cancel();
+    foldersRead.cancel();
+    dialog.querySelector('datalist').replaceChildren();
     teamsFor = null;
     teamBox.dataset.teams = '0';
     form.elements.team.value = '';
     form.elements.teamOnly.checked = false;
-    refresh(180);
-  });
-  tokenInput.addEventListener('change', loadTeams);
+  }
+  tokenInput.addEventListener('input', () => { resetChoices(); refresh(180); });
+  tokenInput.addEventListener('change', () => { loadTeams(); loadFolders(); });
 
   const say = (text, isError = false) => { status.textContent = text; status.classList.toggle('err', isError); };
   const pending = () => rows.filter((r) => r.state === 'queued' || r.state === 'failed');
@@ -144,6 +157,22 @@ export function openUpload({ files = [], folder = '', maxBytes, maxFiles, onUplo
     access();
   };
   const writing = singleAction(sync);
+  const accountChanged = () => switched || signedAs !== auth.token;
+  function changeAccount() {
+    if (!accountChanged()) return;
+    // A request already sent may commit. Stop before sending the next file.
+    for (const row of rows) if (row.state === 'done') row.out.textContent = 'Uploaded under the previous account.';
+    if (writing.pending) { switched = true; return; }
+    switched = false;
+    signedAs = tokenInput.value = auth.token;
+    signin.hidden = auth.signedIn;
+    resetChoices();
+    loadTeams();
+    loadFolders();
+    refresh();
+    say('Sign-in changed. Check the remaining files and sharing before uploading.', true);
+  }
+  const unsubscribe = auth.subscribe(changeAccount);
 
   // Refresh immediately on a new file or sharing choice. Invalidate immediately
   // while typing too, but wait for a pause before asking about each name.
@@ -272,6 +301,7 @@ export function openUpload({ files = [], folder = '', maxBytes, maxFiles, onUplo
     } else {
       path = `/api/assets/${encodeURIComponent(plan.path)}`;
     }
+    if (accountChanged()) throw new Error('Sign-in changed.');
     const r = await auth.request(path, { method: 'PUT', body, token, headers: { 'X-Upload-Plan': plan.check } });
     const data = await r.json().catch(() => ({}));
     if (!r.ok) throw Object.assign(new Error(data.error || `${r.status} ${r.statusText}`), { status: r.status });
@@ -303,6 +333,7 @@ export function openUpload({ files = [], folder = '', maxBytes, maxFiles, onUplo
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (writing.pending || !pending().length) return;
+    if (accountChanged()) return changeAccount();
     const token = tokenInput.value.trim();
     if (!token && !auth.session) { signin.hidden = false; tokenInput.focus(); return say('Paste your sign-in token first.', true); }
     if (planning.pending) return;
@@ -318,6 +349,7 @@ export function openUpload({ files = [], folder = '', maxBytes, maxFiles, onUplo
     await writing.run(async () => {
       say('Uploading…');
       for (const entry of batch) {
+        if (accountChanged()) break;
         const { row } = entry;
         row.state = 'uploading';
         row.out.className = 'upload-out';
@@ -325,7 +357,7 @@ export function openUpload({ files = [], folder = '', maxBytes, maxFiles, onUplo
         try {
           done(row, await send(entry, opts));
           ok++;
-          if (token) auth.save(token);
+          if (token && !accountChanged() && signedAs !== token) { signedAs = token; auth.save(token); }
         } catch (err) {
           failed++;
           row.state = 'failed';
@@ -339,6 +371,11 @@ export function openUpload({ files = [], folder = '', maxBytes, maxFiles, onUplo
         }
       }
     });
+    if (accountChanged()) {
+      changeAccount();
+      if (ok) onUploaded();
+      return;
+    }
     if (needsSignIn) signin.hidden = false;
     else if (ok) signin.hidden = true;
     say(needsSignIn ? `Uploaded ${ok}. That token isn’t valid here. Paste yours and upload again.`
@@ -363,18 +400,19 @@ export function openUpload({ files = [], folder = '', maxBytes, maxFiles, onUplo
   picker.onchange = () => { add(picker.files); picker.value = ''; };
   dialog.querySelector('[data-cancel]').onclick = () => { if (!writing.pending) dialog.close(); };
   dialog.addEventListener('cancel', (e) => { if (writing.pending) e.preventDefault(); });
-  dialog.addEventListener('close', () => { current = null; clearTimeout(planTimer); planning.cancel(); teamsRead.cancel(); dialog.remove(); });
+  dialog.addEventListener('close', () => {
+    current = null;
+    clearTimeout(planTimer);
+    planning.cancel(); teamsRead.cancel(); foldersRead.cancel();
+    unsubscribe(); dialog.remove();
+  });
   current = add;
   document.body.append(dialog);
   dialog.showModal();
   loadTeams();
+  loadFolders();
   add(files);
   if (!rows.length) dialog.querySelector('[data-choose]').focus();
-
-  auth.request('/api/folders', { token: tokenInput.value })
-    .then((r) => (r.ok ? r.json() : []))
-    .then((names) => dialog.querySelector('datalist').append(...names.map((value) => Object.assign(document.createElement('option'), { value }))))
-    .catch(() => { /* typing a new folder still works */ });
 }
 
 /**
