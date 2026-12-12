@@ -102,12 +102,32 @@ test('client commands: put, ls, find, diff, restore, views, rm, whoami', async (
   assert.match((await cli(['put', made, '--model', 'Claude Haiku 4.5'], env)).out, /made: +recorded how this version was made/);
   assert.deepEqual(store.describe('made.html', store.userForToken(token).id).made, { model: 'Claude Haiku 4.5' });
 
+  const first = join(dir, 'first.html');
+  writeFileSync(first, Buffer.from([60, 112, 62, 255, 0, 97]));
+  const userId = store.userForToken(token).id;
+  const afterWrite = (req, res) => {
+    if (req.method === 'PUT' && req.url === '/api/publish/first.html') {
+      res.once('finish', () => store.putVersion(userId, 'first.html', Buffer.from('second publisher')));
+    }
+  };
+  server.prependListener('request', afterWrite);
+  try {
+    const result = await cli(['put', first, '--prompt', 'first publisher'], env);
+    assert.equal(result.code, 0, result.err);
+  } finally { server.off('request', afterWrite); }
+  assert.deepEqual(store.describe('first.html', userId).versions.map((v) => v.made?.prompt), ['first publisher', undefined]);
+  assert.deepEqual(store.version(store.find('first.html'), 1), readFileSync(first));
+
   // The site's categories: an admin keeps the list; anyone puts their own page in one.
   assert.match((await cli(['categories'], env)).out, /no categories listed/);
   assert.match((await cli(['categories', 'add', 'reports', 'Figures and findings.'], env)).err, /admin only/);
   const boss = { HTML_SERVER_TOKEN: store.createUser('cat-boss', true) };
   assert.match((await cli(['categories', 'add', 'Reports', 'Figures', 'and findings.'], boss)).out, /^reports +0  Figures and findings\.$/m);
   await cli(['categories', 'add', 'guides', 'How to do something.'], boss);
+  const failed = await cli(['put', made, '--category', 'unknown', '--prompt', 'wrong'], env);
+  assert.notEqual(failed.code, 0);
+  assert.doesNotMatch(failed.out, /published/);
+  assert.equal(store.find('made.html').latest_version, 1);
   assert.match((await cli(['put', made, '--category', 'reports'], env)).out, /category: +reports/);
   assert.match((await cli(['categories', 'set', 'made.html', 'guides'], env)).out, /^made\.html: guides$/m);
   assert.match((await cli(['categories'], env)).out, /^reports +0  Figures and findings\.\nguides +1  How to do something\.$/m);

@@ -68,15 +68,29 @@ export async function deletePageData(name, key, { scope = 'shared' } = {}) {
 }
 export const listTypes = () => api('GET', '/api/types');
 export const pageContent = (name, version) => api('GET', `/api/artifacts/${enc(name)}/content${version != null ? `?v=${versionNumber(version)}` : ''}`);
+/** Publish with optional metadata. Fail together on servers that lack this route.
+ * Plain uploads keep their original API and work against older servers too. */
+export function publish(name, query, body, { kind = 'page', made, category, create = false } = {}) {
+  const method = create ? 'POST' : 'PUT';
+  const suffix = enc(name) + (query.size ? `?${query}` : '');
+  if (made !== undefined || category !== undefined) {
+    const line = Buffer.from(JSON.stringify({ kind, made, category }) + '\n');
+    return api(method, `/api/publish/${suffix}`, { body: Buffer.concat([line, Buffer.from(body)]), auth: 'required' });
+  }
+  const path = kind === 'content' ? `artifacts/${enc(name)}/content?${query}` : `${kind === 'bundle' ? 'bundles' : 'artifacts'}/${suffix}`;
+  return api(method, `/api/${path}`, { body, json: kind !== 'page', auth: 'required' });
+}
+
 /** Make a page from a type (`type` given) or give one new content. `visibility`: 'public' | 'team' | 'private' | undefined to keep; `team`: a team you're in. */
-export function putContent(name, { type, content, files, note, visibility, team, newVisibility, base, upgrade = false, create = false } = {}) {
+export function putContent(name, { type, content, files, note, visibility, team, newVisibility, base, upgrade = false, create = false, made, category } = {}) {
   const q = new URLSearchParams();
   if (note) q.set('note', note);
   if (visibility) q.set('visibility', visibility);
   if (newVisibility) q.set('new_visibility', newVisibility);
   if (team) q.set('team', team);
   if (base != null) q.set('base', String(versionNumber(base)));
-  return api(create ? 'POST' : 'PUT', `/api/artifacts/${enc(name)}/content?${q}`, { body: JSON.stringify({ ...(type ? { type } : {}), ...(upgrade ? { type_version: 'latest' } : {}), content, ...(files ? { files } : {}) }), auth: 'required', json: true });
+  const body = JSON.stringify({ ...(type ? { type } : {}), ...(upgrade ? { type_version: 'latest' } : {}), content, ...(files ? { files } : {}) });
+  return publish(name, q, body, { kind: 'content', create, made, category });
 }
 /** One page type: a built-in's name or a type page's path; `template`: include its template. */
 export function getType(name, { version, template = false } = {}) {

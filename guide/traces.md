@@ -18,7 +18,9 @@ html-server new trace traces/flaky-upload.html --from ~/.claude/projects/-Users-
 html-server new trace traces/codex-refactor.html --from ~/.codex/sessions/2026/12/03/rollout-…jsonl --private
 ```
 
-An agent can do the same over MCP with `publish_trace` (`name`, `transcript`, and optionally `title`, `note`, `public`, `team`). The page starts private.
+An agent can do the same over MCP with `publish_trace` (`name`, `transcript`, and optionally `title`, `note`, `public`, `team`). Both `new trace` and `publish_trace` require an unused page name, even for the owner.
+The page starts private, including inside a team folder. Name a team explicitly to
+share the new page with its members, or use `public: true` in MCP for a public page.
 
 `--title TEXT` names it. Otherwise the page takes the session's own title, or its first message. Claude Code's title is a custom title or summary, and Codex's is the thread name in `~/.codex/session_index.jsonl`.
 

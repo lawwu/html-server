@@ -3074,6 +3074,32 @@ test('how a page was made: its publisher says, readers see it, and "Make it my o
 
 });
 
+test('publishing, category selection and bulk tags agree on one listed category', async () => {
+  const user = store.userForToken(admin), name = 'listing.md';
+  const list = (names) => store.setSiteCategories(user, names.map((name) => ({ name })));
+  await put(name, '---\ntags: [x, y]\n---\n# Title');
+  assert.throws(() => list(['x', 'y']), /more than one/);
+  assert.deepEqual(store.siteCategories(), []);
+  list(['red', 'blue']);
+  const graph = () => store.graph(null).nodes.find((n) => n.slug === name).tags;
+  assert.deepEqual(graph(), ['x', 'y']);
+  store.setCategory(user.id, name, 'red');
+  assert.deepEqual(graph(), ['red', 'x', 'y']);
+  assert.equal(store.describe(name, user.id).category, 'red');
+  store.tagPages(user.id, [name], { add: ['blue'] });
+  assert.deepEqual(graph(), ['blue', 'x', 'y']);
+  assert.equal(store.describe(name, user.id).category, 'blue');
+  assert.throws(() => store.tagPages(user.id, [name], { add: ['red', 'blue'] }), /one category/);
+  assert.equal((await put(name, '---\ntags: [red, blue]\n---\n# Conflict'))[0], 400);
+  assert.equal(store.find(name).latest_version, 1);
+  assert.deepEqual(graph(), ['blue', 'x', 'y']);
+  await put(name, '---\ncategory: red\ntags: [x]\n---\n# Red');
+  assert.deepEqual(graph(), ['red', 'x']);
+  store.tagPages(user.id, [name], { remove: ['red'] });
+  assert.equal(store.describe(name, user.id).category, '');
+  assert.deepEqual(graph(), ['x']);
+});
+
 test("the site's categories: an admin lists them, a page is put in one, and the chips lead with them", async () => {
   const pal = store.createUser('cat-pal');
   await put('cats/chart.html', '<title>Chart</title><meta name="category" content="scratch"><p>x</p>');

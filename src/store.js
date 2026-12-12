@@ -39,12 +39,14 @@ export function pageMeta(slug, text, { path = slug, root = '' } = {}) {
     const nb = parseNotebook(text);
     const data = { ...nb.metadata, ...nb.front };
     const tags = noteTags({ tags: data.tags ?? data.keywords ?? [] }).map(normalizeTag).filter(Boolean);
+    const category = normalizeTag(data.category);
+    if (category && !tags.includes(category)) tags.push(category);
     const md = notebookMarkdown(nb);
     return {
       kind: 'notebook',
       title: data.title ? String(data.title) : noteTitle({}, markdownCells(nb), slug.replace(/\.ipynb$/i, '.md')),
       description: String(data.description ?? data.summary ?? ''),
-      category: normalizeTag(data.category) || tags[0] || '',
+      category: category || tags[0] || '',
       tags,
       body: extractText(renderMarkdown(md)).body,
       links: noteLinks(markdownCells(nb), { path, root }),
@@ -56,11 +58,13 @@ export function pageMeta(slug, text, { path = slug, root = '' } = {}) {
   if (isMarkdown(slug)) {
     const { data, body } = parseFrontmatter(text);
     const tags = noteTags(data).map(normalizeTag).filter(Boolean);
+    const category = normalizeTag(data.category);
+    if (category && !tags.includes(category)) tags.push(category);
     return {
       kind: 'markdown',
       title: noteTitle(data, body, slug),
       description: String(data.description ?? data.summary ?? ''),
-      category: normalizeTag(data.category) || tags[0] || '',
+      category: category || tags[0] || '',
       tags,
       body: extractText(renderMarkdown(text)).body,
       links: noteLinks(text, { path, root }),
@@ -657,6 +661,15 @@ export class Store {
     if (this.setting('tags_index') !== '1') { // 0.5.0: categories become each page's first tag
       this.run("INSERT OR IGNORE INTO tags (artifact_id, tag) SELECT id, category FROM artifacts WHERE category != ''");
       this.setSetting('tags_index', '1');
+    }
+    // Earlier servers only changed tags when assigning categories. Rebuild the
+    // displayed value without removing any existing tags, even on an ambiguous page.
+    if (this.setting('category_index') !== '1') {
+      this.tx(() => {
+        const names = this.siteCategories().map((c) => c.name);
+        if (names.length) this.#indexCategories(names);
+        this.setSetting('category_index', '1');
+      });
     }
     if (this.setting('page_data_readers') !== '1') {
       // Earlier databases can retain a deleted account's reader key after its author FK was cleared.
@@ -1602,7 +1615,7 @@ export class Store {
    * `renameFrom`: the uploader's page that this is, renamed in case only (sync sends it).
    * `create`: refuse if a page of this name exists (duplicate or typed-page creation).
    */
-  putVersion(userId, slug, doc, { title, note = '', visibility, team, newVisibility, base, source, nameKey, path, renameFrom, basePath, bundle, restoreFilesFrom, typePin, draft, okf, create = false } = {}) {
+  putVersion(userId, slug, doc, { title, note = '', visibility, team, newVisibility, base, source, nameKey, path, renameFrom, basePath, bundle, restoreFilesFrom, typePin, draft, okf, create = false, made, category: choice } = {}) {
     validatePath(slug);
     if (this.oldAddress(slug)) throw new ApiError(409, 'this address has moved; fetch the current page address before publishing');
     if (visibility != null && !VISIBILITIES.includes(visibility)) {
@@ -1735,9 +1748,13 @@ export class Store {
       // Tags a page declares (HTML: its category; Markdown: frontmatter tags) follow
       // the page: newly declared ones are added, ones it stopped declaring are removed.
       // Tags added by hand, which the page never declared, are left alone.
-      const before = a ? pageMeta(a.slug, this.version(a, a.latest_version).toString('utf8')).tags : [];
-      for (const t of meta.tags) if (!before.includes(t)) this.run('INSERT OR IGNORE INTO tags (artifact_id, tag) VALUES (?, ?)', id, t);
-      for (const t of before) if (!meta.tags.includes(t)) this.run('DELETE FROM tags WHERE artifact_id = ? AND tag = ?', id, t);
+      const before = a && pageMeta(a.slug, this.version(a, a.latest_version).toString('utf8'));
+      const add = meta.tags.filter((t) => !before?.tags.includes(t));
+      const remove = before?.tags.filter((t) => !meta.tags.includes(t)) ?? [];
+      const listed = this.siteCategories().map((c) => c.name);
+      if (choice === undefined) this.#oneCategory(meta.tags, listed);
+      this.#writeTags(a ?? { id }, listed, { add, remove, choice, source: category === before?.category ? a.category : category, stored: category });
+      if (made !== undefined) this.#writeMade(id, n, made);
       this.index(id, `${description} ${body}`); // last: its aliases and tags are searchable
       this.setSetting('links_upto', String(t)); // the links reflect this version
     });
@@ -1929,6 +1946,11 @@ export class Store {
     const a = this.editable(slug, userId);
     const v = n ?? a.latest_version;
     if (!this.one('SELECT 1 AS ok FROM versions WHERE artifact_id = ? AND n = ?', a.id, v)) throw new ApiError(404, `'${a.slug}' has no v${v}`);
+    this.tx(() => this.#writeMade(a.id, v, made));
+    return { slug: a.slug, version: v, made: this.madeFor(a, v, userId) };
+  }
+
+  #writeMade(id, v, made) {
     if (made == null || typeof made !== 'object' || Array.isArray(made)) throw new ApiError(400, 'send JSON: {"prompt": "...", "model": "...", "tool": "...", "skills": ["..."], "trace": "..."}');
     const unknown = Object.keys(made).filter((k) => !MADE_FIELDS.includes(k));
     if (unknown.length) throw new ApiError(400, `unknown field ${unknown.join(', ')}: give any of ${MADE_FIELDS.join(', ')}`);
@@ -1943,11 +1965,8 @@ export class Store {
       if (f[k].length > most) throw new ApiError(400, `${k} is at most ${most} characters`);
     }
     if (f.trace) validatePath(f.trace);
-    this.tx(() => {
-      this.run('DELETE FROM version_made WHERE artifact_id = ? AND n = ?', a.id, v);
-      if (MADE_FIELDS.some((k) => f[k])) this.run('INSERT INTO version_made (artifact_id, n, prompt, model, tool, skills, trace) VALUES (?, ?, ?, ?, ?, ?, ?)', a.id, v, f.prompt, f.model, f.tool, f.skills, f.trace);
-    });
-    return { slug: a.slug, version: v, made: this.#made(a.id, userId).get(v) ?? null };
+    this.run('DELETE FROM version_made WHERE artifact_id = ? AND n = ?', id, v);
+    if (MADE_FIELDS.some((k) => f[k])) this.run('INSERT INTO version_made (artifact_id, n, prompt, model, tool, skills, trace) VALUES (?, ?, ?, ?, ?, ?, ?)', id, v, f.prompt, f.model, f.tool, f.skills, f.trace);
   }
 
   /** How one version of a page was made, as this viewer may see it, or null. */
@@ -2393,7 +2412,20 @@ export class Store {
       if (description.length > CATEGORY_DESCRIPTION_MAX) throw new ApiError(400, `a description is at most ${CATEGORY_DESCRIPTION_MAX} characters`);
       out.push({ name, description });
     }
-    this.setSetting('site_categories', JSON.stringify(out));
+    this.tx(() => {
+      const names = out.map((c) => c.name);
+      if (names.length) {
+        const choices = `tag IN (${names.map(() => '?').join(', ')})`;
+        const clash = this.one(`SELECT artifact_id FROM tags WHERE ${choices} GROUP BY artifact_id HAVING COUNT(*) > 1 LIMIT 1`, ...names);
+        if (clash) {
+          // The admin may not have access to the page. Only identify the conflicting tags.
+          const tags = this.all(`SELECT tag FROM tags WHERE artifact_id = ? AND ${choices} ORDER BY tag`, clash.artifact_id, ...names);
+          throw new ApiError(409, `a page has more than one proposed category (${tags.map((r) => r.tag).join(', ')}). Remove the overlap before listing them`);
+        }
+        this.#indexCategories(names);
+      } else if (this.siteCategories().length) this.run("UPDATE artifacts SET category = ''");
+      this.setSetting('site_categories', JSON.stringify(out));
+    });
     this.changed();
     return out;
   }
@@ -2404,20 +2436,52 @@ export class Store {
    * Its other tags stay. With no list, any tag's name will do.
    */
   setCategory(userId, slug, category) {
-    const listed = this.siteCategories().map((c) => c.name);
-    const name = category ? normalizeTag(category) : '';
-    if (category && !name) throw new ApiError(400, `'${category}' can't be a category: use letters, digits and dashes (up to 40)`);
-    if (name && listed.length && !listed.includes(name)) throw new ApiError(400, `'${name}' isn't one of this site's categories: ${listed.join(', ')}`);
-    return this.tx(() => {
+    const result = this.tx(() => {
       const a = this.editable(slug, userId);
-      const current = this.all('SELECT tag FROM tags WHERE artifact_id = ?', a.id).map((r) => r.tag);
-      const tags = [...new Set([...current.filter((t) => !listed.includes(t)), ...(name ? [name] : [])])].sort();
-      if (tags.length > MAX_TAGS_PER_PAGE) throw new ApiError(400, `at most ${MAX_TAGS_PER_PAGE} tags per page`);
-      for (const t of current) if (!tags.includes(t)) this.run('DELETE FROM tags WHERE artifact_id = ? AND tag = ?', a.id, t);
-      if (name) this.run('INSERT OR IGNORE INTO tags (artifact_id, tag) VALUES (?, ?)', a.id, name);
-      this.index(a.id); // tags are searchable
-      return { slug: a.slug, category: name, tags };
+      const listed = this.siteCategories().map((c) => c.name);
+      const changes = this.#writeTags(a, listed, { choice: category });
+      this.index(a.id);
+      return { slug: a.slug, ...changes };
     });
+    this.changed();
+    return result;
+  }
+
+  #indexCategories(names) {
+    this.run(`UPDATE artifacts SET category = COALESCE((SELECT MIN(tag) FROM tags
+      WHERE artifact_id = artifacts.id AND tag IN (${names.map(() => '?').join(', ')})), '')`, ...names);
+  }
+
+  #oneCategory(tags, listed) {
+    const found = listed.filter((t) => tags.includes(t));
+    if (found.length > 1) throw new ApiError(400, `choose only one category from ${found.join(', ')}`);
+    return found[0] ?? '';
+  }
+
+  // Shared by publishing, bulk tags and category assignment. A single newly added
+  // category replaces an old one. An explicit choice takes precedence over source tags.
+  #writeTags(a, listed, { add = [], remove = [], choice, source, stored = a.category }) {
+    const current = a.tags_csv ? a.tags_csv.split(',') : [];
+    let tags = [...new Set([...current.filter((t) => !remove.includes(t)), ...add])];
+    let category = source ?? (remove.includes(a.category) ? '' : a.category);
+    if (choice !== undefined) {
+      if (typeof choice !== 'string') throw new ApiError(400, 'category must be text');
+      category = choice ? normalizeTag(choice) : '';
+      if (choice && !category) throw new ApiError(400, `'${choice}' can't be a category: use letters, digits and dashes (up to 40)`);
+      if (category && listed.length && !listed.includes(category)) throw new ApiError(400, `'${category}' isn't one of this site's categories: ${listed.join(', ')}`);
+      tags = tags.filter((t) => !listed.includes(t));
+      if (category && !tags.includes(category)) tags.push(category);
+    } else if (listed.length) {
+      category = this.#oneCategory(add, listed) || this.#oneCategory(tags, listed);
+      tags = tags.filter((t) => !listed.includes(t) || t === category);
+    }
+    if ((source === undefined || choice !== undefined) && tags.length > MAX_TAGS_PER_PAGE) {
+      throw new ApiError(400, `at most ${MAX_TAGS_PER_PAGE} tags per page`);
+    }
+    for (const t of current) if (!tags.includes(t)) this.run('DELETE FROM tags WHERE artifact_id = ? AND tag = ?', a.id, t);
+    for (const t of tags) if (!current.includes(t)) this.run('INSERT OR IGNORE INTO tags (artifact_id, tag) VALUES (?, ?)', a.id, t);
+    if (stored !== category) this.run('UPDATE artifacts SET category = ? WHERE id = ?', category ?? '', a.id);
+    return { category, tags: tags.sort() };
   }
 
   /**
@@ -2518,15 +2582,12 @@ export class Store {
     }))];
     [add, remove] = [fix(add), fix(remove)];
     if (!slugs.length || (!add.length && !remove.length)) throw new ApiError(400, 'give pages and tags to add or remove');
+    const listed = this.siteCategories().map((c) => c.name);
+    this.#oneCategory(add, listed);
     const out = this.tx(() => slugs.map((slug) => {
       try {
         const a = this.editable(slug, userId);
-        // Checked before anything is written: a page that would go over the limit is left as it was.
-        const current = this.all('SELECT tag FROM tags WHERE artifact_id = ?', a.id).map((r) => r.tag);
-        const tags = [...new Set([...current.filter((t) => !remove.includes(t)), ...add])].sort();
-        if (tags.length > MAX_TAGS_PER_PAGE) throw new ApiError(400, `at most ${MAX_TAGS_PER_PAGE} tags per page`);
-        for (const t of remove) this.run('DELETE FROM tags WHERE artifact_id = ? AND tag = ?', a.id, t);
-        for (const t of add) this.run('INSERT OR IGNORE INTO tags (artifact_id, tag) VALUES (?, ?)', a.id, t);
+        const { tags } = this.#writeTags(a, listed, { add, remove });
         this.index(a.id); // tags are searchable
         return { slug: a.slug, tags };
       } catch (e) {

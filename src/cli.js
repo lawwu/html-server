@@ -18,7 +18,7 @@ import { noteSlug } from './markdown.js';
 import { encodePath } from './paths.js';
 import { isBuiltInName } from './types.js';
 import { packTrace, traceFromFile } from './trace.js';
-import { setMade, setCategory, siteCategories, listTrash, restorePage, sharePage, readPage, restoreVersion, listAssets, putAsset, deleteAsset, resolveComment, listTypes, getType, publishType, pageContent, putContent, pageData, setPageData, deletePageData, openComments } from './manage.js';
+import { publish, setMade, setCategory, siteCategories, listTrash, restorePage, sharePage, readPage, restoreVersion, listAssets, putAsset, deleteAsset, resolveComment, listTypes, getType, publishType, pageContent, putContent, pageData, setPageData, deletePageData, openComments } from './manage.js';
 import { usage } from './usage.js';
 import { BACKUP_DIR, CREDENTIALS_FILE, DEFAULT_DB, DEFAULT_HOST, DEFAULT_PORT, FALLBACK_URL, HOME_DIR } from './config.js';
 
@@ -469,11 +469,13 @@ const clientCommands = {
       q.set('base', opts.base);
     }
     const body = isFolder ? JSON.stringify({ files: readBundle(file) }) : readFileSync(file);
-    const a = await api('PUT', `/api/${isFolder ? 'bundles' : 'artifacts'}/${enc(name)}${q.size ? `?${q}` : ''}`, { body, json: isFolder, auth: 'required' });
+    const fields = madeOptions(opts);
+    const made = Object.values(fields).some((v) => v?.length) ? fields : undefined;
+    const a = await publish(name, q, body, { kind: isFolder ? 'bundle' : 'page', made, category: opts.category });
     console.log(`published v${a.latest_version}: ${SERVER}${a.url}`);
     console.log(`review:       ${SERVER}/review/${encodePath(a.slug)}`);
-    if (await setMade(a.slug, madeOptions(opts))) console.log('made:         recorded how this version was made');
-    if (opts.category != null) console.log(`category:     ${(await setCategory(a.slug, opts.category)).category || '(none)'}`);
+    if (made) console.log('made:         recorded how this version was made');
+    if (opts.category != null) console.log(`category:     ${a.category || '(none)'}`);
     if (a.team) {
       const access = { private: 'private to you', team: 'only its members and admins can read it', public: 'its members can edit it' };
       console.log(`team:         ${a.team} (${access[a.visibility]})`);
@@ -556,7 +558,9 @@ const clientCommands = {
     let content = opts.from ? traceFromFile(file, { title: opts.title }) : readJson(file), files;
     // A trace keeps its long fields, sub-agents and pictures in files beside the page.
     if (type === 'trace') ({ content, files } = packTrace(content));
-    const a = await putContent(name, { type, content, files, note, ...accessOptions(opts) });
+    const access = accessOptions(opts);
+    if (type === 'trace') access.visibility ??= access.team ? 'team' : 'private';
+    const a = await putContent(name, { type, content, files, note, ...access, create: type === 'trace' });
     if (a.latest_version !== 1) console.log(`'${a.slug}' was there already: this is its v${a.latest_version}`);
     console.log(`${SERVER}${a.url} (${a.type}, v${a.latest_version})`);
     if (a.visibility !== 'public') console.log(`share link: ${SERVER}${a.share_url}`);

@@ -37,6 +37,8 @@ const CID = '(?<cid>\\d+)';
 // with no description stay off the page. The bare /<slug> page route matches last.
 export const ROUTES = [
   ['GET', '/(?<folder>[\\p{L}\\p{N}][\\p{L}\\p{N}\\p{M}_./-]*)/', 'folder', 'anyone*', 'Folder contents, subfolders, and scoped search. `?recursive=1` includes descendants'],
+  ['PUT', `/api/publish/${SLUG}`, 'publish', 'token', 'Publish with attribution and category in one transaction. First line JSON {kind: "page", "bundle" or "content", made?, category?}, then LF and the ordinary upload body'],
+  ['POST', `/api/publish/${SLUG}`, 'publish', 'token', 'Same as PUT /api/publish, requiring a new name'],
   ['PUT', `/api/bundles/${SLUG}`, 'putBundle', 'token', 'Publish a static folder as one version. Send JSON with a files array of relative path and base64 pairs, including index.html. Accepts the same options as a page upload'],
   ['GET', '/_bundle/(?<id>[0-9]+)/(?<n>[0-9]+)/(?<key>[a-f0-9]{64})/(?<file>.*)', 'bundleFile', 'version file link', null],
   ['POST', `/api/artifacts/${SLUG}/preview`, 'preview', 'whoever may edit it',
@@ -491,20 +493,21 @@ class Ctx {
     return Number(v);
   }
 
-  async body() {
+  async body(extra = 0) {
     const chunks = [];
     let size = 0;
     for await (const c of this.req) {
       size += c.length;
-      if (size > MAX_BODY_BYTES) throw new ApiError(413, `too big: this server takes up to ${+(MAX_BODY_BYTES / 1024 / 1024).toFixed(1)} MB per upload`);
+      if (size > MAX_BODY_BYTES + extra) throw new ApiError(413, `too big: this server takes up to ${+(MAX_BODY_BYTES / 1024 / 1024).toFixed(1)} MB per upload`);
       chunks.push(c);
     }
     return Buffer.concat(chunks);
   }
 
-  async jsonBody() {
+  async jsonBody(bytes) {
+    bytes ??= await this.body();
     let data;
-    try { data = JSON.parse((await this.body()).toString('utf8') || '{}'); } catch { throw new ApiError(400, 'body must be JSON'); }
+    try { data = JSON.parse(bytes.toString('utf8') || '{}'); } catch { throw new ApiError(400, 'body must be JSON'); }
     if (!data || typeof data !== 'object' || Array.isArray(data)) throw new ApiError(400, 'body must be a JSON object');
     return data;
   }
@@ -1039,10 +1042,26 @@ const handlers = {
   },
 
   // --- writes, owner only ---
+  // A separate route ensures an older server cannot mistake metadata for a page
+  // or ignore it. Only the short first line is JSON, so raw uploads stay byte-exact.
+  async publish(c, params) {
+    c.user();
+    const maxHeader = 65536;
+    const input = await c.body(maxHeader + 1);
+    const at = input.indexOf(10);
+    if (at < 0 || at > maxHeader) throw new ApiError(400, 'start with a JSON metadata line of up to 64 KB');
+    const { kind, made, category } = await c.jsonBody(input.subarray(0, at));
+    const bytes = input.subarray(at + 1);
+    if (bytes.length > MAX_BODY_BYTES) throw new ApiError(413, 'upload exceeds the server size limit');
+    const meta = { made, category, create: c.req.method === 'POST' };
+    if (kind === 'content') return handlers.putContent(c, params, bytes, meta);
+    if (kind !== 'page' && kind !== 'bundle') throw new ApiError(400, 'kind must be page, bundle or content');
+    return handlers.put(c, params, kind === 'bundle', bytes, meta);
+  },
   putBundle(c, params) { return handlers.put(c, params, true); },
-  async put(c, { slug }, folder = false) {
+  async put(c, { slug }, folder = false, bytes, metadata) {
     const u = c.user();
-    const bytes = await c.body();
+    bytes ??= await c.body();
     if (folder && !/\.html?$/i.test(slug)) throw new ApiError(400, 'give the folder an HTML page name ending in .html');
     const bundle = folder ? decodeBundle(bytes) : null;
     const doc = bundle ? bundle.get('index.html') : bytes;
@@ -1050,6 +1069,7 @@ const handlers = {
     const h = c.req.headers;
     const res = c.store.putVersion(u.id, slug, doc, {
       bundle,
+      ...metadata,
       title: c.query.get('title') || h['x-title'],
       note: c.query.get('note') || h['x-note'] || '',
       ...c.uploadAccess(),
@@ -1121,9 +1141,9 @@ const handlers = {
     const files = c.store.bundlePaths(a, n).filter((f) => f !== 'index.html');
     c.json(200, { name: a.slug, version: n, latest_version: a.latest_version, ...typed, ...(files.length ? { files } : {}) });
   },
-  async putContent(c, { slug }) {
+  async putContent(c, { slug }, bytes, metadata) {
     const u = c.user();
-    const body = await c.jsonBody();
+    const body = await c.jsonBody(bytes);
     if (!/\.html?$/i.test(slug)) throw new ApiError(400, 'a page made from a type is an HTML page: give it a name ending in .html');
     if (body.type_version != null && body.type_version !== 'latest') throw new ApiError(400, 'type_version can only be "latest": move the page to the newest version of its type');
     let a = null;
@@ -1143,6 +1163,7 @@ const handlers = {
     const doc = renderTemplate(type, body.content);
     const res = c.store.putVersion(u.id, slug, doc, {
       typePin: type.pin,
+      ...metadata,
       bundle: typedFiles(body.files, doc),
       create: c.req.method === 'POST',
       note: c.query.get('note') || c.req.headers['x-note'] || '',

@@ -2,7 +2,7 @@
 // Code starts it, talking to a real server.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
@@ -145,6 +145,31 @@ test('publish a Markdown note over MCP', async () => {
   assert.equal((await call('publish_page', { name: 'empty.md' })).isError, true);
 });
 
+test('a trace has a new name and a private audience unless sharing is explicit', async () => {
+  const name = 'trace-public.html', transcript = join(dir, 'demo.jsonl');
+  const write = (content) => writeFileSync(transcript, JSON.stringify({
+    type: 'user', timestamp: '2026-01-01T00:00:00Z', message: { role: 'user', content },
+  }) + '\n');
+  write('Public example');
+  const published = data(await call('publish_trace', { name, transcript, public: true }));
+  assert.equal(published.visibility, 'public');
+  write('Only for the author');
+  for (const options of [{}, { public: false }, { public: true }]) {
+    const result = await call('publish_trace', { name, transcript, ...options });
+    assert.equal(result.isError, true);
+    assert.match(result.content[0].text, /already exists/);
+  }
+  assert.equal(store.find(name).latest_version, 1);
+  assert.doesNotMatch(await (await fetch(`${url}/api/artifacts/${name}/content`)).text(), /Only for the author/);
+  const who = { id: store.userForToken(token).id, is_admin: 1 };
+  store.createTeam(who, 'trace-team');
+  store.setTeamMember(who, 'trace-team', 'agent');
+  store.setFolderTeam(who, 'trace-team', 'trace-team', { teamOnly: true });
+  assert.equal(data(await call('publish_trace', { name: 'trace-team/session.html', transcript })).visibility, 'private');
+  assert.equal(data(await call('publish_trace', { name: 'trace-team/team.html', transcript, team: 'trace-team' })).visibility, 'team');
+  store.deleteTeam(who, 'trace-team');
+});
+
 test('publish with how it was made: the prompt, model, tool and skills go with the version, and get_page gives them back', async () => {
   const made = { prompt: 'A chart of sales by region', model: 'Claude Opus 4.5', tool: 'Claude Code', skills: ['dataviz'] };
   const r = data(await call('publish_page', { name: 'made-chart.html', html: '<title>Made chart</title><p>bars</p>', public: true, made }));
@@ -159,6 +184,11 @@ test('publish with how it was made: the prompt, model, tool and skills go with t
   assert.match(deck.published, /^v1 of made-deck\.html$/);
   assert.deepEqual(data(await call('get_page', { name: 'made-deck.html' })).made, { model: 'Claude Sonnet 4.5' });
   assert.equal((await call('publish_page', { name: 'made-bad.html', html: '<p>x</p>', made: { cost: '1' } })).isError, true);
+  assert.ok(!store.find('made-bad.html'));
+  const bad = { name: 'made-deck.html', content: { title: 'Replaced', slides: [{ title: 'two' }] }, base_version: 1, made: { prompt: 'x'.repeat(8001) } };
+  assert.equal((await call('update_page_content', bad)).isError, true);
+  assert.equal(store.find(bad.name).latest_version, 1);
+  assert.equal(data(await call('get_page_content', { name: bad.name })).content.title, 'Deck');
 });
 
 test("categories: an agent reads the site's list, publishes into one, and sorts a page published without", async () => {
@@ -174,6 +204,18 @@ test("categories: an agent reads the site's list, publishes into one, and sorts 
     assert.deepEqual(data(await call('set_page_category', { name: 'cat-howto.html', category: '' })), { page: 'cat-howto.html', category: null, tags: [] });
     const refused = await call('publish_page', { name: 'cat-other.html', html: '<title>Other</title>', category: 'memes' });
     assert.equal(refused.isError, true);
+    assert.ok(!store.find('cat-other.html'));
+    const name = 'cat-refused.html';
+    for (const args of [
+      { html: '<p>page</p>' }, { files: [{ path: 'index.html', base64: Buffer.from('bundle').toString('base64') }] },
+      { type: 'dashboard', content: { title: 'Numbers', tiles: [{ label: 'Q', value: 2 }] } },
+    ]) {
+      const r = await call(args.type ? 'create_from_type' : 'publish_page', { name, ...args, public: true, made: { prompt: 'example' }, category: 'memes' });
+      assert.equal(r.isError, true);
+      assert.match(r.content[0].text, /categories/);
+      assert.equal((await fetch(`${url}/api/artifacts/${name}`)).status, 404);
+      assert.ok(!store.find(name));
+    }
     assert.match(refused.content[0].text, /isn't one of this site's categories: reports, guides/);
   } finally { store.setSiteCategories({ is_admin: true }, []); }
 });
@@ -228,7 +270,7 @@ test('MCP reads and writes a page\'s data', async () => {
   assert.equal((await call('get_page_data', { name: 'mcp-queue.html', scope: 'everyone' })).isError, true);
   // Several at once, all or none: a whiteboard's elements, say.
   const many = data(await call('set_page_data', { name: 'mcp-queue.html', items: [{ key: 'el/a', value: { type: 'text', x: 0, y: 0, text: 'A' } }, { key: 'el/b', value: { type: 'arrow', from: 'a', to: [100, 0] }, if_rev: 0 }] }));
-  assert.deepEqual(many.items.map((i) => [i.key, i.rev]), [['el/a', 1], ['el/b', 1]]);
+  assert.deepEqual(many.items.map((i) => [i.key, i.rev]), [['el/a', set.rev + 1], ['el/b', set.rev + 1]]);
   assert.equal((await call('set_page_data', { name: 'mcp-queue.html', items: [{ key: 'el/c', value: 1 }, { key: 'el/a', value: 2, if_rev: 0 }] })).isError, true);
   assert.deepEqual(data(await call('get_page_data', { name: 'mcp-queue.html' })).items.map((i) => i.key), ['el/a', 'el/b']);
   assert.equal((await call('set_page_data', { name: 'mcp-queue.html', key: 'only-a-key' })).isError, true);

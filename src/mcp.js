@@ -7,7 +7,7 @@
 // A new page defaults to team visibility with a team, or private without one. Only
 // public: true puts it in the public gallery. Later versions keep the page’s visibility.
 import { SERVER, api, withClient } from './client.js';
-import { setMade, setCategory, siteCategories, listTrash, restorePage, sharePage, readPage, restoreVersion, listAssets, putAsset, deleteAsset, resolveComment, listTypes, getType, publishType, pageContent, putContent, pageData, setPageData, setPageDataMany, deletePageData, openComments } from './manage.js';
+import { publish, setCategory, siteCategories, listTrash, restorePage, sharePage, readPage, restoreVersion, listAssets, putAsset, deleteAsset, resolveComment, listTypes, getType, publishType, pageContent, putContent, pageData, setPageData, setPageDataMany, deletePageData, openComments } from './manage.js';
 import { MAX_ASSET_BYTES, VERSION } from './config.js';
 
 const PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05']; // newest first
@@ -215,9 +215,7 @@ export const TOOLS = [
     },
     annotations: { destructiveHint: false, idempotentHint: false },
     async run({ type, name, content, note = '', public: isPublic, team, made, category }) {
-      const a = await putContent(name, { type, content, note, create: true, team, ...publishAccess(isPublic, team) });
-      await setMade(a.slug, made, a.latest_version);
-      if (category) await setCategory(a.slug, category);
+      const a = await putContent(name, { type, content, note, create: true, team, made, category, ...publishAccess(isPublic, team) });
       return { published: `v${a.latest_version} of ${a.slug}`, type: a.type, visibility: a.visibility, ...(a.team ? { team: a.team } : {}), url: `${SERVER}${a.url}`,
         ...(a.visibility !== 'public' ? { share_url: `${SERVER}${a.share_url}` } : {}) };
     },
@@ -225,7 +223,7 @@ export const TOOLS = [
   {
     name: 'publish_trace',
     title: 'Publish an agent\'s session as a trace',
-    description: 'Make a trace page (a readable timeline of messages, thinking, tool calls with their full input and output, sub-agents, times and tokens) from a coding agent\'s transcript on this machine: a Claude Code session (~/.claude/projects/<project>/<session>.jsonl) or a Codex one (~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl). The format is detected. Long output is kept whole in files beside the page. The page is private unless public: true or a team is given. Its text includes everything the session showed, file contents and command output among it: check with the person before making it public.',
+    description: 'Make a trace page (a readable timeline of messages, thinking, tool calls with their full input and output, sub-agents, times and tokens) from a coding agent\'s transcript on this machine: a Claude Code session (~/.claude/projects/<project>/<session>.jsonl) or a Codex one (~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl). The format is detected. Long output is kept whole in files beside the page. Creates a new page only. If the name is taken, choose a fresh name. The page is private unless public: true or a team is explicitly given. Its text includes everything the session showed, file contents and command output among it: check with the person before making it public.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -243,7 +241,7 @@ export const TOOLS = [
       // Read here, on the machine the transcript is on (not by the server, nor in a Worker).
       const { packTrace, traceFromFile } = await import('./trace.js');
       const { content, files } = packTrace(traceFromFile(transcript, { title }));
-      const a = await putContent(name, { type: 'trace', content, files, note, team, ...publishAccess(isPublic, team) });
+      const a = await putContent(name, { type: 'trace', content, files, note, create: true, team, ...publishAccess(isPublic === true, team) });
       return { published: `v${a.latest_version} of ${a.slug}`, events: content.events.length, files: files.length, visibility: a.visibility, url: `${SERVER}${a.url}`,
         ...(a.visibility !== 'public' ? { share_url: `${SERVER}${a.share_url}` } : {}) };
     },
@@ -275,8 +273,7 @@ export const TOOLS = [
     annotations: { destructiveHint: false, idempotentHint: false },
     async run({ name, content, note = '', base_version: base, upgrade = false, made }) {
       await pageContent(name); // a page that isn't typed, or isn't there, says so before anything is written
-      const a = await putContent(name, { content, note, base, upgrade });
-      await setMade(a.slug, made, a.latest_version);
+      const a = await putContent(name, { content, note, base, upgrade, made });
       return { published: `v${a.latest_version} of ${a.slug}`, type: a.type, type_version: a.type_version, visibility: a.visibility, url: `${SERVER}${a.url}` };
     },
   },
@@ -403,12 +400,10 @@ export const TOOLS = [
       if (files && [html, markdown, notebook].some((s) => s != null)) throw new Error('give either files or inline page content');
       const content = files ? JSON.stringify({ files }) : notebook ?? markdown ?? html;
       if (typeof content !== 'string' || !content) throw new Error('give the page content as `html` (`markdown` for a .md note, `notebook` for an .ipynb)');
-      const a = await api('PUT', `/api/${files ? 'bundles' : 'artifacts'}/${enc(name)}?${q}`, { body: content, json: !!files, auth: 'required' });
-      await setMade(a.slug, made, a.latest_version);
-      const placed = category ? await setCategory(a.slug, category) : null;
+      const a = await publish(name, q, content, { kind: files ? 'bundle' : 'page', made, category });
       return {
         published: `v${a.latest_version} of ${a.slug}`,
-        ...(placed ? { category: placed.category } : {}),
+        ...(category !== undefined ? { category: a.category } : {}),
         visibility: a.visibility,
         ...(a.team ? { team: a.team } : {}),
         url: `${SERVER}${a.url}`,

@@ -13,6 +13,12 @@ for comments, until you press **Sign out** in the top bar. Nothing to install, s
 
 ## The CLI
 
+When `put` includes a prompt, model, tool, skill, trace or category, the server saves
+the page and those details in one transaction. A validation failure leaves the previous
+version untouched. MCP uses the same rule for plain pages, bundles and typed content.
+Upgrade the server before using these options with a newer client. Plain uploads still
+use the original endpoints.
+
 ```bash
 html-server put trip-plan.html "drop the rental car"   # a page; the note goes with the version
 html-server put weekly-review.md                         # a Markdown note
