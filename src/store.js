@@ -1974,6 +1974,9 @@ export class Store {
     for (const v of versions) if (made.has(Number(v.n))) v.made = made.get(Number(v.n));
     return {
       ...this.summarize(a, viewerId),
+      // Browser drafts follow a move, and stay separate for each viewer and page.
+      ...(viewerId == null ? {} : { draft_key: createHmac('sha256', this.visitorSecret)
+        .update(`draft/${viewerId}/${a.id}/${a.created_at}`).digest('base64url') }),
       made: made.get(Number(a.latest_version)) ?? null, // how the latest version was made, if its publisher said
       can_move: a.owner_id === viewerId && a.state === ACTIVE,
       pinned_by_you: this.hasPin(viewerId, a), // the viewer's own pin; `pinned` is featured, for everyone
@@ -2983,9 +2986,10 @@ export class Store {
     this.run('INSERT INTO live_drafts (artifact_id, state, gen, base_version, updated_at) VALUES (?, ?, ?, ?, ?)',
       id, Buffer.from(state), gen, base, now());
   }
-  saveLiveDraft(id, { state, gen, base, unsaved, by }) {
-    this.run('UPDATE live_drafts SET state = ?, base_version = ?, unsaved = ?, updated_by = ?, updated_at = ? WHERE artifact_id = ? AND gen = ?',
-      Buffer.from(state), base, unsaved ? 1 : 0, by ?? null, now(), id, gen);
+  saveLiveDraft(id, { state, gen, base, unsaved, by, previous = gen }) {
+    const result = this.run('UPDATE live_drafts SET state = ?, gen = ?, base_version = ?, unsaved = ?, updated_by = ?, updated_at = ? WHERE artifact_id = ? AND gen = ?',
+      Buffer.from(state), gen, base, unsaved ? 1 : 0, by ?? null, now(), id, previous);
+    if (!result.changes) throw new ApiError(409, 'this draft has been replaced');
   }
 
   /**

@@ -380,8 +380,14 @@ test('editing a note: type, see the preview, save a version; a second tab is tol
   await preview.getByText('Someone else was quicker').waitFor();
   await source.fill('# Editable\n\nMerged by hand');
   await page.locator('#note').fill('merge');
+  let locked;
+  await page.route('**/api/artifacts/editable.md?base=*', async (route) => {
+    locked = !await source.isEditable();
+    await route.continue();
+  }, { times: 1 });
   await page.keyboard.press('ControlOrMeta+s');
   await page.waitForURL(base + '/pages/editable.md');
+  assert.equal(locked, true, 'typing during a pending save cannot be lost');
   const saved = store.describe('editable.md', owner);
   assert.deepEqual([saved.latest_version, saved.versions.at(-1).note, saved.versions.at(-1).author], [3, 'merge', 'browser-owner']);
 
@@ -1366,6 +1372,44 @@ test('a browser folder upload and copied embed load the selected version’s mod
   await page.goto(`http://127.0.0.1:${host.address().port}/report`);
   await page.frameLocator('iframe').first().getByText('First', { exact: true }).waitFor();
   await page.frameLocator('iframe').last().getByText('Second', { exact: true }).waitFor();
+});
+
+test('a replacement never absorbs offline typing, including after leaving the editor', async () => {
+  const { roomHub } = await import('../src/rooms.js');
+  const owner = store.userForToken(token).id, slug = 'lost-connection.md', path = base + '/review/' + slug + '?edit=1';
+  const put = (text) => store.putVersion(owner, slug, Buffer.from(text));
+  put('old');
+  await page.goto(base + '/docs');
+  await page.evaluate((t) => localStorage.setItem('artifact_token', t), token);
+  await page.goto(path);
+  const source = page.locator('#source');
+  await page.locator('#status', { hasText: 'Saved' }).waitFor();
+  const closed = roomHub(store).connections(store.find(slug).id)[0];
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  await page.route('**/room-ticket', async (route) => { await gate; await route.continue(); }, { times: 1 });
+  closed.socket.close(1012, 'test');
+  await page.locator('#status', { hasText: 'Offline' }).waitFor();
+  await source.fill('local-old');
+  await page.locator('#status', { hasText: 'Saved on this device' }).waitFor();
+  put('new');
+  release();
+  await page.waitForFunction(() => document.getElementById('source').value === 'new');
+  assert.equal(await page.locator('#local-text').inputValue(), 'local-old');
+  assert.equal(await page.locator('#save').isDisabled(), true);
+  assert.equal(store.find(slug).latest_version, 2);
+
+  await page.goto(base + '/docs');
+  await page.goto(path);
+  await page.locator('#local-draft summary').click();
+  assert.equal(await page.locator('#local-text').inputValue(), 'local-old');
+  assert.equal(await source.inputValue(), 'new');
+  page.once('dialog', (d) => d.accept());
+  await page.locator('#discard-draft').click();
+  await source.fill('edited v2');
+  await page.locator('#status', { hasText: 'Draft saved to server' }).waitFor();
+  assert.deepEqual(await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('live-edit:'))), []);
+  assert.equal(store.liveDraft(store.find(slug).id).unsaved, true);
 });
 
 test('a tab draft can be recovered into a live note while a reader watches', async () => {

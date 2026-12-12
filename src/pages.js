@@ -994,9 +994,9 @@ export function editPage(slug) {
 <input id="note" placeholder="What changed (optional)" aria-label="What changed" maxlength="200">
 <button id="save" disabled>Save as new version</button> <a id="cancel" href="/pages/${encodePath(slug)}">Cancel</a></div>
 <p id="problem" class="edit-problem" role="alert" hidden></p>
-<details id="local-draft" class="edit-signin" hidden><summary>Recover this tab’s unsaved draft</summary>
-<textarea id="local-text" aria-label="Unsaved tab draft" readonly></textarea>
-<button type="button" id="use-draft">Use this text</button> <button type="button" id="discard-draft">Discard tab draft</button></details>
+<details id="local-draft" class="edit-signin" hidden><summary>Recover your unsent draft</summary>
+<textarea id="local-text" aria-label="Unsent draft" readonly></textarea>
+<button type="button" id="use-draft">Use this text</button> <button type="button" id="copy-draft">Copy draft</button> <button type="button" id="discard-draft">Discard draft</button></details>
 <details id="signin" class="edit-signin" hidden><summary>Sign in to edit</summary>
 <p class="meta">Paste your token (ask the admin for one). It is saved in this browser only.</p>
 <input id="tok" type="password" autocomplete="off" aria-label="Token"> <button type="button" id="save-token">Save</button></details>
