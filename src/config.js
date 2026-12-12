@@ -206,15 +206,39 @@ export const PREVIEW_CSP = 'sandbox allow-scripts';
 // that length nearly everything is "close".
 export const FUZZY_CUTOFF = 0.75;
 export const FUZZY_MIN_LEN = 3;
+// A typo is only guessed at for a word of this many letters or more that no page has and
+// no indexed word starts with. Shorter than this nearly every word has a neighbour ("sso"
+// is one letter from "so", "back" from "ack"), and a word some page uses, or the start of
+// one still being typed, is taken as meant.
+export const TYPO_MIN_LEN = 5;
 export const FUZZY_MAX_EXPANSIONS = 3; // per typed word, besides the longer words it starts
 // Other forms of a typed word that some page uses match it too ("studies" finds
 // "study", "running" finds "run"), up to this many per word.
 export const MAX_WORD_FORMS = 4;
+// Words run together or apart: "backup" also finds "back up", and "back up" finds
+// "backup", when pages use the other spelling. A word is split only when it has this
+// many letters, into two indexed words of SPLIT_PART_MIN letters or more, at most
+// MAX_SPLITS ways.
+export const SPLIT_MIN_LEN = 5;
+export const SPLIT_PART_MIN = 2;
+export const MAX_SPLITS = 2;
+// Words a search doesn't insist on when it has others: "how do I back up" finds the pages
+// with "back" and "up". They still count for a title that holds the whole search and for
+// words being close together, and a search made only of them looks for them all. English
+// only, and short on purpose: a word left out here can't narrow a search.
+export const STOPWORDS = new Set(('a an and are as at be by can do does for from how i in is it my of on or that the this to'
+  + ' was what when where which who why with').split(' '));
+// Pages where the words of a search come within this many words of each other rank above
+// pages that only have them all (per pair of words: three words may span twice this).
+export const PROXIMITY_WORDS = 4;
+// A search of more words than this isn't checked for closeness.
+export const MAX_PROXIMITY_TERMS = 8;
 // Search ranking (FTS5 bm25 column weights): a hit in the title counts 10x a hit in
 // the page text, and the file name ("kmeans-step-through.html" → "kmeans step
 // through"), aliases and tags 5x. Pages whose title contains the whole query come
-// first regardless, then pages with the words as typed, before pages found only
-// through a typo or another form of a word.
+// first regardless, then pages with every word whole (not only as the start of a longer
+// one), then pages with the words as typed, before pages found only through a typo or
+// another form of a word; then pages where the words are close together.
 export const SEARCH_WEIGHTS = { title: 10, name: 5, body: 1 };
 // Snippets: about this many words around what matched. The home page writes them for
 // its first cards only (the others show their description), so broad searches stay quick.

@@ -15,7 +15,8 @@
 // writer, so run one server process per database. Nothing here makes several replicas safe.
 import { Buffer } from 'node:buffer';
 import { createRequire } from 'node:module';
-import { ApiError, foldWord, highlightTitle } from './text.js';
+import { PROXIMITY_WORDS } from './config.js';
+import { ApiError, foldWord, highlightTitle, proximityTerms } from './text.js';
 
 // --- assumptions, in one place ------------------------------------------------------
 /** Seconds to wait for a connection, added to DATABASE_URL only when it sets none itself. */
@@ -23,12 +24,18 @@ export const CONNECT_TIMEOUT_SECONDS = 10;
 /** Longest any one statement may run, and longest it may wait for a lock. */
 export const STATEMENT_TIMEOUT = '30s';
 export const LOCK_TIMEOUT = '10s';
-/** Characters of each searchable field (title, name, body) that go into the search index. */
-export const SEARCH_FIELD_CHARS = 32768;
+/**
+ * Characters of each searchable field that go into the search index. A tsvector holds at
+ * most 1 MB, and the three fields share one: with these, even a page whose title, name and
+ * text are nothing but different one-letter words of four-byte letters stays under that
+ * (about 970 KB), so no page is too long to save. Phrases and closeness are told apart for
+ * a field's first 16,383 words, the positions a tsvector keeps.
+ */
+export const SEARCH_FIELD_CHARS = { title: 8192, name: 32768, body: 131072 };
 /** Search weights per field, as ts_rank takes them ({D, C, B, A}): body 0.1, name 0.5, title 1 (bm25's 1 : 5 : 10). */
 const RANK_WEIGHTS = "'{0, 0.1, 0.5, 1}'";
 /** The search index's layout: when it changes, Store rebuilds it from every page's latest version. */
-const SEARCH_INDEX_VERSION = 'pg1';
+const SEARCH_INDEX_VERSION = 'pg2'; // pg2: 131,072 characters of the text, not 32,768
 /** Tables whose `id` is an identity column: an INSERT into one reports the new id (lastInsertRowid). */
 const IDENTITY_TABLES = new Set();
 
@@ -456,19 +463,21 @@ function term(word, { prefix = false, weight = '' } = {}) {
 /**
  * The words of a search (queryWords) as a tsquery: every word must match (with `any`, at
  * least one), as a prefix or as one of its alternatives; a phrase's words whole and in
- * order; and no page with a term marked `not`. `exact`: the words as typed only; `weight`
- * 'A': in titles; `positive`: without the `not` terms. Null when no word has anything to
- * look for.
+ * order; and no page with a term marked `not`. `exact`: the words as typed only; `whole`:
+ * each as a word of its own, not the longer words it starts; `weight` 'A': in titles;
+ * `positive`: without the `not` terms. Words the search doesn't insist on aren't asked
+ * for. Null when no word has anything to look for.
  */
-export function tsQuery(words, { exact = false, weight = '', any = false, positive = false } = {}) {
+export function tsQuery(words, { exact = false, whole = false, weight = '', any = false, positive = false } = {}) {
   const groups = [], without = [];
   for (const w of words) {
+    if (w.optional) continue;
     if (w.not) {
       const t = term(w.word);
       if (t && !positive) without.push(`!(${t})`);
       continue;
     }
-    const alts = [term(w.word, { prefix: !w.phrase, weight }), ...(exact ? [] : w.also.map((a) => term(a, { weight })))].filter(Boolean);
+    const alts = [term(w.word, { prefix: !w.phrase && !whole, weight }), ...(exact || whole ? [] : w.also.map((a) => term(a, { weight })))].filter(Boolean);
     if (!alts.length) { if (any) continue; return null; }
     groups.push(`(${alts.join(' | ')})`);
   }
@@ -478,16 +487,31 @@ export function tsQuery(words, { exact = false, weight = '', any = false, positi
 }
 
 /**
+ * The words of a search within a few words of each other, in either order, as a tsquery
+ * (what FTS5's NEAR asks on SQLite; see ftsNear): each word and the next at most
+ * PROXIMITY_WORDS words apart. Null when there is nothing to be near.
+ */
+export function tsNear(words) {
+  const terms = (proximityTerms(words) ?? []).map((t) => {
+    const parts = foldWord(t.word).match(/[\p{L}\p{N}]+/gu);
+    return parts && `(${parts.map((p, i) => `'${p}'${!t.phrase && i === parts.length - 1 ? ':*' : ''}`).join(' <-> ')})`;
+  });
+  if (terms.length < 2 || terms.some((t) => !t)) return null;
+  const gaps = Array.from({ length: PROXIMITY_WORDS + 1 }, (_, i) => i + 1);
+  return terms.slice(1).map((b, i) => `(${gaps.flatMap((d) => [`${terms[i]} <${d}> ${b}`, `${b} <${d}> ${terms[i]}`]).join(' | ')})`).join(' & ');
+}
+
+/**
  * The search index in PostgreSQL: each page's title, name and body as indexed (the whole
  * text, kept for snippets and previews), and a weighted tsvector generated from the first
- * SEARCH_FIELD_CHARS characters of each, folded by html_server_fold, under a GIN index.
+ * characters of each (SEARCH_FIELD_CHARS), folded by html_server_fold, under a GIN index.
  * Store calls these as it calls the SQLite ones (see sqliteSearch in store.js).
  */
 export const postgresSearch = {
   version: SEARCH_INDEX_VERSION,
   exists(s) { return !!s.db.raw("SELECT to_regclass('artifacts_fts') IS NOT NULL AS x")[0].x; },
   create(s) {
-    const field = (col, w) => `setweight(to_tsvector('simple'::regconfig, html_server_fold(left(${col}, ${SEARCH_FIELD_CHARS}))), '${w}')`;
+    const field = (col, w) => `setweight(to_tsvector('simple'::regconfig, html_server_fold(left(${col}, ${SEARCH_FIELD_CHARS[col]}))), '${w}')`;
     s.db.raw('DROP TABLE IF EXISTS artifacts_fts');
     s.db.raw(`CREATE TABLE artifacts_fts (
       id INTEGER PRIMARY KEY REFERENCES artifacts(id) ON DELETE CASCADE,
@@ -514,8 +538,9 @@ export const postgresSearch = {
     const exact = tsQuery(words, { exact: true, positive: true });
     const titled = tsQuery(words, { exact: true, weight: 'A', positive: true });
     const near = words.some((w) => w.also.length);
-    // With `any`, a page need only have one of the words: those with all of them still come first.
-    const first = [...(near ? [exact] : []), ...(any ? [tsQuery(words, { positive: true })] : [])].filter(Boolean);
+    // Every word whole first. With `any`, a page need only have one of the words: those with
+    // all of them still come first. Then the pages where the words are close together.
+    const first = [tsQuery(words, { whole: true, positive: true }), ...(near ? [exact] : []), ...(any ? [tsQuery(words, { positive: true })] : []), tsNear(words)].filter(Boolean);
     const rows = s.all(`SELECT ${cols} FROM artifacts_fts f JOIN artifacts a ON a.id = f.id JOIN users u ON u.id = a.owner_id`
       + ` WHERE f.doc @@ ?::tsquery AND ${where} ORDER BY strpos(lower(a.title), lower(?)) > 0 DESC, ${titled ? '(f.doc @@ ?::tsquery) DESC, ' : ''}`
       + (ranked ? `${first.map(() => '(f.doc @@ ?::tsquery) DESC, ').join('')}ts_rank(${RANK_WEIGHTS}, f.doc, ?::tsquery) DESC, a.id` : order) + ' LIMIT ? OFFSET ?',
