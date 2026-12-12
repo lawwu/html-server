@@ -678,7 +678,7 @@ body.bar-page { display: flex; flex-direction: column; height: 100vh; height: 10
 .page-bar button:hover, .page-bar button[aria-expanded="true"] { background: var(--accent-soft); border-color: transparent; }
 .page-bar-home { display: inline-flex; padding: .35rem; color: var(--mute); border-radius: 8px; }
 .page-bar-home:hover { color: var(--fg); background: var(--accent-soft); }
-.page-bar-menu { position: relative; flex: 0 1 auto; min-width: 0; }
+.page-bar-menu { position: relative; flex: 0 1 auto; min-width: 8rem; }
 #page-menu-btn { max-width: 100%; font-weight: 600; color: var(--fg); }
 #page-menu-btn .chev { transform: rotate(90deg); color: var(--mute); }
 .page-bar-title { overflow: hidden; text-overflow: ellipsis; }
@@ -710,6 +710,8 @@ body.bar-page { display: flex; flex-direction: column; height: 100vh; height: 10
 #page-about .remix:hover { background: var(--fg); opacity: .9; }
 #page-about .heart { padding: .5rem .8rem; border-color: var(--line); }
 #page-about .made-prompt { max-height: none; background: none; padding: 0; color: var(--text); font: inherit; }
+.page-bar > button { min-width: 44px; }
+.page-bar > button > span { overflow: hidden; text-overflow: ellipsis; }
 .page-bar > .remix { margin-left: auto; border-color: var(--line); font-weight: 600; }
 #page-comments textarea, #page-comments #tok { width: 100%; }
 #page-comments textarea { min-height: 4.5rem; }
@@ -720,7 +722,7 @@ body.bar-page { display: flex; flex-direction: column; height: 100vh; height: 10
    Keep the text in the accessibility tree when only the icons fit. */
 @media (max-width: 1060px) {
   .page-bar { flex-wrap: wrap; justify-content: space-between; padding: 0 .5rem; gap: 0; }
-  .page-bar-menu { flex: 1 1 0; }
+  .page-bar-menu { flex: 1 1 0; min-width: 44px; }
   .page-bar-by { display: none; }
   .page-bar::before { content: ''; order: 1; flex: 0 0 100%; height: 1px; background: var(--line); }
   .page-bar > button, .page-bar > .user-menu { order: 2; }

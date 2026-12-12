@@ -1183,12 +1183,19 @@ test('how it was made: the History page shows it, and Make it my own copies a pr
   await about.getByRole('button', { name: 'Make it my own' }).click();
   await about.getByRole('button', { name: 'Copied' }).waitFor();
   assert.equal(await clipboard(), copied);
-  for (const width of [320, 375, 600, 820, 1024, 1280]) {
+  for (const width of [320, 375, 600, 820, 1024, 1061, 1100, 1280]) {
     await page.setViewportSize({ width, height: 812 });
+    if (width === 1061) await page.evaluate(() => {
+      document.documentElement.style.fontSize = '20px';
+      document.querySelector('.page-bar-title').textContent = 'A long page title '.repeat(12);
+      document.querySelector('.page-bar-by').textContent = 'A long author name '.repeat(6);
+      document.querySelector('header .heart-count').textContent = '129841';
+      document.querySelector('#page-comments-btn span').textContent = 'Comments (121002)';
+    });
     const clipped = await page.locator('.page-bar > button,.page-bar-home,#page-menu-btn,.page-bar .user-menu-btn').evaluateAll((buttons) =>
       buttons.filter((el) => {
         const r = el.getBoundingClientRect();
-        return r.left < 0 || r.right > innerWidth || !el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+        return r.width < 24 || r.left < 0 || r.right > innerWidth || !el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
       }).map((el) => el.id || el.className));
     assert.deepEqual(clipped, [], `toolbar at ${width}px`);
     if (width === 375) {
