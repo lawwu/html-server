@@ -46,10 +46,11 @@ export const ROUTES = [
     'A Markdown note as it would read with the Markdown in the body: the rendered note, for an editor\'s preview. Nothing is stored'],
   ['GET', `/api/artifacts/${SLUG}/data`, 'data', 'anyone*',
     'Page data: what a page keeps of what its readers do. `?scope=shared` (one value a key, everyone\'s), `each` (every reader\'s own value, with whose it is: votes, sign-ups)'
-    + ' or `mine` (yours alone); `&key=` for one key. Each item has `key`, `value`, `rev`, `updated_at` and `by`'],
+    + ' or `mine` (yours alone). Use `&key=` for one key. Each item has `key`, `value`, `rev`, `updated_at` and `by`. For shared data, `?snapshot=1` also reports whether the layout has been initialized'],
   ['PUT', `/api/artifacts/${SLUG}/data`, 'setData', 'anyone*',
     'Set a value: body `{"scope": "shared", "key": "agenda", "value": <any JSON>}`; `"if_rev": n` refuses (409) if it has changed since rev n (0: if it exists).'
     + ' Or several, all or none: `{"scope": "shared", "items": [{"key", "value", "if_rev"} or {"key", "delete": true}, …]}`, up to 100.'
+    + ' To initialize untouched shared data once, send `initialize` with the displayed version number and `items` with up to 1,000 distinct keys and values. A concurrent change returns 409.'
     + ' The owner always may. Others only on a page with `<meta name="html-server-data">`: `mine` anyone, `each` and `shared` when signed in'
     + ' (`content="shared-write=anyone"` opens them to all, `shared-write=owner` keeps `shared` to the owner)'],
   ['POST', `/api/artifacts/${SLUG}/room-ticket`, 'roomTicket', 'anyone*',

@@ -11,7 +11,7 @@ the SIL Open Font License, licences in `public/fonts`) and its three-column layo
   person icon at the right. It's on the review page too.
 - **Your menu** shows who you're signed in as, then up to five pages each of **Recently
   viewed**, **Recently added** and **Pinned by you**, each with **See all**. Under them are
-  **History and your pages**, **Account** (with single sign-on), the light/dark switch, and
+  **History and your pages**, [Trash](managing-pages.md#restore-from-trash), **Account** (with single sign-on), the light/dark switch, and
   **Sign out**. Not signed in, it has **Sign in**: through single sign-on where the server
   has it, or a box to paste your token into. A note's page is sandboxed and can't sign in,
   so its icon is a link to the recent pages, and its light/dark switch stays in the bar.
@@ -61,11 +61,13 @@ the SIL Open Font License, licences in `public/fonts`) and its three-column layo
 ## Browse and organize pages
 
 **Pages** (`/`) shows public pages as cards with live previews. Combine **Filter this view**
-with tags and note types. **Clear filters** returns to the unfiltered listing.
+with tags and note types. A tag or type on a card keeps the other filters and the layout.
+**Clear filters** returns to the unfiltered listing. Searching a folder includes
+its subfolders. Clearing the search restores your previous choice of folder depth.
 The grid/list toggle switches to one compact row per page (remembered in
 that browser; `?view=list` puts it in a link). Previews don't count as views.
 
-**Sort** the pages by **Recently updated** (the default), **Newest**, **Most viewed** or
+**Sort** the pages by **Recently updated** (the default), **Newest**, **Most viewed**, **Most hearts** or
 **Title A–Z** with the menu beside the layout toggle; while searching, **Best match** is
 the default. The choice is remembered in that browser and `?sort=views` puts it in a link.
 Featured pages stay on top whatever the order, and so, in a search, do pages whose title

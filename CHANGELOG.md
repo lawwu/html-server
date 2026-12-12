@@ -8,6 +8,36 @@ couldn't be migrated would be a major version.
 
 ## Unreleased
 
+- **Recover edits.** Live notes keep unconfirmed typing on this device and say when the
+  server has stored it. If someone replaces the note, compare, copy or discard the
+  saved text before applying it. The classic editor holds the text steady during Save.
+- **Publish with a preview.** Upload shows the final name, version and audience before
+  sending file contents. If the destination changes, review it again. Restore your
+  own pages from [Trash](guide/managing-pages.md#restore-from-trash) or use Undo.
+- **Publish a complete version.** The CLI and MCP save a prompt, category and content
+  together. Invalid metadata leaves the page unchanged. Upgrade the server first for
+  these uploads. A page can have only one listed category, including through bulk tags.
+  [Trace creation](guide/traces.md) requires a fresh name. Sharing a trace with a team
+  or the public takes an explicit choice, including in team folders.
+- **Read and review the same version.** The page, discussion, download, share and remix
+  actions follow the displayed revision. Controls wrap on phones. The toolbar loads
+  just the page details it needs. Comment drafts stay with their author, version and
+  thread. Preview and copy open feedback across versions with links back to each thread.
+- **Find pages.** A new library offers a first upload and example pages. Local filters
+  and site search have distinct labels and shortcuts. Links preserve filters and layout,
+  old previews are released and fallback search honors the Enter key. Headings and
+  landmarks make navigation easier with a screen reader.
+- **Keep account actions current.** Sign-in, recent pages, pins and hearts ignore stale
+  responses. Private and team pages open from Recent for readers using a token.
+  Switching accounts in another tab pauses the remaining uploads.
+- **Keep shared changes.** Old revisions cannot overwrite a recreated value. A batch
+  checks storage usage once. Clearing a whiteboard now survives a reload and cleanup.
+  [Upgrade existing boards](guide/whiteboard.md#upgrading-an-existing-board) by
+  republishing their content once.
+- **Operate the server.** SQLite imports preserve email domains and site categories
+  and refuse conflicting settings. Folder sync restores ordinary listings when a folder
+  leaves bundle mode. The Worker records ordinary requests at info level.
+
 ## 0.29.1 (2026-12-11)
 
 - **A site icon.** Browser tabs and bookmarks show an icon for the site and every page on it: `</>` on the site's blue, lighter in dark mode. It is served at `/favicon.ico`, which used to answer 404.
