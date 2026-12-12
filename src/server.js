@@ -15,7 +15,7 @@ import { bundleMime, decodeBundle, typedFiles } from './bundle.js';
 import { ACTIVE, TRASHED } from './lifecycle.js';
 import { cliPackage } from './package.js';
 import { SESSION_COOKIE, clearLoginCookie, clearSessionCookie, finishLogin, logoutUrl, sessionCookie, startLogin } from './sso.js';
-import { VIEWS, aboutMarkdown, accountPage, claimPage, claimProblemPage, claimedPage, countLabel, docsMarkdown, editPage, galleryPage, markdownPage, pagerNav, personSection, recentPage, resultsBody, reviewPage, statsPage, usageSection } from './pages.js';
+import { VIEWS, aboutMarkdown, accountPage, claimPage, claimProblemPage, claimedPage, countLabel, docsMarkdown, editPage, galleryPage, markdownPage, pagerNav, personSection, recentPage, resultsBody, reviewPage, statsPage, trashPage, usageSection } from './pages.js';
 import { exampleCategories, findExamples } from './examples.js';
 import { encodePath, pageUrl, parentPath, validatePath } from './paths.js';
 import { Store } from './store.js';
@@ -186,7 +186,7 @@ export const ROUTES = [
   ['POST', `/api/artifacts/${SLUG}/share`, 'rotateShare', 'owner', 'Revoke the old share link and return a new owner-only share_url'],
   ['DELETE', `/api/artifacts/${SLUG}`, 'delete', 'owner',
     'Move to trash. `?purge=1` deletes permanently, and only works on something already trashed'],
-  ['POST', `/api/artifacts/${SLUG}/restore`, 'restore', 'owner', 'Take out of the trash'],
+  ['POST', `/api/artifacts/${SLUG}/restore`, 'restore', 'owner', 'Take out of the trash. Optional `?trashed_at=` must match the trashed page’s `updated_at`'],
   ['GET', `/api/artifacts/${SLUG}/comments`, 'comments', 'anyone*', 'Comments, oldest first. `?version=n` for one version. `can_change` marks comments the viewer can resolve or delete, and replies they can delete'],
   ['POST', `/api/artifacts/${SLUG}/comments`, 'addComment', 'token',
     'Comment: body `{"body": "..."}`, optionally `"version": n` (default latest) or `"parent": id` to reply'],
@@ -219,6 +219,7 @@ export const ROUTES = [
   ['GET', '/api/oidc/login', 'oidcLogin', 'anyone', 'Sign in through the OIDC provider (single sign-on, when it\'s set up); `?next=` is where to go after'],
   ['GET', '/api/oidc/callback', 'oidcCallback', 'anyone', 'Where the OIDC provider sends the browser back after signing in'],
   ['POST', '/api/oidc/logout', 'oidcLogout', 'anyone', 'Sign out: ends this browser\'s session, and the provider\'s too if it offers that'],
+  ['GET', '/account/trash', 'trashPage', 'anyone', 'Your trashed pages and Restore, filled in after sign-in'],
   ['GET', '/account/recent', 'recentPage', 'anyone', 'The pages you viewed last, the newest pages, your own newest and your pins, in full (filled in the browser from `/api/recent`)'],
   ['GET', '/account', 'account', 'signed in', 'Your account: make or replace your API token (for the CLI, MCP and scripts); an admin also sees the users'],
   ['GET', '/api/claim/callback', 'claimCallback', 'anyone', 'Where GitHub sends someone back after signing in for a claim link (with GitHub sign-in on)'],
@@ -741,7 +742,7 @@ const handlers = {
     if (state === TRASHED && viewer == null) throw new ApiError(401, 'trash is visible to its owner only');
     c.json(200, c.store.list(viewer, {
       q: c.query.get('q') || undefined,
-      state,
+      state, pinnedFirst: state !== TRASHED,
       limit: Math.min(c.int('limit') ?? 50, LIST_LIMIT),
       offset: c.int('offset') ?? 0,
       owner: c.query.get('owner') || undefined,
@@ -1000,6 +1001,7 @@ const handlers = {
     c.send(303, 'text/plain; charset=utf-8', '', { Location: sso() ? await logoutUrl(c.origin()) : '/', 'Set-Cookie': clearSessionCookie(secure), 'Cache-Control': 'no-store' });
   },
   recentPage(c) { c.html(recentPage()); },
+  trashPage(c) { c.html(trashPage()); },
   account(c) {
     const s = sso();
     if (!s) return c.html(accountPage({ sso: null }));
@@ -1187,7 +1189,7 @@ const handlers = {
     c.json(200, c.store.setTeam(c.user().id, slug, c.query.get('to')));
   },
   rotateShare(c, { slug }) { c.json(200, c.store.rotateShare(c.user().id, slug)); },
-  restore(c, { slug }) { c.json(200, c.store.apply(c.user().id, slug, 'restore')); },
+  restore(c, { slug }) { c.json(200, c.store.apply(c.user().id, slug, 'restore', c.query.get('trashed_at'))); },
   delete(c, { slug }) {
     const purge = ['1', 'true'].includes(c.query.get('purge'));
     c.json(200, c.store.apply(c.user().id, slug, purge ? 'purge' : 'trash'));

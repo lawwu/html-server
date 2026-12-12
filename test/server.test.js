@@ -81,6 +81,11 @@ test('versions, rendering, search and the lifecycle', async () => {
   assert.equal(a.state, TRASHED);
   assert.equal((await req('GET', '/trip.html'))[0], 404);
   assert.equal((await put('trip.html', '<p>x</p>'))[0], 409); // trashed: no new versions
+  const guard = `?trashed_at=${a.updated_at}`;
+  [s, a] = await req('POST', '/api/artifacts/trip.html/restore' + guard, { token: admin });
+  assert.equal(a.state, ACTIVE);
+  await req('DELETE', '/api/artifacts/trip.html', { token: admin });
+  assert.equal((await req('POST', '/api/artifacts/trip.html/restore' + guard, { token: admin }))[0], 409);
   [s, a] = await req('POST', '/api/artifacts/trip.html/restore', { token: admin });
   assert.equal(a.state, ACTIVE);
   assert.equal((await req('DELETE', '/api/artifacts/trip.html?purge=1', { token: admin }))[0], 409); // trash first

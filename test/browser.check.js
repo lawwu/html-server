@@ -195,8 +195,14 @@ test('the page bar: a guest reads, the owner features, comments, duplicates and 
   page.once('dialog', (d) => d.accept());
   await button.click();
   await menu.getByRole('menuitem', { name: 'Move to trash' }).click();
-  await page.waitForURL(base + '/');
+  await page.waitForURL(base + '/account/trash');
   assert.equal(store.find('barred.html').state, 'trashed');
+  await page.locator('#trash-notice', { hasText: 'Moved “Barred” to Trash.' }).waitFor();
+  await page.reload();
+  await page.getByRole('button', { name: 'Undo barred.html' }).click();
+  await page.locator('#trash-notice', { hasText: 'Restored “Barred”.' }).waitFor();
+  assert.equal(store.find('barred.html').state, 'active');
+  assert.equal(store.comments('barred.html', null, 2)[0].body, 'Tighten the intro');
 
   // Under the bar, as in the frame, a page can't read the saved token or the bar, or send the tab anywhere by itself.
   await page.goto(base + '/pages/hostile.html');
@@ -1840,4 +1846,44 @@ test('open feedback previews unresolved threads and links back to the exact vers
   await page.locator('#reply-' + original.id + ' button').click();
   await page.locator('.r .b', { hasText: 'Still on one' }).waitFor();
   assert.equal(store.comments(name, owner, 1).at(-1).parent, original.id);
+});
+
+test('Trash opens from the account menu and restores a private page after paging and a retry', async () => {
+  const reader = store.createUser('trash-reader'), id = store.userForToken(reader).id;
+  const name = 'archive/not-for-everyone.md';
+  store.putVersion(id, name, Buffer.from('# Private first'), { visibility: 'private' });
+  store.putVersion(id, name, Buffer.from('# Private second'));
+  const before = store.describe(name, id);
+  store.addComment(id, name, 'On version one', 1);
+  store.apply(id, name, 'trash');
+  for (let i = 0; i < 25; i++) {
+    const slug = 'trash-' + i + '.md';
+    store.putVersion(id, slug, Buffer.from('# Trash ' + i), { visibility: 'private' });
+    store.apply(id, slug, 'trash');
+  }
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto(base + '/account/trash');
+  await page.getByText('Sign in from your menu', { exact: false }).waitFor();
+  assert.equal(await page.locator('#trash-list li').count(), 0);
+  await page.evaluate((t) => localStorage.setItem('artifact_token', t), reader);
+  await page.goto(base + '/docs');
+  await page.locator('.user-menu-btn').click();
+  await page.getByRole('link', { name: 'Trash', exact: true }).click();
+  await page.locator('#trash-next').click();
+  await page.locator('#trash-list', { hasText: name + ' · v2 · Private' }).waitFor();
+  assert.equal(await page.locator('#trash-list li').count(), 1);
+  const scan = await new AxeBuilder({ page }).analyze();
+  assert.deepEqual(scan.violations.map((v) => v.id), []);
+  await page.route('**/restore?trashed_at=*', (route) => route.fulfill({ status: 503, body: '' }), { times: 1 });
+  const restore = page.getByRole('button', { name: 'Restore ' + name });
+  await restore.click();
+  await page.locator('#trash-status', { hasText: 'Could not restore' }).waitFor();
+  assert.equal(store.find(name).state, 'trashed');
+  await page.locator('#trash-retry').click();
+  await restore.click();
+  await page.locator('#trash-notice a').click();
+  await page.frameLocator('#frame').getByRole('heading', { name: 'Private second' }).first().waitFor();
+  const after = store.describe(name, id);
+  assert.deepEqual([after.visibility, after.versions, after.share_url], ['private', before.versions, before.share_url]);
+  assert.equal(store.comments(name, id)[0].body, 'On version one');
 });

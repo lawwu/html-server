@@ -59,6 +59,7 @@ const userMenu = ({ theme = true } = {}) => {
 ${list('viewed', 'Recently viewed', '/account/recent')}${list('added', 'Recently added', '/account/recent#added')}${list('pinned', 'Pinned by you', '/account/recent#pinned')}
 <ul class="user-menu-links">
 <li><a href="/account/recent" target="_top">History and your pages</a></li>
+<li data-session hidden><a href="/account/trash" target="_top">Trash</a></li>
 <li data-session-account hidden><a href="/account" target="_top">Account</a></li>
 ${theme ? '<li><button type="button" data-theme-toggle>Switch light or dark</button></li>' : ''}
 <li data-signed-out><a href="/api/oidc/login" data-sign-in hidden>Sign in</a>
@@ -1119,6 +1120,20 @@ ${part('pinned', 'pinned', 'Pinned by you', 'Pages you pinned for yourself, from
 ${part('added_by_you', 'yours', 'Recently added by you', 'Your own newest pages.')}
 ${part('added', 'added', 'Recently added', 'The newest pages you may read, whoever made them. <a href="/?sort=created">All pages, newest first</a>.')}
 </main>`, { scripts: ['recent.js'], bodyAttrs: `data-recent-limit="${RECENT_KEPT}"`, frame: false });
+}
+
+/** Page data is fetched in the trusted UI, which also works for a saved token. */
+export function trashPage() {
+  return shell('Trash · HTML Server', `${topBar(null, { sidebar: false })}<main class="wrap trash-page">
+<h1>Trash</h1>
+<p>Restore a page to its original path with its versions, comments and sharing settings.</p>
+<div id="trash-notice" role="status"></div>
+<p id="trash-status" role="status">Loading your trash…</p>
+<button type="button" id="trash-retry" hidden>Retry</button>
+<ul id="trash-list" aria-label="Your trashed pages"></ul>
+<nav class="pager" aria-label="Trash pages" hidden><button id="trash-prev">← Previous</button>
+<span id="trash-page"></span><button id="trash-next">Next →</button></nav>
+</main>`, { scripts: ['trash.js'], frame: false });
 }
 
 export function accountPage({ user = null, sso = null, server = '', cli = false, users = null, teams = [], teamCreation = DEFAULT_TEAM_CREATION, trackPeople = false, trackSearches = false }) {

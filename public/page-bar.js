@@ -115,8 +115,10 @@ const ACTIONS = {
   trash: () => {
     if (!confirm(`Move “${meta.title}” to the trash? You can restore it from there.`)) return null;
     return writing.run(async () => {
-      await api(`/api/artifacts/${S}`, { method: 'DELETE' });
-      location.href = '/';
+      const page = await api(`/api/artifacts/${S}`, { method: 'DELETE' });
+      // Match this exact deletion in the owner's list. Never put a private name or link in the URL.
+      try { sessionStorage.setItem('last-trash', JSON.stringify([page.slug, page.updated_at])); } catch { /* Restore is still available */ }
+      location.replace('/account/trash');
     });
   },
 };

@@ -1929,7 +1929,7 @@ export class Store {
   }
 
   /** trash / restore / purge */
-  apply(userId, slug, event) {
+  apply(userId, slug, event, trashedAt = null) {
     const a = this.owned(slug, userId);
     const next = transition(a.state, event);
     if (next === PURGED) {
@@ -1941,7 +1941,11 @@ export class Store {
       this.changed();
       return { slug: a.slug, state: PURGED };
     }
-    this.run('UPDATE artifacts SET state = ?, updated_at = ? WHERE id = ?', next, now(), a.id);
+    const guard = event === 'restore' && trashedAt != null;
+    if (guard && !Number.isFinite(Number(trashedAt))) throw new ApiError(400, 'trashed_at must be a time');
+    const result = this.run('UPDATE artifacts SET state = ?, updated_at = ? WHERE id = ? AND state = ?' + (guard ? ' AND updated_at = ?' : ''),
+      next, Math.max(now(), a.updated_at + 0.001), a.id, a.state, ...(guard ? [Number(trashedAt)] : []));
+    if (!result.changes) throw new ApiError(409, 'the page changed. Refresh Trash and try again');
     this.changed(); // links to it are kept, and followed again once it's restored
     return this.describe(a.slug, userId);
   }
