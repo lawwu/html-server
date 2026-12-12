@@ -1908,6 +1908,7 @@ test('open feedback previews unresolved threads and links back to the exact vers
   store.resolveComment(owner, closed.id, true);
   put('Decisions');
   store.addComment(owner, name, 'Check totals', 2);
+  await page.setViewportSize({ width: 375, height: 812 });
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.goto(base + '/docs');
   await page.evaluate((t) => localStorage.setItem('artifact_token', t), token);
@@ -1916,6 +1917,8 @@ test('open feedback previews unresolved threads and links back to the exact vers
   const preview = page.getByLabel('Feedback preview');
   await preview.waitFor();
   const text = await preview.inputValue();
+  assert.ok(await preview.evaluate((el) => el.scrollHeight > el.clientHeight && el.scrollTop === 0),
+    'a long feedback preview starts at its heading');
   const link = base + '/review/' + name + '?v=1#comment-' + original.id;
   for (const expected of ['Decisions', name, link, 'Thread #' + original.id + ' · v1 · stale', 'Reply #' + reply.id, 'browser-owner', 'What about Friday?', 'Check totals']) {
     assert.ok(text.includes(expected), expected);
@@ -1952,6 +1955,11 @@ test('Trash opens from the account menu and restores a private page after paging
   }
   await page.setViewportSize({ width: 375, height: 812 });
   await page.goto(base + '/account/trash');
+  const inset = async (selector) => (await page.locator(selector).boundingBox()).x;
+  const heading = await inset('.trash-page h1');
+  assert.ok(heading > 0);
+  assert.equal(await inset('.topbar .brand'), heading);
+  assert.equal(await inset('.site-foot a:first-of-type'), heading);
   await page.getByText('Sign in from your menu', { exact: false }).waitFor();
   assert.equal(await page.locator('#trash-list li').count(), 0);
   await page.evaluate((t) => localStorage.setItem('artifact_token', t), reader);

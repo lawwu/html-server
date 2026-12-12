@@ -204,7 +204,12 @@ $('show-feedback').onclick = async () => {
     text.value = openFeedback(page, cur, all);
     status.textContent = text.value ? '' : 'No open threads on any version.';
     $('copy-feedback').hidden = text.hidden = !text.value;
-    if (text.value) text.focus();
+    if (text.value) {
+      // Assigning the value puts the caret at the end. Start at the heading on every open.
+      text.setSelectionRange(0, 0);
+      text.focus();
+      text.scrollTop = 0;
+    }
   } catch (e) { if (request.current) status.textContent = e.message; }
   finally { request.finish(); }
 };
