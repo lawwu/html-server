@@ -219,6 +219,29 @@ test('old revisions stay invalid across delete, recreation, batch rollback and a
   assert.equal((await put({ key: 'a', value: 'stale', if_rev: rev }))[0], 409);
 });
 
+test('shared initialization is atomic, versioned and survives deletion of every key', async () => {
+  await publish('init.html');
+  const path = '/api/artifacts/init.html/data';
+  const snapshot = async () => (await req('GET', path + '?snapshot=1', { token: ann }))[1];
+  const initialize = (items, initialize = 1) => req('PUT', path, { token: ann, body: { initialize, items } });
+  const layout = (id) => Array.from({ length: 120 }, (_, i) => ({ key: 'el/' + i, value: { id, x: i } }));
+  assert.equal((await snapshot()).initialized, false);
+  assert.equal((await initialize(layout('old'), 2))[0], 409);
+  assert.equal((await initialize([...layout('bad'), { key: '?' }]))[0], 400);
+  assert.deepEqual(await snapshot(), { scope: 'shared', items: [], initialized: false });
+  const results = await Promise.all([initialize(layout('one')), initialize(layout('two'))]);
+  assert.deepEqual(results.map(([s]) => s).sort(), [200, 409]);
+  const board = await snapshot();
+  assert.equal(board.initialized, true);
+  assert.equal(board.items.length, 120);
+  assert.equal(new Set(board.items.map((i) => i.value.id)).size, 1);
+  assert.equal((await req('DELETE', path, { token: ann }))[0], 200);
+  assert.deepEqual(await snapshot(), { scope: 'shared', items: [], initialized: true });
+  assert.equal((await initialize(layout('late')))[0], 409);
+  await publish('init.html');
+  assert.equal((await initialize([], 2))[0], 409);
+});
+
 test('the whiteboard type: its example is valid, its page joins a room, and the board is page data', async () => {
   const type = typeNamed('whiteboard');
   validateContent(type.example, type.schema);

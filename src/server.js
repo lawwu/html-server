@@ -1091,12 +1091,14 @@ const handlers = {
   // A browser that isn't signed in keeps an id of its own, for its 'mine' values (public/data-bridge.js).
   data(c, { slug }) {
     const scope = c.query.get('scope') || 'shared';
-    c.json(200, { scope, items: c.store.pageData(slug, c.viewerId(), scope, { key: c.query.get('key') ?? undefined, anon: c.req.headers['x-reader'] }) });
+    const snapshot = scope === 'shared' && c.query.get('snapshot') === '1';
+    const rows = c.store.pageData(slug, c.viewerId(), scope, { key: c.query.get('key') ?? undefined, anon: c.req.headers['x-reader'], snapshot });
+    c.json(200, snapshot ? { scope, ...rows } : { scope, items: rows });
   },
   async setData(c, { slug }) {
     const viewer = c.viewerId();
-    const { scope = 'shared', key, value, if_rev: ifRev, items } = await c.jsonBody();
-    if (items !== undefined) return c.json(200, { scope, items: c.store.setPageDataBatch(slug, viewer, scope, items, { anon: c.req.headers['x-reader'] }) });
+    const { scope = 'shared', key, value, if_rev: ifRev, items, initialize } = await c.jsonBody();
+    if (items !== undefined || initialize !== undefined) return c.json(200, { scope, items: c.store.setPageDataBatch(slug, viewer, scope, items, { anon: c.req.headers['x-reader'], initialize }) });
     c.json(200, c.store.setPageData(slug, viewer, scope, key, value, { anon: c.req.headers['x-reader'], ifRev }));
   },
   roomTicket(c, { slug }) {

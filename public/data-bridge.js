@@ -31,14 +31,16 @@ async function call(slug, { op, scope = 'mine', key, value, ifRev, items }) {
   const q = new URLSearchParams({ scope });
   if (key != null) q.set('key', String(key));
   if (op === 'viewer') { const me = await auth.identity().catch(() => null); return me ? { name: me.name } : null; }
+  if (op === 'snapshot') return send(`${path}?scope=shared&snapshot=1`);
   if (op === 'list') return (await send(`${path}?${q}`)).items;
   // One key: its item in 'mine' and 'shared' (null if unset); in 'each', every reader's.
   if (op === 'get') { const { items } = await send(`${path}?${q}`); return scope === 'each' ? items : items[0] ?? null; }
   if (op === 'set') return send(path, { method: 'PUT', body: JSON.stringify({ scope, key, value, ...(ifRev != null ? { if_rev: ifRev } : {}) }) });
-  if (op === 'setMany') {
+  if (op === 'setMany' || op === 'initialize') {
     if (!Array.isArray(items)) throw new Error('give a list of items');
     const list = items.map((i) => ({ key: i?.key, ...(i?.delete ? { delete: true } : { value: i?.value }), ...(i?.ifRev != null ? { if_rev: i.ifRev } : {}) }));
-    return (await send(path, { method: 'PUT', body: JSON.stringify({ scope, items: list }) })).items;
+    const initialize = op === 'initialize' ? Number(new URL(frame.src).searchParams.get('v')) : undefined;
+    return (await send(path, { method: 'PUT', body: JSON.stringify({ scope, items: list, initialize }) })).items;
   }
   if (op === 'delete') return (await send(`${path}?${q}`, { method: 'DELETE' })).deleted > 0;
   throw new Error(`unknown operation: ${op}`);

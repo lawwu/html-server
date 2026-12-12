@@ -1542,12 +1542,7 @@ test('a tab draft can be recovered into a live note while a reader watches', asy
   } finally { await guest.close(); }
 });
 
-test('a whiteboard reconciles a conflicting move and fetches changes missed during reconnect', async () => {
-  const { renderTyped } = await import('../src/types.js');
-  const { roomHub } = await import('../src/rooms.js');
-  const owner = store.userForToken(token).id, slug = 'shared-board.html';
-  store.putVersion(owner, slug, renderTyped('whiteboard', { title: 'Planning' }));
-  store.setPageData(slug, owner, 'shared', 'el/shape', { id: 'shape', type: 'rectangle', x: 0, y: 0, width: 60, height: 60 });
+async function captureBoard() {
   // Capture the documented Excalidraw API passed to the component so two edits can be timed precisely.
   await page.route('**/react/umd/react.production.min.js', async (route) => {
     const response = await route.fetch();
@@ -1559,6 +1554,43 @@ test('a whiteboard reconciles a conflicting move and fetches changes missed duri
   });
   await page.goto(base + '/docs');
   await page.evaluate((t) => localStorage.setItem('artifact_token', t), token);
+}
+test('the last starter shape stays deleted even after the tombstone is gone', async () => {
+  const { renderTyped } = await import('../src/types.js');
+  const owner = store.userForToken(token).id, slug = 'starter-board.html';
+  const elements = [{ type: 'rectangle', id: 'first', x: 150, y: 120, width: 250, height: 180 }];
+  store.putVersion(owner, slug, renderTyped('whiteboard', { title: 'Starter', elements }));
+  await captureBoard();
+  const open = async () => {
+    await page.goto(base + '/pages/' + slug);
+    await page.frameLocator('.page-frame').locator('canvas').first().waitFor();
+    const frame = page.frames().find((f) => f.url().includes('embed='));
+    await frame.waitForFunction(() => !!window.htmlServer.room.me() && window.boardAPI && !window.boardAPI.getAppState().viewModeEnabled);
+    return frame;
+  };
+  const first = await open();
+  const row = () => store.pageData(slug, owner, 'shared')[0];
+  assert.equal(row().key, 'el/first');
+  const write = page.waitForResponse((r) => r.request().method() === 'PUT' && r.url().endsWith('/data') && r.request().postDataJSON().items[0]?.value?.isDeleted);
+  await first.locator('.excalidraw canvas').last().click({ position: { x: 300, y: 220 }, force: true });
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.press('Backspace');
+  await write;
+  assert.equal(row().value.isDeleted, true);
+  await page.goto(base + '/docs');
+  store.deletePageData(slug, owner, 'shared', 'el/first');
+  const second = await open();
+  assert.deepEqual(await second.evaluate(() => window.boardAPI.getSceneElements()), []);
+  assert.equal(row(), undefined);
+});
+
+test('a whiteboard reconciles a conflicting move and fetches changes missed during reconnect', async () => {
+  const { renderTyped } = await import('../src/types.js');
+  const { roomHub } = await import('../src/rooms.js');
+  const owner = store.userForToken(token).id, slug = 'shared-board.html';
+  store.putVersion(owner, slug, renderTyped('whiteboard', { title: 'Planning' }));
+  store.setPageData(slug, owner, 'shared', 'el/shape', { id: 'shape', type: 'rectangle', x: 0, y: 0, width: 60, height: 60 });
+  await captureBoard();
   await page.goto(base + '/pages/' + slug);
   await page.frameLocator('.page-frame').locator('canvas').first().waitFor();
   const frame = page.frames().find((f) => f.url().includes('embed='));

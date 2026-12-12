@@ -424,6 +424,8 @@ const ADDED_COLUMNS = {
     ['okf', "TEXT NOT NULL DEFAULT ''"],
     // New page-data keys must start beyond every deleted revision, even after clearing a scope.
     ['data_rev_floor', 'INTEGER NOT NULL DEFAULT 0'],
+    ['shared_initialized', 'INTEGER NOT NULL DEFAULT 0',
+      "UPDATE artifacts SET shared_initialized = 1 WHERE id IN (SELECT artifact_id FROM page_data WHERE scope = 'shared')"],
     ['name_key', "TEXT NOT NULL DEFAULT ''",
       "UPDATE artifacts SET name_key = lower(CASE WHEN slug LIKE '%.markdown' THEN substr(slug, 1, length(slug) - 9) WHEN slug LIKE '%.html' THEN substr(slug, 1, length(slug) - 5) WHEN slug LIKE '%.htm' OR slug LIKE '%.md' THEN substr(slug, 1, length(slug) - (CASE WHEN slug LIKE '%.htm' THEN 4 ELSE 3 END)) ELSE slug END)"],
   ],
@@ -3028,13 +3030,14 @@ export class Store {
   }
 
   /** A page's data in one scope, by key: 'shared' and 'mine' one item a key; 'each' every reader's. `key` narrows it to one. */
-  pageData(slug, viewerId, scope, { key, anon } = {}) {
+  pageData(slug, viewerId, scope, { key, anon, snapshot = false } = {}) {
     const { a, reader } = this.#dataAccess(slug, viewerId, scope, anon, false);
     const rows = this.all('SELECT d.scope, d.reader, d.key, d.value, d.rev, d.updated_at, u.name AS author FROM page_data d'
       + ' LEFT JOIN users u ON u.id = d.author_id WHERE d.artifact_id = ? AND d.scope = ?'
       + `${scope === 'each' ? '' : ' AND d.reader = ?'}${key != null ? ' AND d.key = ?' : ''} ORDER BY d.key, d.updated_at, d.reader`,
     ...[a.id, scope, ...(scope === 'each' ? [] : [reader]), ...(key != null ? [key] : [])]);
-    return rows.map((r) => this.#dataItem(r, reader, viewerId));
+    const items = rows.map((r) => this.#dataItem(r, reader, viewerId));
+    return snapshot ? { items, initialized: !!a.shared_initialized } : items;
   }
 
   /**
@@ -3068,13 +3071,22 @@ export class Store {
    * Several values at once, all or none: `items` is [{ key, value, if_rev }] (`delete: true`
    * removes the key, if_rev checked as for a set). For a board laying out many things at once.
    */
-  setPageDataBatch(slug, viewerId, scope, items, { anon } = {}) {
-    if (!Array.isArray(items) || !items.length) throw new ApiError(400, 'items must be a list of {key, value} (or {key, delete: true})');
-    if (items.length > MAX_DATA_BATCH) throw new ApiError(413, `at most ${MAX_DATA_BATCH} items at once`);
+  setPageDataBatch(slug, viewerId, scope, items, { anon, initialize } = {}) {
+    const first = initialize !== undefined;
+    if (first && (scope !== 'shared' || !Number.isSafeInteger(initialize) || initialize < 1)) throw new ApiError(400, 'initialize needs a shared scope and a version number');
+    if (!Array.isArray(items) || (!first && !items.length)) throw new ApiError(400, 'items must be a list of {key, value} (or {key, delete: true})');
+    // The whole initial layout must fit in one transaction, including labels.
+    const max = first ? MAX_DATA_SHARED_KEYS : MAX_DATA_BATCH;
+    if (items.length > max) throw new ApiError(413, `at most ${max} items at once`);
+    if (first && (items.some((i) => i?.delete) || new Set(items.map((i) => i?.key)).size !== items.length)) {
+      throw new ApiError(400, 'initialize needs distinct keys with values');
+    }
     const { a, reader } = this.#dataAccess(slug, viewerId, scope, anon, true);
-    const rows = this.#writeData(a, reader, viewerId, scope, items, true);
+    const rows = this.#writeData(a, reader, viewerId, scope, items, true, initialize);
     const done = rows.filter(Boolean);
-    if (done.length) this.#dataChanged({ artifactId: a.id, scope, items: done.map((r) => this.#eventItem(r)) });
+    for (let i = 0; i < done.length; i += MAX_DATA_BATCH) {
+      this.#dataChanged({ artifactId: a.id, scope, items: done.slice(i, i + MAX_DATA_BATCH).map((r) => this.#eventItem(r)) });
+    }
     return rows.map((r, i) => (r?.deleted ? { key: items[i].key, deleted: true } : r ? this.#dataItem(r, reader, viewerId) : { key: items[i].key, deleted: false }));
   }
 
@@ -3085,8 +3097,12 @@ export class Store {
 
   // One quota calculation for the whole transaction. Each change sees the previous
   // item's effect, including a delete and recreation of the same key in one batch.
-  #writeData(a, reader, viewerId, scope, items, batch) {
+  #writeData(a, reader, viewerId, scope, items, batch, initialize) {
     return this.tx(() => {
+      if (initialize !== undefined) {
+        const result = this.run('UPDATE artifacts SET shared_initialized = 1 WHERE id = ? AND latest_version = ? AND shared_initialized = 0', a.id, initialize);
+        if (!result.changes) throw new ApiError(409, 'shared data already initialized or the page changed. Read it again');
+      }
       const usage = this.one('SELECT COALESCE(SUM(octet_length(value)), 0) AS bytes,'
         + ' COUNT(CASE WHEN scope = ? AND reader = ? THEN 1 END) AS keys,'
         + ' (SELECT data_rev_floor FROM artifacts WHERE id = ?) AS floor FROM page_data WHERE artifact_id = ?', scope, reader, a.id, a.id);
@@ -3142,6 +3158,9 @@ export class Store {
         }
       });
       if (floor > usage.floor) this.#rememberDeleted(a.id, floor);
+      if (scope === 'shared' && !a.shared_initialized && initialize === undefined && rows.some(Boolean)) {
+        this.run('UPDATE artifacts SET shared_initialized = 1 WHERE id = ?', a.id);
+      }
       return rows;
     });
   }
@@ -3162,6 +3181,7 @@ export class Store {
       const n = this.tx(() => {
         const row = this.one(`SELECT COUNT(*) AS n, MAX(rev) AS rev ${where}`, a.id, scope);
         this.#rememberDeleted(a.id, row.rev);
+        if (scope === 'shared' && !a.shared_initialized) this.run('UPDATE artifacts SET shared_initialized = 1 WHERE id = ?', a.id);
         this.run(`DELETE ${where}`, a.id, scope);
         return Number(row.n);
       });

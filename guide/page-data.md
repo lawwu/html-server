@@ -40,6 +40,15 @@ the old revision, even after clearing a whole scope.
 `{ key, value, ifRev }` or `{ key, delete: true }`.
 `htmlServer.viewer()` gives `{ name }` for a signed-in reader, else null.
 
+## Starting a shared layout once
+
+`data.sharedSnapshot()` returns `{ items, initialized }`. The flag stays true after
+the last shared item is deleted. On an untouched page, `data.initializeShared(items)`
+sets the whole initial layout in one operation. Pass up to 1,000 distinct shared
+keys with values. An empty list initializes an empty layout. A concurrent writer or
+new page version causes a 409, so read the snapshot again. Ordinary edits continue
+to use `setMany` in batches of up to 100.
+
 ## Who may write
 
 Anyone who can read the page reads its data. `mine` is open to every
