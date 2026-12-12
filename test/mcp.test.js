@@ -167,6 +167,13 @@ test('a trace has a new name and a private audience unless sharing is explicit',
   store.setFolderTeam(who, 'trace-team', 'trace-team', { teamOnly: true });
   assert.equal(data(await call('publish_trace', { name: 'trace-team/session.html', transcript })).visibility, 'private');
   assert.equal(data(await call('publish_trace', { name: 'trace-team/team.html', transcript, team: 'trace-team' })).visibility, 'team');
+  const typed = (file, options) => call('create_from_type', { type: 'trace', name: 'trace-team/' + file + '.html',
+    content: { title: 'Small trace', events: [{ kind: 'user', text: 'Example' }] }, ...options });
+  assert.equal(data(await typed('private')).visibility, 'private');
+  assert.equal(data(await typed('members', { team: 'trace-team' })).visibility, 'team');
+  assert.equal(data(await typed('shared', { public: true })).visibility, 'public');
+  assert.equal((await typed('shared', { public: false })).isError, true);
+  assert.equal(store.find('trace-team/shared.html').latest_version, 1);
   store.deleteTeam(who, 'trace-team');
 });
 

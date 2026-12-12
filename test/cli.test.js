@@ -172,6 +172,29 @@ test('page types: types, new, content get and content put', async () => {
   assert.match((await cli(['new', 'slides', 'talks/broken.html', file], env)).err, /is not JSON/);
 });
 
+test('new trace requires a fresh name and never inherits team visibility by accident', async () => {
+  const token = store.createUser('trace-owner', true);
+  const who = store.userForToken(token), env = { HTML_SERVER_TOKEN: token };
+  store.createTeam(who, 'trace-readers');
+  store.setTeamMember(who, 'trace-readers', 'trace-owner');
+  store.setFolderTeam(who, 'cli-traces', 'trace-readers', { teamOnly: true });
+  const path = join(dir, 'sample.jsonl');
+  writeFileSync(path, JSON.stringify({ type: 'user', timestamp: '2026-01-01T00:00:00Z', message: { role: 'user', content: 'A sample' } }) + '\n');
+  const publish = (file, ...options) => cli(['new', 'trace', 'cli-traces/' + file + '.html', '--from', path, ...options], env);
+  const result = await publish('example');
+  assert.equal(result.code, 0, result.err);
+  assert.equal(store.find('cli-traces/example.html').visibility, 'private');
+  assert.equal((await publish('group', '--team', 'trace-readers')).code, 0);
+  assert.equal(store.find('cli-traces/group.html').visibility, 'team');
+  store.setVisibility(who.id, 'cli-traces/example.html', 'public');
+  const again = await publish('example', '--private');
+  assert.equal(again.code, 1);
+  assert.match(again.err, /already exists/);
+  assert.equal(store.find('cli-traces/example.html').latest_version, 1);
+  assert.equal(store.find('cli-traces/example.html').visibility, 'public');
+  store.deleteTeam(who, 'trace-readers');
+});
+
 test('comments open: what is waiting on your pages', async () => {
   const owner = store.createUser('author'), reader = store.userForToken(store.createUser('critic')).id;
   const env = { HTML_SERVER_TOKEN: owner };

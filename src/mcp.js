@@ -198,7 +198,7 @@ export const TOOLS = [
   {
     name: 'create_from_type',
     title: 'Make a page from a type',
-    description: 'Make a new page from a page type by sending only its content (see list_page_types for each type\'s schema and example). The server writes the page from the type\'s template. The name must be new and end in .html. New pages default to team visibility with a named or inherited team, otherwise private; set public: true to list it in the gallery. To change the page later, use update_page_content.',
+    description: 'Make a new page from a page type by sending only its content (see list_page_types for each type\'s schema and example). The server writes the page from the type\'s template. The name must be new and end in .html. A trace is private unless you name a team or set public to true. Other page types also inherit team access from the folder. To change the page later, use update_page_content.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -215,7 +215,8 @@ export const TOOLS = [
     },
     annotations: { destructiveHint: false, idempotentHint: false },
     async run({ type, name, content, note = '', public: isPublic, team, made, category }) {
-      const a = await putContent(name, { type, content, note, create: true, team, made, category, ...publishAccess(isPublic, team) });
+      const access = publishAccess(type === 'trace' ? isPublic === true : isPublic, team);
+      const a = await putContent(name, { type, content, note, create: true, team, made, category, ...access });
       return { published: `v${a.latest_version} of ${a.slug}`, type: a.type, visibility: a.visibility, ...(a.team ? { team: a.team } : {}), url: `${SERVER}${a.url}`,
         ...(a.visibility !== 'public' ? { share_url: `${SERVER}${a.share_url}` } : {}) };
     },
