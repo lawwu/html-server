@@ -2,7 +2,7 @@
 // The commenting token lives in this origin's localStorage; artifacts can't read
 // it because they render sandboxed (opaque origin).
 import { openMove } from './move.js';
-import { browserSignIn } from './signin.js';
+import { browserSignIn, readingPath } from './signin.js';
 import { latestRequest, singleAction } from './async-state.js';
 import { commentList, esc, when } from './comments.js';
 const auth = browserSignIn();
@@ -68,7 +68,7 @@ addEventListener('message', (e) => {
   try { url = new URL(e.data.href); } catch { return; }
   if (/^https?:$/.test(url.protocol)) location.assign(url.href);
 });
-function showPage() { diffs.cancel(); view = 'page'; $('changes').textContent = 'Show changes'; setFrame({ url: `${meta.share_url || meta.url}?v=${cur}&embed=1` }); }
+function showPage() { diffs.cancel(); view = 'page'; $('changes').textContent = 'Show changes'; setFrame({ url: `${readingPath(meta, auth.session)}?v=${cur}&embed=1` }); }
 /**
  * What changed between two versions (by default, into the one on show). The changes page is
  * fetched with the saved token, so a private page's show too; a frame pointed at it would
@@ -139,7 +139,7 @@ async function load(n, { diff = false } = {}) {
   if (!$('history').hidden) showHistory();
   // Through the share link, like the frame: a private page's own address needs a token a
   // new tab doesn't send, so it would 404 there.
-  $('open').href = `${meta.share_url || meta.url}${cur === meta.latest_version ? '' : `?v=${cur}`}`; // only the owner gets the share link
+  $('open').href = `${readingPath(meta, auth.session)}?v=${cur}`;
   history.replaceState(null, '', `?v=${cur}`);
   request.finish(); syncControls();
   if (openMoveOnLoad) $('move-page').click();

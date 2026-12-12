@@ -353,11 +353,9 @@ test('legacy /pages/{slug} URLs: new uploads, with or without .html', async () =
   assert.equal((await req('GET', '/pages/'))[0], 404);
   assert.equal((await put('pages', '<p>x</p>'))[0], 400); // reserved name
 
-  // The gallery links to the /pages/ form; the review page's "Open page", for the owner, to
-  // the share link, which a new tab can open for a private page too (its own address needs a
-  // token); for anyone else (who gets no share link), to the page's address.
+  // The gallery links to the /pages/ form. Review keeps the exact version it displays.
   assert.match((await req('GET', '/'))[1], /href="\/pages\/roadmap"/);
-  assert.match((await req('GET', '/_static/review.js'))[1], /\$\('open'\)\.href = `\$\{meta\.share_url \|\| meta\.url\}/);
+  assert.ok((await req('GET', '/_static/review.js'))[1].includes("$('open').href = `${readingPath(meta, auth.session)}?v=${cur}`"));
   assert.match((await req('GET', '/review/roadmap'))[1], /<a id="open" target="_blank" rel="noopener">/);
 });
 
@@ -1251,7 +1249,7 @@ test('an HTML page opened from the site or with ?frame=1 gets the frame; other t
   assert.equal(await views(), 0); // the frame isn't a view; the iframe loading the page is
   await get('/pages/framed', 'iframe');
   assert.equal(await views(), 1);
-  assert.match(frame, /<iframe class="page-frame auto" src="\/pages\/framed.html\?embed=1" title="Framed"><\/iframe>/);
+  assert.match(frame, /<iframe class="page-frame auto" src="\/pages\/framed.html\?v=1&amp;embed=1" title="Framed"><\/iframe>/);
   assert.match(frame, /<aside class="sidebar left" id="left-sidebar">/);
   assert.match(frame, /<a class="tag-link" href="\/\?category=trips">trips<\/a>/);
   assert.match(frame, /data-src="\/api\/artifacts\/framed.html\/versions\/1">.*<span>Copy HTML<\/span>/);
@@ -1269,7 +1267,7 @@ test('an HTML page opened from the site or with ?frame=1 gets the frame; other t
   for (const site of ['none', 'cross-site', null]) {
     const [alone, h] = await get('/pages/framed', 'document', site);
     assert.match(alone, /<header class="page-bar">/, String(site));
-    assert.match(alone, /<iframe class="page-frame" src="\/pages\/framed.html\?embed=bar" title="Framed"><\/iframe>/);
+    assert.match(alone, /<iframe class="page-frame" src="\/pages\/framed.html\?v=1&amp;embed=bar" title="Framed"><\/iframe>/);
     assert.doesNotMatch(alone, /<p>inside<\/p>|id="left-sidebar"/);
     assert.equal(h.get('content-security-policy'), null);
   }
@@ -3051,13 +3049,13 @@ test('how a page was made: its publisher says, readers see it, and "Make it my o
   assert.match(history, /<span class="meta made-with">Claude Opus 4\.5 · Claude Code<\/span>/);
   const copied = (html) => JSON.parse(html.match(/<script id="remix-prompt" type="application\/json">([^]*?)<\/script>/)[1]);
   const prompt = copied(history);
-  assert.ok(prompt.startsWith(`Make me my own version of this page: "Sales chart"\n${base}/made/chart.html\n`));
+  assert.ok(prompt.startsWith(`Make me my own version of this page: "Sales chart"\n${base}/made/chart.html?v=2\n`));
   assert.match(prompt, /It was made from this prompt:\n\nChart <b>sales<\/b> by region\.\n\nIt was made with Claude Opus 4\.5 in Claude Code\.\nSkills used: dataviz\.\n\nWhat I want different: $/);
   assert.doesNotMatch(history.match(/<script id="remix-prompt"[^]*?<\/script>/)[0], /<b>/); // never markup in the page
   // A page nobody described still has the button: the prompt names the page.
   const [, plain] = await req('GET', '/history/made/note.md');
   assert.match(plain, /Nobody has said how this page was made\./);
-  assert.equal(copied(plain), `Make me my own version of this page: "Made note"\n${base}/made/note.md\n\nRead it first (with the html-server get_page tool if you have it, otherwise fetch ${base}/made/note.md?raw=1), then publish a new page of my own made from it. Leave the original as it is.\n\nWhat I want different: `);
+  assert.equal(copied(plain), `Make me my own version of this page: "Made note"\n${base}/made/note.md?v=1\n\nRead it first (with the html-server get_page tool and version 1 if you have it, otherwise fetch ${base}/made/note.md?v=1&raw=1), then publish a new page of my own made from it. Leave the original as it is.\n\nWhat I want different: `);
 
   // The same button under the page bar, in the site's frame and on a note; an older version copies its own.
   const tab = { 'user-agent': BROWSER, 'sec-fetch-dest': 'document', 'sec-fetch-site': 'none' };
@@ -3066,7 +3064,14 @@ test('how a page was made: its publisher says, readers see it, and "Make it my o
   assert.match(bar, /<a role="menuitem" href="\/history\/made\/chart\.html#made">How it was made<\/a>/);
   assert.match(bar, /<li role="none"><button type="button" class="copy-source remix" data-copy-source="remix-prompt" role="menuitem" /);
   assert.match(copied(bar), /Claude Opus 4\.5 in Claude Code/);
-  assert.doesNotMatch(copied(await open('/pages/made/chart.html?bar=1&v=1')), /It was made/);
+  const earlier = copied(await open('/pages/made/chart.html?bar=1&v=1'));
+  assert.doesNotMatch(earlier, /It was made/);
+  assert.match(earlier, /get_page tool and version 1/);
+  assert.ok(earlier.includes('/made/chart.html?v=1&raw=1'));
+  const [, summary] = await req('GET', '/api/artifacts/made/chart.html?summary=1', { token: admin });
+  assert.equal(summary.latest_version, 2);
+  assert.equal(summary.can_move, true);
+  for (const key of ['versions', 'moves', 'made']) assert.ok(!Object.hasOwn(summary, key));
   assert.match(copied(await open('/pages/made/chart.html?frame=1')), /Skills used: dataviz\./);
   await set('made/note.md', { model: 'Claude Haiku 4.5' });
   assert.match(copied(await open('/pages/made/note.md')), /It was made with Claude Haiku 4\.5\./);

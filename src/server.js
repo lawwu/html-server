@@ -171,7 +171,7 @@ export const ROUTES = [
     + ' `?rename_from=` your page whose name differs only in case renames it (what `sync` does when a file is renamed so)'],
   ['PUT', '/api/artifacts/?', 'putNoName', 'token', null],
   ['POST', `/api/artifacts/${SLUG}`, 'put', 'token', 'Same as PUT'],
-  ['GET', `/api/artifacts/${SLUG}`, 'describe', 'anyone*', 'Metadata and version history'],
+  ['GET', `/api/artifacts/${SLUG}`, 'describe', 'anyone*', 'Metadata and version history. Use ?summary=1 for metadata without versions, moves or attribution'],
   ['GET', `/api/artifacts/${SLUG}/versions/(?<n>\\d+)`, 'raw', 'anyone*', 'The source of version n as text: HTML, or a note\'s Markdown. `?download=1` saves it as a file under the page\'s name'],
   ['POST', `/api/artifacts/${SLUG}/duplicate`, 'duplicate', 'token',
     'Copy a page you can read into a new private page of your own: body `{"to": "my-copy.html"}`. The copy starts at v1 from the latest version, with its bundled files, and keeps the file extension'],
@@ -878,7 +878,7 @@ const handlers = {
   },
   pin(c, { slug }) { c.json(200, c.store.pin(c.user(), slug, true)); },
   unpin(c, { slug }) { c.json(200, c.store.pin(c.user(), slug, false)); },
-  describe(c, { slug }) { c.json(200, c.store.describe(slug, c.viewerId())); },
+  describe(c, { slug }) { c.json(200, c.store.describe(slug, c.viewerId(), { summary: c.query.get('summary') === '1' })); },
   raw(c, { slug, n }) {
     const body = c.store.versionHtml(slug, Number(n), c.viewerId());
     if (!['1', 'true'].includes(c.query.get('download'))) return c.text(body);

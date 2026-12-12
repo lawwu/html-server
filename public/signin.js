@@ -61,6 +61,12 @@ export function createSignIn({ session = '', storage, fetch: send, leave = () =>
   return auth;
 }
 
+/** A top-level navigation cannot carry a saved API token. Use a page's authorized
+ * share link only when opening a restricted page without an SSO session. */
+export function readingPath(page, session) {
+  return page.visibility !== 'public' && !session && page.share_url ? page.share_url : page.url;
+}
+
 let browser;
 export function browserSignIn() {
   return browser ??= createSignIn({

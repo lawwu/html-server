@@ -104,6 +104,34 @@ test('a page opened from outside the site is on its own under the page bar; open
   await page.waitForURL(base + '/pages/beta.md');
 });
 
+test('a publish between wrapper and frame requests cannot change the revision being discussed', async () => {
+  const owner = store.userForToken(token).id;
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  for (const mode of ['bar', 'frame']) {
+    const name = `race-${mode}.html`;
+    const put = (body) => store.putVersion(owner, name, Buffer.from(`<title>Race</title><p>${body}</p>`));
+    put('first');
+    await page.route((url) => url.pathname === '/pages/' + name && url.searchParams.has('embed'), async (route) => {
+      put('second');
+      await route.continue();
+    }, { times: 1 });
+    await page.goto(`${base}/pages/${name}?${mode}=1&region=one&region=two#slide`);
+    const frame = page.frameLocator('.page-frame');
+    await frame.getByText('first', { exact: true }).waitFor();
+    const url = new URL(await frame.locator('body').evaluate(() => location.href));
+    assert.deepEqual(url.searchParams.getAll('region'), ['one', 'two']);
+    assert.equal(url.hash, '#slide');
+    assert.equal(url.searchParams.get('v'), '1');
+    assert.equal(store.find(name).latest_version, 2);
+    if (mode === 'bar') {
+      await page.goto(`${base}/pages/${name}?bar=1&v=2`);
+      await page.locator('#page-share-btn').click();
+      await page.locator('.page-bar-status', { hasText: 'Link copied' }).waitFor();
+      assert.equal(await page.evaluate(() => navigator.clipboard.readText()), `${base}/pages/${name}?v=2`);
+    } else assert.equal(await page.getByRole('link', { name: 'comments', exact: true }).getAttribute('href'), `/review/${name}?v=1`);
+  }
+});
+
 test('the page bar: a guest reads, the owner features, comments, duplicates and trashes; the page reaches none of it', async () => {
   const put = (name, body) => store.putVersion(store.userForToken(token).id, name, Buffer.from(body));
   put('barred.html', '<title>Barred</title><h1>Barred</h1><p style="height:200vh">tall</p>');
@@ -1030,7 +1058,7 @@ test('how it was made: the History page shows it, and Make it my own copies a pr
   await panel.getByRole('button', { name: 'Make it my own' }).click();
   await panel.getByRole('button', { name: 'Copied' }).waitFor();
   const copied = await clipboard();
-  assert.ok(copied.startsWith(`Make me my own version of this page: "Made here"\n${base}/pages/made-here.html\n`));
+  assert.ok(copied.startsWith(`Make me my own version of this page: "Made here"\n${base}/pages/made-here.html?v=1\n`));
   assert.match(copied, /It was made from this prompt:\n\nA page that says x\.\nKeep it short\.\n\nIt was made with Claude Opus 4\.5 in Claude Code\.\nSkills used: dataviz\.\n\nWhat I want different: $/);
 
   await page.evaluate(() => navigator.clipboard.writeText(''));
@@ -1044,6 +1072,19 @@ test('how it was made: the History page shows it, and Make it my own copies a pr
   await about.getByRole('button', { name: 'Make it my own' }).click();
   await about.getByRole('button', { name: 'Copied' }).waitFor();
   assert.equal(await clipboard(), copied);
+  for (const width of [320, 375, 600, 820, 1024, 1280]) {
+    await page.setViewportSize({ width, height: 812 });
+    const clipped = await page.locator('.page-bar > button,.page-bar-home,#page-menu-btn,.page-bar .user-menu-btn').evaluateAll((buttons) =>
+      buttons.filter((el) => {
+        const r = el.getBoundingClientRect();
+        return r.left < 0 || r.right > innerWidth || !el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+      }).map((el) => el.id || el.className));
+    assert.deepEqual(clipped, [], `toolbar at ${width}px`);
+    if (width === 375) {
+      const names = await new AxeBuilder({ page }).include('.page-bar').withRules(['button-name']).analyze();
+      assert.deepEqual(names.violations, []);
+    }
+  }
   await page.evaluate(() => navigator.clipboard.writeText(''));
   // Closed, it stays closed on the next page; the bar's own button is always there.
   await page.getByRole('button', { name: 'Prompt' }).click();

@@ -1970,12 +1970,14 @@ export class Store {
   }
 
   /** How one version of a page was made, as this viewer may see it, or null. */
-  madeFor(a, n, viewerId) { return this.#made(a.id, viewerId).get(Number(n)) ?? null; }
+  madeFor(a, n, viewerId) { return this.#made(a.id, viewerId, Number(n)).get(Number(n)) ?? null; }
 
   /** How each version of a page was made, by version number; a trace is named only to those who may read it. */
-  #made(id, viewerId) {
+  #made(id, viewerId, n) {
     const out = new Map();
-    for (const r of this.all('SELECT n, prompt, model, tool, skills, trace FROM version_made WHERE artifact_id = ?', id)) {
+    const sql = 'SELECT n, prompt, model, tool, skills, trace FROM version_made WHERE artifact_id = ?';
+    const rows = n == null ? this.all(sql, id) : this.all(sql + ' AND n = ?', id, n);
+    for (const r of rows) {
       const page = r.trace ? this.find(r.trace, { exact: true }) : null;
       const trace = page && this.sees(page, viewerId) ? page.slug : '';
       const made = Object.fromEntries(Object.entries({ prompt: r.prompt, model: r.model, tool: r.tool, skills: r.skills ? r.skills.split(', ') : '', trace }).filter(([, v]) => v));
@@ -1985,24 +1987,28 @@ export class Store {
   }
 
   // --- reads -----------------------------------------------------------------------
-  describe(slug, viewerId) {
+  describe(slug, viewerId, { summary = false } = {}) {
     const a = this.readable(slug, viewerId);
+    const details = {
+      ...this.summarize(a, viewerId),
+      // Browser drafts follow a move, and stay separate for each viewer and page.
+      ...(viewerId == null ? {} : { draft_key: createHmac('sha256', this.visitorSecret)
+        .update(`draft/${viewerId}/${a.id}/${a.created_at}`).digest('base64url') }),
+      can_move: a.owner_id === viewerId && a.state === ACTIVE,
+      pinned_by_you: this.hasPin(viewerId, a), // the viewer's own pin; `pinned` is featured, for everyone
+      ...this.#hearts(a, viewerId),
+      can_edit: this.canEdit(a, viewerId), // for the viewer: may they add or restore versions?
+      synced: !!a.source, // kept in step with a folder by `sync`: an edit made here is replaced by the next one
+    };
+    if (summary) return details;
     const versions = this.all('SELECT v.n, v.sha256, v.size, v.note, v.created_at, u.name AS author'
       + ' FROM versions v LEFT JOIN users u ON u.id = v.author_id WHERE v.artifact_id = ? ORDER BY v.n', a.id);
     const made = this.#made(a.id, viewerId);
     for (const v of versions) if (made.has(Number(v.n))) v.made = made.get(Number(v.n));
     return {
-      ...this.summarize(a, viewerId),
-      // Browser drafts follow a move, and stay separate for each viewer and page.
-      ...(viewerId == null ? {} : { draft_key: createHmac('sha256', this.visitorSecret)
-        .update(`draft/${viewerId}/${a.id}/${a.created_at}`).digest('base64url') }),
-      made: made.get(Number(a.latest_version)) ?? null, // how the latest version was made, if its publisher said
-      can_move: a.owner_id === viewerId && a.state === ACTIVE,
-      pinned_by_you: this.hasPin(viewerId, a), // the viewer's own pin; `pinned` is featured, for everyone
-      ...this.#hearts(a, viewerId),
+      ...details,
+      made: made.get(Number(a.latest_version)) ?? null,
       moves: this.all('SELECT old_path, new_path, created_at FROM moves WHERE artifact_id = ? ORDER BY id', a.id),
-      can_edit: this.canEdit(a, viewerId), // for the viewer: may they add or restore versions?
-      synced: !!a.source, // kept in step with a folder by `sync`: an edit made here is replaced by the next one
       versions: versions.map((v) => ({ ...v, author: v.author ? displayName(v.author, viewerId) : '(deleted user)' })),
     };
   }

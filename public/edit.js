@@ -13,7 +13,7 @@
 import * as Y from '/_static/vendor/yjs/dist/yjs.mjs';
 import { SYNC1, SYNC2, UPDATE, editFrame } from './note-protocol.js';
 import { noteDrafts } from './note-drafts.js';
-import { browserSignIn } from './signin.js';
+import { browserSignIn, readingPath } from './signin.js';
 import { latestRequest, singleAction } from './async-state.js';
 
 const auth = browserSignIn();
@@ -52,10 +52,6 @@ async function preview() {
   finally { request.finish(); }
 }
 function previewSoon() { previewing.cancel(); clearTimeout(timer); timer = setTimeout(preview, 400); }
-
-function readingUrl(page) {
-  return page.visibility !== 'public' && page.share_url && !auth.session ? page.share_url : page.url;
-}
 
 // --- live: the note's room ---------------------------------------------------------------
 const live = {
@@ -352,7 +348,7 @@ const classic = {
       if (meta !== page) return;
       drafts.classic(null);
       this.original = text;
-      location.href = readingUrl(next);
+      location.href = readingPath(next, auth.session);
     } catch (e) {
       if (meta !== page) return;
       src.readOnly = false;
@@ -427,13 +423,13 @@ async function load() {
   delete $('problem').dataset.keep; problem('');
   $('signin').hidden = auth.signedIn;
   try {
-    const next = await json(await auth.request(api(SLUG), { signal: request.signal }));
+    const next = await json(await auth.request(`${api(SLUG)}?summary=1`, { signal: request.signal }));
     if (!request.current) return;
     meta = next;
     if (meta.draft_key) drafts = noteDrafts(meta.draft_key, SLUG);
     document.title = `Edit: ${meta.title}`;
     $('title').textContent = meta.title;
-    $('cancel').href = readingUrl(meta);
+    $('cancel').href = readingPath(meta, auth.session);
     const stop = !/\.(md|markdown)$/i.test(meta.slug) ? 'Only Markdown notes are edited here. Upload a new version of this page instead.'
       : meta.synced ? 'This note is kept in step with a folder by sync: edit the file there, or the next sync replaces what you save here.'
         : '';

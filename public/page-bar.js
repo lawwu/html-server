@@ -38,7 +38,7 @@ const show = (act, on) => { const el = menu.querySelector(`[data-act="${act}"]`)
 async function describe() {
   const request = describing.start();
   try {
-    const next = await api(`/api/artifacts/${S}`, { signal: request.signal });
+    const next = await api(`/api/artifacts/${S}?summary=1`, { signal: request.signal });
     if (!request.current) return;
     meta = next;
   } catch { if (request.current) meta = null; }
@@ -80,7 +80,7 @@ async function copyLink() {
   // A private or team page's own address opens only for those signed in as its readers: they share its link instead.
   const path = meta?.visibility !== 'public' && meta?.share_url ? meta.share_url : pageUrl(meta?.slug || SLUG);
   const url = new URL(path, location.origin);
-  if (N !== Number(latest)) url.searchParams.set('v', String(N));
+  if (N !== Number(latest) || new URLSearchParams(location.search).has('v')) url.searchParams.set('v', String(N));
   try { await navigator.clipboard.writeText(url.href); say('Link copied'); } catch { prompt('Copy this link', url.href); }
 }
 

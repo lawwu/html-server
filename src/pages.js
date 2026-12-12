@@ -104,13 +104,17 @@ const copyButton = (label = 'Copy markdown') => `<button type="button" class="co
  * What "Make it my own" copies, to paste into an agent: where the page is, how its
  * publisher says it was made, and room for what to change.
  */
-export function remixPrompt({ url, title, made }) {
+export function remixPrompt({ url, title, made, version }) {
+  const page = new URL(url);
+  page.searchParams.set('v', version);
+  const raw = new URL(page);
+  raw.searchParams.set('raw', '1');
   const how = [made?.model, made?.tool && `in ${made.tool}`].filter(Boolean).join(' ');
   return [
     `Make me my own version of this page: "${title}"`,
-    url,
+    page.href,
     '',
-    `Read it first (with the html-server get_page tool if you have it, otherwise fetch ${url}?raw=1), then publish a new page of my own made from it. Leave the original as it is.`,
+    `Read it first (with the html-server get_page tool and version ${version} if you have it, otherwise fetch ${raw.href}), then publish a new page of my own made from it. Leave the original as it is.`,
     ...(made?.prompt ? ['', 'It was made from this prompt:', '', made.prompt] : []),
     ...(how ? ['', `It was made with ${how}.`] : []),
     ...(made?.skills?.length ? [`Skills used: ${made.skills.join(', ')}.`] : []),
@@ -659,7 +663,7 @@ export function notePage({ slug, title, tags = [], html, backlinks = [], okf = n
   const top = (s) => s.replace(/<a (?![^>]*target=)/g, '<a target="_top" '); // site links break out of any frame
   const old = version < latest;
   const versions = isStaticSite() ? '' : `
-  · v${version}${old ? ` of ${latest}` : ''} · <a href="/history/${S}" target="_top">history</a> · <a href="/review/${S}${old ? `?v=${version}` : ''}" target="_top">comments</a>`;
+  · v${version}${old ? ` of ${latest}` : ''} · <a href="/history/${S}" target="_top">history</a> · <a href="/review/${S}?v=${version}" target="_top">comments</a>`;
   const tag = (t) => (isStaticSite() ? `<span class="tag-link">${esc(t)}</span>` : `<a class="tag-link" href="/?category=${encodeURIComponent(t)}" target="_top">${esc(t)}</a>`);
   const head = `<nav class="breadcrumbs" aria-label="Breadcrumbs">${crumbs(path, title, explorer)}</nav>
 <h1 class="article-title">${esc(title)}</h1>
@@ -735,24 +739,40 @@ const previewData = (previews) => `<script id="page-previews" type="application/
  * sized to the window so its own scrolling, sticky headers and full-height layouts work.
  * Below it, its local graph and backlinks. ?raw=1 is the page alone.
  */
-export function htmlFramePage({ page, n, pinned = false, canEmbed = false, data = false, room = false, backlinks, explorer, graph, previews = {}, remix = '' }) {
+export function htmlFramePage({ page, n, pinned = false, query, canEmbed = false, data = false, room = false, backlinks, explorer, graph, previews = {}, remix = '' }) {
   const S = encodePath(page.slug);
   const old = n !== page.latest_version;
-  const src = `/pages/${S}${pinned || old ? `?v=${n}` : ''}`;
-  const embed = `/pages/${S}?${pinned || old ? `v=${n}&` : ''}embed=1`;
   const day = new Date(page.updated_at * 1000).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
   return shell(`${page.title} · HTML Server`, `${siteNav('pages', { explorer, current: page.slug })}<main class="center framed">
 <header class="frame-head"><div class="frame-title">
 <nav class="breadcrumbs" aria-label="Breadcrumbs">${crumbs(page.slug, page.title, explorer)}</nav>
 <h1 class="article-title">${esc(page.title)}</h1>
 <p class="content-meta">${old ? '' : `${esc(day)} · `}v${n}${old ? ` of ${page.latest_version}` : ''} · ${plural(page.views ?? 0, 'view')}
-  · <a href="/history/${S}">history</a> · <a href="/review/${S}${old ? `?v=${n}` : ''}">comments</a>
-  · <a href="${src}${pinned || old ? '&amp;' : '?'}raw=1">full page ↗</a></p>
+  · <a href="/history/${S}">history</a> · <a href="/review/${S}?v=${n}">comments</a>
+  · <a href="/pages/${S}?v=${n}&amp;raw=1">full page ↗</a></p>
 <p class="page-actions"><button type="button" class="copy-source" data-src="/api/artifacts/${S}/versions/${n}">${COPY_ICON}<span>Copy HTML</span></button> ${heartButton(page.slug, page.title, page.hearts)} ${remixButton(remix)} ${canEmbed ? embedControl(page.slug, n, page.title, pinned) : ''} <a href="/review/${S}?move=1">Move…</a></p>
 </div>${page.tags.length ? `<ul class="note-tags">${page.tags.map((t) => `<li><a class="tag-link" href="/?category=${encodeURIComponent(t)}">${esc(t)}</a></li>`).join('')}</ul>` : ''}</header>
-<iframe class="page-frame auto" src="${esc(embed)}" title="${esc(page.title)}"${data ? ` data-keeps-data="${esc(page.slug)}"` : ''}${room ? ' data-keeps-room="1"' : ''}></iframe>
+${pageIframe(page, n, query, '1', data, room)}
 <div class="frame-foot">${graph ? localGraph(graph, page.slug) : ''}${backlinksSection(backlinks)}</div>
 </main>${previewData(previews)}${inlined().popover}${inlined().copy}${FRAME_SCRIPT}`, { scripts: ['heart.js', ...(data ? ['data-bridge.js'] : [])] });
+}
+
+// The wrapper and its discussion are already bound to n. Pin the inner request
+// even when the outer URL follows latest. Pass through the page's own query and hash.
+function pageIframe(page, n, query, mode, data, room) {
+  const params = new URLSearchParams(query);
+  for (const key of ['bar', 'frame', 'raw', 'preview', 'embed']) params.delete(key);
+  params.set('v', String(n));
+  params.set('embed', mode);
+  const src = `/pages/${encodePath(page.slug)}?${esc(params.toString())}`;
+  const iframe = `<iframe class="page-frame${mode === '1' ? ' auto' : ''}" src="${src}" title="${esc(page.title)}"${data ? ` data-keeps-data="${esc(page.slug)}"` : ''}${room ? ' data-keeps-room="1"' : ''}></iframe>`;
+  return `<template id="page-frame-template">${iframe}</template><noscript>${iframe}</noscript>
+<script>(() => {
+  const template = document.getElementById('page-frame-template');
+  const frame = template.content.firstElementChild;
+  if (location.hash && location.hash !== '#comments') frame.setAttribute('src', frame.getAttribute('src') + location.hash);
+  template.replaceWith(frame);
+})()</script>`;
 }
 
 const BAR_ICONS = {
@@ -769,14 +789,10 @@ const BAR_ICONS = {
  * are public/page-bar.js; what the viewer may not do stays hidden until the API says they
  * may. ?raw=1 is the page with nothing of the site's; ?frame=1 puts it in the site's frame.
  */
-export function barPage({ page, n, pinned = false, query = new URLSearchParams(), data = false, room = false, remix = '', made = null }) {
+export function barPage({ page, n, query = new URLSearchParams(), data = false, room = false, remix = '', made = null }) {
   const S = encodePath(page.slug);
   const old = n !== page.latest_version;
-  const v = pinned || old ? `v=${n}&amp;` : '';
-  const embed = new URLSearchParams(query);
-  for (const key of ['bar', 'frame', 'raw', 'preview', 'embed']) embed.delete(key);
-  embed.set('embed', 'bar');
-  const iframe = `<iframe class="page-frame" src="/pages/${S}?${esc(embed.toString())}" title="${esc(page.title)}"${data ? ` data-keeps-data="${esc(page.slug)}"` : ''}${room ? ' data-keeps-room="1"' : ''}></iframe>`;
+  const v = `v=${n}&amp;`;
   const item = (attrs, label) => `<li role="none"><${attrs.startsWith('href') ? 'a' : 'button type="button"'} role="menuitem" ${attrs}>${label}</${attrs.startsWith('href') ? 'a' : 'button'}></li>`;
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -812,13 +828,7 @@ ${made ? `<button type="button" id="page-about-btn" aria-expanded="false" aria-c
 <button type="button" id="page-share-btn" data-act="share">${BAR_ICONS.link}<span>Share</span></button>
 ${userMenu({ theme: false })}
 </header>
-<div class="page-bar-body"><template id="bar-frame">${iframe}</template><noscript>${iframe}</noscript>
-<script>(() => {
-  const template = document.getElementById('bar-frame');
-  const frame = template.content.firstElementChild;
-  if (location.hash && location.hash !== '#comments') frame.setAttribute('src', frame.getAttribute('src') + location.hash);
-  template.replaceWith(frame);
-})()</script>
+<div class="page-bar-body">${pageIframe(page, n, query, 'bar', data, room)}
 ${made ? `<aside id="page-about" aria-labelledby="atitle" hidden>
 <p class="meta">by ${esc(page.owner)} · edited ${new Date(page.updated_at * 1000).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}</p>
 <h2 id="atitle">${esc(page.title)}</h2>
