@@ -5,7 +5,7 @@ import { gzipSync } from 'node:zlib';
 import { createHash } from 'node:crypto';
 import { fileBytes } from './files.js';
 import {
-  CLI_FROM_GITHUB, CARD_SNIPPETS, LIST_LIMIT, MAX_BODY_BYTES, MAX_EXCERPTS, SEARCH_LIMIT, SEARCH_RATE, PAGE_SIZE, POPULAR_MAX_WEEKS, POPULAR_WEEKS, PREVIEW_CSP, RENDER_CSP, renderCsp,
+  CLI_FROM_GITHUB, CARD_SNIPPETS, LIST_LIMIT, MAX_BODY_BYTES, MAX_PUBLISH_LINE_BYTES, MAX_EXCERPTS, SEARCH_LIMIT, SEARCH_RATE, PAGE_SIZE, POPULAR_MAX_WEEKS, POPULAR_WEEKS, PREVIEW_CSP, RENDER_CSP, renderCsp,
   githubSignIn,
   publicOrigin,
   sso,
@@ -1062,10 +1062,9 @@ const handlers = {
   // or ignore it. Only the short first line is JSON, so raw uploads stay byte-exact.
   async publish(c, params) {
     c.user();
-    const maxHeader = 65536;
-    const input = await c.body(maxHeader + 1);
+    const input = await c.body(MAX_PUBLISH_LINE_BYTES + 1);
     const at = input.indexOf(10);
-    if (at < 0 || at > maxHeader) throw new ApiError(400, 'start with a JSON metadata line of up to 64 KB');
+    if (at < 0 || at > MAX_PUBLISH_LINE_BYTES) throw new ApiError(400, 'start with a JSON metadata line of up to 64 KB');
     const { kind, made, category } = await c.jsonBody(input.subarray(0, at));
     const bytes = input.subarray(at + 1);
     if (bytes.length > MAX_BODY_BYTES) throw new ApiError(413, 'upload exceeds the server size limit');

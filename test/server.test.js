@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { ACTIVE, PURGED, TRASHED } from '../src/lifecycle.js';
 import { accountPage } from '../src/pages.js';
-import { SEARCH_RATE } from '../src/config.js';
+import { MAX_BODY_BYTES, MAX_PUBLISH_LINE_BYTES, SEARCH_RATE, setUploadLimits } from '../src/config.js';
 import { ROUTES, makeServer, searchLimiter, searchLog } from '../src/server.js';
 import { SKILLS, SKILLS_REPO, examples } from '../src/examples.js';
 import { normalizeTag } from '../src/store.js';
@@ -3092,6 +3092,22 @@ test('how a page was made: its publisher says, readers see it, and "Make it my o
   assert.match(copied(await open('/pages/made/note.md')), /It was made with Claude Haiku 4\.5\./);
   assert.doesNotMatch(await open('/pages/made/note.md?preview=1'), /remix-prompt/);
 
+});
+
+test('publishing limits the metadata line separately from the exact bytes of the page', async (t) => {
+  const original = MAX_BODY_BYTES;
+  t.after(() => setUploadLimits({ body: original }));
+  setUploadLimits({ body: 128 });
+  const line = JSON.stringify({ kind: 'page', made: { prompt: 'Exact fit' } }).padEnd(MAX_PUBLISH_LINE_BYTES);
+  const page = '<title>Boundary</title>'.padEnd(128);
+  const send = (header, text) => req('PUT', '/api/publish/boundary.html', { body: header + '\n' + text, token: admin });
+  assert.equal((await send(line, page))[0], 201);
+  assert.equal((await send(line.trim(), page + 'x'))[0], 413);
+  assert.equal((await send(line + ' ', 'short'))[0], 400);
+  assert.equal((await put('plain.html', page + 'x'))[0], 413);
+  const saved = store.find('boundary.html');
+  assert.equal(saved.latest_version, 1);
+  assert.equal(store.version(saved, 1).toString(), page);
 });
 
 test('upgrades preserve shared boards, untouched layouts and older category choices', async () => {

@@ -9,7 +9,7 @@
 import './files.generated.js'; // first: the package's own files, before anything reads them
 import { Readable } from 'node:stream';
 import { DurableObject } from 'cloudflare:workers';
-import { setGitHubSignIn, setPublicUrl, setSso, setUploadLimits } from '../src/config.js';
+import { MAX_PUBLISH_LINE_BYTES, setGitHubSignIn, setPublicUrl, setSso, setUploadLimits } from '../src/config.js';
 import { handleRequest } from '../src/server.js';
 import { readBody } from './body.js';
 import { cloudflareRooms } from './rooms.js';
@@ -37,7 +37,9 @@ export class HtmlServer extends DurableObject {
     const room = this.rooms.upgrade(request);
     if (room) return room;
     const url = new URL(request.url);
-    const body = await readBody(request, ROW_LIMIT);
+    // The publish handler limits metadata separately. Only the version goes in the row.
+    const extra = url.pathname.startsWith('/api/publish/') ? MAX_PUBLISH_LINE_BYTES + 1 : 0;
+    const body = await readBody(request, ROW_LIMIT + extra);
     if (!body) return Response.json({ error: TOO_BIG }, { status: 413 });
     const req = Readable.from(body.length ? [body] : []);
     Object.assign(req, {
