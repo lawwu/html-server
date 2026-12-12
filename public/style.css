@@ -605,6 +605,14 @@ details[open] > summary > .chev { rotate: 90deg; }
 .move-buttons { display:flex; justify-content:flex-end; gap:.7rem; }
 .move-error { color:#b42318; }
 /* Upload (public/upload.js): the dialog, and the whole page while files are dragged over it. */
+.upload-dialog { padding: 0; max-height: calc(100dvh - 2rem); overflow: hidden; }
+.upload-dialog form { display: flex; flex-direction: column; max-height: min(52rem, calc(100dvh - 2.25rem)); }
+.upload-fields { padding: 1.25rem 1.5rem .5rem; overflow-y: auto; overscroll-behavior: contain; }
+.upload-fields h2 { margin: 0; }
+.upload-actions { flex: none; border-top: 1px solid var(--line); background: var(--card); padding: .85rem 1.5rem; max-height: 40dvh; overflow-y: auto; }
+.upload-actions .upload-status, .upload-actions [data-retry] { margin: 0 0 .65rem; overflow-wrap: anywhere; }
+.upload-actions button { min-height: 2.6rem; padding-inline: 1rem; }
+.upload-actions [type=submit]:enabled { background: var(--fg); color: var(--bg); }
 .upload-dialog .drop-zone { margin: 1rem 0; padding: .9rem 1rem; border: 2px dashed var(--line); border-radius: 10px; text-align: center; }
 .upload-dialog .drop-zone p { margin: .2rem 0; }
 .upload-dialog .drop-zone button { font-weight: 600; color: var(--accent); }
@@ -616,8 +624,9 @@ details[open] > summary > .chev { rotate: 90deg; }
 .upload-dialog .upload-list input { width: 100%; margin: 0; padding: .35rem .55rem; }
 .upload-list .meta { margin: 0; }
 .upload-list .ghost { border-color: transparent; color: var(--mute); padding: .1rem .55rem; }
-.upload-out { grid-column: 1 / -1; font-size: 13px; overflow-wrap: anywhere; }
-.upload-out:empty { display: none; }
+.upload-plan, .upload-out { grid-column: 1 / -1; font-size: 14px; overflow-wrap: anywhere; }
+.upload-plan { color: var(--fg); font-weight: 600; }
+.upload-plan:empty, .upload-out:empty { display: none; }
 .upload-status { margin: .5rem 0 0; font-size: 14px; color: var(--mute); }
 .upload-status:empty { display: none; }
 .upload-out.err, .upload-list .skip .meta, .upload-status.err { color: #b42318; }
@@ -625,6 +634,17 @@ details[open] > summary > .chev { rotate: 90deg; }
 .upload-dialog .upload-team { display: grid; gap: .6rem; }
 .upload-dialog .upload-team[hidden] { display: none; }
 .upload-dialog .upload-private input, .upload-dialog .upload-team [type="checkbox"] { display: inline; width: auto; flex: none; margin: .25rem 0 0; accent-color: var(--accent); }
+@media (max-width: 480px) {
+  .upload-fields, .upload-actions { padding: .85rem 1rem; }
+  .upload-fields { padding-bottom: .15rem; }
+  .upload-dialog .drop-zone { padding: .5rem; margin: .75rem 0; }
+  .upload-dialog label { margin: .75rem 0; }
+  .upload-dialog .upload-team label { margin: .2rem 0; }
+  .upload-dialog select { max-width: 100%; }
+  .upload-list li { grid-template-columns: minmax(0, 1fr) auto; }
+  .upload-list .ghost { grid-column: 2; grid-row: 1; min-width: 2.3rem; min-height: 2.3rem; }
+  .upload-list .meta { grid-column: 1 / -1; }
+}
 .dropping::after { content: "Drop files to upload"; position: fixed; inset: .75rem; z-index: 10; display: grid; place-items: center;
   border: 3px dashed var(--accent); border-radius: 16px; background: color-mix(in srgb, var(--bg) 88%, transparent);
   color: var(--fg); font: 600 1.4rem var(--head-font); pointer-events: none; }

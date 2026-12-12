@@ -2,14 +2,24 @@
 
 ## The browser
 
-Press **Upload** on the home page, or drop files anywhere on it: HTML
-pages, Markdown notes and notebooks, and the images and PDFs notes embed. Pick a folder (on
-a folder's own page it starts there), add a version note, and tick **Private** if a page
-should be. A file you already have becomes a new version. Each name comes from its file,
-with spaces as dashes (`Trip Plan.html` becomes `Trip-Plan.html`), and can be changed before
-uploading. The first time, paste your token; the browser keeps it for this site, as it does
-for comments, until you press **Sign out** in the top bar. Nothing to install, so it suits a server running in [Docker](docker.md) or on
-[Cloudflare](cloudflare.md). Use **Publish a folder** to upload one prebuilt static site as a single version. Use `sync` to keep a collection of separate pages in step with a local folder.
+Press **Upload** or drop files onto the home page. Choose HTML pages, Markdown
+notes, notebooks, images or PDFs. **Publish a folder** uploads a prebuilt static
+site as one version. To keep separate pages in sync with a local folder, use `sync`.
+
+Sign in or paste your token. The browser saves a successful sign-in for this site
+until you sign out. Each page shows its full path, whether it will be new or add
+a version, and who can read it. Spaces become dashes. Change the name, folder
+or sharing settings to update the preview. Existing pages keep their visibility
+by default. New pages inherit the folder's default.
+
+Images and PDFs keep their file names and are replaced in place. The audience
+shown for each file reflects the pages that already reference it. When you upload
+both, the files go first. A new page can also grant its readers access to the
+files it embeds.
+
+If the version or audience changes before a file is saved, review its updated row
+and choose **Upload** again. Successes stay in the list with links to the saved
+revision and its review. Only unfinished files are sent again.
 
 ## The CLI
 

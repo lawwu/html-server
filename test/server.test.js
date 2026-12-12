@@ -3222,3 +3222,63 @@ test('hearts: one each on any page you may read, counted for everyone, and a sor
   assert.deepEqual((await heart('hearts/loved.html', fan, 'DELETE'))[1], { slug: 'hearts/loved.html', hearts: 1, hearted_by_you: false });
   assert.deepEqual((await heart('hearts/loved.html', fan, 'DELETE'))[1].hearts, 1);
 });
+
+test('upload planning is read-only and guards the page identity, version, audience and uploader', async () => {
+  const url = '/api/upload-plan', files = [{ kind: 'page', path: 'quarterly.html' }];
+  const plan = async (query = '') => (await req('POST', url + query, { token: admin, body: JSON.stringify({ files }) }))[1].results[0];
+  const upload = (check, query = '', who = admin) => fetch(base + '/api/artifacts/quarterly.html' + query, {
+    method: 'PUT', headers: { Authorization: 'Bearer ' + who, 'X-Upload-Plan': check }, body: '<p>Previewed</p>',
+  });
+  assert.equal((await req('POST', url, { body: JSON.stringify({ files }) }))[0], 401);
+  assert.equal((await req('POST', url, { token: admin, body: '{"files":[]}' }))[0], 400);
+  const first = await plan();
+  assert.deepEqual([first.path, first.kind, first.base, first.next_version, first.visibility], ['quarterly.html', 'page', 0, 1, 'public']);
+  assert.equal(store.find(first.path), undefined);
+  const other = store.createUser('planner');
+  assert.equal((await upload(first.check, '', other)).status, 409);
+  assert.equal((await upload(first.check, '?visibility=private')).status, 409);
+  assert.equal((await upload(first.check)).status, 201);
+  assert.equal((await upload(first.check)).status, 409);
+  const update = await plan();
+  assert.deepEqual([update.base, update.next_version], [1, 2]);
+  await req('POST', '/api/artifacts/quarterly.html/visibility?to=private', { token: admin });
+  assert.equal((await upload(update.check)).status, 409);
+  const secret = await plan();
+  assert.deepEqual([secret.base, secret.visibility], [1, 'private']);
+  assert.equal((await upload(secret.check)).status, 200);
+  const stale = await plan();
+  await put('quarterly.html', '<p>Concurrent revision</p>');
+  assert.equal((await upload(stale.check)).status, 409);
+  assert.equal(store.find('quarterly.html').latest_version, 3);
+  const mixed = { files: [...files, null, { kind: 'bundle', path: 'manual.md' }, { kind: 'page', path: 'manual/report' }] };
+  const [, batch] = await req('POST', url, { token: other, body: JSON.stringify(mixed) });
+  assert.deepEqual(batch.results.map((r) => r.status), [409, 400, 400, 400]);
+  assert.doesNotMatch(JSON.stringify(batch), /admin|private|Previewed/);
+});
+
+test('upload checks track folder ownership and referenced asset visibility even before creation', async () => {
+  const owner = store.userForToken(admin), path = 'reports/summary.html';
+  const first = store.planUpload(owner.id, { kind: 'bundle', path });
+  store.createTeam(owner, 'editors');
+  store.setTeamMember(owner, 'editors', owner.name);
+  store.setFolderTeam(owner, 'reports', 'editors', { teamOnly: true });
+  const plan = store.planUpload(owner.id, { kind: 'bundle', path });
+  assert.deepEqual([plan.visibility, plan.team], ['team', 'editors']);
+  const bundle = new Map([['index.html', Buffer.from('Hello')]]);
+  const write = (uploadCheck) => store.putVersion(owner.id, path, bundle.get('index.html'), { bundle, uploadCheck });
+  assert.throws(() => write(first.check), { status: 409 });
+  assert.equal(store.find(path), undefined);
+  assert.equal(write(plan.check).visibility, 'team');
+  const file = { kind: 'asset', path: 'My File.png' };
+  const asset = () => store.planUpload(owner.id, file);
+  const original = asset();
+  assert.deepEqual([original.visibility, original.replace, original.path], ['private', false, 'My-File.png']);
+  await put('attachment.md', '# Chart\n\n![graph](/assets/My-File.png)');
+  const linked = asset();
+  assert.equal(linked.visibility, 'public');
+  assert.throws(() => store.putAsset(owner.id, file.path, PNG, original.check), { status: 409 });
+  assert.equal(store.asset(file.path), null);
+  store.putAsset(owner.id, file.path, PNG, linked.check);
+  assert.equal(asset().replace, true);
+  assert.throws(() => store.putAsset(owner.id, file.path, PNG, linked.check), { status: 409 });
+});

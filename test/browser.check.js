@@ -1134,12 +1134,14 @@ test('upload: choose files, sign in, publish, fix a refused name, and drop more'
   await row.locator('input').fill('plan');
   await dialog.getByLabel('Folder for pages').fill('trips');
   await dialog.getByRole('checkbox', { name: /Private/ }).check();
-  await dialog.getByRole('button', { name: 'Upload', exact: true }).click();
   await row.getByText(/needs its file extension/).waitFor();
+  assert.equal(await dialog.locator('[type=submit]').isDisabled(), true);
   await row.locator('input').fill('plan.md');
   await dialog.getByRole('button', { name: 'Upload', exact: true }).click();
   await dialog.getByText('Uploaded 1.').waitFor();
-  const href = await row.getByRole('link').getAttribute('href');
+  const href = await row.getByRole('link', { name: 'Open trips/plan.md' }).getAttribute('href');
+  assert.match(href, /\?v=1$/);
+  assert.equal(await row.getByRole('link', { name: 'Review' }).getAttribute('href'), '/review/trips/plan.md?v=1');
   assert.match(href, /^\/v\//); // a private page opens by its share link: a new tab sends no token
   assert.equal((await fetch(base + '/trips/plan.md')).status, 404);
   assert.equal((await fetch(base + href)).status, 200);
@@ -1886,4 +1888,80 @@ test('Trash opens from the account menu and restores a private page after paging
   const after = store.describe(name, id);
   assert.deepEqual([after.visibility, after.versions, after.share_url], ['private', before.versions, before.share_url]);
   assert.equal(store.comments(name, id)[0].body, 'On version one');
+});
+
+test('upload previews follow path, folder and sharing and require review of a concurrent change', async () => {
+  const owner = store.userForToken(token).id, name = 'quarterly-1.html';
+  const put = (n) => store.putVersion(owner, name, Buffer.from('<title>Quarterly ' + n + '</title>'));
+  put(1);
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.addInitScript((t) => { if (window === window.top) localStorage.setItem('artifact_token', t); }, token);
+  await page.goto(base + '/');
+  await drop([[name, '<title>From mobile</title>']]);
+  const d = page.locator('.upload-dialog'), folder = d.getByLabel('Folder for pages');
+  const preview = (text) => d.locator('.upload-plan', { hasText: text }).waitFor();
+  const submit = d.locator('button[type=submit]');
+  await preview(name + ' · Update v1 → v2 · Public');
+  assert.equal(await submit.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    return r.bottom <= innerHeight && document.elementFromPoint(r.left + 10, r.top + 10) === el;
+  }), true);
+  await folder.fill('briefs');
+  await preview('briefs/' + name + ' · New page · Public');
+  await d.locator('[name=private]').check();
+  await preview('briefs/' + name + ' · New page · Private');
+  await folder.fill('');
+  await d.locator('[name=private]').uncheck();
+  await preview(name + ' · Update v1 → v2 · Public');
+  put(2);
+  await submit.click();
+  await preview(name + ' · Update v2 → v3 · Public');
+  await d.getByText(/Destination changed/).waitFor();
+  assert.equal(store.find(name).title, 'Quarterly 2');
+  store.setVisibility(owner, name, 'private');
+  await submit.click();
+  await preview(name + ' · Update v2 → v3 · Private');
+  assert.equal(store.find(name).title, 'Quarterly 2');
+  await submit.click();
+  await d.getByRole('link', { name: 'Open ' + name }).waitFor();
+  assert.equal(await d.getByRole('link', { name: 'Review' }).getAttribute('href'), '/review/' + name + '?v=3');
+  assert.equal(store.find(name).title, 'From mobile');
+  assert.equal(store.find(name).visibility, 'private');
+  assert.equal(await d.evaluate((el) => el.scrollWidth <= el.clientWidth), true);
+});
+
+test('two upload rows cannot silently publish to the same name', async () => {
+  await page.addInitScript((t) => { if (window === window.top) localStorage.setItem('artifact_token', t); }, token);
+  await page.goto(base + '/');
+  await drop([['Plan a.md', '# First'], ['Plan-a.md', '# Second']]);
+  const d = page.locator('.upload-dialog');
+  await d.getByText(/Two files have this destination/).first().waitFor();
+  assert.equal(await d.locator('[type=submit]').isDisabled(), true);
+  await d.getByLabel('Name for Plan-a.md').fill('Plan-b.md');
+  await d.getByText('Plan-b.md · New page · Public').waitFor();
+  assert.equal(await d.locator('[type=submit]').isEnabled(), true);
+});
+
+test('a delayed upload preview cannot replace a new name and an unavailable check can be retried', async () => {
+  await deferReads(['/api/upload-plan']);
+  await page.addInitScript((t) => { if (window === window.top) localStorage.setItem('artifact_token', t); }, token);
+  await page.goto(base + '/');
+  await drop([['earlier.html', '<h1>Retained</h1>']]);
+  const d = page.locator('.upload-dialog'), submit = d.locator('[type=submit]');
+  await page.waitForFunction(() => testReads.length === 1);
+  assert.equal(await submit.isDisabled(), true);
+  await d.getByLabel('Name for earlier.html').fill('later.html');
+  await page.waitForFunction(() => testReads.length === 2);
+  await page.evaluate(() => testReads[1].fail());
+  await d.getByText('Check destinations again').click();
+  await page.waitForFunction(() => testReads.length === 3);
+  const plan = (path) => store.planUpload(store.userForToken(token).id, { path, kind: 'page' });
+  await page.evaluate((r) => testReads[2].respond(JSON.stringify({ results: [r] })), plan('later.html'));
+  await d.getByText('later.html · New page · Public').waitFor();
+  await page.evaluate((r) => testReads[0].respond(JSON.stringify({ results: [r] })), plan('earlier.html'));
+  assert.equal(await d.locator('.upload-plan').textContent(), 'later.html · New page · Public');
+  await submit.click();
+  await d.getByText('Uploaded 1.').waitFor();
+  assert.equal(store.find('earlier.html'), undefined);
+  assert.equal(store.find('later.html').latest_version, 1);
 });

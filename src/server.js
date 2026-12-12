@@ -37,6 +37,7 @@ const CID = '(?<cid>\\d+)';
 // with no description stay off the page. The bare /<slug> page route matches last.
 export const ROUTES = [
   ['GET', '/(?<folder>[\\p{L}\\p{N}][\\p{L}\\p{N}\\p{M}_./-]*)/', 'folder', 'anyone*', 'Folder contents, subfolders, and scoped search. `?recursive=1` includes descendants'],
+  ['POST', '/api/upload-plan', 'uploadPlan', 'token', 'Preview up to 100 destinations with the upload sharing options and JSON `{"files":[{"kind":"page","path":"report.html"}]}`. Use kind page, bundle or asset. Send each returned check as `X-Upload-Plan` on its PUT to reject a changed destination, version or audience'],
   ['PUT', `/api/publish/${SLUG}`, 'publish', 'token', 'Publish with attribution and category in one transaction. First line JSON {kind: "page", "bundle" or "content", made?, category?}, then LF and the ordinary upload body'],
   ['POST', `/api/publish/${SLUG}`, 'publish', 'token', 'Same as PUT /api/publish, requiring a new name'],
   ['PUT', `/api/bundles/${SLUG}`, 'putBundle', 'token', 'Publish a static folder as one version. Send JSON with a files array of relative path and base64 pairs, including index.html. Accepts the same options as a page upload'],
@@ -840,7 +841,7 @@ const handlers = {
   /** The site's icon (public/favicon.svg), at the path every browser asks for, so pages need no <link> for it. */
   favicon(c) { c.send(200, 'image/svg+xml', fileBytes('public/favicon.svg'), { 'Cache-Control': 'public, max-age=86400', 'X-Content-Type-Options': 'nosniff' }); },
   notFound(c) { c.send(404, 'application/json', `${JSON.stringify({ error: 'not found' })}\n`, { 'Cache-Control': 'public, max-age=86400' }); },
-  async putAsset(c, { slug }) { const u = c.user(); c.json(200, c.store.putAsset(u.id, slug, await c.body())); },
+  async putAsset(c, { slug }) { const u = c.user(); c.json(200, c.store.putAsset(u.id, slug, await c.body(), c.req.headers['x-upload-plan'])); },
   deleteAsset(c, { slug }) { c.store.deleteAsset(c.user().id, slug); c.json(200, { deleted: slug }); },
   search(c) {
     // Counted before any work is done: a signed-in caller by who they are, anyone else by address.
@@ -1044,6 +1045,18 @@ const handlers = {
   },
 
   // --- writes, owner only ---
+  async uploadPlan(c) {
+    const user = c.user(), { files } = await c.jsonBody();
+    if (!Array.isArray(files) || !files.length || files.length > 100) throw new ApiError(400, 'supply 1 to 100 files');
+    const options = c.uploadAccess();
+    c.json(200, { results: files.map((file) => {
+      try { return c.store.planUpload(user.id, file ?? {}, options); }
+      catch (e) {
+        if (!e.status) throw e;
+        return { status: e.status, error: e.message };
+      }
+    }) });
+  },
   // A separate route ensures an older server cannot mistake metadata for a page
   // or ignore it. Only the short first line is JSON, so raw uploads stay byte-exact.
   async publish(c, params) {
@@ -1071,6 +1084,7 @@ const handlers = {
     const h = c.req.headers;
     const res = c.store.putVersion(u.id, slug, doc, {
       bundle,
+      uploadCheck: h['x-upload-plan'],
       ...metadata,
       title: c.query.get('title') || h['x-title'],
       note: c.query.get('note') || h['x-note'] || '',

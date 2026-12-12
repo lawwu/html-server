@@ -1622,15 +1622,7 @@ export class Store {
   }
 
   // --- writes ----------------------------------------------------------------------
-  /**
-   * Add a version to the page of exactly this name, or create it. A name that is new but
-   * already finds another page (a different case or extension, a note's file name or alias)
-   * is refused with a "did you mean": that's almost always the page the uploader meant.
-   * `base`: the version the uploader started from; refuse if someone has added one since.
-   * `renameFrom`: the uploader's page that this is, renamed in case only (sync sends it).
-   * `create`: refuse if a page of this name exists (duplicate or typed-page creation).
-   */
-  putVersion(userId, slug, doc, { title, note = '', visibility, team, newVisibility, base, source, nameKey, path, renameFrom, basePath, bundle, restoreFilesFrom, typePin, draft, okf, create = false, made, category: choice } = {}) {
+  #uploadAddress(slug, { visibility, newVisibility }) {
     validatePath(slug);
     if (this.oldAddress(slug)) throw new ApiError(409, 'this address has moved; fetch the current page address before publishing');
     if (visibility != null && !VISIBILITIES.includes(visibility)) {
@@ -1639,6 +1631,86 @@ export class Store {
     if (newVisibility != null && !['private', 'team-or-private'].includes(newVisibility)) {
       throw new ApiError(400, 'new_visibility must be private or team-or-private');
     }
+  }
+
+  // Publishing and previewing a destination must use the same name resolution,
+  // permissions, team defaults, visibility transitions and version checks.
+  #destination(userId, slug, a, { visibility, newVisibility, team, base, create }) {
+    // Create-only callers require a new page, even when the user owns the existing one.
+    if (a && create) throw new ApiError(409, `'${slug}' already exists; pick another name`);
+    if (a && !this.canEdit(a, userId)) { // someone else's: say whose only if this user can see the page
+      throw new ApiError(409, `'${slug}' is taken${this.sees(a, userId) ? ` by ${a.owner}` : ''}; pick another file name`);
+    }
+    const near = a ? null : slug.includes('/') ? this.address(slug) : this.pick(slug, (x) => x.state === ACTIVE && this.sees(x, userId));
+    if (near) {
+      throw new ApiError(409, `no page is named '${slug}', but '${near.slug}' answers to that name: did you mean '${near.slug}'? `
+        + 'Upload to that name to add a version, or pick another name for a new page');
+    }
+    if (a && a.owner_id !== userId && visibility != null && visibility !== a.visibility) {
+      throw new ApiError(403, `only ${a.owner} can change the visibility of '${slug}'`);
+    }
+    // A new page in a team's folder is that team's to make, and starts as its page.
+    const home = a ? null : this.folderTeam(slug);
+    if (home && !this.teamIds(userId).has(home.team_id)) {
+      throw new ApiError(403, `'${home.path}/' is the ${home.team} team's folder: only its members add pages there`);
+    }
+    // The team is the owner's to set, to one they're in ('' for none); kept when not given.
+    let teamId = a ? a.team_id : home?.team_id ?? null;
+    let teamName = a ? a.team : home?.team ?? null;
+    if (team != null && a && a.owner_id !== userId) {
+      if (String(team).trim().toLowerCase() !== (a.team ?? '')) throw new ApiError(403, `only ${a.owner} can change the team of '${slug}'`);
+    } else if (team != null) {
+      const selected = String(team).trim() === '' ? null : this.#memberTeam(userId, team);
+      teamId = selected?.id ?? null;
+      teamName = selected?.name ?? null;
+    }
+    let vis = visibility ?? a?.visibility ?? (home?.team_only ? 'team' : DEFAULT_VISIBILITY);
+    if (!a && newVisibility != null) vis = newVisibility === 'team-or-private' && teamId != null ? 'team' : 'private';
+    if (vis === 'team' && teamId == null) {
+      if (visibility === 'team') throw new ApiError(400, `say which team may read '${slug}': ?team=NAME (X-Team), one you're in`);
+      vis = 'private'; // it was its team's alone, and now has none
+    }
+    if (base != null && a && a.latest_version !== base) {
+      throw new ApiError(409, `'${slug}' is at v${a.latest_version} now, but you started from v${base}; `
+        + `see what changed (diff ${base} ${a.latest_version}) and upload again`);
+    }
+    const state = transition(a ? a.state : NONE, a ? 'update' : 'create');
+    return { state, vis, teamId, teamName };
+  }
+
+  #uploadCheck(...parts) {
+    return createHmac('sha256', this.visitorSecret).update(JSON.stringify(['upload', ...parts])).digest('base64url');
+  }
+
+  #pagePlan(userId, slug, kind, a, { vis, teamId, teamName }) {
+    const base = a?.latest_version ?? 0;
+    return {
+      path: slug, kind, base, next_version: base + 1, visibility: vis, team: teamName,
+      check: this.#uploadCheck(userId, kind, slug, a?.id, a?.created_at, base, a?.visibility, a?.team_id, vis, teamId, teamName),
+    };
+  }
+
+  /** Read only. The check is a precondition, never a substitute for authorization. */
+  planUpload(userId, { kind, path } = {}, options = {}) {
+    if (typeof path !== 'string') throw new ApiError(400, 'a file needs a path');
+    if (kind === 'asset') return this.#assetPlan(userId, this.#assetDestination(userId, path));
+    if (kind !== 'page' && kind !== 'bundle') throw new ApiError(400, 'kind must be page, bundle or asset');
+    if (kind === 'bundle' && !/\.html?$/i.test(path)) throw new ApiError(400, 'give the folder an HTML page name ending in .html');
+    this.#uploadAddress(path, options);
+    const a = this.one(`${SELECT} WHERE a.slug = ?`, path);
+    return this.#pagePlan(userId, path, kind, a, this.#destination(userId, path, a, options));
+  }
+
+  /**
+   * Add a version to the page of exactly this name, or create it. A name that is new but
+   * already finds another page (a different case or extension, a note's file name or alias)
+   * is refused with a "did you mean": that's almost always the page the uploader meant.
+   * `base`: the version the uploader started from; refuse if someone has added one since.
+   * `renameFrom`: the uploader's page that this is, renamed in case only (sync sends it).
+   * `create`: refuse if a page of this name exists (duplicate or typed-page creation).
+   */
+  putVersion(userId, slug, doc, { title, note = '', visibility, team, newVisibility, base, source, nameKey, path, renameFrom, basePath, bundle, restoreFilesFrom, typePin, draft, okf, create = false, uploadCheck, made, category: choice } = {}) {
+    this.#uploadAddress(slug, { visibility, newVisibility });
     const text = Buffer.from(doc).toString('utf8');
     const t = now();
     this.tx(() => {
@@ -1653,42 +1725,11 @@ export class Store {
         this.run('UPDATE artifacts SET slug = ? WHERE id = ?', slug, old.id);
         a = this.one(`${SELECT} WHERE a.slug = ?`, slug);
       }
-      // Create-only callers require a new page, even when the user owns the existing one.
-      if (a && create) throw new ApiError(409, `'${slug}' already exists; pick another name`);
-      if (a && !this.canEdit(a, userId)) { // someone else's: say whose only if this user can see the page
-        throw new ApiError(409, `'${slug}' is taken${this.sees(a, userId) ? ` by ${a.owner}` : ''}; pick another file name`);
+      const destination = this.#destination(userId, slug, a, { visibility, newVisibility, team, base, create });
+      if (uploadCheck != null && this.#pagePlan(userId, slug, bundle ? 'bundle' : 'page', a, destination).check !== uploadCheck) {
+        throw new ApiError(409, 'the destination, version or audience changed. Review this file before uploading again');
       }
-      const near = a ? null : slug.includes('/') ? this.address(slug) : this.pick(slug, (x) => x.state === ACTIVE && this.sees(x, userId));
-      if (near) {
-        throw new ApiError(409, `no page is named '${slug}', but '${near.slug}' answers to that name: did you mean '${near.slug}'? `
-          + 'Upload to that name to add a version, or pick another name for a new page');
-      }
-      if (a && a.owner_id !== userId && visibility != null && visibility !== a.visibility) {
-        throw new ApiError(403, `only ${a.owner} can change the visibility of '${slug}'`);
-      }
-      // A new page in a team's folder is that team's to make, and starts as its page.
-      const home = a ? null : this.folderTeam(slug);
-      if (home && !this.teamIds(userId).has(home.team_id)) {
-        throw new ApiError(403, `'${home.path}/' is the ${home.team} team's folder: only its members add pages there`);
-      }
-      // The team is the owner's to set, to one they're in ('' for none); kept when not given.
-      let teamId = a ? a.team_id : home?.team_id ?? null;
-      if (team != null && a && a.owner_id !== userId) {
-        if (String(team).trim().toLowerCase() !== (a.team ?? '')) throw new ApiError(403, `only ${a.owner} can change the team of '${slug}'`);
-      } else if (team != null) {
-        teamId = String(team).trim() === '' ? null : this.#memberTeam(userId, team).id;
-      }
-      let vis = visibility ?? a?.visibility ?? (home?.team_only ? 'team' : DEFAULT_VISIBILITY);
-      if (!a && newVisibility != null) vis = newVisibility === 'team-or-private' && teamId != null ? 'team' : 'private';
-      if (vis === 'team' && teamId == null) {
-        if (visibility === 'team') throw new ApiError(400, `say which team may read '${slug}': ?team=NAME (X-Team), one you're in`);
-        vis = 'private'; // it was its team's alone, and now has none
-      }
-      if (base != null && a && a.latest_version !== base) {
-        throw new ApiError(409, `'${slug}' is at v${a.latest_version} now, but you started from v${base}; `
-          + `see what changed (diff ${base} ${a.latest_version}) and upload again`);
-      }
-      const state = transition(a ? a.state : NONE, a ? 'update' : 'create');
+      const { vis, teamId, state } = destination;
       const authoredPath = basePath || (source && a?.source === source && a.path === path ? this.versionBase(a) : slug.includes('/') ? slug : path ?? a?.path ?? slug);
       const meta = pageMeta(slug, text, { path: authoredPath, root: publishedRoot(authoredPath, path ?? a?.path) });
       const { title: htmlTitle, body, description, category } = meta;
@@ -2621,18 +2662,41 @@ export class Store {
   }
 
   // --- assets: images and PDFs that notes embed ---------------------------------------
-  /** Store (or replace) an asset by file name. Names follow notes' rule: "My Photo.png" → "My-Photo.png". */
-  putAsset(userId, name, data) {
+  #assetDestination(userId, name) {
     const ext = (name.match(/\.([a-z0-9]+)$/i)?.[1] || '').toLowerCase();
     if (!ASSET_TYPES[ext]) throw new ApiError(400, `assets must be one of: ${Object.keys(ASSET_TYPES).join(', ')}`);
-    if (!data.length || data.length > MAX_ASSET_BYTES) throw new ApiError(413, `an asset must be 1 byte to ${MAX_ASSET_BYTES / 1024 / 1024} MB`);
     const clean = name.trim().replace(/\s+/g, '-');
     if (!SLUG_RE.test(clean)) throw new ApiError(400, 'asset names must be file names (letters, digits, . _ -)');
-    const old = this.one('SELECT id, owner_id FROM assets WHERE name = ?', clean);
+    const old = this.one('SELECT id, owner_id, sha256, updated_at FROM assets WHERE name = ?', clean);
     if (old && old.owner_id !== userId) throw new ApiError(409, `'${clean}' belongs to someone else`);
+    return { clean, old, ext };
+  }
+
+  #assetPlan(userId, { clean, old }) {
+    // A note can refer to a file before it is uploaded. Its grant already counts.
+    const grants = this.all('SELECT DISTINCT a.visibility, t.name AS team FROM asset_grants r'
+      + ' JOIN artifacts a ON a.id = r.artifact_id LEFT JOIN teams t ON t.id = a.team_id'
+      + ' WHERE a.owner_id = ? AND a.state = ? AND r.name = ? ORDER BY a.visibility, t.name', userId, ACTIVE, clean);
+    const teams = grants.filter((g) => g.visibility === 'team').map((g) => g.team);
+    const visibility = grants.some((g) => g.visibility === 'public') ? 'public' : teams.length ? 'team' : 'private';
+    return { kind: 'asset', path: clean, replace: !!old, visibility, teams,
+      check: this.#uploadCheck(userId, 'asset', clean, old?.id, old?.sha256, old?.updated_at, grants) };
+  }
+
+  /** Store (or replace) an asset by file name. */
+  putAsset(userId, name, data, uploadCheck) {
+    if (!data.length || data.length > MAX_ASSET_BYTES) throw new ApiError(413, `an asset must be 1 byte to ${MAX_ASSET_BYTES / 1024 / 1024} MB`);
     const sha = createHash('sha256').update(data).digest('hex');
-    if (old) this.run('UPDATE assets SET data = ?, sha256 = ?, size = ?, mime = ?, updated_at = ? WHERE id = ?', data, sha, data.length, ASSET_TYPES[ext], now(), old.id);
-    else this.run('INSERT INTO assets (name, mime, data, sha256, size, owner_id, updated_at) VALUES (?,?,?,?,?,?,?)', clean, ASSET_TYPES[ext], data, sha, data.length, userId, now());
+    const clean = this.tx(() => {
+      const target = this.#assetDestination(userId, name);
+      if (uploadCheck != null && this.#assetPlan(userId, target).check !== uploadCheck) {
+        throw new ApiError(409, 'the asset or its audience changed. Review this file before uploading again');
+      }
+      const { old, clean, ext } = target;
+      if (old) this.run('UPDATE assets SET data = ?, sha256 = ?, size = ?, mime = ?, updated_at = ? WHERE id = ?', data, sha, data.length, ASSET_TYPES[ext], now(), old.id);
+      else this.run('INSERT INTO assets (name, mime, data, sha256, size, owner_id, updated_at) VALUES (?,?,?,?,?,?,?)', clean, ASSET_TYPES[ext], data, sha, data.length, userId, now());
+      return clean;
+    });
     this.changed();
     return assetInfo(this.asset(clean, { data: false }));
   }
