@@ -3094,6 +3094,36 @@ test('how a page was made: its publisher says, readers see it, and "Make it my o
 
 });
 
+test('upgrades preserve shared boards, untouched layouts and older category choices', async () => {
+  const user = store.userForToken(admin);
+  const board = 'older-board.html', untouched = 'untouched.html';
+  await put(board, '<title>Board</title>');
+  await put(untouched, '<title>Untouched</title>');
+  store.setPageData(board, user.id, 'shared', 'el/old', { x: 42 });
+  store.setPageData(untouched, user.id, 'mine', 'zoom', 2);
+  store.tagPages(user.id, [board], { add: ['notes', 'home', 'work'] });
+  store.setSetting('site_categories', JSON.stringify([{ name: 'work' }, { name: 'home' }]));
+  store.run("DELETE FROM meta WHERE key = 'category_index'");
+  store.db.exec('ALTER TABLE artifacts DROP COLUMN shared_initialized');
+  store.db.exec('ALTER TABLE artifacts DROP COLUMN data_rev_floor');
+  store.close();
+  store = db.open();
+
+  const snapshot = (slug) => store.pageData(slug, user.id, 'shared', { snapshot: true });
+  assert.equal(snapshot(board).initialized, true);
+  assert.deepEqual(snapshot(board).items[0].value, { x: 42 });
+  assert.equal(snapshot(untouched).initialized, false);
+  assert.equal(store.describe(board, user.id).category, 'home');
+  assert.deepEqual(store.describe(board, user.id).tags, ['home', 'notes', 'work']);
+  store.setCategory(user.id, board, 'work');
+  store.deletePageData(board, user.id, 'shared');
+  store.close();
+  store = db.open();
+  assert.deepEqual(snapshot(board), { items: [], initialized: true });
+  assert.ok(store.setPageData(board, user.id, 'shared', 'el/old', { x: 30 }).rev > 1);
+  assert.deepEqual(store.describe(board, user.id).tags, ['notes', 'work']);
+});
+
 test('publishing, category selection and bulk tags agree on one listed category', async () => {
   const user = store.userForToken(admin), name = 'listing.md';
   const list = (names) => store.setSiteCategories(user, names.map((name) => ({ name })));

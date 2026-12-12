@@ -200,6 +200,22 @@ test('batch page data writes are all or none', async () => {
   assert.equal((await put({ items: 'nope' }))[0], 400);
 });
 
+test('a full page data batch computes storage and key usage just once', async (t) => {
+  const name = 'full-batch.html';
+  await publish(name);
+  const owner = store.userForToken(ann).id;
+  const read = t.mock.method(store, 'one');
+  const batch = (value) => Array.from({ length: 100 }, (_, i) => ({ key: 'el/' + i, value: value + i }));
+  for (const value of ['line', '三']) {
+    read.mock.resetCalls();
+    const saved = store.setPageDataBatch(name, owner, 'shared', batch(value));
+    assert.equal(saved.length, 100);
+    assert.equal(saved[99].value, value + '99');
+    const usage = read.mock.calls.filter(({ arguments: [sql] }) => /FROM page_data/i.test(sql) && /SUM\(|COUNT\(/i.test(sql));
+    assert.equal(usage.length, 1);
+  }
+});
+
 test('old revisions stay invalid across delete, recreation, batch rollback and a scope clear', async () => {
   await publish('board.html');
   const path = '/api/artifacts/board.html/data';
