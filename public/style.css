@@ -202,7 +202,13 @@ details[open] > summary > .chev { rotate: 90deg; }
 /* review: the page full width on top, comments underneath */
 .bar { position: sticky; top: 0; z-index: 1; display: flex; gap: .6rem; align-items: center; flex-wrap: wrap;
   padding: .6rem 1rem; border-bottom: 1px solid var(--line); background: var(--bg); }
-.bar h1 { font-size: 15px; margin: 0 auto 0 0; }
+.bar h1 { font-size: 15px; margin: 0 auto 0 0; overflow-wrap: anywhere; }
+.bar select { max-width: 100%; }
+#comments, #list [id^="comment-"] { scroll-margin-top: 12rem; }
+#list [id^="comment-"]:target { outline: 2px solid var(--accent); outline-offset: 2px; }
+#feedback { padding: 1rem; margin-top: .6rem; border: 1px solid var(--line); border-radius: 10px; }
+#feedback-text { min-height: 14rem; margin: .4rem 0; font: 14px/1.45 var(--code-font); }
+#feedback-status:empty { margin: 0; }
 /* Drag the bottom edge to make the page taller or shorter. */
 #frame-slot { display: flex; height: 78vh; min-height: 12rem; resize: vertical; overflow: hidden; border-bottom: 1px solid var(--line); }
 #frame-slot iframe { flex: 1; border: 0; background: #fff; }
@@ -218,7 +224,7 @@ details[open] > summary > .chev { rotate: 90deg; }
 .c { border: 1px solid var(--line); background: var(--card); border-radius: 10px; padding: .65rem; margin: .6rem 0; }
 .c.done { opacity: .55; }
 .r { margin: .5rem 0 0 .8rem; padding-left: .6rem; border-left: 2px solid var(--line); }
-.b { white-space: pre-wrap; margin: .3rem 0; }
+.b { white-space: pre-wrap; margin: .3rem 0; overflow-wrap: anywhere; }
 .acts button { font-size: 12px; padding: .1rem .45rem; margin-right: .3rem; }
 
 /* history */

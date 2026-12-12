@@ -855,7 +855,7 @@ ${madeFacts(made)}
 <p class="meta">Paste your token (ask the admin for one). It is saved in this browser only.</p>
 <input id="tok" type="password" autocomplete="off" aria-label="Token"> <p><button type="button" id="save">Save</button></p></details>
 <form id="new"><textarea id="body" placeholder="Comment on this version" aria-label="Comment"></textarea>
-<p><button>Post</button> <span id="err" class="err"></span></p></form>
+<p><button>Post</button> <span id="err" class="err" role="status"></span></p></form>
 <div id="list"></div></aside></div>
 ${BAR_SCRIPT}${inlined().search}${inlined().copy}<script src="/_static/session.js" type="module"></script><script src="/_static/page-bar.js" type="module"></script><script src="/_static/heart.js" type="module"></script>${data ? '<script src="/_static/data-bridge.js" type="module"></script>' : ''}</body></html>`;
 }
@@ -999,9 +999,15 @@ export function reviewPage(slug) {
 <h2 id="ctitle">Comments</h2><p id="who" class="meta"></p>
 <details id="signin"><summary>Sign in to comment</summary>
 <p class="meta">Paste your token (ask the admin for one). It is saved in this browser only.</p>
-<input id="tok" type="password" autocomplete="off"> <p><button id="save">Save</button></p></details>
-<form id="new"><textarea id="body" placeholder="Comment on this version"></textarea>
-<p><button>Post</button> <span id="err" class="err"></span></p></form>
+<input id="tok" type="password" autocomplete="off" aria-label="Sign-in token"> <p><button id="save">Save</button></p></details>
+<form id="new"><textarea id="body" placeholder="Comment on this version" aria-label="Comment"></textarea>
+<p><button>Post</button> <span id="err" class="err" role="status"></span></p></form>
+<button id="show-feedback" aria-controls="feedback" aria-expanded="false" disabled>Copy open feedback</button>
+<section id="feedback" aria-label="Open feedback" hidden>
+<p class="meta">Open threads on all versions, with links to the original discussion. Check the text before sharing.</p>
+<textarea readonly id="feedback-text" aria-label="Feedback preview" hidden></textarea>
+<button type="button" id="copy-feedback" hidden>Copy text</button> <button type="button" id="hide-feedback">Close</button>
+<p id="feedback-status" role="status"></p></section>
 <div id="list"></div></aside></div>`, { scripts: ['review.js'], bodyAttrs: `data-slug="${esc(slug)}"`, frame: false, search: true });
 }
 

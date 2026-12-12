@@ -191,6 +191,12 @@ test('comments', async () => {
 
   const [, cs] = await req('GET', '/api/artifacts/handout.html/comments?version=1'); // public page: anyone reads
   assert.deepEqual(cs.map((x) => x.body), ['Soften the second point', 'Done in v2']);
+  assert.equal(cs.some((x) => x.can_change || 'author_id' in x), false);
+  for (const [token, expected] of [[admin, [true, true]], [reviewer, [true, false]], [stranger, [false, false]]]) {
+    const [, comments] = await req('GET', '/api/artifacts/handout.html/comments', { token });
+    assert.deepEqual(comments.map((x) => x.can_change), expected);
+    assert.equal(comments.some((x) => 'author_id' in x), false);
+  }
   assert.deepEqual((await req('GET', '/api/artifacts/handout.html/comments?version=2'))[1], []);
   assert.equal((await post({ body: 'No such version', version: 0 }, reviewer))[0], 404);
   assert.deepEqual((await req('GET', '/api/artifacts/handout.html/comments?version=0'))[1], []);

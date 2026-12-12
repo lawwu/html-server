@@ -531,8 +531,12 @@ export function normalizeTag(t) {
 }
 const ASSET_META = 'id, name, mime, sha256, size, owner_id, updated_at'; // an asset's columns but its file
 const assetInfo = (a) => ({ name: a.name, mime: a.mime, size: a.size, sha256: a.sha256, url: `/assets/${encodeURIComponent(a.name)}`, updated_at: a.updated_at });
-const COMMENT_SELECT = 'SELECT c.id, c.n AS version, c.parent_id AS parent, u.name AS author, c.body,'
+const COMMENT_SELECT = 'SELECT c.id, c.n AS version, c.parent_id AS parent, c.author_id, u.name AS author, c.body,'
   + ' c.created_at, c.resolved_at FROM comments c JOIN users u ON u.id = c.author_id';
+const mayChangeComment = (userId, authorId, ownerId) => userId != null && (userId === authorId || userId === ownerId);
+const commentForViewer = ({ author_id, ...c }, viewerId, ownerId) => ({
+  ...c, author: displayName(c.author, viewerId), can_change: mayChangeComment(viewerId, author_id, ownerId),
+});
 
 
 /** Does this HTML page say it keeps data from its readers: <meta name="html-server-data" content="..."> (the content may be empty)? */
@@ -3199,7 +3203,7 @@ export class Store {
     return (n != null
       ? this.all(`${COMMENT_SELECT} WHERE c.artifact_id = ? AND c.n = ? ORDER BY c.id`, a.id, n)
       : this.all(`${COMMENT_SELECT} WHERE c.artifact_id = ? ORDER BY c.id`, a.id))
-      .map((c) => ({ ...c, author: displayName(c.author, viewerId) }));
+      .map((c) => commentForViewer(c, viewerId, a.owner_id));
   }
 
   /**
@@ -3240,14 +3244,14 @@ export class Store {
     if (n < 1 || n > a.latest_version) throw new ApiError(404, 'no such version');
     const id = this.run('INSERT INTO comments (artifact_id, n, parent_id, author_id, body, created_at) VALUES (?,?,?,?,?,?)',
       a.id, n, parentId || null, userId, body, now()).lastInsertRowid;
-    return { ...this.one(`${COMMENT_SELECT} WHERE c.id = ?`, id) };
+    return commentForViewer(this.one(`${COMMENT_SELECT} WHERE c.id = ?`, id), userId, a.owner_id);
   }
 
   /** The comment, if this user wrote it or owns the page. */
   commentForChange(userId, id) {
     const c = this.one('SELECT c.*, a.owner_id FROM comments c JOIN artifacts a ON a.id = c.artifact_id WHERE c.id = ?', id);
     if (!c) throw new ApiError(404, 'no such comment');
-    if (userId !== c.author_id && userId !== c.owner_id) {
+    if (!mayChangeComment(userId, c.author_id, c.owner_id)) {
       throw new ApiError(403, "only the comment's author or the page's owner can do that");
     }
     return c;
@@ -3257,7 +3261,7 @@ export class Store {
     const c = this.commentForChange(userId, id);
     if (c.parent_id) throw new ApiError(400, 'resolve the top-level comment; replies go with it');
     this.run('UPDATE comments SET resolved_at = ? WHERE id = ?', resolved ? now() : null, id);
-    return { ...this.one(`${COMMENT_SELECT} WHERE c.id = ?`, id) };
+    return commentForViewer(this.one(`${COMMENT_SELECT} WHERE c.id = ?`, id), userId, c.owner_id);
   }
 
   deleteComment(userId, id) {

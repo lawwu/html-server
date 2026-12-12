@@ -187,7 +187,7 @@ export const ROUTES = [
   ['DELETE', `/api/artifacts/${SLUG}`, 'delete', 'owner',
     'Move to trash. `?purge=1` deletes permanently, and only works on something already trashed'],
   ['POST', `/api/artifacts/${SLUG}/restore`, 'restore', 'owner', 'Take out of the trash'],
-  ['GET', `/api/artifacts/${SLUG}/comments`, 'comments', 'anyone*', 'Comments, oldest first. `?version=n` for one version'],
+  ['GET', `/api/artifacts/${SLUG}/comments`, 'comments', 'anyone*', 'Comments, oldest first. `?version=n` for one version. `can_change` marks comments the viewer can resolve or delete, and replies they can delete'],
   ['POST', `/api/artifacts/${SLUG}/comments`, 'addComment', 'token',
     'Comment: body `{"body": "..."}`, optionally `"version": n` (default latest) or `"parent": id` to reply'],
   ['GET', '/api/comments', 'openComments', 'token',

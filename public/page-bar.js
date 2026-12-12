@@ -4,7 +4,7 @@
 import { openMove } from './move.js';
 import { browserSignIn } from './signin.js';
 import { latestRequest, singleAction } from './async-state.js';
-import { commentList } from './comments.js';
+import { commentForms, commentList } from './comments.js';
 
 const auth = browserSignIn();
 const { slug: SLUG, version, latest } = document.body.dataset;
@@ -14,9 +14,13 @@ const $ = (id) => document.getElementById(id);
 const status = document.querySelector('.page-bar-status');
 const menu = $('page-menu'), menuBtn = $('page-menu-btn'), panel = $('page-comments'), panelBtn = $('page-comments-btn');
 const describing = latestRequest(), comments = latestRequest(), identity = latestRequest();
-const writing = singleAction((pending) => {
-  for (const el of document.querySelectorAll('#page-menu button, #page-comments button, #page-comments textarea')) el.disabled = pending;
-});
+const discussion = commentForms(auth, api, act);
+function syncControls() {
+  for (const el of document.querySelectorAll('#page-menu button, #page-comments button, #page-comments textarea')) {
+    el.disabled = writing.pending || (!meta && !!el.closest('#list, #new'));
+  }
+}
+const writing = singleAction(syncControls);
 let meta = null, timer;
 
 function say(msg) {
@@ -44,6 +48,8 @@ async function describe() {
   } catch { if (request.current) meta = null; }
   if (!request.current) return;
   request.finish();
+  discussion.context(meta, N);
+  syncControls();
   const owner = !!meta?.can_move;
   show('pin', owner);
   show('mypin', auth.signedIn && !!meta);
@@ -145,14 +151,17 @@ async function loadComments() {
     panelBtn.querySelector('span').textContent = open ? `Comments (${open})` : 'Comments';
     $('ctitle').textContent = `Comments on v${N}${total ? ` (${total}${open < total ? `, ${open} open` : ''})` : ''}`;
     $('list').innerHTML = total ? html : '<p class="meta">No comments on this version yet.</p>';
+    discussion.restore();
+    syncControls();
   } catch (e) { if (request.current) $('err').textContent = e.message; }
   finally { request.finish(); }
 }
 
-async function act(fn) {
+async function act(fn, id) {
+  const current = meta;
   await writing.run(async () => {
-    $('err').textContent = '';
-    try { await fn(); await loadComments(); } catch (e) { $('err').textContent = e.message; }
+    try { await fn(); if (current === meta) await loadComments(); }
+    catch (e) { if (current === meta) discussion.error(e.message, id); }
   });
 }
 
@@ -176,36 +185,20 @@ function openAbout(open, remember = true) {
 }
 if (aboutBtn) aboutBtn.onclick = () => { if (about.hidden) openPanel(false); openAbout(about.hidden); };
 $('save').onclick = () => { auth.save($('tok').value); $('tok').value = ''; };
-$('new').onsubmit = (e) => {
-  e.preventDefault();
-  act(async () => {
-    if (!auth.signedIn) throw new Error('Sign in to comment.');
-    await api(`/api/artifacts/${S}/comments`, { method: 'POST', body: JSON.stringify({ body: $('body').value, version: N }) });
-    $('body').value = '';
-  });
-};
-$('list').onclick = (e) => {
-  const d = e.target.dataset;
-  if (d.reply) {
-    const f = document.querySelector(`[data-replyform="${d.reply}"]`);
-    f.hidden = !f.hidden;
-    f.querySelector('textarea').focus();
-  }
-  if (d.resolve) act(() => api(`/api/comments/${d.resolve}/resolve${d.undo === '1' ? '?undo=1' : ''}`, { method: 'POST' }));
-  if (d.del && confirm(e.target.closest('.r') ? 'Delete this reply?' : 'Delete this comment and its replies?')) {
-    act(() => api(`/api/comments/${d.del}`, { method: 'DELETE' }));
-  }
-};
-$('list').onsubmit = (e) => {
-  e.preventDefault();
-  const f = e.target;
-  act(() => api(`/api/artifacts/${S}/comments`, {
-    method: 'POST', body: JSON.stringify({ body: f.querySelector('textarea').value, parent: Number(f.dataset.replyform) }),
-  }));
-};
 
-// Signing in or out changes what the menu offers and whose comments can be changed.
-auth.subscribe(() => { describe(); if (!panel.hidden) { whoami(); loadComments(); } });
+// An earlier account's content and controls must disappear before another read.
+auth.subscribe(() => {
+  meta = null;
+  discussion.context(null);
+  comments.cancel();
+  $('list').replaceChildren();
+  $('err').textContent = '';
+  syncControls();
+  describe();
+  if (!panel.hidden) whoami();
+  loadComments();
+});
+syncControls();
 describe();
 let reopen = false;
 try { reopen = sessionStorage.getItem('page-comments') === 'open'; } catch { /* closed */ }

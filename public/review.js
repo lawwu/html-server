@@ -4,7 +4,7 @@
 import { openMove } from './move.js';
 import { browserSignIn, readingPath } from './signin.js';
 import { latestRequest, singleAction } from './async-state.js';
-import { commentList, esc, when } from './comments.js';
+import { commentForms, commentList, esc, openFeedback, when } from './comments.js';
 const auth = browserSignIn();
 const SLUG = document.body.dataset.slug;
 const S = encodeURIComponent(SLUG); // for the API
@@ -12,18 +12,18 @@ const P = SLUG.split('/').map(encodeURIComponent).join('/'); // for links: resea
 const $ = (id) => document.getElementById(id);
 const kb = (n) => (n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} KB`);
 
-const signedIn = () => auth.signedIn;
 let meta, cur, view = 'page';
 const loading = latestRequest(), diffs = latestRequest(), comments = latestRequest(), identity = latestRequest();
 const writing = singleAction(syncControls);
+const discussion = commentForms(auth, api, act), feedback = latestRequest();
 function syncControls() {
   const busy = loading.pending || writing.pending;
   $('ver').disabled = writing.pending;
   $('save').disabled = $('tok').disabled = writing.pending;
   $('move-page').disabled = busy || !meta;
-  $('restore').disabled = busy || !meta;
+  $('restore').disabled = $('show-feedback').disabled = busy || !meta;
   $('changes').disabled = busy || !meta || cur === 1;
-  for (const el of document.querySelectorAll('#new button, #new textarea, #list button, #list textarea, #history button, #history select, #history input')) el.disabled = busy;
+  for (const el of document.querySelectorAll('#new button, #new textarea, #list button, #list textarea, #history button, #history select, #history input')) el.disabled = busy || !meta;
   $('new').setAttribute('aria-busy', String(writing.pending));
 }
 
@@ -36,7 +36,7 @@ async function api(path, opts = {}) {
 
 async function whoami() {
   const request = identity.start();
-  if (!auth.signedIn) { $('who').textContent = 'Reading as a guest.'; request.finish(); return; }
+  if (!auth.signedIn) { $('signin').hidden = false; $('who').textContent = 'Reading as a guest.'; request.finish(); return; }
   try {
     const me = await api('/api/me', { signal: request.signal }); // verify access here; the top bar may use a cached name
     if (!request.current) return;
@@ -109,7 +109,7 @@ ${meta.moves?.length ? `<h3>Moves</h3><ul>${meta.moves.map((m) => `<li>${esc(whe
 
 async function load(n, { diff = false } = {}) {
   const request = loading.start();
-  diffs.cancel(); comments.cancel();
+  diffs.cancel(); comments.cancel(); hideFeedback();
   syncControls();
   $('err').textContent = '';
   $('ctitle').textContent = 'Loading comments…';
@@ -126,8 +126,10 @@ async function load(n, { diff = false } = {}) {
     return;
   }
   if (!request.current) return;
+  const anchor = (!meta || n === cur) && /^#comment-\d+$/.test(location.hash) ? location.hash : '';
   meta = next;
-  cur = Math.min(n || meta.latest_version, meta.latest_version);
+  cur = Number.isSafeInteger(n) && n > 0 && n <= meta.latest_version ? n : meta.latest_version;
+  discussion.context(meta, cur);
   document.title = `Review: ${meta.title}`;
   $('title').textContent = meta.title;
   $('ver').innerHTML = meta.versions.slice().reverse().map((v) =>
@@ -140,36 +142,84 @@ async function load(n, { diff = false } = {}) {
   // Through the share link, like the frame: a private page's own address needs a token a
   // new tab doesn't send, so it would 404 there.
   $('open').href = `${readingPath(meta, auth.session)}?v=${cur}`;
-  history.replaceState(null, '', `?v=${cur}`);
+  history.replaceState(null, '', `?v=${cur}${anchor}`);
   request.finish(); syncControls();
   if (openMoveOnLoad) $('move-page').click();
   showPage();
   if (diff) showDiff();
-  loadComments();
+  loadComments(anchor);
 }
 
-async function loadComments() {
+async function loadComments(anchor) {
   const request = comments.start(), version = cur;
   try {
     const all = await api(`/api/artifacts/${S}/comments?version=${version}`, { signal: request.signal });
     if (!request.current) return;
-    const { total, open, html } = commentList(all, signedIn());
+    const { total, open, html } = commentList(all, auth.signedIn);
     const label = `Comments on v${version}${total ? ` (${total}${open < total ? `, ${open} open` : ''})` : ''}`;
     $('ctitle').textContent = label;
     $('jump').textContent = total ? `Comments (${total})` : 'Comments';
     $('list').innerHTML = total ? html : '<p class="meta">No comments on this version yet.</p>';
+    discussion.restore();
     syncControls();
+    if (anchor && location.hash === anchor) {
+      const target = $(anchor.slice(1));
+      if (target) { target.focus({ preventScroll: true }); target.scrollIntoView({ block: 'center' }); }
+      else $('err').textContent = 'This comment is no longer available.';
+    }
   } catch (e) { if (request.current) { $('ctitle').textContent = `Comments on v${version}`; $('err').textContent = e.message; } }
   finally { request.finish(); }
 }
 
-async function act(fn) {
+async function act(fn, id) {
   if (loading.pending || !meta) return;
+  const current = meta;
   await writing.run(async () => {
-    $('err').textContent = '';
-    try { await fn(); await loadComments(); } catch (e) { $('err').textContent = e.message; }
+    hideFeedback();
+    try { await fn(); if (current === meta) await loadComments(); }
+    catch (e) { if (current === meta) discussion.error(e.message, id); }
   });
 }
+
+function hideFeedback() {
+  feedback.cancel();
+  $('feedback').hidden = true;
+  $('show-feedback').setAttribute('aria-expanded', 'false');
+  $('feedback-text').value = '';
+  $('feedback-status').textContent = '';
+}
+$('hide-feedback').onclick = () => { hideFeedback(); $('show-feedback').focus(); };
+$('show-feedback').onclick = async () => {
+  if (!$('feedback').hidden) return hideFeedback();
+  const request = feedback.start(), status = $('feedback-status'), text = $('feedback-text');
+  $('show-feedback').setAttribute('aria-expanded', 'true');
+  $('feedback').hidden = false;
+  $('copy-feedback').hidden = text.hidden = true;
+  status.textContent = 'Checking open threads…';
+  try {
+    const url = `/api/artifacts/${encodeURIComponent(meta.slug)}`;
+    const [all, page] = await Promise.all(['/comments', '?summary=1'].map((path) => api(url + path, { signal: request.signal })));
+    if (!request.current) return;
+    if (meta.draft_key !== page.draft_key || meta.created_at !== page.created_at) throw new Error('Page or account changed. Reload to review the latest feedback.');
+    text.value = openFeedback(page, cur, all);
+    status.textContent = text.value ? '' : 'No open threads on any version.';
+    $('copy-feedback').hidden = text.hidden = !text.value;
+    if (text.value) text.focus();
+  } catch (e) { if (request.current) status.textContent = e.message; }
+  finally { request.finish(); }
+};
+$('copy-feedback').onclick = async () => {
+  const text = $('feedback-text'), value = text.value;
+  if (!value) return;
+  try {
+    await navigator.clipboard.writeText(value);
+    if (value === text.value) $('feedback-status').textContent = 'Feedback copied.';
+  } catch {
+    if (value !== text.value) return;
+    text.focus(); text.select();
+    $('feedback-status').textContent = 'Press Ctrl+C or ⌘C to copy the selected feedback.';
+  }
+};
 
 $('ver').onchange = (e) => load(Number(e.target.value));
 $('changes').onclick = () => (view === 'diff' ? showPage() : showDiff());
@@ -191,40 +241,29 @@ $('history').onsubmit = (e) => {
 $('restore').onclick = () => act(async () => {
   if (!confirm(`Make v${cur} the current version? This adds a new version; nothing is deleted.`)) return;
   // By the page's exact name: the URL may say /review/plan for plan.html, and writes never guess.
+  const current = meta;
   const m = await api(`/api/artifacts/${encodeURIComponent(meta.slug)}/versions/${cur}/restore`, { method: 'POST' });
-  await load(m.latest_version);
+  if (meta === current) await load(m.latest_version);
 });
-$('save').onclick = () => {
-  auth.save($('tok').value);
+function refreshIdentity() {
+  meta = null;
+  discussion.context(null);
+  $('history').replaceChildren();
+  $('title').textContent = '';
+  $('open').removeAttribute('href');
+  $('ver').replaceChildren();
+  $('move-page').hidden = $('restore').hidden = true;
+  document.title = 'Review';
+  setFrame({ html: '' });
   whoami();
   load(cur);
-};
-$('new').onsubmit = (e) => {
-  e.preventDefault();
-  act(async () => {
-    if (!signedIn()) throw new Error('Sign in to comment.');
-    await api(`/api/artifacts/${S}/comments`, { method: 'POST', body: JSON.stringify({ body: $('body').value, version: cur }) });
-    $('body').value = '';
-  });
-};
-$('list').onclick = (e) => {
-  const d = e.target.dataset;
-  if (d.reply) {
-    const f = document.querySelector(`[data-replyform="${d.reply}"]`);
-    f.hidden = !f.hidden;
-    f.querySelector('textarea').focus();
-  }
-  if (d.resolve) act(() => api(`/api/comments/${d.resolve}/resolve${d.undo === '1' ? '?undo=1' : ''}`, { method: 'POST' }));
-  if (d.del && confirm(e.target.closest('.r') ? 'Delete this reply?' : 'Delete this comment and its replies?')) {
-    act(() => api(`/api/comments/${d.del}`, { method: 'DELETE' }));
-  }
-};
-$('list').onsubmit = (e) => {
-  e.preventDefault();
-  const f = e.target;
-  act(() => api(`/api/artifacts/${S}/comments`, {
-    method: 'POST', body: JSON.stringify({ body: f.querySelector('textarea').value, parent: Number(f.dataset.replyform) }),
-  }));
+}
+auth.subscribe(refreshIdentity);
+$('save').onclick = () => {
+  const previous = auth.token;
+  auth.save($('tok').value);
+  $('tok').value = '';
+  if (auth.token === previous) refreshIdentity();
 };
 
 whoami();

@@ -1739,3 +1739,93 @@ test('gallery releases older hidden frames and restores a selection after evicti
   assert.equal(await page.locator('.card:visible input').isChecked(), true);
   assert.equal(await page.locator('#bulk-count').textContent(), '1 selected');
 });
+
+test('comment drafts follow their account, version and thread across review, the page bar and failed writes', async () => {
+  const owner = store.userForToken(token), name = 'discussion.html', other = store.createUser('discussion-reader');
+  for (const title of ['First', 'Second']) store.putVersion(owner.id, name, Buffer.from('<title>' + title + '</title>'));
+  const [one, two] = ['First thread', 'Second thread'].map((text) => store.addComment(owner.id, name, text, 2));
+  const reply = (id) => page.locator('[data-replyform="' + id + '"] textarea');
+  const main = page.locator('#body');
+  await page.goto(base + '/docs');
+  await page.evaluate((t) => localStorage.setItem('artifact_token', t), other);
+  await page.goto(base + '/review/' + name);
+  await page.locator('#list [data-reply]').first().waitFor();
+  assert.equal(await page.locator('#list [data-del], #list [data-resolve]').count(), 0);
+  await main.fill('General thoughts');
+  for (const { id } of [one, two]) {
+    await page.locator('[data-reply="' + id + '"]').click();
+    await reply(id).fill('Draft for ' + id);
+  }
+  await page.locator('#ver').selectOption('1');
+  await page.locator('#ctitle', { hasText: 'Comments on v1' }).waitFor();
+  assert.equal(await main.inputValue(), '');
+  await main.fill('Only on one');
+  await page.locator('#ver').selectOption('2');
+  await reply(one.id).waitFor();
+  assert.equal(await main.inputValue(), 'General thoughts');
+  assert.equal(await reply(one.id).inputValue(), 'Draft for ' + one.id);
+  await page.route('**/api/artifacts/discussion.html/comments', (route) => route.fulfill({
+    status: 409, contentType: 'application/json', body: JSON.stringify({ error: 'Retry that reply' }),
+  }), { times: 1 });
+  const send = page.locator('#reply-' + one.id + ' button');
+  await send.click();
+  await page.locator('#comment-' + one.id + ' .err', { hasText: 'Retry that reply' }).waitFor();
+  assert.equal(await page.locator('#err').textContent(), '');
+  await send.click();
+  await page.locator('#list .r .b', { hasText: 'Draft for ' + one.id }).waitFor();
+  assert.equal(await reply(one.id).inputValue(), '');
+  assert.equal(await reply(two.id).inputValue(), 'Draft for ' + two.id);
+  assert.equal(await main.inputValue(), 'General thoughts');
+  assert.equal(await page.locator('.r [data-del]').count(), 1);
+  await page.goto(base + '/pages/' + name + '?bar=1&v=2#comments');
+  await reply(two.id).waitFor();
+  assert.equal(await reply(two.id).inputValue(), 'Draft for ' + two.id);
+  assert.equal(await main.inputValue(), 'General thoughts');
+  await page.evaluate((t) => localStorage.setItem('artifact_token', t), token);
+  await page.reload();
+  await page.locator('#list [data-resolve]').first().waitFor();
+  assert.equal(await page.locator('#list [data-del]').count(), 3);
+  assert.equal(await reply(two.id).inputValue(), '');
+  assert.equal(await main.inputValue(), '');
+});
+
+test('open feedback previews unresolved threads and links back to the exact version without share keys', async () => {
+  const owner = store.userForToken(token).id, name = 'feedback/decisions.md';
+  const put = (text) => store.putVersion(owner, name, Buffer.from('# ' + text), { visibility: 'private' });
+  put('Version one');
+  const share = store.describe(name, owner).share_url;
+  const original = store.addComment(owner, name, 'Check growth ' + base + share, 1);
+  const reply = store.addComment(owner, name, 'What about Friday?', 1, original.id);
+  const closed = store.addComment(owner, name, 'Already handled', 1);
+  store.addComment(owner, name, 'Closed reply', 1, closed.id);
+  store.resolveComment(owner, closed.id, true);
+  put('Decisions');
+  store.addComment(owner, name, 'Check totals', 2);
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.goto(base + '/docs');
+  await page.evaluate((t) => localStorage.setItem('artifact_token', t), token);
+  await page.goto(base + '/review/' + name);
+  await page.getByRole('button', { name: 'Copy open feedback' }).click();
+  const preview = page.getByLabel('Feedback preview');
+  await preview.waitFor();
+  const text = await preview.inputValue();
+  const link = base + '/review/' + name + '?v=1#comment-' + original.id;
+  for (const expected of ['Decisions', name, link, 'Thread #' + original.id + ' · v1 · stale', 'Reply #' + reply.id, 'browser-owner', 'What about Friday?', 'Check totals']) {
+    assert.ok(text.includes(expected), expected);
+  }
+  assert.ok(!text.includes(share.slice(3)));
+  assert.doesNotMatch(text, /Already handled|Closed reply/);
+  await page.getByRole('button', { name: 'Copy text' }).click();
+  await page.getByText('Feedback copied.').waitFor();
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), text);
+  put('Version three');
+  await page.goto(link);
+  await page.waitForFunction((id) => document.activeElement.id === 'comment-' + id, original.id);
+  assert.equal(page.url(), link);
+  assert.equal(await page.locator('#ver').inputValue(), '1');
+  await page.locator('[data-reply="' + original.id + '"]').click();
+  await page.locator('#reply-' + original.id + ' textarea').fill('Still on one');
+  await page.locator('#reply-' + original.id + ' button').click();
+  await page.locator('.r .b', { hasText: 'Still on one' }).waitFor();
+  assert.equal(store.comments(name, owner, 1).at(-1).parent, original.id);
+});
