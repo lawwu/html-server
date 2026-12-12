@@ -192,6 +192,12 @@ async function search({ fresh = false, keepPage = false } = {}) {
 }
 
 remember(fragmentUrl(), results.innerHTML); // what's on show now
+// Fragments hold the server's heart counts. After a successful click, discard
+// older counts and restart any in-flight read that could bring them back.
+document.addEventListener('heart-changed', () => {
+  clearCache();
+  if (reading.pending) search({ keepPage: true });
+});
 // Cached results show at once; otherwise wait for a pause in typing, but only a short one.
 box.addEventListener('input', () => {
   clearTimeout(timer); reading.cancel(); results.setAttribute('aria-busy', 'false'); page = '';

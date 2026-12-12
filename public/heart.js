@@ -64,6 +64,7 @@ document.addEventListener('click', async (e) => {
     current.changed.add(slug);
     if (now.hearted_by_you) current.mine.add(slug); else current.mine.delete(slug);
     mark(slug, now.hearts);
+    document.dispatchEvent(new Event('heart-changed'));
   } catch (err) {
     if (current === account && b.isConnected) tell(b, err.message);
   } finally {

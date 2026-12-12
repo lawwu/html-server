@@ -1965,3 +1965,22 @@ test('a delayed upload preview cannot replace a new name and an unavailable chec
   assert.equal(store.find('earlier.html'), undefined);
   assert.equal(store.find('later.html').latest_version, 1);
 });
+
+test('a heart count agrees with its pressed state when a cached card comes back', async () => {
+  const name = 'meadowlark.html';
+  store.putVersion(store.userForToken(token).id, name, Buffer.from('<title>Meadowlark</title>'));
+  await page.addInitScript((t) => { if (window === window.top) localStorage.setItem('artifact_token', t); }, token);
+  await page.goto(base + '/?q=Meadowlark');
+  const card = page.locator('.card[data-slug="meadowlark.html"]:visible');
+  await card.locator('button.heart').click();
+  await card.locator('button[aria-pressed=true]').waitFor();
+  for (const q of ['Alpha', 'Beta', 'Meadowlark']) {
+    await page.locator('#q').fill(q);
+    await page.locator('.card:visible h2 mark', { hasText: q }).first().waitFor();
+  }
+  assert.equal(await card.locator('button.heart').getAttribute('aria-pressed'), 'true');
+  assert.equal(await card.locator('.heart-count').textContent(), '1');
+  await card.locator('button.heart').click();
+  await card.locator('button[aria-pressed=false]').waitFor();
+  assert.equal(store.describe(name).hearts, 0);
+});
