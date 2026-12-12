@@ -58,11 +58,12 @@ html-server create-user alice --admin --save   # PostgreSQL starts with no users
 ## Running on PostgreSQL
 
 - **Search** works the same way (prefixes, other forms of a word, typos, titles first),
-  on PostgreSQL's full-text search: the first 32,768 characters of each page's title,
-  name and text are indexed, with accents folded, and the whole text kept for snippets
-  and previews. Ranking uses `ts_rank`, not bm25, so pages that match equally well may
-  come in another order. Quoted phrases and `-word` work as on SQLite, within those
-  first 32,768 characters.
+  on PostgreSQL's full-text search: the first 131,072 characters of each page's text are
+  indexed (and the first 8,192 of its title and 32,768 of its name, aliases and tags), with
+  accents folded, and the whole text kept for snippets and previews. Ranking uses `ts_rank`,
+  not bm25, so pages that match equally well may come in another order. Quoted phrases and
+  `-word` work as on SQLite, and so does ranking pages with the words close together; phrases
+  and closeness are told for a text's first 16,383 words, the positions PostgreSQL keeps.
 - **Names compare as the database compares them.** SQLite's `NOCASE` folds only ASCII
   letters' case; PostgreSQL's ICU collation folds every letter's case and treats a name
   written with composed and decomposed accents as one. So `Café.html` and `CAFÉ.html`

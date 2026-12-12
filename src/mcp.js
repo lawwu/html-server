@@ -430,7 +430,7 @@ export const TOOLS = [
   {
     name: 'search_pages',
     title: 'Search pages',
-    description: 'Search page titles, file names and text. Typo-tolerant; pages whose title has the words rank first, whatever the sort. "Quoted words" match as a phrase and -word leaves pages out. '
+    description: 'Search page titles, file names and text. Typo-tolerant; pages whose title has the words rank first, whatever the sort, then pages with the words whole and close together. A question can be asked as it is: words like "how" and "the" aren\'t insisted on. "Quoted words" match as a phrase and -word leaves pages out. '
       + 'Returns matches with highlighted snippets, and `total`, every match there is (use offset for the next ones). When no page has every word, pages with any of them are returned and `match` says "any". '
       + 'Ask for excerpts to read the matching passages without opening each page.',
     inputSchema: {

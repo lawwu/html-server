@@ -71,9 +71,10 @@ test('versions, rendering, search and the lifecycle', async () => {
 
   assert.deepEqual(slugs((await req('GET', '/api/artifacts?q=ube'))[1]), ['trip.html']); // prefix
   assert.deepEqual((await req('GET', '/api/artifacts?q=shelling'))[1], []); // latest version only
-  for (const typo of ['ubr+xl', 'tirp', 'plna']) {
-    assert.deepEqual(slugs((await req('GET', `/api/artifacts?q=${typo}`))[1]), ['trip.html'], typo);
+  for (const typo of ['evrey+xl', 'trip+paln']) { // "paln": "pla" + n isn't a word here, and it's the last word typed
+    assert.deepEqual(slugs((await req('GET', `/api/artifacts?q=${typo}`))[1]), typo === 'evrey+xl' ? ['trip.html'] : [], typo);
   }
+  assert.deepEqual((await req('GET', '/api/artifacts?q=tirp'))[1], []); // four letters: too short to tell a typo from another word
   assert.deepEqual((await req('GET', '/api/artifacts?q=zebra'))[1], []);
   assert.match((await req('GET', '/?q=uber'))[1], /href="\/pages\/trip.html"/);
 
@@ -604,10 +605,72 @@ test('search: a page of results at a time with the total, by owner and team, and
   assert.equal((await req('GET', '/api/search?q=narwhal'))[1].results[0].excerpts, undefined); // only when asked for
 });
 
-test('pages with the words as typed rank before pages found through a typo', async () => {
-  await put('a.html', '<title>One</title><p>graph graph graph graph graph</p>'); // "graph" is close to "grape"
-  await put('b.html', '<title>Two</title><p>a grape, among many other words that make this page longer than the first</p>');
-  assert.deepEqual(slugs((await req('GET', '/api/artifacts?q=grape'))[1]), ['b.html', 'a.html']);
+test('pages with the words as typed rank before pages found through another form or a typo', async () => {
+  await put('a.html', '<title>One</title><p>study study study study study</p>'); // another form of "studies"
+  await put('b.html', '<title>Two</title><p>two studies, among many other words that make this page longer than the first</p>');
+  assert.deepEqual(slugs((await req('GET', '/api/artifacts?q=studies'))[1]), ['b.html', 'a.html']);
+  await put('c.html', '<title>Three</title><p>graph graph graph graph graph</p>'); // "graph" is close to "grape"
+  await put('d.html', '<title>Four</title><p>a grape</p>');
+  assert.deepEqual(slugs((await req('GET', '/api/artifacts?q=grape'))[1]), ['d.html']); // a word some page has isn't a typo of another
+  assert.deepEqual(slugs((await req('GET', '/api/artifacts?q=grahp'))[1]).sort(), ['c.html', 'd.html']); // a word no page has may be, of either
+});
+
+test('a typo is guessed only for a longer word that finds nothing as typed', async () => {
+  await put('so.html', '<title>Notes</title><p>so it goes, and so on</p>');
+  await put('sso.html', '<title>Access</title><p>sso through the identity provider</p>');
+  await put('blocker.html', '<title>Review</title><p>one blocker left</p>');
+  await put('docker.html', '<title>Containers</title><p>the docker image and how it is built</p>');
+  const found = async (q) => slugs((await req('GET', `/api/search?q=${encodeURIComponent(q)}`))[1].results);
+  assert.deepEqual(await found('sso'), ['sso.html']); // not "so"
+  assert.deepEqual(await found('docker'), ['docker.html']); // a word pages have: not "blocker"
+  assert.deepEqual(await found('dock'), ['docker.html']); // the start of one, still being typed
+  assert.deepEqual(await found('dokcer'), ['docker.html']); // a word no page has or starts with
+  const [, r] = await req('GET', '/api/search?q=dokcer');
+  assert.deepEqual(r.expanded, [{ word: 'dokcer', matched: ['docker'] }]);
+});
+
+test('words run together or apart find each other', async () => {
+  await put('one.html', '<title>Alpha</title><p>take a backup every night</p>');
+  await put('two.html', '<title>Beta</title><p>remember to back up the disk; the rate limit is generous</p>');
+  await put('three.html', '<title>Gamma</title><p>the back door stays shut, and prices went up</p>');
+  const search = async (q) => (await req('GET', `/api/search?q=${encodeURIComponent(q)}`))[1];
+  let r = await search('backup');
+  assert.deepEqual(slugs(r.results), ['one.html', 'two.html']); // as typed first, then the two words together
+  assert.equal(r.results[1].snippet.includes('[back] [up]'), true);
+  assert.deepEqual(r.expanded, [{ word: 'backup', matched: ['back up'] }]);
+  r = await search('back up');
+  assert.deepEqual(slugs(r.results), ['two.html', 'three.html', 'one.html']); // both words, close together; both, apart; the one word
+  r = await search('ratelimit');
+  assert.deepEqual(slugs(r.results), ['two.html']);
+  assert.match(r.results[0].snippet, /\[rate\] \[limit\]/);
+  assert.deepEqual(slugs((await search('"backup"')).results), ['one.html']); // quoted: as typed only
+});
+
+test('a word far into a long page is found', async () => {
+  await put('long.html', `<title>Long</title><p>${'lorem ipsum dolor sit amet '.repeat(4000)} zanzibar is here</p>`); // about 108,000 characters
+  assert.deepEqual(slugs((await req('GET', '/api/search?q=zanzibar'))[1].results), ['long.html']);
+});
+
+test('a search does not insist on words like "how" and "the" when it has others', async () => {
+  await put('install.html', '<title>Install and run</title><p>npm does it in one line</p>');
+  await put('howto.html', '<title>Recipes</title><p>how to boil an egg, how to do it well, and what to install first</p>');
+  const search = async (q) => (await req('GET', `/api/search?q=${encodeURIComponent(q)}`))[1];
+  let r = await search('how do I install');
+  assert.deepEqual([r.total, r.match, slugs(r.results)], [2, 'all', ['install.html', 'howto.html']]); // found without "how", "do" or "I"; the title has the word
+  assert.equal(r.results[1].snippet.includes('[how]'), false); // and only what was looked for is marked
+  r = await search('to do');
+  assert.deepEqual(slugs(r.results), ['howto.html']); // nothing else to look for: these are the search
+  assert.match(r.results[0].snippet, /\[to\] \[do\]/);
+  assert.deepEqual(slugs((await search('"how to" install')).results), ['howto.html']); // quoted, they count
+  assert.deepEqual(slugs((await search('install -how')).results), ['install.html']); // and left out, they are
+});
+
+test('pages with every word whole, then with the words close together, come first', async () => {
+  await put('far.html', '<title>Far</title><p>the rate was high. ' + 'filler words go here. '.repeat(20) + 'a limit applies. a limit, a limit, a limit.</p>');
+  await put('near.html', '<title>Near</title><p>' + 'filler words go here. '.repeat(20) + 'the rate limit is strict</p>');
+  await put('longer.html', '<title>Longer</title><p>rates and limitations, rates and limitations, rates and limitations</p>');
+  assert.deepEqual(slugs((await req('GET', '/api/search?q=rate+limit'))[1].results), ['near.html', 'far.html', 'longer.html']);
+  assert.deepEqual(slugs((await req('GET', '/api/search?q=rate+limit&sort=title'))[1].results), ['far.html', 'longer.html', 'near.html']); // a chosen order is kept
 });
 
 test('every card on a page of the home page has its snippet, and a one-letter search none', async () => {

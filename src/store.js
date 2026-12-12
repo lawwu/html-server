@@ -22,7 +22,7 @@ import {
 import { bundleInfo, bundleRole, conceptType, frontmatter, indexSections } from './okf.js';
 import { isNotebook, markdownCells, notebookMarkdown, parseNotebook } from './notebook.js';
 import {
-  ApiError, HIT, Vocabulary, bracketHits, excerpts, expansions, extractLines, extractLinks, extractText, ftsMatch, metaContent, queryWords, scriptText,
+  ApiError, HIT, Vocabulary, bracketHits, excerpts, expansions, extractLines, extractLinks, extractText, ftsMatch, ftsNear, metaContent, queryWords, requiredTerms, scriptText,
   searchName, snippet,
 } from './text.js';
 
@@ -605,15 +605,18 @@ export const sqliteSearch = {
    * Titles first, in any order: pages whose title holds the whole query ("ACC-18"), then
    * pages whose title has every word as typed (or a longer word it starts: "ACC 18",
    * "[ACC-18]"); within those and after them, the chosen order. Ranked, that's pages with
-   * every word as typed anywhere before pages found only through a typo or another form of
-   * a word, then bm25, with title and file-name hits weighted above body hits.
+   * every word whole ("limit", not only "limitations") before pages with the words as typed
+   * anywhere, before pages found only through a typo or another form of a word; then pages
+   * where the words are close together; then bm25, with title and file-name hits weighted
+   * above body hits.
    */
   search(s, { cols, where, args, words, any = false, q, ranked, order, limit, offset }) {
     const near = words.some((w) => w.also.length);
     const exact = ftsMatch(words, { exact: true, positive: true });
+    const close = ftsNear(words);
     const inFts = 'a.id IN (SELECT rowid FROM artifacts_fts WHERE artifacts_fts MATCH ?) DESC';
     // With `any`, a page need only have one of the words: those with all of them still come first.
-    const first = [...(near ? [exact] : []), ...(any ? [ftsMatch(words, { positive: true })] : [])];
+    const first = [ftsMatch(words, { whole: true, positive: true }), ...(near ? [exact] : []), ...(any ? [ftsMatch(words, { positive: true })] : []), ...(close ? [close] : [])];
     return s.all(`SELECT ${cols}, highlight(artifacts_fts, 0, char(1), char(2)) AS title_hits`
       + ' FROM artifacts_fts JOIN artifacts a ON a.id = artifacts_fts.rowid JOIN users u ON u.id = a.owner_id'
       + ` WHERE artifacts_fts MATCH ? AND ${where} ORDER BY instr(lower(a.title), lower(?)) > 0 DESC, ${inFts}, `
@@ -2004,7 +2007,7 @@ export class Store {
       cols: PAGE_COLS, where, args, words, any, q: q.replace(/"/g, ''), ranked, order: SORT_ORDER[sort], limit, offset,
     });
     // A one-letter search gets no snippets: nearly every word would be marked.
-    const texts = passages || words.some((w) => !w.not && w.word.length > 1) ? this.indexedText(rows.slice(0, snippets).map((r) => r.id)) : new Map();
+    const texts = passages || requiredTerms(words).some((w) => w.word.length > 1) ? this.indexedText(rows.slice(0, snippets).map((r) => r.id)) : new Map();
     return rows.map((r) => {
       const item = summary(r, viewerId, reads);
       const snip = texts.has(r.id) ? snippet(texts.get(r.id), words) || null : null;
@@ -2140,7 +2143,7 @@ export class Store {
     const words = queryWords(q, this.vocabulary());
     let any = match === 'any';
     let total = this.count(viewerId, { ...opts, q, any }, words);
-    if (!total && !match && words.filter((w) => !w.not).length > 1) {
+    if (!total && !match && requiredTerms(words).length > 1) {
       any = true;
       total = this.count(viewerId, { ...opts, q, any }, words);
     }

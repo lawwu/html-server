@@ -8,6 +8,13 @@ couldn't be migrated would be a major version.
 
 ## Unreleased
 
+- **Search finds the right page more often.**
+  - **Fewer wrong guesses at typos.** A typo is guessed only for a word of five letters or more that finds nothing as typed. `sso` no longer also finds "so", `back` "ack" or `sign` "design", and `docker`, on a site with pages about Docker, no longer finds "blocker". **Three- and four-letter typos (`tirp`, `plna`) are no longer corrected:** at that length a word that isn't on the site is one letter from several that are (`game` found "same", "name" and "gave").
+  - **Words written together or apart find each other.** `backup` also finds "back up", `ratelimit` "rate limit" and `signin` "sign-in", and `back up` finds "backup", when pages write it the other way. `expanded` in `/api/search` names what matched.
+  - **Pages with the words close together rank higher,** and so do pages with each word whole: `rate limit` puts a page that says "rate limit" above one with "rates" in one place and "limitations" in another.
+  - **Questions can be asked as they are.** `how do I back up` looks for "back" and "up": a search doesn't insist on "how", "do", "I", "the", "to" and the like (English only) when it has other words. Alone, in quotes or after `-`, they count as before.
+  - **On PostgreSQL, the first 131,072 characters of a page's text are searchable, not the first 32,768,** so a long page such as this changelog is found by words near its end. The server rebuilds the search index once on startup.
+
 ## 0.29.1 (2026-12-11)
 
 - **A site icon.** Browser tabs and bookmarks show an icon for the site and every page on it: `</>` on the site's blue, lighter in dark mode. It is served at `/favicon.ico`, which used to answer 404.

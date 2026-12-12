@@ -34,20 +34,27 @@ the SIL Open Font License, licences in `public/fonts`) and its three-column layo
   new tab, an HTML page on its own (under the page bar) rather than in the frame. Inside an HTML page in the frame, ⌘K and Ctrl+K do too. On
   the home page the same keys go to its own search box, which filters the cards instead,
   keeping each card's live preview as it is rather than loading it again. Search is typo-tolerant (including in the start of a longer word:
-  "gardn" finds "gardening"), finds other forms of a word ("studies" finds "study"), ranks
-  title matches first and marks the matched words. It also covers text a page writes
+  "gardn" finds "gardening"), finds other forms of a word ("studies" finds "study") and
+  words written together or apart ("backup" finds "back up", and the other way round), ranks
+  title matches first and marks the matched words. A typo is guessed only for a word of five
+  letters or more that finds nothing as typed, so `sso` never means "so" and `docker`, on a
+  site that has it, never means "blocker". After the titles come pages with each word whole
+  (`limit` before "limitations"), then pages where the words are close together. It also covers text a page writes
   with JavaScript, tags and aliases. From the terminal: `html-server search WORDS`
   (`--tag`, `--json`).
 - **Narrowing a search:** put words in quotes to match them together and in that order
   (`"packing list"`; one quoted word matches only as typed, so `"art"` leaves "article"
   alone), and put `-` before a word or a quoted phrase to leave out the pages that have it
   (`trip -draft`). A `-` inside a word leaves nothing out: `ACC-18` is still two words.
-  Every word must match; when no page has them all, the ⌘K box, `html-server search` and
+  Every word must match, except the ones a question is made of (`how do I back up` looks
+  for "back" and "up"; so with "the", "to", "of" and the like, in English, unless they are
+  all there is to look for or are in quotes); when no page has them all, the ⌘K box, `html-server search` and
   `/api/search` give the pages with some of them instead and say so (`--any` or
   `&match=any` asks for that from the start, `&match=all` never relaxes). A search is at
   most 32 words. `/api/search` answers a page of results at a time with the `total`
   (`&limit=`, `&offset=`), takes `&owner=` and `&team=` as well as `&tag=` and `&folder=`,
-  lists under `expanded` the words it matched through a typo or another form, and with
+  lists under `expanded` the words it matched through a typo, another form, or written
+  together or apart, and with
   `&excerpts=N` gives up to five longer passages from each page around what matched, for
   reading the answer without opening the page; `search_pages` over MCP takes the same.
   One client gets so many searches a minute (see [Behind a reverse proxy](operations.md#behind-a-reverse-proxy)).
