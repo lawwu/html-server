@@ -172,6 +172,9 @@ test('a trace has a new name and a private audience unless sharing is explicit',
   assert.equal(data(await typed('private')).visibility, 'private');
   assert.equal(data(await typed('members', { team: 'trace-team' })).visibility, 'team');
   assert.equal(data(await typed('shared', { public: true })).visibility, 'public');
+  const made = { tool: 'MCP' };
+  assert.equal(data(await typed('attributed', { made })).visibility, 'private');
+  assert.equal((await typed('shared', { made })).isError, true);
   assert.equal((await typed('shared', { public: false })).isError, true);
   assert.equal(store.find('trace-team/shared.html').latest_version, 1);
   store.deleteTeam(who, 'trace-team');
@@ -458,4 +461,29 @@ test('MCP publishes a page type of its own, makes a page from it and upgrades it
   assert.deepEqual([up.published, up.type_version], ['v2 of mcp-week.html', 2]);
   const wrong = await call('publish_page_type', { name: 'types/bad.html', template: '<p>no slots</p>', definition: REPORT_DEFINITION });
   assert.match(wrong.content[0].text, /must hold the content/);
+});
+
+test('MCP checks a name with a summary only for uploads that need the older visibility fallback', async (t) => {
+  const requests = [];
+  const record = (req) => {
+    const { pathname, searchParams } = new URL(req.url, url);
+    requests.push([req.method, pathname, searchParams.get('summary')]);
+  };
+  server.on('request', record);
+  t.after(() => server.off('request', record));
+  const name = 'compat.html', html = '<title>Compatibility</title>';
+  const files = [{ path: 'index.html', base64: Buffer.from(html).toString('base64') }];
+  const put = (args) => call('publish_page', { name, ...args });
+  assert.equal((await put({ html, files })).isError, true);
+  assert.equal(data(await put({ html, public: true })).visibility, 'public');
+  assert.equal(data(await put({ files, base_version: 1, made: { tool: 'MCP' } })).visibility, 'public');
+  assert.equal(data(await put({ html, base_version: 2, category: '' })).visibility, 'public');
+  assert.equal(data(await put({ html, base_version: 3 })).published, 'v4 of compat.html');
+  assert.deepEqual(requests, [
+    ['PUT', '/api/artifacts/compat.html', null],
+    ['PUT', '/api/publish/compat.html', null],
+    ['PUT', '/api/publish/compat.html', null],
+    ['GET', '/api/artifacts/compat.html', '1'],
+    ['PUT', '/api/artifacts/compat.html', null],
+  ]);
 });

@@ -18,7 +18,8 @@ import { noteSlug } from './markdown.js';
 import { encodePath } from './paths.js';
 import { isBuiltInName } from './types.js';
 import { packTrace, traceFromFile } from './trace.js';
-import { publish, setMade, setCategory, siteCategories, listTrash, restorePage, sharePage, readPage, restoreVersion, listAssets, putAsset, deleteAsset, resolveComment, listTypes, getType, publishType, pageContent, putContent, pageData, setPageData, deletePageData, openComments } from './manage.js';
+import { publisher } from './publish.js';
+import { setMade, setCategory, siteCategories, listTrash, restorePage, sharePage, readPage, restoreVersion, listAssets, putAsset, deleteAsset, resolveComment, listTypes, getType, pageContent, pageData, setPageData, deletePageData, openComments } from './manage.js';
 import { usage } from './usage.js';
 import { BACKUP_DIR, CREDENTIALS_FILE, DEFAULT_DB, DEFAULT_HOST, DEFAULT_PORT, FALLBACK_URL, HOME_DIR } from './config.js';
 
@@ -370,6 +371,7 @@ function openInBrowser(url) {
   try { spawn(cmd, [url], { stdio: 'ignore', detached: true }).on('error', () => console.log(url)).unref(); } catch { console.log(url); }
 }
 
+const publish = publisher('cli', api);
 const printJson = (value) => console.log(JSON.stringify(value, null, 2));
 /** --private, --team NAME and --team-only, as an upload's `visibility` and `team` (undefined: not asked for). */
 function accessOptions(opts) {
@@ -382,15 +384,16 @@ const printTeam = (t) => {
   for (const m of t.members) console.log(`  ${m.name}${m.role === 'maintainer' ? '  (maintainer)' : ''}`);
   if (!t.members.length) console.log('  (no members yet: team add ' + t.name + ' USER)');
 };
-/** `types put NAME TEMPLATE.html TYPE.json [NOTE]`: publish a page type of your own. */
 /** --prompt, --model, --tool, --skill (repeatable) and --trace: how a version was made. */
 const madeOptions = (opts) => ({ prompt: opts.prompt, model: opts.model, tool: opts.tool, skills: opts.skill, trace: opts.trace });
 
+/** `types put NAME TEMPLATE.html TYPE.json [NOTE]`: publish a page type of your own. */
 async function putTypeCommand([name, template, file, note = '', ...extra], opts) {
   if (!name || !template || !file || extra.length || !existsSync(template) || !existsSync(file)) {
     fail('usage: types put NAME TEMPLATE.html TYPE.json [NOTE] [--private | [--team NAME] [--team-only]] [--base N]');
   }
-  const a = await publishType(name, { template: readFileSync(template, 'utf8'), definition: readJson(file), note, base: opts.base, ...accessOptions(opts) });
+  const type = { template: readFileSync(template, 'utf8'), definition: readJson(file) };
+  const a = await publish.typePage(name, type, { note, base: opts.base, ...accessOptions(opts) });
   if (opts.json) return printJson(a);
   console.log(`${SERVER}${a.url} (page type, v${a.latest_version})`);
   console.log(`make a page from it: html-server new ${a.slug} NAME CONTENT.json`);
@@ -460,18 +463,12 @@ const clientCommands = {
     const isFolder = statSync(file).isDirectory();
     const defaultName = isFolder ? (noteSlug(basename(resolve(file))) || 'site') + '.html' : basename(file);
     const name = [opts.folder?.replace(/^\/+|\/+$/g, ''), opts.name || defaultName].filter(Boolean).join('/'); // upload to the base name, so out/page.html works
-    // The name is in the URL, so options can ride in the query string (any characters, unlike headers).
-    const q = new URLSearchParams();
-    if (note) q.set('note', note);
-    for (const [k, v] of Object.entries(accessOptions(opts))) if (v) q.set(k, v);
-    if (opts.base != null) {
-      if (!/^\d+$/.test(opts.base)) fail('--base must be a version number');
-      q.set('base', opts.base);
-    }
-    const body = isFolder ? JSON.stringify({ files: readBundle(file) }) : readFileSync(file);
+    const access = accessOptions(opts);
+    if (opts.base != null && !/^\d+$/.test(opts.base)) fail('--base must be a version number');
+    const source = isFolder ? { files: readBundle(file) } : readFileSync(file);
     const fields = madeOptions(opts);
     const made = Object.values(fields).some((v) => v?.length) ? fields : undefined;
-    const a = await publish(name, q, body, { kind: isFolder ? 'bundle' : 'page', made, category: opts.category });
+    const a = await publish.page(name, source, { note, ...access, base: opts.base, made, category: opts.category });
     console.log(`published v${a.latest_version}: ${SERVER}${a.url}`);
     console.log(`review:       ${SERVER}/review/${encodePath(a.slug)}`);
     if (made) console.log('made:         recorded how this version was made');
@@ -558,9 +555,7 @@ const clientCommands = {
     let content = opts.from ? traceFromFile(file, { title: opts.title }) : readJson(file), files;
     // A trace keeps its long fields, sub-agents and pictures in files beside the page.
     if (type === 'trace') ({ content, files } = packTrace(content));
-    const access = accessOptions(opts);
-    if (type === 'trace') access.visibility ??= access.team ? 'team' : 'private';
-    const a = await putContent(name, { type, content, files, note, ...access, create: type === 'trace' });
+    const a = await publish.fromType(name, type, content, { files, note, ...accessOptions(opts) });
     if (a.latest_version !== 1) console.log(`'${a.slug}' was there already: this is its v${a.latest_version}`);
     console.log(`${SERVER}${a.url} (${a.type}, v${a.latest_version})`);
     if (a.visibility !== 'public') console.log(`share link: ${SERVER}${a.share_url}`);
@@ -579,7 +574,7 @@ const clientCommands = {
       const page = await pageContent(name);
       return printJson(opts.json ? page : page.content);
     }
-    const a = await putContent(name, { content: readJson(file), note, base: opts.base, upgrade: opts.upgrade });
+    const a = await publish.updateContent(name, readJson(file), { note, base: opts.base, upgrade: opts.upgrade });
     console.log(`${SERVER}${a.url} (${a.type}${isBuiltInName(a.type) ? '' : ` v${a.type_version}`}, v${a.latest_version})`);
   },
   async cp([from, to]) {
@@ -613,10 +608,8 @@ const clientCommands = {
           if (e.message !== 'no such artifact') throw e;
         }
         if (latest?.sha256 === sha) { count.unchanged++; continue; }
-        const q = new URLSearchParams({ note: latest ? 'imported (changed)' : 'imported' });
         // Who reads a page is set when it is made: a page that exists keeps its own (as sync does).
-        if (!latest) for (const [k, v] of Object.entries(access)) if (v) q.set(k, v);
-        const a = await api('PUT', `/api/artifacts/${enc(f)}?${q}`, { body, auth: 'required' });
+        const a = await publish.page(f, body, latest ? { note: 'imported (changed)' } : { note: 'imported', ...access });
         count[latest ? 'updated' : 'imported']++;
         console.log(`${latest ? 'updated ' : 'imported'}  ${SERVER}${a.url}`);
       } catch (e) {

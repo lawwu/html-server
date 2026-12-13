@@ -4,10 +4,10 @@
 // line, and talks to the HTML Server the CLI is signed in to (credentials.json, or
 // HTML_SERVER_URL / HTML_SERVER_TOKEN). Plain JSON-RPC: no MCP SDK needed.
 //
-// A new page defaults to team visibility with a team, or private without one. Only
-// public: true puts it in the public gallery. Later versions keep the page’s visibility.
+// Publication defaults, including the stricter rule for traces, live in publish.js.
 import { SERVER, api, withClient } from './client.js';
-import { publish, setCategory, siteCategories, listTrash, restorePage, sharePage, readPage, restoreVersion, listAssets, putAsset, deleteAsset, resolveComment, listTypes, getType, publishType, pageContent, putContent, pageData, setPageData, setPageDataMany, deletePageData, openComments } from './manage.js';
+import { publisher } from './publish.js';
+import { setCategory, siteCategories, listTrash, restorePage, sharePage, readPage, restoreVersion, listAssets, putAsset, deleteAsset, resolveComment, listTypes, getType, pageContent, pageData, setPageData, setPageDataMany, deletePageData, openComments } from './manage.js';
 import { MAX_ASSET_BYTES, VERSION } from './config.js';
 
 const PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05']; // newest first
@@ -31,14 +31,7 @@ const madeArg = {
 const categoryArg = { type: 'string', description: 'One of this site\'s categories, by name: call list_categories and choose the one whose description fits the page best. Leave it out if the site lists none, or none fits.' };
 const exactPageArg = { type: 'string', description: 'The page\'s exact name, as get_page or list_pages give it (e.g. "trip-plan.html")' };
 
-/** Access to a new MCP page. The visibility fallback also works with older servers. */
-function publishAccess(isPublic, team) {
-  if (isPublic) return { visibility: 'public' };
-  return {
-    visibility: team ? 'team' : 'private',
-    newVisibility: isPublic === false && !team ? 'private' : 'team-or-private',
-  };
-}
+const publish = publisher('mcp', api);
 
 /** Each tool: JSON Schema for its arguments, and a handler returning text (or an object, sent as JSON). */
 export const TOOLS = [
@@ -215,8 +208,7 @@ export const TOOLS = [
     },
     annotations: { destructiveHint: false, idempotentHint: false },
     async run({ type, name, content, note = '', public: isPublic, team, made, category }) {
-      const access = publishAccess(type === 'trace' ? isPublic === true : isPublic, team);
-      const a = await putContent(name, { type, content, note, create: true, team, made, category, ...access });
+      const a = await publish.fromType(name, type, content, { note, public: isPublic, team, made, category });
       return { published: `v${a.latest_version} of ${a.slug}`, type: a.type, visibility: a.visibility, ...(a.team ? { team: a.team } : {}), url: `${SERVER}${a.url}`,
         ...(a.visibility !== 'public' ? { share_url: `${SERVER}${a.share_url}` } : {}) };
     },
@@ -242,7 +234,7 @@ export const TOOLS = [
       // Read here, on the machine the transcript is on (not by the server, nor in a Worker).
       const { packTrace, traceFromFile } = await import('./trace.js');
       const { content, files } = packTrace(traceFromFile(transcript, { title }));
-      const a = await putContent(name, { type: 'trace', content, files, note, create: true, team, ...publishAccess(isPublic === true, team) });
+      const a = await publish.fromType(name, 'trace', content, { files, note, public: isPublic, team });
       return { published: `v${a.latest_version} of ${a.slug}`, events: content.events.length, files: files.length, visibility: a.visibility, url: `${SERVER}${a.url}`,
         ...(a.visibility !== 'public' ? { share_url: `${SERVER}${a.share_url}` } : {}) };
     },
@@ -273,8 +265,7 @@ export const TOOLS = [
     },
     annotations: { destructiveHint: false, idempotentHint: false },
     async run({ name, content, note = '', base_version: base, upgrade = false, made }) {
-      await pageContent(name); // a page that isn't typed, or isn't there, says so before anything is written
-      const a = await putContent(name, { content, note, base, upgrade, made });
+      const a = await publish.updateContent(name, content, { note, base, upgrade, made });
       return { published: `v${a.latest_version} of ${a.slug}`, type: a.type, type_version: a.type_version, visibility: a.visibility, url: `${SERVER}${a.url}` };
     },
   },
@@ -312,7 +303,7 @@ export const TOOLS = [
     },
     annotations: { destructiveHint: false, idempotentHint: false },
     async run({ name, template, definition, note = '', public: isPublic, team, base_version: base }) {
-      const a = await publishType(name, { template, definition, note, team, base, ...publishAccess(isPublic, team) });
+      const a = await publish.typePage(name, { template, definition }, { note, public: isPublic, team, base });
       return { published: `v${a.latest_version} of ${a.slug}`, type: a.slug, visibility: a.visibility, url: `${SERVER}${a.url}`,
         ...(a.visibility !== 'public' ? { share_url: `${SERVER}${a.share_url}` } : {}) };
     },
@@ -383,25 +374,10 @@ export const TOOLS = [
     },
     annotations: { destructiveHint: false, idempotentHint: false },
     async run({ name, html, markdown, notebook, files, note = '', public: isPublic, team, base_version: baseVersion, made, category }) {
-      const q = new URLSearchParams();
-      if (note) q.set('note', note);
-      const access = publishAccess(isPublic, team);
-      if (isPublic) {
-        q.set('visibility', access.visibility);
-      } else {
-        // The server chooses inside the write transaction, including if the page was just moved or deleted.
-        q.set('new_visibility', access.newVisibility);
-        // Older servers ignore new_visibility. Give them their private creation default as before.
-        let exists = false;
-        try { exists = (await api('GET', `/api/artifacts/${enc(name)}`, { auth: 'required' })).slug === name; } catch { /* new page */ }
-        if (!exists) q.set('visibility', access.visibility);
-      }
-      if (team) q.set('team', team); // the owner's to set: on someone else's page the server refuses a different team
-      if (baseVersion != null) q.set('base', String(baseVersion));
       if (files && [html, markdown, notebook].some((s) => s != null)) throw new Error('give either files or inline page content');
-      const content = files ? JSON.stringify({ files }) : notebook ?? markdown ?? html;
-      if (typeof content !== 'string' || !content) throw new Error('give the page content as `html` (`markdown` for a .md note, `notebook` for an .ipynb)');
-      const a = await publish(name, q, content, { kind: files ? 'bundle' : 'page', made, category });
+      const source = files ? { files } : notebook ?? markdown ?? html;
+      if (!source) throw new Error('give the page content as `html` (`markdown` for a .md note, `notebook` for an .ipynb)');
+      const a = await publish.page(name, source, { note, public: isPublic, team, base: baseVersion, made, category });
       return {
         published: `v${a.latest_version} of ${a.slug}`,
         ...(category !== undefined ? { category: a.category } : {}),
@@ -669,8 +645,9 @@ export async function handle(msg) {
         protocolVersion: PROTOCOL_VERSIONS.includes(asked) ? asked : PROTOCOL_VERSIONS[0],
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: 'html-server', title: 'HTML Server', version: VERSION },
-        instructions: `Publish and manage single-file HTML pages on ${SERVER}. Pages are versioned (nothing is overwritten), `
-          + 'searchable, and new ones are private unless published with public: true. Before changing an existing page, read it with '
+        instructions: `Publish and manage versioned, searchable pages on ${SERVER}. New pages default to team visibility with a named or inherited team, `
+          + 'otherwise private. Traces never inherit team visibility. Only public: true makes a new page public. '
+          + 'Before changing an existing page, read it with '
           + 'get_page and pass its version as base_version to publish_page, under the exact name get_page gave.',
       });
     }

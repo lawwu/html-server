@@ -168,6 +168,10 @@ test('page types: types, new, content get and content put', async () => {
   assert.equal(store.find('talks/churn.html').title, 'Churn model v3.1');
   assert.match((await cli(['content', 'put', 'talks/churn.html', file, '--base', '1'], env)).err, /is at v2 now/);
   assert.equal(JSON.parse((await cli(['content', 'get', 'talks/churn.html', '--json'], env)).out).version, 2);
+  r = await cli(['new', 'slides', 'talks/churn.html', file], env);
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /was there already: this is its v3/);
+  assert.equal(store.find('talks/churn.html').visibility, 'private');
   writeFileSync(file, '{ not json');
   assert.match((await cli(['new', 'slides', 'talks/broken.html', file], env)).err, /is not JSON/);
 });

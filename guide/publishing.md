@@ -74,6 +74,11 @@ two agents can't silently overwrite each other; a name that only finds another p
 (`report` while `report.html` exists) is refused with the name it may mean, rather than
 becoming a second page.
 
+For compatibility with older servers, `publish_page` may check the exact name before
+sending a page or folder. If the server cannot confirm whether the name exists,
+the tool stops before uploading. With `made` or `category`, the server checks the
+name as part of the write and the client skips that preliminary read.
+
 **Coding agents** can also just use the CLI: a line in your `CLAUDE.md` (or a skill) saying
 "publish HTML pages with `html-server put`" is enough. Decide there which kinds of content
 the agent may publish publicly, and which only with `--private`.

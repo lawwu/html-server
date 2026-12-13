@@ -1,6 +1,6 @@
 // Shared remote operations for the CLI and MCP. File access stays in the CLI;
 // permissions and lifecycle transitions remain owned by the server.
-import { api, ClientError, SERVER } from './client.js';
+import { api, ClientError, SERVER, versionNumber } from './client.js';
 const enc = encodeURIComponent;
 export async function listTrash() {
   const pages = [];
@@ -36,11 +36,6 @@ export async function sharePage(name, rotate = false) {
   if (!page.share_url) throw new ClientError('only the owner can retrieve a share link');
   return { name: page.slug, share_url: SERVER + page.share_url };
 }
-function versionNumber(value) {
-  const n = Number(value);
-  if (!/^\d+$/.test(String(value)) || !Number.isSafeInteger(n) || n < 1) throw new ClientError('version must be a positive integer');
-  return n;
-}
 export async function readPage(name, version) {
   if (version != null) version = versionNumber(version);
   const page = await api('GET', `/api/artifacts/${enc(name)}`);
@@ -68,46 +63,12 @@ export async function deletePageData(name, key, { scope = 'shared' } = {}) {
 }
 export const listTypes = () => api('GET', '/api/types');
 export const pageContent = (name, version) => api('GET', `/api/artifacts/${enc(name)}/content${version != null ? `?v=${versionNumber(version)}` : ''}`);
-/** Publish with optional metadata. Fail together on servers that lack this route.
- * Plain uploads keep their original API and work against older servers too. */
-export function publish(name, query, body, { kind = 'page', made, category, create = false } = {}) {
-  const method = create ? 'POST' : 'PUT';
-  const suffix = enc(name) + (query.size ? `?${query}` : '');
-  if (made !== undefined || category !== undefined) {
-    const line = Buffer.from(JSON.stringify({ kind, made, category }) + '\n');
-    return api(method, `/api/publish/${suffix}`, { body: Buffer.concat([line, Buffer.from(body)]), auth: 'required' });
-  }
-  const path = kind === 'content' ? `artifacts/${enc(name)}/content?${query}` : `${kind === 'bundle' ? 'bundles' : 'artifacts'}/${suffix}`;
-  return api(method, `/api/${path}`, { body, json: kind !== 'page', auth: 'required' });
-}
-
-/** Make a page from a type (`type` given) or give one new content. `visibility`: 'public' | 'team' | 'private' | undefined to keep; `team`: a team you're in. */
-export function putContent(name, { type, content, files, note, visibility, team, newVisibility, base, upgrade = false, create = false, made, category } = {}) {
-  const q = new URLSearchParams();
-  if (note) q.set('note', note);
-  if (visibility) q.set('visibility', visibility);
-  if (newVisibility) q.set('new_visibility', newVisibility);
-  if (team) q.set('team', team);
-  if (base != null) q.set('base', String(versionNumber(base)));
-  const body = JSON.stringify({ ...(type ? { type } : {}), ...(upgrade ? { type_version: 'latest' } : {}), content, ...(files ? { files } : {}) });
-  return publish(name, q, body, { kind: 'content', create, made, category });
-}
 /** One page type: a built-in's name or a type page's path; `template`: include its template. */
 export function getType(name, { version, template = false } = {}) {
   const q = new URLSearchParams();
   if (version != null) q.set('v', String(versionNumber(version)));
   if (template) q.set('template', '1');
   return api('GET', `/api/types/${enc(name)}?${q}`);
-}
-/** Publish a page type of your own (a type page) from its template and definition `{ title, description, schema, example }`. */
-export function publishType(name, { template, definition, note, visibility, team, newVisibility, base } = {}) {
-  const q = new URLSearchParams();
-  if (note) q.set('note', note);
-  if (visibility) q.set('visibility', visibility);
-  if (newVisibility) q.set('new_visibility', newVisibility);
-  if (team) q.set('team', team);
-  if (base != null) q.set('base', String(versionNumber(base)));
-  return api('PUT', `/api/types/${enc(name)}?${q}`, { body: JSON.stringify({ template, definition }), auth: 'required', json: true });
 }
 export const restoreVersion = (name, version) => api('POST', `/api/artifacts/${enc(name)}/versions/${versionNumber(version)}/restore`, { auth: 'required' });
 export const listAssets = () => api('GET', '/api/assets', { auth: 'required' });
