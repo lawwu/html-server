@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ACTIVE, EVENTS, InvalidTransition, NONE, PURGED, TRANSITIONS, TRASHED, transition } from '../src/lifecycle.js';
 import {
-  closeMatches, excerpts, expansions, extractLines, extractText, ftsMatch, ftsQuery, lcsSteps, myersSteps, opcodes, queryWords, scriptText, searchName, similarity, snippet, unifiedDiff,
+  closeMatches, excerpts, expansions, extractLines, extractText, ftsMatch, ftsNear, ftsQuery, lcsSteps, myersSteps, opcodes, queryWords, scriptText, searchName, similarity, snippet, unifiedDiff,
 } from '../src/text.js';
 import { RateLimiter, clientAddress, isPrivateAddress } from '../src/rate-limit.js';
 import { SearchLog, loggedQuery } from '../src/search-log.js';
@@ -32,11 +32,54 @@ test('similarity matches difflib ratios', () => {
 
 test('fuzzy FTS query: prefix plus close words; 2 letters prefix only', () => {
   assert.equal(ftsQuery('Sheling ubr xl', ['shelling', 'shells', 'uber', 'bus', 'xl']),
-    '("sheling"* OR "shelling") AND ("ubr"* OR "uber") AND ("xl"*)');
+    '("sheling"* OR "shelling") AND ("ubr"*) AND ("xl"*)'); // "ubr": too short to tell a typo from another word
+});
+
+test('a typo is guessed only for a word of five letters or more that finds nothing as typed', () => {
+  assert.equal(ftsQuery('tirp', ['trip', 'tip']), '("tirp"*)'); // four letters
+  assert.equal(ftsQuery('docker', ['docker', 'blocker']), '("docker"*)'); // a word pages have
+  assert.equal(ftsQuery('block', ['blocker', 'black']), '("block"*)'); // the start of one: the prefix finds it
+  assert.equal(ftsQuery('dokcer', ['docker', 'blocker']), '("dokcer"* OR "docker")');
+  assert.equal(ftsQuery('crème', ['creme', 'crime']), '("crème"*)'); // known, as the index keeps it (accents off)
+  assert.equal(ftsQuery('studies', ['studies', 'study', 'studios']), '("studies"* OR "study")'); // other forms still match a known word
+});
+
+test('words run together or apart: each also finds the other', () => {
+  assert.equal(ftsQuery('back up', ['back', 'up', 'backup']), '("back"* OR "backup") AND ("up"* OR "backup")'); // the two words, or the one
+  assert.equal(ftsQuery('back up', ['back', 'up']), '("back"*) AND ("up"*)'); // no page writes it as one
+  assert.equal(ftsQuery('backup', ['back', 'up', 'backup']), '("backup"* OR "back up")'); // the one word, or the two as a phrase
+  assert.equal(ftsQuery('ratelimit', ['rate', 'limit', 'rat', 'elimit']), '("ratelimit"* OR "rat elimit" OR "rate limit")');
+  assert.equal(ftsQuery('into', ['in', 'to']), '("into"*)'); // under five letters: left whole
+  assert.equal(ftsQuery('signs', ['sign', 's']), '("signs"* OR "sign")'); // a part of one letter is no word
+  assert.equal(ftsQuery('"back up" -backup', ['back', 'up', 'backup']), '(("back up")) NOT (("backup"))'); // phrases and words left out: as typed
+  assert.equal(ftsQuery('back up', ['back', 'up', 'backup'], { typos: false }), '("back"*) AND ("up"*)');
+  const show = (s) => s.replace(/\u0001/g, '[').replace(/\u0002/g, ']');
+  assert.equal(show(snippet('Remember to back up, and keep each backup.', queryWords('backup', ['back', 'up', 'backup']))), 'Remember to [back] [up], and keep each [backup].');
+  assert.deepEqual(expansions(queryWords('backup', ['back', 'up', 'backup']), ['\u0001back\u0002 \u0001up\u0002']), [{ word: 'backup', matched: ['back up'] }]);
+});
+
+test('words a search does not insist on, and the ones that should be close together', () => {
+  assert.equal(ftsQuery('how do I back up the server'), '("back"*) AND ("up"*) AND ("server"*)');
+  assert.equal(ftsQuery('to be or not to be'), '("not"*)');
+  assert.equal(ftsQuery('to be'), '("to"*) AND ("be"*)'); // nothing else to look for
+  assert.equal(ftsQuery('"how to" install'), '("how to") AND ("install"*)'); // quoted: as typed
+  assert.equal(ftsQuery('the -draft'), '(("the"*)) NOT (("draft"))');
+  assert.equal(ftsQuery('plan -the'), '(("plan"*)) NOT (("the"))');
+  const words = queryWords('how do I back up');
+  assert.deepEqual(words.map((w) => !!w.optional), [true, true, true, false, false]);
+  assert.equal(ftsMatch(words, { whole: true }), '("back") AND ("up")');
+  assert.equal(ftsMatch(words, { any: true }), '("back"*) OR ("up"*)');
+  assert.equal(ftsNear(words), 'NEAR("back"* "up"*, 4)');
+  assert.equal(ftsNear(queryWords('sign in')), 'NEAR("sign"* "in"*, 4)'); // one word insisted on: close to the rest
+  assert.equal(ftsNear(queryWords('"packing list" trip -draft')), 'NEAR("packing list" "trip"*, 4)');
+  assert.equal(ftsNear(queryWords('alpha beta gamma')), 'NEAR("alpha"* "beta"* "gamma"*, 8)');
+  assert.equal(ftsNear(queryWords('trip')), null);
+  assert.equal(ftsNear(queryWords(Array.from({ length: 9 }, (_, i) => `w${i}`).join(' '))), null); // too many to check
 });
 
 test('user input is never FTS syntax', () => {
-  assert.equal(ftsQuery('a" OR title:*'), '("a"*) AND ("or"*) AND ("title"*)');
+  assert.equal(ftsQuery('x" OR title:*'), '("x"*) AND ("title"*)'); // "or" is a word, and one the search doesn't insist on
+  assert.equal(ftsQuery('NEAR(x y) title:x*'), '("near"*) AND ("x"*) AND ("y"*) AND ("title"*) AND ("x"*)');
   assert.throws(() => ftsQuery('  "* '), /empty search/);
 });
 
@@ -90,7 +133,7 @@ test('a typo near the start of a longer word still finds it', () => {
 test('words a typed word starts leave the typo slots to real typos', () => {
   // The prefix query covers "graphs" and "graphic", so they mustn't use up the few close words.
   assert.deepEqual(closeMatches('graph', ['graphs', 'graphic', 'graphite', 'grape', 'grapy'], 2, 0.75, (w) => w.startsWith('graph')), ['grapy', 'grape']);
-  assert.equal(ftsQuery('graph', ['graphs', 'graphic', 'graphite', 'grape']), '("graph"* OR "grape")');
+  assert.equal(ftsQuery('graph', ['graphs', 'graphic', 'graphite', 'grape']), '("graph"*)'); // and a word that starts others isn't a typo
   assert.equal(ftsQuery('rotate share', ['rate', 'are', 'shore']), '("rotate"*) AND ("share"* OR "shore")'); // two letters short is no typo
 });
 

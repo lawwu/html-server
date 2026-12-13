@@ -28,10 +28,18 @@
   description, visible text and the prose in its scripts; for notebooks, cells and short
   outputs) in SQLite's FTS5 (or PostgreSQL's full-text search), ranked with title and file-name hits weighted above body
   text, and fuzzy: every word must match (or, when no page has them all, any of them), as a prefix (`ube` finds "uber"), as another
-  form of it that a page uses (`studies` finds "study"), or as a close misspelling of an
-  indexed word (`sheling` finds "shelling"). Pages whose title holds the whole query come
-  first, then pages whose title has every word, in any sort; ranked by best match, pages
-  with the words as typed come next, above those found through a typo. The `FUZZY_*` constants in `src/config.js` set how close.
+  form of it that a page uses (`studies` finds "study"), as the same words written together
+  or apart (`backup` and "back up"), or as a close misspelling of an indexed word (`sheling`
+  finds "shelling"). A misspelling is guessed only for a word of five letters or more that
+  no page has and no indexed word starts with: below that length nearly every word is one
+  letter from another, and a word that finds pages as typed is taken as meant. A search
+  doesn't insist on the words questions are made of ("how", "the", "to"; `STOPWORDS`) when
+  it has others. Pages whose title holds the whole query come first, then pages whose title
+  has every word, in any sort; ranked by best match, next come pages with every word whole,
+  then with the words as typed, above those found through a typo or another form; then pages
+  where the words are within a few words of each other (FTS5's `NEAR`; on PostgreSQL, word
+  distances in a tsquery); then bm25. The `FUZZY_*`, `TYPO_MIN_LEN`, `SPLIT_*` and
+  `PROXIMITY_WORDS` constants in `src/config.js` set how close.
 - **Diffs compare what a reader sees** by default: one line per paragraph, heading or list
   item for HTML; the Markdown for notes; the cells for notebooks. `?of=source` gives the
   raw source. Small diffs use an exact table of the lines the versions share; bigger ones

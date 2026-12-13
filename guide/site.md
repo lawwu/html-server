@@ -33,21 +33,29 @@ the SIL Open Font License, licences in `public/fonts`) and its three-column layo
   Use the arrow keys to select a result and Enter to open it. ⌘Enter, Ctrl+Enter,
   ⌘-click or a middle click opens a new tab. If only titles are available, Enter
   searches all pages unless you choose a title first. Press `/` to focus the filter
-  on a listing or to search all pages elsewhere. Search is typo-tolerant (including in the start of a longer word:
-  "gardn" finds "gardening"), finds other forms of a word ("studies" finds "study"), ranks
-  title matches first and marks the matched words. It also covers text a page writes
-  with JavaScript, tags and aliases. From the terminal: `html-server search WORDS`
-  (`--tag`, `--json`).
+  on a listing or to search all pages elsewhere.
+- **Search matches** include titles, page text (even text written with JavaScript),
+  tags and aliases. Results highlight the matched words. Search finds other forms of a
+  word (`studies` finds `study`) and words written together or apart (`backup` finds
+  “back up” and vice versa). It only guesses at a typo when a word has at least five
+  letters and no indexed word starts with it. So `gardn` can find “gardening”, `sso`
+  won't match “so” and `docker` won't match “blocker” when “docker” is already present.
+  Title matches rank first. After that, whole words rank higher (`limit` before
+  “limitations”), followed by matches where the words are close together.
+  In the terminal, use `html-server search WORDS` with optional `--tag` and `--json`.
 - **Narrowing a search:** put words in quotes to match them together and in that order
   (`"packing list"`; one quoted word matches only as typed, so `"art"` leaves "article"
   alone), and put `-` before a word or a quoted phrase to leave out the pages that have it
   (`trip -draft`). A `-` inside a word leaves nothing out: `ACC-18` is still two words.
-  Every word must match; when no page has them all, the ⌘K box, `html-server search` and
+  Every word must match, except the ones a question is made of (`how do I back up` looks
+  for "back" and "up"; so with "the", "to", "of" and the like, in English, unless they are
+  all there is to look for or are in quotes); when no page has them all, the ⌘K box, `html-server search` and
   `/api/search` give the pages with some of them instead and say so (`--any` or
   `&match=any` asks for that from the start, `&match=all` never relaxes). A search is at
   most 32 words. `/api/search` answers a page of results at a time with the `total`
   (`&limit=`, `&offset=`), takes `&owner=` and `&team=` as well as `&tag=` and `&folder=`,
-  lists under `expanded` the words it matched through a typo or another form, and with
+  lists under `expanded` the words it matched through a typo, another form, or written
+  together or apart, and with
   `&excerpts=N` gives up to five longer passages from each page around what matched, for
   reading the answer without opening the page; `search_pages` over MCP takes the same.
   One client gets so many searches a minute (see [Behind a reverse proxy](operations.md#behind-a-reverse-proxy)).

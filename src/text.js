@@ -3,7 +3,7 @@
 // side-by-side view).
 import {
   RESERVED_SLUGS, DIFF_CONTEXT_LINES, DIFF_MAX_CELLS, DIFF_MAX_STEPS, EXCERPT_WORDS, FUZZY_CUTOFF, FUZZY_MAX_EXPANSIONS, FUZZY_MIN_LEN, MAX_QUERY_CHARS, MAX_QUERY_WORDS,
-  MAX_WORD_FORMS, PAGE_EXT_RE, SCRIPT_TEXT_CHARS, SNIPPET_WORDS,
+  MAX_PROXIMITY_TERMS, MAX_SPLITS, MAX_WORD_FORMS, PAGE_EXT_RE, PROXIMITY_WORDS, SCRIPT_TEXT_CHARS, SNIPPET_WORDS, SPLIT_MIN_LEN, SPLIT_PART_MIN, STOPWORDS, TYPO_MIN_LEN,
 } from './config.js';
 import { linkPath } from './paths.js';
 
@@ -237,23 +237,48 @@ export class Vocabulary {
     this.memo = new Map();
   }
 
-  has(word) { return (this.known ??= new Set(this.terms)).has(word); }
+  /** Whether some page has this word, as the index keeps words (lowercase, accents off). */
+  has(word) { return (this.known ??= new Set(this.terms)).has(fold(word)); }
+
+  /** Whether some page has this word or a longer word it starts: what the prefix query finds as typed. */
+  begins(word) {
+    const w = fold(word);
+    return this.has(w) || this.terms.some((t) => t.startsWith(w));
+  }
 
   /**
    * Indexed words a typed word matches besides the ones it starts: its other forms,
    * then close misspellings. A misspelling may be a letter short, not more: "rotate"
-   * holds "rate", and "share" holds "are", but nobody typing those meant them.
+   * holds "rate", and "share" holds "are", but nobody typing those meant them. And a
+   * misspelling is only looked for when the word is long enough to tell one (TYPO_MIN_LEN)
+   * and finds nothing as typed: "docker", on a site with pages about Docker, doesn't
+   * also mean "blocker".
    */
   alternatives(word) {
     let alts = this.memo.get(word);
     if (!alts) {
       const forms = wordForms(word).filter((w) => !w.startsWith(word) && this.has(w)).slice(0, MAX_WORD_FORMS);
       const skip = (w) => w.length < word.length - 1 || w.startsWith(word) || forms.includes(w);
-      alts = [...forms, ...closeMatches(word, this.terms, FUZZY_MAX_EXPANSIONS, FUZZY_CUTOFF, skip)];
+      const typos = word.length >= TYPO_MIN_LEN && !this.begins(word);
+      alts = [...forms, ...(typos ? closeMatches(word, this.terms, FUZZY_MAX_EXPANSIONS, FUZZY_CUTOFF, skip) : [])];
       if (this.memo.size >= 1000) this.memo.clear();
       this.memo.set(word, alts);
     }
     return alts;
+  }
+
+  /**
+   * A word run together, as the two indexed words it may be: "ratelimit" → ["rate limit"],
+   * each to be matched as a phrase. None for a short word or one that doesn't come apart
+   * into words pages use.
+   */
+  splits(word) {
+    const out = [];
+    if (word.length < SPLIT_MIN_LEN) return out;
+    for (let k = SPLIT_PART_MIN; k <= word.length - SPLIT_PART_MIN && out.length < MAX_SPLITS; k++) {
+      if (this.has(word.slice(0, k)) && this.has(word.slice(k))) out.push(`${word.slice(0, k)} ${word.slice(k)}`);
+    }
+    return out;
   }
 }
 
@@ -263,11 +288,14 @@ export class Vocabulary {
 const QUERY_PART = /(?:(?<=^|\s)(-))?(?:"([^"]*)"|([\p{L}\p{N}_]+))/gu;
 
 /**
- * The terms of a query, lowercased. A plain word has `also`: the indexed words it matches
- * besides those it's a prefix of (none with `typos: false`, or for 1-2 letter words). A
- * quoted phrase has `phrase`, its words, which match whole and in that order, with no
- * typos. `not` marks a term whose pages are left out (`-draft`, `-"first draft"`); it
- * matches whole words only.
+ * The terms of a query, lowercased. A plain word has `also`: what it matches besides the
+ * indexed words it's a prefix of (none with `typos: false`): its other forms and close
+ * misspellings (not for 1-2 letter words), the word it makes with the one typed next to
+ * it ("back up" → "backup"), and the two words it may be, run together ("backup" →
+ * "back up", matched as a phrase). A quoted phrase has `phrase`, its words, which match
+ * whole and in that order, with no typos. `not` marks a term whose pages are left out
+ * (`-draft`, `-"first draft"`); it matches whole words only. `optional` marks a plain
+ * word the search doesn't insist on (STOPWORDS), when it has other words to find.
  */
 export function queryWords(q, vocab = [], { typos = true } = {}) {
   if (q.length > MAX_QUERY_CHARS) throw new ApiError(400, `a search is at most ${MAX_QUERY_CHARS} characters`);
@@ -288,22 +316,57 @@ export function queryWords(q, vocab = [], { typos = true } = {}) {
   }
   if (!terms.length) throw new ApiError(400, 'empty search');
   if (terms.every((t) => t.not)) throw new ApiError(400, 'a search needs a word to find, not only words to leave out');
-  for (const t of terms) if (typos && !t.not && !t.phrase && t.word.length >= FUZZY_MIN_LEN) t.also = v.alternatives(t.word);
+  const plain = (t) => t && !t.not && !t.phrase;
+  if (terms.some((t) => !t.not && !(plain(t) && STOPWORDS.has(t.word)))) {
+    for (const t of terms) if (plain(t) && STOPWORDS.has(t.word)) t.optional = true;
+  }
+  if (!typos) return terms;
+  for (const t of terms) if (plain(t) && !t.optional && t.word.length >= FUZZY_MIN_LEN) t.also = [...v.alternatives(t.word), ...v.splits(t.word)];
+  // Two words typed next to each other that pages write as one: either may be it. (With
+  // both taking it, a page matches by having the two words or the one, as it should.)
+  terms.forEach((t, i) => {
+    const next = terms[i + 1];
+    if (!plain(t) || !plain(next) || !v.has(t.word + next.word)) return;
+    for (const one of [t, next]) if (!one.optional && !one.also.includes(t.word + next.word)) one.also = [...one.also, t.word + next.word];
+  });
   return terms;
 }
 
-const ftsTerm = ({ word, also, phrase, not }) => (phrase ? `("${phrase.join(' ')}")` : not ? `("${word}")`
+/** The terms a page must match: not the ones left out, nor the ones the search doesn't insist on. */
+export const requiredTerms = (words) => words.filter((w) => !w.not && !w.optional);
+
+// `whole`: the word itself, not the longer words it starts.
+const ftsTerm = ({ word, also, phrase, not }, whole = false) => (phrase ? `("${phrase.join(' ')}")` : not || whole ? `("${word}")`
   : `(${[`"${word}"*`, ...also.map((w) => `"${w}"`)].join(' OR ')})`);
 
 /**
  * queryWords as an FTS5 query: every word must match (with `any`, at least one), as a
- * prefix or as one of its alternatives (with `exact`, as typed only), and no page with a
- * term marked `not` (left out of the query with `positive`, for a query inside another).
+ * prefix or as one of its alternatives (with `exact`, as typed only; with `whole`, as a
+ * word of its own), and no page with a term marked `not` (left out of the query with
+ * `positive`, for a query inside another). Optional words aren't asked for.
  */
-export function ftsMatch(words, { any = false, exact = false, positive = false } = {}) {
-  const want = words.filter((w) => !w.not).map((w) => ftsTerm(exact ? { ...w, also: [] } : w)).join(any ? ' OR ' : ' AND ');
+export function ftsMatch(words, { any = false, exact = false, whole = false, positive = false } = {}) {
+  const want = requiredTerms(words).map((w) => ftsTerm(exact || whole ? { ...w, also: [] } : w, whole)).join(any ? ' OR ' : ' AND ');
   const without = positive ? [] : words.filter((w) => w.not).map(ftsTerm);
   return without.length ? `(${want}) NOT (${without.join(' OR ')})` : want;
+}
+
+/**
+ * The terms of a search that should be close together, for ranking: the ones it insists
+ * on, or all it looks for when it insists on only one ("sign in": "in" is optional, but a
+ * page that says "sign in" is the better answer). Null when there aren't two, or too many.
+ */
+export function proximityTerms(words) {
+  const required = requiredTerms(words);
+  const terms = required.length > 1 ? required : words.filter((w) => !w.not);
+  return terms.length > 1 && terms.length <= MAX_PROXIMITY_TERMS ? terms : null;
+}
+
+/** queryWords as an FTS5 NEAR query: the words (as typed, or longer words they start) and phrases within a few words of each other. Null when there is nothing to be near. */
+export function ftsNear(words) {
+  const terms = proximityTerms(words);
+  if (!terms) return null;
+  return `NEAR(${terms.map((t) => (t.phrase ? `"${t.phrase.join(' ')}"` : `"${t.word}"*`)).join(' ')}, ${PROXIMITY_WORDS * (terms.length - 1)})`;
 }
 
 /**
@@ -332,7 +395,7 @@ function locate(text, words) {
   }
   const hit = new Array(tokens.length).fill(-1);
   for (const [index, term] of words.entries()) {
-    if (term.not) continue;
+    if (term.not || term.optional) continue;
     const parts = fold(term.word).match(WORD);
     if (!parts) continue;
     const last = parts.length - 1, alternatives = new Set(term.also.map(fold));
@@ -341,6 +404,15 @@ function locate(text, words) {
       if (term.phrase ? end !== parts[last] : !(end.startsWith(parts[last]) || alternatives.has(end))) continue;
       if (!parts.every((part, n) => n === last || tokens[i + n] === part)) continue;
       for (let n = i; n <= i + last; n++) if (hit[n] < 0) hit[n] = index;
+    }
+    // An alternative of several words ("rate limit" for "ratelimit"): those words, whole and in order.
+    for (const alt of alternatives) {
+      const several = alt.includes(' ') && alt.match(WORD);
+      if (!several) continue;
+      for (let i = 0; i + several.length <= tokens.length; i++) {
+        if (!several.every((part, n) => tokens[i + n] === part)) continue;
+        for (let n = i; n < i + several.length; n++) if (hit[n] < 0) hit[n] = index;
+      }
     }
   }
   return { at, hit };
@@ -431,7 +503,7 @@ export function expansions(words, marked) {
   const seen = new Set();
   for (const s of marked) for (const [, w] of (s || '').matchAll(/\u0001([^\u0002]*)\u0002/g)) seen.add(fold(w));
   return words.filter((w) => !w.not && w.also.length)
-    .map((w) => ({ word: w.word, matched: w.also.filter((a) => seen.has(fold(a)) && !fold(a).startsWith(fold(w.word))) }))
+    .map((w) => ({ word: w.word, matched: w.also.filter((a) => fold(a).split(' ').every((part) => seen.has(part)) && !fold(a).startsWith(fold(w.word))) }))
     .filter((e) => e.matched.length);
 }
 
