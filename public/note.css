@@ -89,7 +89,7 @@
 .nb-invalid { color: var(--mute); }
 
 /* right sidebar */
-.sidebar.right h3, .frame-foot h3 { font: 600 1rem/1.4 var(--head-font); color: var(--fg); margin: 0 0 .5rem; }
+.sidebar.right h2, .frame-foot h2 { font: 600 1rem/1.4 var(--head-font); color: var(--fg); margin: 0 0 .5rem; }
 .graph-box { position: relative; height: 250px; border: 1px solid var(--line); border-radius: 5px; overflow: hidden; }
 .graph-box svg { width: 100%; height: 100%; display: block; }
 .graph-box .edges line { stroke: var(--line); stroke-width: 1; }
@@ -104,7 +104,7 @@
 .graph-expand svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
 .graph-expand:hover { color: var(--accent); }
 .toc > summary { margin-bottom: .2rem; }
-.toc > summary h3 { margin: 0; }
+.toc > summary h2 { margin: 0; }
 .toc ul, .backlinks ul { list-style: none; margin: 0; padding: 0; }
 .toc li { margin: .3rem 0; font-size: .95rem; line-height: 1.35; }
 .toc li.d3 { padding-left: 1rem; }

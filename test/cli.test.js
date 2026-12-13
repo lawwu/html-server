@@ -102,12 +102,32 @@ test('client commands: put, ls, find, diff, restore, views, rm, whoami', async (
   assert.match((await cli(['put', made, '--model', 'Claude Haiku 4.5'], env)).out, /made: +recorded how this version was made/);
   assert.deepEqual(store.describe('made.html', store.userForToken(token).id).made, { model: 'Claude Haiku 4.5' });
 
+  const first = join(dir, 'first.html');
+  writeFileSync(first, Buffer.from([60, 112, 62, 255, 0, 97]));
+  const userId = store.userForToken(token).id;
+  const afterWrite = (req, res) => {
+    if (req.method === 'PUT' && req.url === '/api/publish/first.html') {
+      res.once('finish', () => store.putVersion(userId, 'first.html', Buffer.from('second publisher')));
+    }
+  };
+  server.prependListener('request', afterWrite);
+  try {
+    const result = await cli(['put', first, '--prompt', 'first publisher'], env);
+    assert.equal(result.code, 0, result.err);
+  } finally { server.off('request', afterWrite); }
+  assert.deepEqual(store.describe('first.html', userId).versions.map((v) => v.made?.prompt), ['first publisher', undefined]);
+  assert.deepEqual(store.version(store.find('first.html'), 1), readFileSync(first));
+
   // The site's categories: an admin keeps the list; anyone puts their own page in one.
   assert.match((await cli(['categories'], env)).out, /no categories listed/);
   assert.match((await cli(['categories', 'add', 'reports', 'Figures and findings.'], env)).err, /admin only/);
   const boss = { HTML_SERVER_TOKEN: store.createUser('cat-boss', true) };
   assert.match((await cli(['categories', 'add', 'Reports', 'Figures', 'and findings.'], boss)).out, /^reports +0  Figures and findings\.$/m);
   await cli(['categories', 'add', 'guides', 'How to do something.'], boss);
+  const failed = await cli(['put', made, '--category', 'unknown', '--prompt', 'wrong'], env);
+  assert.notEqual(failed.code, 0);
+  assert.doesNotMatch(failed.out, /published/);
+  assert.equal(store.find('made.html').latest_version, 1);
   assert.match((await cli(['put', made, '--category', 'reports'], env)).out, /category: +reports/);
   assert.match((await cli(['categories', 'set', 'made.html', 'guides'], env)).out, /^made\.html: guides$/m);
   assert.match((await cli(['categories'], env)).out, /^reports +0  Figures and findings\.\nguides +1  How to do something\.$/m);
@@ -148,8 +168,35 @@ test('page types: types, new, content get and content put', async () => {
   assert.equal(store.find('talks/churn.html').title, 'Churn model v3.1');
   assert.match((await cli(['content', 'put', 'talks/churn.html', file, '--base', '1'], env)).err, /is at v2 now/);
   assert.equal(JSON.parse((await cli(['content', 'get', 'talks/churn.html', '--json'], env)).out).version, 2);
+  r = await cli(['new', 'slides', 'talks/churn.html', file], env);
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /was there already: this is its v3/);
+  assert.equal(store.find('talks/churn.html').visibility, 'private');
   writeFileSync(file, '{ not json');
   assert.match((await cli(['new', 'slides', 'talks/broken.html', file], env)).err, /is not JSON/);
+});
+
+test('new trace requires a fresh name and never inherits team visibility by accident', async () => {
+  const token = store.createUser('trace-owner', true);
+  const who = store.userForToken(token), env = { HTML_SERVER_TOKEN: token };
+  store.createTeam(who, 'trace-readers');
+  store.setTeamMember(who, 'trace-readers', 'trace-owner');
+  store.setFolderTeam(who, 'cli-traces', 'trace-readers', { teamOnly: true });
+  const path = join(dir, 'sample.jsonl');
+  writeFileSync(path, JSON.stringify({ type: 'user', timestamp: '2026-01-01T00:00:00Z', message: { role: 'user', content: 'A sample' } }) + '\n');
+  const publish = (file, ...options) => cli(['new', 'trace', 'cli-traces/' + file + '.html', '--from', path, ...options], env);
+  const result = await publish('example');
+  assert.equal(result.code, 0, result.err);
+  assert.equal(store.find('cli-traces/example.html').visibility, 'private');
+  assert.equal((await publish('group', '--team', 'trace-readers')).code, 0);
+  assert.equal(store.find('cli-traces/group.html').visibility, 'team');
+  store.setVisibility(who.id, 'cli-traces/example.html', 'public');
+  const again = await publish('example', '--private');
+  assert.equal(again.code, 1);
+  assert.match(again.err, /already exists/);
+  assert.equal(store.find('cli-traces/example.html').latest_version, 1);
+  assert.equal(store.find('cli-traces/example.html').visibility, 'public');
+  store.deleteTeam(who, 'trace-readers');
 });
 
 test('comments open: what is waiting on your pages', async () => {

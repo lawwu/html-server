@@ -2,7 +2,7 @@
 // requests as `html-server put` (PUT /api/artifacts/<name>) and, for images and PDFs, as
 // `curl -T diagram.png …/api/assets/`, signed in with the token this site's other forms
 // save. This module runs only in trusted site UI, never inside uploaded content.
-import { browserSignIn } from './signin.js';
+import { browserSignIn, readingPath } from './signin.js';
 import { latestRequest, singleAction } from './async-state.js';
 const PAGE_RE = /\.(html?|md|markdown|ipynb)$/i; // config.js PAGE_EXT_RE
 const ASSET_RE = /\.(png|jpe?g|gif|webp|avif|svg|pdf)$/i; // config.js ASSET_TYPES
@@ -19,6 +19,28 @@ export function cleanName(name) {
 const kindOf = (name) => (PAGE_RE.test(name) ? 'page' : ASSET_RE.test(name) ? 'asset' : null);
 const size = (n) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${Math.round(n / 1024)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
 
+function sharing({ private: privatePage, team, teamOnly }) {
+  const q = new URLSearchParams();
+  if (privatePage) q.set('visibility', 'private');
+  else {
+    if (team) q.set('team', team === 'none' ? '' : team);
+    if (teamOnly) q.set('visibility', 'team');
+  }
+  return q;
+}
+
+function audience(plan) {
+  if (plan.visibility === 'private') return 'Private';
+  if (plan.visibility === 'team') return `Team · ${plan.team || plan.teams.join(', ')}`;
+  return plan.team ? `Public · edited by ${plan.team}` : 'Public';
+}
+
+function describe(plan) {
+  const action = plan.kind === 'asset' ? (plan.replace ? 'Replace file' : 'New file')
+    : plan.base ? `Update v${plan.base} → v${plan.next_version}` : 'New page';
+  return `${plan.kind === 'asset' ? '/assets/' : ''}${plan.path} · ${action} · ${audience(plan)}`;
+}
+
 let current = null; // the open dialog's add(), so files dropped while it's open join it
 
 /**
@@ -32,23 +54,23 @@ export function openUpload({ files = [], folder = '', maxBytes, maxFiles, onUplo
   const dialog = document.createElement('dialog');
   dialog.className = 'move-dialog upload-dialog';
   dialog.setAttribute('aria-labelledby', 'upload-title');
-  dialog.innerHTML = `<form><h2 id="upload-title">Upload</h2>
+  dialog.innerHTML = `<form><div class="upload-fields"><h2 id="upload-title">Upload</h2>
     <div class="drop-zone"><p>Drop files here, or <button type="button" data-choose>choose files</button> or <button type="button" data-choose-folder>publish a folder</button></p>
-      <p class="meta">Pages: HTML, Markdown (.md) and notebooks (.ipynb). A page you already have gets a new version.
-      Images and PDFs are kept by file name, for notes to embed.</p></div>
+      <p class="meta">HTML, Markdown, notebooks, images and PDFs</p></div>
     <input type="file" multiple hidden accept=".html,.htm,.md,.markdown,.ipynb,.png,.jpg,.jpeg,.gif,.webp,.avif,.svg,.pdf">
     <input type="file" webkitdirectory multiple hidden aria-label="Static site folder">
-    <ul class="upload-list" aria-label="Files to upload"></ul>
+    <ul class="upload-list" aria-label="Files to upload" aria-live="polite"></ul>
+    <p class="meta" data-asset-warning hidden>Files show their current audience. Pages that embed them can give more people access.</p>
     <label>Folder for pages <input name="folder" list="upload-folders" placeholder="leave empty for the top level" autocomplete="off"></label>
     <datalist id="upload-folders"></datalist>
     <label>Version note <input name="note" placeholder="optional: what changed" autocomplete="off"></label>
-    <label class="upload-private"><input type="checkbox" name="private"> Private: only you, and whoever you send its share link.
-      New pages use the folder’s visibility default. Existing pages keep their visibility.</label>
+    <label class="upload-private"><input type="checkbox" name="private"> Private. Only you and people with the share link can read it.</label>
     <div class="upload-team" hidden><label>Team <select name="team"><option value="">Use page or folder default</option></select></label>
       <label><input type="checkbox" name="teamOnly" disabled> Only the team and admins can read it. Its members can add versions either way.</label></div>
     <label class="move-signin">Sign-in token <input name="token" type="password" autocomplete="off"></label>
-    <p class="upload-status" role="status"></p>
-    <div class="move-buttons"><button type="button" data-cancel>Close</button><button type="submit">Upload</button></div>
+    </div><div class="upload-actions"><p class="upload-status" role="status"></p>
+    <button type="button" data-retry hidden>Check destinations again</button>
+    <div class="move-buttons"><button type="button" data-cancel>Close</button><button type="submit">Upload</button></div></div>
     </form>`;
   const form = dialog.querySelector('form');
   const list = dialog.querySelector('.upload-list');
@@ -57,11 +79,24 @@ export function openUpload({ files = [], folder = '', maxBytes, maxFiles, onUplo
   const status = dialog.querySelector('.upload-status');
   const signin = dialog.querySelector('.move-signin');
   const tokenInput = form.elements.token;
+  const retry = dialog.querySelector('[data-retry]');
+  const planning = latestRequest();
+  let planTimer, planned;
   const rows = []; // queued -> uploading -> done | failed; failed -> uploading; unsupported -> skip
 
   // The teams the person is in: a page given to one is its members' to edit.
   const teamBox = dialog.querySelector('.upload-team');
   let teamsFor = null;
+  const foldersRead = latestRequest();
+  async function loadFolders() {
+    const request = foldersRead.start();
+    try {
+      const r = await auth.request('/api/folders', { token: tokenInput.value, signal: request.signal });
+      const names = r.ok ? await r.json() : [];
+      if (request.current) dialog.querySelector('datalist').replaceChildren(...names.map((value) => new Option(value, value)));
+    } catch { /* typing a new folder still works */ }
+    finally { request.finish(); }
+  }
   const teamsRead = latestRequest(); // a lookup for a token since replaced never fills the choices
   async function loadTeams() {
     const token = tokenInput.value.trim(), who = auth.session ? 'session' : token || null;
@@ -79,6 +114,7 @@ export function openUpload({ files = [], folder = '', maxBytes, maxFiles, onUplo
     select.value = chosen === 'none' || teams.some((t) => t.name === chosen) ? chosen : '';
     teamBox.dataset.teams = teams.length;
     sync();
+    if (!writing.pending && chosen !== select.value) refresh();
   }
   const access = () => {
     const team = form.elements.team.value, alone = form.elements.private.checked;
@@ -86,13 +122,24 @@ export function openUpload({ files = [], folder = '', maxBytes, maxFiles, onUplo
     form.elements.teamOnly.disabled = alone || team === 'none' || writing.pending;
     if (alone || team === 'none') form.elements.teamOnly.checked = false;
   };
-  form.elements.team.onchange = form.elements.private.onchange = () => access();
+  form.elements.team.onchange = form.elements.private.onchange = form.elements.teamOnly.onchange = () => { access(); refresh(); };
+  form.elements.folder.oninput = () => refresh(100);
 
   form.elements.folder.value = folder;
-  tokenInput.value = auth.token;
+  let signedAs = auth.token, switched = false;
+  tokenInput.value = signedAs;
   signin.hidden = auth.signedIn;
-  tokenInput.addEventListener('change', loadTeams);
-  loadTeams();
+  function resetChoices() {
+    teamsRead.cancel();
+    foldersRead.cancel();
+    dialog.querySelector('datalist').replaceChildren();
+    teamsFor = null;
+    teamBox.dataset.teams = '0';
+    form.elements.team.value = '';
+    form.elements.teamOnly.checked = false;
+  }
+  tokenInput.addEventListener('input', () => { resetChoices(); refresh(180); });
+  tokenInput.addEventListener('change', () => { loadTeams(); loadFolders(); });
 
   const say = (text, isError = false) => { status.textContent = text; status.classList.toggle('err', isError); };
   const pending = () => rows.filter((r) => r.state === 'queued' || r.state === 'failed');
@@ -101,14 +148,104 @@ export function openUpload({ files = [], folder = '', maxBytes, maxFiles, onUplo
     form.setAttribute('aria-busy', String(busy));
     form.querySelectorAll('input, button').forEach((el) => { el.disabled = busy; });
     const n = pending().length;
-    submit.disabled = busy || !n;
+    submit.disabled = busy || planning.pending || !n || (!!(tokenInput.value.trim() || auth.session) && pending().some((r) => !r.plan));
     submit.textContent = busy ? 'Uploading…' : n > 1 ? `Upload ${n} files` : 'Upload';
     const pages = rows.some((r) => r.kind === 'page' || r.kind === 'bundle');
     dialog.querySelector('.upload-private').hidden = !pages;
+    dialog.querySelector('[data-asset-warning]').hidden = !rows.some((r) => r.kind === 'asset');
     teamBox.hidden = !pages || !Number(teamBox.dataset.teams);
     access();
   };
   const writing = singleAction(sync);
+  const accountChanged = () => switched || signedAs !== auth.token;
+  function changeAccount() {
+    if (!accountChanged()) return;
+    // A request already sent may commit. Stop before sending the next file.
+    for (const row of rows) if (row.state === 'done') row.out.textContent = 'Uploaded under the previous account.';
+    if (writing.pending) { switched = true; return; }
+    switched = false;
+    signedAs = tokenInput.value = auth.token;
+    signin.hidden = auth.signedIn;
+    resetChoices();
+    loadTeams();
+    loadFolders();
+    refresh();
+    say('Sign-in changed. Check the remaining files and sharing before uploading.', true);
+  }
+  const unsubscribe = auth.subscribe(changeAccount);
+
+  // Refresh immediately on a new file or sharing choice. Invalidate immediately
+  // while typing too, but wait for a pause before asking about each name.
+  function options() {
+    return { token: tokenInput.value.trim(), folder: form.elements.folder.value.trim().replace(/^\/+|\/+$/g, ''),
+      private: form.elements.private.checked, team: form.elements.team.value, teamOnly: form.elements.teamOnly.checked };
+  }
+  const target = (row, folder) => ({
+    kind: row.kind,
+    path: (row.kind !== 'asset' && folder ? folder + '/' : '') + row.name.value.trim(),
+  });
+
+  function refresh(delay = 0, changed = false) {
+    clearTimeout(planTimer);
+    planning.cancel();
+    if (writing.pending) return;
+    planned = null;
+    const batch = pending(), opts = options(), signed = auth.session || opts.token;
+    if (!changed) say('');
+    retry.hidden = true;
+    for (const row of batch) {
+      row.plan = null;
+      row.out.textContent = '';
+      row.preview.textContent = signed ? 'Checking destination…' : 'Sign in to check destination and sharing.';
+    }
+    if (!batch.length || !signed) return sync();
+    const request = planning.start();
+    sync();
+    planTimer = setTimeout(async () => {
+      try {
+        const files = batch.map((row) => target(row, opts.folder));
+        const q = sharing(opts);
+        const results = [];
+        for (let i = 0; i < files.length; i += 100) {
+          const r = await auth.request('/api/upload-plan' + (q.size ? '?' + q : ''), {
+            token: opts.token, method: 'POST', headers: { 'Content-Type': 'application/json' },
+            signal: request.signal, body: JSON.stringify({ files: files.slice(i, i + 100) }),
+          });
+          const data = await r.json().catch(() => ({}));
+          if (!request.current) return;
+          if (r.status === 401) signin.hidden = false;
+          if (!r.ok) throw new Error(data.error || r.statusText);
+          results.push(...data.results);
+        }
+        const paths = new Set(), duplicates = new Set();
+        const key = (plan) => (plan.kind === 'asset' ? 'asset:' : 'page:') + plan.path;
+        for (const plan of results) {
+          if (plan.error) continue;
+          if (paths.has(key(plan))) duplicates.add(key(plan));
+          paths.add(key(plan));
+        }
+        results.forEach((plan, i) => {
+          const row = batch[i];
+          const error = plan.error || (duplicates.has(key(plan)) && 'Two files have this destination. Rename or remove one.');
+          row.preview.textContent = error ? '' : describe(plan);
+          if (error || (changed && row.changed)) {
+            row.out.className = 'upload-out err';
+            row.out.textContent = error || 'Destination changed. Review the new version and sharing before uploading again.';
+          }
+          row.plan = error ? null : plan;
+          row.changed = false;
+        });
+        planned = opts;
+        if (changed) list.querySelector('.upload-out.err:not(:empty)')?.scrollIntoView({ block: 'nearest' });
+      } catch (e) {
+        if (!request.current) return;
+        for (const row of batch) row.preview.textContent = '';
+        say('Could not check destinations. ' + e.message, true);
+        retry.hidden = false;
+      } finally { if (request.current) { request.finish(); sync(); } }
+    }, delay);
+  }
+  retry.onclick = () => refresh();
 
   function add(files) {
     for (const file of files) {
@@ -121,11 +258,13 @@ export function openUpload({ files = [], folder = '', maxBytes, maxFiles, onUplo
       if (kind) {
         row.name = Object.assign(document.createElement('input'), { value: cleanName(file.name), autocomplete: 'off', spellcheck: false });
         row.name.setAttribute('aria-label', `Name for ${file.name}`);
+        row.name.oninput = () => refresh(100);
+        row.preview = Object.assign(document.createElement('span'), { className: 'upload-plan' });
         const remove = Object.assign(document.createElement('button'), { type: 'button', textContent: '×', className: 'ghost' });
         remove.setAttribute('aria-label', `Remove ${file.name}`);
-        remove.onclick = () => { if (!writing.pending) { rows.splice(rows.indexOf(row), 1); li.remove(); sync(); } };
+        remove.onclick = () => { if (!writing.pending) { rows.splice(rows.indexOf(row), 1); li.remove(); refresh(); } };
         row.remove = remove;
-        li.append(row.name, what, remove);
+        li.append(row.name, what, remove, row.preview);
       } else {
         li.className = 'skip';
         li.append(what);
@@ -135,20 +274,16 @@ export function openUpload({ files = [], folder = '', maxBytes, maxFiles, onUplo
       rows.push(row);
       list.append(li);
     }
-    sync();
-    if (!writing.pending && pending().length) submit.focus();
+    if (writing.pending) sync();
+    else refresh();
   }
 
-  async function send({ row, name }, { token, folder, note, private: privatePage, team, teamOnly }) {
+  async function send({ row, plan }, options) {
+    const { token, note } = options;
     let path, body = row.file;
     if (row.kind !== 'asset') {
-      const q = new URLSearchParams();
+      const q = sharing(options);
       if (note) q.set('note', note);
-      if (privatePage) q.set('visibility', 'private');
-      else {
-        if (team) q.set('team', team === 'none' ? '' : team);
-        if (teamOnly) q.set('visibility', 'team');
-      }
       if (row.kind === 'bundle') {
         const files = [];
         for (const file of row.file.members) {
@@ -162,11 +297,12 @@ export function openUpload({ files = [], folder = '', maxBytes, maxFiles, onUplo
         }
         body = JSON.stringify({ files });
       }
-      path = `/api/${row.kind === 'bundle' ? 'bundles' : 'artifacts'}/${encodePath([folder, name].filter(Boolean).join('/'))}${q.size ? `?${q}` : ''}`;
+      path = `/api/${row.kind === 'bundle' ? 'bundles' : 'artifacts'}/${encodePath(plan.path)}${q.size ? `?${q}` : ''}`;
     } else {
-      path = `/api/assets/${encodeURIComponent(name)}`;
+      path = `/api/assets/${encodeURIComponent(plan.path)}`;
     }
-    const r = await auth.request(path, { method: 'PUT', body, token });
+    if (accountChanged()) throw new Error('Sign-in changed.');
+    const r = await auth.request(path, { method: 'PUT', body, token, headers: { 'X-Upload-Plan': plan.check } });
     const data = await r.json().catch(() => ({}));
     if (!r.ok) throw Object.assign(new Error(data.error || `${r.status} ${r.statusText}`), { status: r.status });
     return data;
@@ -176,47 +312,56 @@ export function openUpload({ files = [], folder = '', maxBytes, maxFiles, onUplo
     row.state = 'done';
     row.name.readOnly = true;
     row.remove.remove();
+    row.preview.remove();
     const link = Object.assign(document.createElement('a'), { textContent: 'open', target: '_blank', rel: 'noopener' });
-    let what;
+    row.out.className = 'upload-out ok';
     if (row.kind !== 'asset') {
-      // A private page's own address needs the sign-in header, which a new tab doesn't send.
-      link.href = data.visibility !== 'public' && data.share_url ? data.share_url : data.url;
+      const version = `?v=${data.latest_version}`;
+      link.href = readingPath(data, auth.session) + version;
+      link.textContent = 'Open';
       link.setAttribute('aria-label', `Open ${data.slug}`);
-      what = `${data.latest_version === 1 ? 'new page' : `version ${data.latest_version}`}${data.visibility === 'private' ? ', private' : data.visibility === 'team' ? `, only team ${data.team}` : ''}`;
+      const review = Object.assign(document.createElement('a'), { textContent: 'Review', target: '_blank', rel: 'noopener',
+        href: `/review/${encodePath(data.slug)}${version}` });
+      row.out.replaceChildren(`${data.slug} · v${data.latest_version} · ${audience(data)} · `, link, ' · ', review);
     } else {
       link.href = data.url;
       link.setAttribute('aria-label', `Open ${data.name}`);
-      what = 'uploaded';
+      row.out.replaceChildren(`${data.name} uploaded · `, link);
     }
-    row.out.className = 'upload-out ok';
-    row.out.replaceChildren(`${what} · `, link);
   }
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (writing.pending || !pending().length) return;
+    if (accountChanged()) return changeAccount();
     const token = tokenInput.value.trim();
     if (!token && !auth.session) { signin.hidden = false; tokenInput.focus(); return say('Paste your sign-in token first.', true); }
-    // Snapshot intent before the first await; dropped files join the next batch.
-    const batch = pending().map((row) => ({ row, name: row.name.value.trim() }));
-    const options = { token, folder: form.elements.folder.value.trim().replace(/^\/+|\/+$/g, ''),
-      note: form.elements.note.value.trim(), private: form.elements.private.checked,
-      team: form.elements.team.value, teamOnly: form.elements.teamOnly.checked };
+    if (planning.pending) return;
+    const opts = options();
+    if (!planned || Object.keys(opts).some((k) => opts[k] !== planned[k])) return refresh();
+    if (pending().some((row) => !row.plan)) return;
+    // Check files before publishing the pages that may grant access to them.
+    // Newly dropped files join the next batch.
+    const batch = pending().map((row) => ({ row, plan: row.plan }))
+      .sort((a, b) => Number(b.plan.kind === 'asset') - Number(a.plan.kind === 'asset'));
+    opts.note = form.elements.note.value.trim();
     let ok = 0, failed = 0, needsSignIn = false;
     await writing.run(async () => {
       say('Uploading…');
       for (const entry of batch) {
+        if (accountChanged()) break;
         const { row } = entry;
         row.state = 'uploading';
         row.out.className = 'upload-out';
         row.out.textContent = 'uploading…';
         try {
-          done(row, await send(entry, options));
+          done(row, await send(entry, opts));
           ok++;
-          if (token) auth.save(token);
+          if (token && !accountChanged() && signedAs !== token) { signedAs = token; auth.save(token); }
         } catch (err) {
           failed++;
           row.state = 'failed';
+          row.changed = [403, 404, 409].includes(err.status);
           row.out.className = 'upload-out err';
           row.out.textContent = err.message;
           if (err.status === 401) {
@@ -226,10 +371,17 @@ export function openUpload({ files = [], folder = '', maxBytes, maxFiles, onUplo
         }
       }
     });
+    if (accountChanged()) {
+      changeAccount();
+      if (ok) onUploaded();
+      return;
+    }
     if (needsSignIn) signin.hidden = false;
     else if (ok) signin.hidden = true;
     say(needsSignIn ? `Uploaded ${ok}. That token isn’t valid here. Paste yours and upload again.`
-      : failed ? `Uploaded ${ok} of ${ok + failed}. Fix what's marked and upload again.` : `Uploaded ${ok}.`, !!failed);
+      : pending().some((row) => row.changed) ? `Uploaded ${ok}. Review changed destinations before uploading again.`
+        : failed ? `Uploaded ${ok} of ${ok + failed}. Fix what's marked and upload again.` : `Uploaded ${ok}.`, !!failed);
+    if (pending().some((row) => !row.plan || row.changed)) refresh(0, true);
     if (ok) onUploaded(); // also refresh after a partial batch stopped by authentication
     (needsSignIn ? tokenInput : pending().length ? submit : dialog.querySelector('[data-cancel]')).focus();
   });
@@ -248,17 +400,19 @@ export function openUpload({ files = [], folder = '', maxBytes, maxFiles, onUplo
   picker.onchange = () => { add(picker.files); picker.value = ''; };
   dialog.querySelector('[data-cancel]').onclick = () => { if (!writing.pending) dialog.close(); };
   dialog.addEventListener('cancel', (e) => { if (writing.pending) e.preventDefault(); });
-  dialog.addEventListener('close', () => { current = null; teamsRead.cancel(); dialog.remove(); });
+  dialog.addEventListener('close', () => {
+    current = null;
+    clearTimeout(planTimer);
+    planning.cancel(); teamsRead.cancel(); foldersRead.cancel();
+    unsubscribe(); dialog.remove();
+  });
   current = add;
   document.body.append(dialog);
   dialog.showModal();
+  loadTeams();
+  loadFolders();
   add(files);
   if (!rows.length) dialog.querySelector('[data-choose]').focus();
-
-  auth.request('/api/folders', { token: tokenInput.value })
-    .then((r) => (r.ok ? r.json() : []))
-    .then((names) => dialog.querySelector('datalist').append(...names.map((value) => Object.assign(document.createElement('option'), { value }))))
-    .catch(() => { /* typing a new folder still works */ });
 }
 
 /**

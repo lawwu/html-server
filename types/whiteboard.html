@@ -124,11 +124,10 @@ window.EXCALIDRAW_ASSET_PATH = new URL('../../@excalidraw/excalidraw/dist/', doc
   }
 
   // --- the board in this browser, and what has been written ------------------------------
-  let api = null, canWrite = false, seeded = true, applying = false;
+  let api = null, canWrite = false, showingLayout = false, applying = false;
   const stored = new Map(); // element id -> last known page-data row
-  const sent = new Map(); // signature of the element as stored (or in the initial layout)
+  const sent = new Map(); // signature of the element as stored
   const sig = (e) => `${e.version}:${e.versionNonce}:${zOf.get(e.id)}`;
-  const remember = (els) => { for (const e of els) sent.set(e.id, sig(e)); };
 
   /** Put elements on the board without echoing them back as changes. */
   function show(els) {
@@ -146,10 +145,8 @@ window.EXCALIDRAW_ASSET_PATH = new URL('../../@excalidraw/excalidraw/dist/', doc
     const els = api.getSceneElementsIncludingDeleted();
     normalizeZ(els);
     // Made and removed here before anyone saw it: nothing to tell.
-    let changed = els.filter((e) => sent.get(e.id) !== sig(e) && !(e.isDeleted && !sent.has(e.id)));
+    const changed = els.filter((e) => sent.get(e.id) !== sig(e) && !(e.isDeleted && !sent.has(e.id)));
     if (!changed.length) return;
-    // The first change to a board still showing its published layout writes all of it.
-    if (!seeded) { changed = els.filter((e) => !e.isDeleted); seeded = true; }
     const items = changed.map((e) => ({ key: KEY + e.id, value: { ...e, z: zOf.get(e.id) }, ifRev: stored.get(e.id)?.rev ?? 0 }));
     try {
       for (let i = 0; i < items.length; i += BATCH) {
@@ -204,14 +201,23 @@ window.EXCALIDRAW_ASSET_PATH = new URL('../../@excalidraw/excalidraw/dist/', doc
     return { ...v, id };
   }
 
+  // A read-only viewer can see the published layout before the first writer
+  // arrives. Drop these local shapes as soon as the real board exists.
+  function leaveLayout() {
+    if (!showingLayout) return;
+    showingLayout = false;
+    zOf.clear();
+    show([]);
+  }
   function applyData({ items, cleared }) {
+    leaveLayout();
     if (cleared) return removeKeys(api.getSceneElementsIncludingDeleted().map((e) => e.id));
     // A batch can address the same key more than once. Apply its final state.
     const latest = [...new Map(items.map((r) => [r.key, r])).values()];
     const gone = latest.filter((r) => r.deleted && r.key.startsWith(KEY)).map((r) => r.key.slice(KEY.length));
     if (gone.length) removeKeys(gone);
     const rows = elementRows(latest).filter((r) => r.rev !== stored.get(r.key.slice(KEY.length))?.rev);
-    if (rows.length) { seeded = true; merge(rows.map(record)); }
+    if (rows.length) merge(rows.map(record));
   }
 
   // Subscribe first, then reconcile a snapshot with events that arrive while it is in flight.
@@ -219,17 +225,15 @@ window.EXCALIDRAW_ASSET_PATH = new URL('../../@excalidraw/excalidraw/dist/', doc
     const events = buffered = [];
     let ok = false;
     try {
-      const rows = elementRows(await hs.data.list({ scope: 'shared' }));
+      const snapshot = await hs.data.sharedSnapshot();
       if (buffered !== events) return;
+      if (snapshot.initialized) leaveLayout();
+      const rows = elementRows(snapshot.items);
       const ids = new Set(rows.map((row) => row.key.slice(KEY.length)));
       const gone = [...stored.keys()].filter((id) => !ids.has(id));
       if (gone.length) removeKeys(gone);
-      // A deleted and recreated key can have the same revision but a different value.
-      const changed = rows.filter((r) => {
-        const previous = stored.get(r.key.slice(KEY.length));
-        return previous?.rev !== r.rev || JSON.stringify(previous.value) !== JSON.stringify(r.value);
-      });
-      if (changed.length) { seeded = true; merge(changed.map(record)); }
+      const changed = rows.filter((r) => stored.get(r.key.slice(KEY.length))?.rev !== r.rev);
+      if (changed.length) merge(changed.map(record));
       ok = true;
     } catch (err) {
       if (buffered === events) banner(`Couldn't refresh the board: ${err.message}`);
@@ -310,24 +314,37 @@ window.EXCALIDRAW_ASSET_PATH = new URL('../../@excalidraw/excalidraw/dist/', doc
       setWritable(false, 'Open this board on its server to change it with others.');
       return;
     }
-    let items;
-    try { items = await hs.data.list({ scope: 'shared' }); } catch (err) {
+    let snapshot;
+    try {
+      [snapshot, canWrite] = await Promise.all([hs.data.sharedSnapshot(), hs.viewer().then(Boolean).catch(() => false)]);
+      if (!snapshot.initialized && canWrite) {
+        // Claim and populate the whole layout in one transaction before editing.
+        // A simultaneous first open takes the winning board, including its generated ids.
+        const els = ordered(toElements(published));
+        normalizeZ(els);
+        const items = els.map((e) => ({ key: KEY + e.id, value: { ...e, z: zOf.get(e.id) } }));
+        try {
+          snapshot = { initialized: true, items: await hs.data.initializeShared(items) };
+        } catch (err) {
+          if (err.status !== 409) throw err;
+          snapshot = await hs.data.sharedSnapshot();
+          if (!snapshot.initialized) throw new Error('Open the latest version to start this board.');
+        }
+        zOf.clear();
+      }
+    } catch (err) {
       initial = { elements: ordered(toElements(published)), scrollToContent: true };
       setWritable(false, `Couldn't load the board: ${err.message}`);
       return;
     }
-    const values = elementRows(items).map(record);
-    seeded = values.length > 0 || !published.length;
-    initial = { elements: ordered(toElements(seeded ? values : published)), scrollToContent: true };
-    canWrite = !!(await hs.viewer().catch(() => null));
+    const { items, initialized } = snapshot;
+    showingLayout = !initialized;
+    const values = showingLayout ? published : elementRows(items).map(record);
+    initial = { elements: ordered(toElements(values)), scrollToContent: true };
     render();
     banner(canWrite ? '' : 'Sign in to change this board.');
     await ready();
-    // What the data already holds, as it is, needn't be written again; skeletons turned into
-    // elements, and elements without a z, are written back once by someone who may.
-    const els = api.getSceneElementsIncludingDeleted();
-    if (seeded) schedulePush();
-    else { normalizeZ(els); remember(els); }
+    schedulePush(); // write back skeletons converted into full elements
     if (canWrite) prune(items);
 
     if (hs.room.available) {

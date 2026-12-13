@@ -86,9 +86,9 @@ export class PageDelivery {
   }
 
   /** The prompt "Make it my own" copies for a page, given how its version was made. Not for a site built as files: it has no server to ask. */
-  #remix(page, made) {
+  #remix(page, made, version = page.latest_version) {
     if (isStaticSite() || !this.#origin) return '';
-    return remixPrompt({ url: new URL(pageUrl(page.slug), this.#origin).href, title: page.title, made });
+    return remixPrompt({ url: new URL(pageUrl(page.slug), this.#origin).href, title: page.title, made, version });
   }
 
   changes(slug) {
@@ -170,7 +170,7 @@ export class PageDelivery {
       theme: this.#theme,
       sidebar: this.#sidebar,
       fonts: !this.#preview(), // a card's preview is too small to need the typefaces
-      remix: chrome ? this.#remix(page, this.#store.madeFor(page, n, viewer)) : '',
+      remix: chrome ? this.#remix({ ...page, title: meta.title }, this.#store.madeFor(page, n, viewer), n) : '',
       path: this.#store.presentationPath(page), explorer: chrome ? this.#store.explorer(viewer) : [],
       graph: chrome ? this.#store.graph(viewer, { views: false }) : null,
     }));
@@ -291,10 +291,10 @@ export class PageDelivery {
     const source = this.#store.version(a, n);
     const backlinks = this.#store.backlinks(a, viewer);
     const frame = htmlFramePage({
-      page: this.#store.summarize(a, viewer), n, backlinks, pinned: this.#query.has('v'), canEmbed: a.visibility === 'public' && !this.#sso, ...live(source),
+      page: this.#store.summarize(a, viewer), n, backlinks, query: this.#query, pinned: this.#query.has('v'), canEmbed: a.visibility === 'public' && !this.#sso, ...live(source),
       explorer: this.#store.explorer(viewer), graph: this.#store.graph(viewer, { views: false }),
       previews: this.#previews(backlinks.map((b) => b.slug), viewer),
-      remix: this.#remix(a, this.#store.madeFor(a, n, viewer)),
+      remix: this.#remix(a, this.#store.madeFor(a, n, viewer), n),
     });
     return this.#opened({ kind: 'site', body: this.#richLink(frame, a, n, source) }, a);
   }
@@ -310,7 +310,7 @@ export class PageDelivery {
     const n = this.#int('v') ?? a.latest_version;
     const source = this.#store.version(a, n);
     const made = this.#store.madeFor(a, n, viewer);
-    const bar = barPage({ page: this.#store.summarize(a, viewer), n, pinned: this.#query.has('v'), query: this.#query, ...live(source), made, remix: this.#remix(a, made) });
+    const bar = barPage({ page: this.#store.summarize(a, viewer), n, query: this.#query, ...live(source), made, remix: this.#remix(a, made, n) });
     return this.#opened({ kind: 'site', body: this.#richLink(bar, a, n, source) }, a);
   }
 

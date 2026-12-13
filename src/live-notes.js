@@ -11,9 +11,11 @@
 // Binary messages are one byte of kind, then the payload:
 //   SYNC1  a state vector: "send me what I'm missing"    server → browser, on joining
 //   SYNC2  an update with everything the server has        server → browser, on joining
-//   UPDATE an update: an edit, or what the server lacked   both ways
+//   UPDATE a change, including a remote edit               server → browser
+//   EDIT   a change with its generation, base and sequence browser → server
 // and JSON ones: {t: 'note', gen, base, latest, unsaved, editor} on joining and when that
-// changes; {t: 'save', note} and {t: 'reset'} from an editor; {t: 'saved', version, by};
+// changes; {t: 'save', gen, base, note} and {t: 'reset', gen, base} from an editor;
+// {t: 'kept', gen, seq} once an edit is durable; {t: 'saved', version, by};
 // {t: 'newer', version} when a version is made elsewhere while there are unsaved changes.
 import { randomBytes } from 'node:crypto';
 import * as Y from 'yjs';
@@ -21,7 +23,8 @@ import { ACTIVE } from './lifecycle.js';
 import { ApiError } from './text.js';
 import { displayName } from './store.js';
 
-export const SYNC1 = 0, SYNC2 = 1, UPDATE = 2;
+import { SYNC1, SYNC2, UPDATE, EDIT, readEdit } from '../public/note-protocol.js';
+export { SYNC1, SYNC2, UPDATE };
 /** How long after the last edit the draft is written to the database. */
 export const DRAFT_SAVE_MS = 1000;
 /** How long unsaved changes may sit, nobody typing, before they're saved as a version. */
@@ -52,7 +55,7 @@ export function attachLiveNotes(hub, { draftMs = DRAFT_SAVE_MS, autosaveMs = AUT
     }
     const a = store.artifactById(room.id);
     if (!isLiveNote(a)) return (room.note = null);
-    const n = { doc: new Y.Doc(), base: a.latest_version, saved: '', gen: '', by: null, unsaved: false, draftTimer: null, idleTimer: null };
+    const n = { doc: new Y.Doc(), revision: store.revision, latest: a.latest_version, base: a.latest_version, saved: '', gen: '', by: null, unsaved: false, draftTimer: null, idleTimer: null };
     const draft = store.liveDraft(a.id);
     n.saved = store.version(a, a.latest_version).toString('utf8');
     if (draft) {
@@ -68,6 +71,12 @@ export function attachLiveNotes(hub, { draftMs = DRAFT_SAVE_MS, autosaveMs = AUT
       text(n).insert(0, n.saved);
       store.createLiveDraft(room.id, Y.encodeStateAsUpdate(n.doc), n.gen, n.base);
     }
+    observe(room, n);
+    if (n.unsaved) scheduleAutosave(room, n);
+    return (room.note = n);
+  }
+
+  function observe(room, n) {
     n.doc.on('update', (update, origin) => {
       // Pass every change on, to everyone but whoever sent it.
       for (const c of room.conns) if (c !== origin) hub.send(c, frame(UPDATE, update));
@@ -76,31 +85,50 @@ export function attachLiveNotes(hub, { draftMs = DRAFT_SAVE_MS, autosaveMs = AUT
       scheduleDraft(room, n);
       scheduleAutosave(room, n);
     });
-    if (n.unsaved) scheduleAutosave(room, n);
-    return (room.note = n);
   }
 
-  /** Make the document read as version `a.latest_version`, as one change everyone receives. */
-  function reseed(n, a) {
-    const t = text(n);
-    n.saved = store.version(a, a.latest_version).toString('utf8');
-    n.base = a.latest_version;
-    n.doc.transact(() => { t.delete(0, t.length); t.insert(0, n.saved); }, 'server');
-    n.unsaved = false;
+  // An independent upload or explicit reset starts a new document. Old Yjs updates
+  // must never apply to its text, including updates already on their way to us.
+  function reseed(n, a, room) {
+    const doc = new Y.Doc(), gen = randomBytes(9).toString('base64url'), base = a.latest_version;
+    const saved = store.version(a, base).toString('utf8');
+    doc.getText('source').insert(0, saved);
+    store.saveLiveDraft(a.id, { state: Y.encodeStateAsUpdate(doc), previous: n.gen, gen, base, unsaved: false });
+    clearTimeout(n.idleTimer); clearTimeout(n.draftTimer);
+    n.doc.destroy();
+    Object.assign(n, { doc, gen, base, saved, latest: base, revision: store.revision, unsaved: false, by: null, idleTimer: null, draftTimer: null });
+    if (room) {
+      observe(room, n);
+      for (const c of room.conns) { c.pendingEdit = null; sync(c, n); }
+    }
+  }
+
+  function acknowledge(room, n) {
+    for (const c of room.conns) {
+      if (c.pendingEdit == null) continue;
+      hub.send(c, { t: 'kept', gen: n.gen, seq: c.pendingEdit });
+      c.pendingEdit = null;
+    }
   }
 
   function writeDraft(room, n) {
     clearTimeout(n.draftTimer); n.draftTimer = null;
     store.saveLiveDraft(room.id, { state: Y.encodeStateAsUpdate(n.doc), gen: n.gen, base: n.base, unsaved: n.unsaved, by: n.by });
+    acknowledge(room, n);
   }
   function scheduleDraft(room, n) {
     if (n.draftTimer) return;
-    n.draftTimer = setTimeout(() => { try { writeDraft(room, n); } catch (e) { console.error('live draft not kept:', e.message); } }, draftMs);
+    n.draftTimer = setTimeout(() => {
+      try { writeDraft(room, n); } catch (e) {
+        console.error('live draft not kept:', e.message);
+        for (const c of room.conns) hub.send(c, { t: 'error', error: 'The draft could not be saved on the server. Keep a copy before leaving.' });
+      }
+    }, draftMs);
     n.draftTimer.unref?.();
   }
   function scheduleAutosave(room, n) {
     clearTimeout(n.idleTimer);
-    if (!n.unsaved) return;
+    if (!n.unsaved || n.latest !== n.base) return;
     n.idleTimer = setTimeout(() => {
       n.idleTimer = null;
       if (!n.unsaved || n.by == null) return;
@@ -124,9 +152,10 @@ export function attachLiveNotes(hub, { draftMs = DRAFT_SAVE_MS, autosaveMs = AUT
     const a = store.artifactById(room.id);
     if (!isLiveNote(a)) throw new ApiError(409, 'this note is no longer live');
     const res = store.putVersion(userId, a.slug, Buffer.from(body), { note, base: n.base, draft: { id: room.id, gen: n.gen, state: Y.encodeStateAsUpdate(n.doc) } });
-    n.base = res.latest_version; n.saved = body; n.unsaved = false;
+    n.latest = n.base = res.latest_version; n.saved = body; n.unsaved = false;
     clearTimeout(n.idleTimer); n.idleTimer = null;
     clearTimeout(n.draftTimer); n.draftTimer = null;
+    acknowledge(room, n);
     const who = store.userName(userId);
     for (const c of room.conns) hub.send(c, { t: 'saved', version: n.base, by: who && displayName(who, c.viewerId), note });
     announce(room, n);
@@ -136,10 +165,25 @@ export function attachLiveNotes(hub, { draftMs = DRAFT_SAVE_MS, autosaveMs = AUT
   hub.handlers.set('join', (_, conn) => {
     const n = noteOf(conn.room);
     if (!n) return;
+    conn.joinedGen = n.gen;
+    sync(conn, n);
+  });
+
+  function sync(conn, n) {
     hub.send(conn, state(n, conn));
     hub.send(conn, frame(SYNC2, Y.encodeStateAsUpdate(n.doc)));
     hub.send(conn, frame(SYNC1, Y.encodeStateVector(n.doc)));
-  });
+  }
+
+  // Older editors sent plain UPDATE frames. Only accept them on the document
+  // they actually joined. New editors include identity even after hibernation.
+  function current(conn, n, msg) {
+    return msg.gen == null ? conn.joinedGen === n.gen : msg.gen === n.gen && msg.base === n.base;
+  }
+  function stale(conn, n) {
+    hub.send(conn, { t: 'stale' });
+    sync(conn, n);
+  }
 
   hub.handlers.set('binary', (_, conn, bytes) => {
     const n = noteOf(conn.room);
@@ -150,12 +194,23 @@ export function attachLiveNotes(hub, { draftMs = DRAFT_SAVE_MS, autosaveMs = AUT
       catch { hub.refuse(conn, 'invalid note state vector'); }
       return;
     }
-    if (kind !== UPDATE) return hub.refuse(conn, 'unknown message kind');
+    if (kind !== UPDATE && kind !== EDIT) return hub.refuse(conn, 'unknown message kind');
     if (!conn.canEdit) return hub.send(conn, { t: 'error', error: 'only editors change this note' });
     if (text(n).length > MAX_NOTE_CHARS) return hub.send(conn, { t: 'error', error: 'the note is too long to edit live: save it, or upload a new version' });
     try {
+      const edit = kind === EDIT ? readEdit(bytes) : { update: body };
+      // A publish may have landed just before the room's scheduled recheck.
+      if (n.revision !== store.revision) {
+        n.latest = store.artifactById(conn.room.id)?.latest_version;
+        n.revision = store.revision;
+      }
+      if (!current(conn, n, edit) || n.latest !== n.base) return stale(conn, n);
       n.by = conn.viewerId;
-      Y.applyUpdate(n.doc, body, conn);
+      Y.applyUpdate(n.doc, edit.update, conn);
+      if (kind === EDIT) {
+        conn.pendingEdit = edit.seq;
+        scheduleDraft(conn.room, n); // also acknowledge an idempotent replay
+      }
     } catch { return hub.refuse(conn, 'not a Yjs update'); }
   });
 
@@ -164,6 +219,7 @@ export function attachLiveNotes(hub, { draftMs = DRAFT_SAVE_MS, autosaveMs = AUT
     const n = noteOf(conn.room);
     if (!n) return false;
     if (!conn.canEdit) { hub.send(conn, { t: 'error', error: 'only editors save this note' }); return true; }
+    if (!current(conn, n, msg)) { stale(conn, n); return true; }
     if (msg.t === 'save') {
       if (!n.unsaved) { hub.send(conn, { t: 'error', error: 'nothing to save' }); return true; }
       try { save(conn.room, n, conn.viewerId, typeof msg.note === 'string' ? msg.note.slice(0, 200) : ''); } catch (e) {
@@ -173,9 +229,8 @@ export function attachLiveNotes(hub, { draftMs = DRAFT_SAVE_MS, autosaveMs = AUT
       // Start over from the latest version, dropping what's unsaved (the editor asked first).
       const a = store.artifactById(conn.room.id);
       if (!isLiveNote(a)) { hub.refuse(conn, 'this note is no longer live'); return true; }
-      reseed(n, a);
-      writeDraft(conn.room, n);
-      announce(conn.room, n);
+      if (msg.latest != null && msg.latest !== a.latest_version) stale(conn, n);
+      else reseed(n, a, conn.room);
     }
     return true;
   });
@@ -185,9 +240,12 @@ export function attachLiveNotes(hub, { draftMs = DRAFT_SAVE_MS, autosaveMs = AUT
     for (const c of room.conns) c.canEdit = c.viewerId != null && store.canEdit(full, c.viewerId);
     const n = room.note;
     if (!n) return;
+    n.latest = full.latest_version;
+    n.revision = store.revision;
     if (full.latest_version > n.base) {
-      if (n.unsaved) { for (const c of room.conns) hub.send(c, { t: 'newer', version: full.latest_version }); }
-      else { reseed(n, full); writeDraft(room, n); }
+      if (!n.unsaved) return reseed(n, full, room);
+      clearTimeout(n.idleTimer); n.idleTimer = null;
+      for (const c of room.conns) hub.send(c, { t: 'newer', version: full.latest_version });
     }
     announce(room, n);
   });

@@ -7,6 +7,7 @@ import { join as joinPath } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import WebSocket from 'ws';
 import * as Y from 'yjs';
+import { editFrame } from '../public/note-protocol.js';
 import { SYNC1, SYNC2, UPDATE, attachLiveNotes } from '../src/live-notes.js';
 import { roomHub } from '../src/rooms.js';
 import { makeServer } from '../src/server.js';
@@ -64,15 +65,26 @@ async function open(slug, token, doc = new Y.Doc()) {
   const ws = new WebSocket(`${base.replace('http', 'ws')}${t.url}?ticket=${encodeURIComponent(t.ticket)}`, { origin: base });
   const c = { ws, doc, msgs: [], state: null, synced: false };
   c.text = () => c.doc.getText('source').toString();
-  c.doc.on('update', (u, origin) => { if (origin !== 'remote' && ws.readyState === 1) ws.send(frame(UPDATE, u)); });
+  let seq = 0;
+  const send = (u) => ws.send(editFrame(c.state, ++seq, u));
+  const observe = () => c.doc.on('update', (u, origin) => { if (origin !== 'remote' && ws.readyState === 1) send(u); });
+  observe();
   ws.on('message', (d, binary) => {
-    if (!binary) { const m = JSON.parse(d); c.msgs.push(m); if (m.t === 'note') c.state = m; return; }
-    const bytes = new Uint8Array(d), body = bytes.subarray(1);
-    if (bytes[0] === SYNC1) { const missing = Y.encodeStateAsUpdate(c.doc, body); if (missing.length > 2) ws.send(frame(UPDATE, missing)); }
-    else if (bytes[0] === SYNC2 || bytes[0] === UPDATE) {
-      Y.applyUpdate(c.doc, body, 'remote');
-      if (bytes[0] === SYNC2) c.synced = true;
+    if (!binary) {
+      const m = JSON.parse(d);
+      c.msgs.push(m);
+      if (m.t === 'note') {
+        if (c.state && c.state.gen !== m.gen) { c.doc.destroy(); c.doc = new Y.Doc(); observe(); }
+        c.state = m;
+      }
+      return;
     }
+    const bytes = new Uint8Array(d), body = bytes.subarray(1);
+    if (bytes[0] === SYNC1) {
+      const missing = Y.encodeStateAsUpdate(c.doc, body);
+      if (missing.length > 2) send(missing);
+      c.synced = true; // the vector completes the handshake, after the snapshot
+    } else if (bytes[0] === SYNC2 || bytes[0] === UPDATE) Y.applyUpdate(c.doc, body, 'remote');
   });
   clients.push(c); // closed after the test, whatever happens to it
   await new Promise((r, j) => { ws.on('open', r); ws.on('error', j); });
@@ -145,11 +157,36 @@ test('saving makes the next version from the draft; a version made elsewhere is 
   await until(() => a.msgs.some((m) => m.t === 'newer' && m.version === 4), 'newer');
   assert.equal(a.text(), 'three!');
   // Saving now would overwrite v4: refused, as an upload from v3 would be.
-  a.ws.send(JSON.stringify({ t: 'save' }));
+  a.ws.send(JSON.stringify({ ...a.state, t: 'save' }));
   await until(() => a.msgs.some((m) => m.t === 'error' && m.status === 409), 'the conflict');
   // Starting over takes v4.
-  a.ws.send(JSON.stringify({ t: 'reset' }));
+  a.ws.send(JSON.stringify({ ...a.state, t: 'reset' }));
   await until(() => a.text() === 'four' && a.state.base === 4 && !a.state.unsaved, 'reset to v4');
+});
+
+test('durable edit acknowledgements, a clean replacement, and delayed edit and save frames', async () => {
+  const publish = (body) => req('PUT', '/api/artifacts/edits.md', { token: ann, body });
+  await publish('old');
+  const c = await open('edits.md', ann), id = store.find('edits.md').id;
+  typeAt(c, 0, 'local ');
+  await until(() => c.msgs.some((m) => m.t === 'kept' && m.seq === 1 && m.gen === c.state.gen), 'durable acknowledgement of the first edit');
+  assert.equal(store.liveDraft(id).unsaved, true);
+  c.ws.send(JSON.stringify({ ...c.state, t: 'save' }));
+  await until(() => c.state.base === 2);
+  const old = c.state, late = new Y.Doc();
+  Y.applyUpdate(late, Y.encodeStateAsUpdate(c.doc));
+  late.getText('source').insert(0, 'too late ');
+  await publish('replacement');
+  await until(() => c.text() === 'replacement');
+  assert.notEqual(c.state.gen, old.gen);
+  assert.equal(store.liveDraft(id).gen, c.state.gen);
+  c.ws.send(editFrame(old, 2, Y.encodeStateAsUpdate(late)));
+  c.ws.send(JSON.stringify({ ...old, t: 'save' }));
+  await until(() => c.msgs.filter((m) => m.t === 'stale').length === 2);
+  assert.equal(c.text(), 'replacement');
+  assert.equal(store.liveDraft(id).unsaved, false);
+  assert.equal(latest('edits.md'), 3);
+  late.destroy();
 });
 
 test('unsaved changes outlive the server, and are autosaved as a version', async () => {

@@ -55,6 +55,11 @@ html-server create-user alice --admin --save   # PostgreSQL starts with no users
   failed run creates stay (empty) in the database, and a finished import can't be run
   again over its own result, since the database is then in use.
 
+  The import includes allowed email domains and site categories. If you already migrated
+  with an earlier release, compare both settings with your SQLite backup and restore
+  any missing values before bringing the server online. An unknown setting stops the
+  import so you can check that the importer supports the source release.
+
 ## Running on PostgreSQL
 
 - **Search** works the same way (prefixes, other forms of a word, typos, titles first),

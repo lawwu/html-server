@@ -2,16 +2,34 @@
 
 ## The browser
 
-Press **Upload** on the home page, or drop files anywhere on it: HTML
-pages, Markdown notes and notebooks, and the images and PDFs notes embed. Pick a folder (on
-a folder's own page it starts there), add a version note, and tick **Private** if a page
-should be. A file you already have becomes a new version. Each name comes from its file,
-with spaces as dashes (`Trip Plan.html` becomes `Trip-Plan.html`), and can be changed before
-uploading. The first time, paste your token; the browser keeps it for this site, as it does
-for comments, until you press **Sign out** in the top bar. Nothing to install, so it suits a server running in [Docker](docker.md) or on
-[Cloudflare](cloudflare.md). Use **Publish a folder** to upload one prebuilt static site as a single version. Use `sync` to keep a collection of separate pages in step with a local folder.
+Press **Upload** or drop files onto the home page. Choose HTML pages, Markdown
+notes, notebooks, images or PDFs. **Publish a folder** uploads a prebuilt static
+site as one version. To keep separate pages in sync with a local folder, use `sync`.
+
+Sign in or paste your token. The browser saves a successful sign-in for this site
+until you sign out. Each page shows its full path, whether it will be new or add
+a version, and who can read it. Spaces become dashes. Change the name, folder
+or sharing settings to update the preview. Existing pages keep their visibility
+by default. New pages inherit the folder's default.
+
+Images and PDFs keep their file names and are replaced in place. The audience
+shown for each file reflects the pages that already reference it. When you upload
+both, the files go first. A new page can also grant its readers access to the
+files it embeds.
+
+If the version or audience changes before a file is saved, review its updated row
+and choose **Upload** again. Successes stay in the list with links to the saved
+revision and its review. Only unfinished files are sent again. If another tab changes
+the signed-in account, a request already sent can finish. Upload stops before the
+next file so you can review the remaining destinations and sharing.
 
 ## The CLI
+
+When `put` includes a prompt, model, tool, skill, trace or category, the server saves
+the page and those details in one transaction. A validation failure leaves the previous
+version untouched. MCP uses the same rule for plain pages, bundles and typed content.
+Upgrade the server before using these options with a newer client. Plain uploads still
+use the original endpoints.
 
 ```bash
 html-server put trip-plan.html "drop the rental car"   # a page; the note goes with the version
@@ -47,13 +65,19 @@ paths, because apps don't see your shell's PATH:
 Tools: `publish_page` (HTML, Markdown or a notebook; with `made`, [how it was made](site.md#how-a-page-was-made), and `category`, one of the site's [categories](site.md#browse-and-organize-pages) from `list_categories`), `search_pages`, `list_pages`,
 `get_page`, `page_history`, `diff_versions`, `restore_version`, `list_comments`,
 `add_comment`, `tag_pages`, `move_pages`, `duplicate_page`, `feature_page`, `list_teams`, `server_info`, for [page data](page-data.md) `get_page_data`, `set_page_data` and `delete_page_data`, and for [page types](page-types.md) `list_page_types`, `create_from_type`, `get_page_content`, `update_page_content`, `publish_page_type` and `get_page_type`, and `publish_trace` to make an [agent trace](traces.md) from a Claude Code or Codex transcript on the machine the MCP server runs on. **Only `public: true` publishes a new MCP page publicly.** A new page with a named or
-inherited team defaults to team visibility. Other new pages are private. To keep a new
+inherited team defaults to team visibility, except that a [trace](traces.md) stays
+private unless you explicitly name a team or make it public. Other new pages are private. To keep a new
 page owner-private in a team folder, pass `public: false` and omit `team`. A new version of
 an existing page keeps that page's visibility (`public: true` makes it public). Editing goes
 `get_page`, then `publish_page` with `base_version` under the exact name `get_page` gave, so
 two agents can't silently overwrite each other; a name that only finds another page
 (`report` while `report.html` exists) is refused with the name it may mean, rather than
 becoming a second page.
+
+For compatibility with older servers, `publish_page` may check the exact name before
+sending a page or folder. If the server cannot confirm whether the name exists,
+the tool stops before uploading. With `made` or `category`, the server checks the
+name as part of the write and the client skips that preliminary read.
 
 **Coding agents** can also just use the CLI: a line in your `CLAUDE.md` (or a skill) saying
 "publish HTML pages with `html-server put`" is enough. Decide there which kinds of content

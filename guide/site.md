@@ -11,7 +11,7 @@ the SIL Open Font License, licences in `public/fonts`) and its three-column layo
   person icon at the right. It's on the review page too.
 - **Your menu** shows who you're signed in as, then up to five pages each of **Recently
   viewed**, **Recently added** and **Pinned by you**, each with **See all**. Under them are
-  **History and your pages**, **Account** (with single sign-on), the light/dark switch, and
+  **History and your pages**, [Trash](managing-pages.md#restore-from-trash), **Account** (with single sign-on), the light/dark switch, and
   **Sign out**. Not signed in, it has **Sign in**: through single sign-on where the server
   has it, or a box to paste your token into. A note's page is sandboxed and can't sign in,
   so its icon is a link to the recent pages, and its light/dark switch stays in the bar.
@@ -29,19 +29,20 @@ the SIL Open Font License, licences in `public/fonts`) and its three-column layo
 - **A random page:** `/random` opens a random page you can see (there's no link to it;
   bookmark it). `/random?folder=research` or `/random?category=trips` picks one in a
   folder or with a tag, and `?not=NAME` skips a page.
-- **Search from anywhere:** ⌘K, Ctrl+K or `/` opens a search box with live results;
-  arrows move, Enter opens. ⌘Enter, Ctrl+Enter, ⌘-click or a middle click opens a result in a
-  new tab, an HTML page on its own (under the page bar) rather than in the frame. Inside an HTML page in the frame, ⌘K and Ctrl+K do too. On
-  the home page the same keys go to its own search box, which filters the cards instead,
-  keeping each card's live preview as it is rather than loading it again. Search is typo-tolerant (including in the start of a longer word:
-  "gardn" finds "gardening"), finds other forms of a word ("studies" finds "study") and
-  words written together or apart ("backup" finds "back up", and the other way round), ranks
-  title matches first and marks the matched words. A typo is guessed only for a word of five
-  letters or more that finds nothing as typed, so `sso` never means "so" and `docker`, on a
-  site that has it, never means "blocker". After the titles come pages with each word whole
-  (`limit` before "limitations"), then pages where the words are close together. It also covers text a page writes
-  with JavaScript, tags and aliases. From the terminal: `html-server search WORDS`
-  (`--tag`, `--json`).
+- **Search all pages** with ⌘K or Ctrl+K, including inside a framed HTML page.
+  Use the arrow keys to select a result and Enter to open it. ⌘Enter, Ctrl+Enter,
+  ⌘-click or a middle click opens a new tab. If only titles are available, Enter
+  searches all pages unless you choose a title first. Press `/` to focus the filter
+  on a listing or to search all pages elsewhere.
+- **Search matches** include titles, page text (even text written with JavaScript),
+  tags and aliases. Results highlight the matched words. Search finds other forms of a
+  word (`studies` finds `study`) and words written together or apart (`backup` finds
+  “back up” and vice versa). It only guesses at a typo when a word has at least five
+  letters and no indexed word starts with it. So `gardn` can find “gardening”, `sso`
+  won't match “so” and `docker` won't match “blocker” when “docker” is already present.
+  Title matches rank first. After that, whole words rank higher (`limit` before
+  “limitations”), followed by matches where the words are close together.
+  In the terminal, use `html-server search WORDS` with optional `--tag` and `--json`.
 - **Narrowing a search:** put words in quotes to match them together and in that order
   (`"packing list"`; one quoted word matches only as typed, so `"art"` leaves "article"
   alone), and put `-` before a word or a quoted phrase to leave out the pages that have it
@@ -67,11 +68,14 @@ the SIL Open Font License, licences in `public/fonts`) and its three-column layo
 
 ## Browse and organize pages
 
-**Pages** (`/`) shows every page as a card with a live preview, filterable by tag chips,
-with live search; the grid/list toggle switches to one compact row per page (remembered in
+**Pages** (`/`) shows public pages as cards with live previews. Combine **Filter this view**
+with tags and note types. A tag or type on a card keeps the other filters and the layout.
+**Clear filters** returns to the unfiltered listing. Searching a folder includes
+its subfolders. Clearing the search restores your previous choice of folder depth.
+The grid/list toggle switches to one compact row per page (remembered in
 that browser; `?view=list` puts it in a link). Previews don't count as views.
 
-**Sort** the pages by **Recently updated** (the default), **Newest**, **Most viewed** or
+**Sort** the pages by **Recently updated** (the default), **Newest**, **Most viewed**, **Most hearts** or
 **Title A–Z** with the menu beside the layout toggle; while searching, **Best match** is
 the default. The choice is remembered in that browser and `?sort=views` puts it in a link.
 Featured pages stay on top whatever the order, and so, in a search, do pages whose title
@@ -125,8 +129,11 @@ a line saying what belongs in it; that line is what a person or an agent chooses
   with its description when you point at it; a category with no pages has no chip.
 - A category is a tag the site lists, so it filters, searches and shows on cards as tags do,
   and a page keeps its other tags. Dropped from the list, it stays on its pages as a tag.
-- Nothing sorts pages by itself: a page published without a category has none until someone
-  gives it one.
+- Adding a listed tag replaces the previous category. A source or bulk edit that adds
+  multiple listed categories is refused. When making a category list, remove any
+  overlaps on existing pages first. Unlisted tags stay on the page. On upgrade, a
+  legacy page with several listed tags appears under only the first in alphabetical
+  order. All its tags stay available to the editor until they choose a category.
 
 **Tags** label pages. Manual tagging permits at most 20 tags per page. An HTML page's `category` and a note's or
 notebook's frontmatter tags are added automatically, and the chips filter by tag. To tag many pages at once, press

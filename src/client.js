@@ -31,7 +31,18 @@ export const withClient = (label, fn) => callScope.run(label, fn);
 const clientLabel = () => callScope.getStore() || defaultClient;
 
 /** A mistake the user can fix (bad input, not signed in, server unreachable): one line, no stack. */
-export class ClientError extends Error {}
+export class ClientError extends Error {
+  constructor(message, status) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export function versionNumber(value) {
+  const n = Number(value);
+  if (!/^\d+$/.test(String(value)) || !Number.isSafeInteger(n) || n < 1) throw new ClientError('version must be a positive integer');
+  return n;
+}
 
 /**
  * Call the API. Returns parsed JSON or text, or a Buffer when bytes are requested.
@@ -55,6 +66,6 @@ export async function api(method, path, { body, auth = 'optional', json = false,
   if (r.ok && bytes) return Buffer.from(await r.arrayBuffer());
   const text = await r.text();
   const data = r.headers.get('content-type')?.includes('json') ? JSON.parse(text) : null;
-  if (!r.ok) throw new ClientError(data?.error || `HTTP ${r.status}`);
+  if (!r.ok) throw new ClientError(data?.error || `HTTP ${r.status}`, r.status);
   return data ?? text;
 }

@@ -80,6 +80,8 @@
       available,
       get: (key, { scope } = {}) => ask('get', { key, scope }),
       list: ({ scope } = {}) => ask('list', { scope }),
+      sharedSnapshot: () => ask('snapshot', { scope: 'shared' }),
+      initializeShared: (items) => ask('initialize', { scope: 'shared', items }),
       set: (key, value, { scope, ifRev } = {}) => ask('set', { key, value, scope, ifRev }),
       setMany: (items, { scope } = {}) => ask('setMany', { items, scope }),
       delete: (key, { scope } = {}) => ask('delete', { key, scope }),

@@ -5,6 +5,7 @@
 // Each card leads with a live preview, and a preview put back into the document loads
 // its page again, so new results never replace the cards on show: those stay where
 // they are, take the new highlights, and are reordered (CSS order) or hidden.
+import { galleryHref, galleryParams } from './gallery-links.js';
 import { openMove } from './move.js';
 import { browserSignIn } from './signin.js';
 import { acceptDrops, openUpload } from './upload.js';
@@ -14,7 +15,9 @@ const results = document.getElementById('results');
 const count = document.getElementById('count');
 const toggles = [...document.querySelectorAll('.vt')];
 const url = new URLSearchParams(location.search);
+const recursive = url.get('recursive') === '1';
 const category = url.get('category') || '';
+const conceptType = url.get('concept_type') || '';
 const team = url.get('team') || ''; // a team's pages: kept through search, sorting, tags and layouts
 const BASE = box.form.dataset.base || '/'; // "/" for your pages, "/gallery" for the examples
 const PREF = 'artifact_gallery_view';
@@ -33,16 +36,30 @@ const pref = () => { try { return localStorage.getItem(PREF); } catch { return n
 let view = [url.get('view'), pref()].find((v) => v === 'grid' || v === 'list') || 'grid';
 
 /** The URL for the current state; grid is the default, so it stays implicit. */
-function stateParams(q = box.value.trim()) {
-  const p = new URLSearchParams();
-  if (url.get('recursive') === '1') p.set('recursive', '1');
-  if (team) p.set('team', team);
-  if (q) p.set('q', q);
-  if (category) p.set('category', category);
-  if (view !== 'grid') p.set('view', view);
-  if (sortFor(q)) p.set('sort', sortFor(q));
-  if (page) p.set('page', page);
-  return p;
+function stateParams(q = box.value.trim(), over = {}) {
+  return galleryParams({ q, category, conceptType, team, view, sort, recursive, page }, over);
+}
+const href = (params) => galleryHref(BASE, params);
+
+// Keep normal, middle and modified clicks identical. Navigation is the browser's job.
+const filters = document.getElementById('filters');
+const depth = document.querySelector('[data-folder-depth]');
+function syncLinks(q = box.value.trim()) {
+  if (depth) {
+    depth.hidden = !!q;
+    document.querySelector('[data-folder-search]').hidden = !q;
+    depth.href = href(stateParams('', { recursive: recursive ? '' : '1', page: '' }));
+  }
+  for (const chip of document.querySelectorAll('.chip, .card:not([hidden]) .tags a')) {
+    const choice = chip.hasAttribute('data-category') ? { category: chip.dataset.category } : { concept_type: chip.dataset.conceptType };
+    chip.href = href(stateParams(q, { ...choice, page: '' }));
+  }
+  for (const toggle of toggles) toggle.href = href(stateParams(q, { view: toggle.dataset.view }));
+  for (const link of results.querySelectorAll('.pager a')) {
+    link.href = href(stateParams(q, { page: new URL(link.href).searchParams.get('page') }));
+  }
+  filters.hidden = !(q || team || category || conceptType);
+  filters.querySelector('a').href = href(stateParams('', { team: '', category: '', concept_type: '', page: '' }));
 }
 
 /** Show the order in effect, and offer "Best match" only while searching. */
@@ -52,7 +69,7 @@ function syncSort(q = box.value.trim()) {
   best.hidden = best.disabled = !q;
   sortSel.value = sortFor(q) || (q ? 'relevance' : 'updated');
 }
-const syncUrl = () => { const p = stateParams(); history.replaceState(null, '', p.size ? `${BASE}?${p}` : BASE); };
+const syncUrl = () => { history.replaceState(null, '', href(stateParams())); syncLinks(); };
 
 function setView(v) {
   view = v;
@@ -68,14 +85,9 @@ function setView(v) {
 
 /** Where the cards for a query come from: just the results area of the page. */
 function fragmentUrl(q = box.value.trim()) {
-  const p = new URLSearchParams({ fragment: '1' });
-  if (url.get('recursive') === '1') p.set('recursive', '1');
-  if (team) p.set('team', team);
-  if (q) p.set('q', q);
-  if (category) p.set('category', category);
-  if (sortFor(q)) p.set('sort', sortFor(q));
-  if (page) p.set('page', page);
-  return `${BASE}?${p}`;
+  const params = new URLSearchParams({ fragment: '1' });
+  for (const [k, v] of stateParams(q)) params.set(k, v);
+  return `${BASE}?${params}`;
 }
 
 // Results already fetched on this visit, so going back to an earlier query (backspace) is instant.
@@ -83,13 +95,17 @@ const cache = new Map();
 let cached = 0;
 function clearCache() { cache.clear(); cached = 0; }
 function remember(key, html) {
-  cache.delete(key);
-  cache.set(key, html);
+  // Keep lightweight version information with the bounded HTML cache. Moves
+  // and republishes must still invalidate a query after its frames are evicted.
+  const previews = new Map([...results.querySelectorAll('.card:not([hidden]) iframe[data-created]')].map((frame) =>
+    [frame.closest('.card').dataset.slug, { created: frame.dataset.created, src: frame.getAttribute('src') }]));
+  cached -= cache.get(key)?.html.length || 0;
+  cache.set(key, { html, previews });
   cached += html.length;
   for (const [k, h] of cache) { // oldest first
     if (cached <= 4e6 || k === key) break;
     cache.delete(k);
-    cached -= h.length;
+    cached -= h.html.length;
   }
 }
 
@@ -98,25 +114,28 @@ function show(html) {
   const next = document.createElement('template');
   next.innerHTML = html;
   const cardCount = next.content.querySelectorAll('.card').length;
+  const label = next.content.querySelector('[data-count]')?.dataset.count;
   let grid = results.querySelector('.cards');
   if (!grid) results.prepend(grid = Object.assign(document.createElement('div'), { className: 'cards' }));
   const key = (el) => el.dataset.slug || el.dataset.section || '';
   const shown = new Map([...grid.children].map((el) => [key(el), el]));
-  const knownCreationTimes = new Set([...grid.querySelectorAll('iframe[data-created]')].map((frame) => frame.dataset.created));
+  const known = new Map(), creations = new Set();
+  for (const { previews } of cache.values()) for (const [slug, { created, src }] of previews) {
+    known.set(slug, src);
+    creations.add(created);
+  }
   const parts = (card) => [...card.children].filter((el) => !el.matches('.thumb, .pick')); // all but the preview and the checkbox
   const seen = new Set();
   [...(next.content.querySelector('.cards')?.children ?? [])].forEach((el, i) => {
     let cur = shown.get(key(el));
+    const nextPreview = el.querySelector('.thumb iframe');
+    const previous = known.get(key(el));
+    if (previous ? previous !== nextPreview?.getAttribute('src') : creations.has(nextPreview?.dataset.created)) clearCache();
     if (!cur) {
-      // A new address with a creation time already on the page may be a move.
-      // Coincident creation times only invalidate the cache; slugs still identify the DOM cards.
-      const created = el.querySelector('iframe[data-created]')?.dataset.created;
-      if (knownCreationTimes.has(created)) clearCache();
       grid.append(cur = el);
     } else if (el.matches('.card')) {
       cur.classList.toggle('pinned', el.classList.contains('pinned'));
       const preview = cur.querySelector('.thumb iframe');
-      const nextPreview = el.querySelector('.thumb iframe');
       if (preview && preview.getAttribute('src') !== nextPreview.getAttribute('src')) {
         preview.replaceWith(nextPreview); // re-pointing a live iframe would add a Back entry
         clearCache(); // older queries may still describe this page before the change
@@ -128,15 +147,21 @@ function show(html) {
     if (cur.style.order !== String(i)) cur.style.order = i;
     seen.add(cur);
   });
-  for (const el of grid.children) if (!seen.has(el)) el.hidden = true;
+  // Keep the previous set warm for backspacing. Older hidden previews would
+  // otherwise keep running indefinitely, even after their HTML left the cache.
+  for (const el of shown.values()) {
+    if (seen.has(el)) continue;
+    if (el.hidden) el.remove(); else el.hidden = true;
+  }
   results.querySelector(':scope > .empty')?.remove();
   results.querySelector(':scope > .pager')?.remove();
   const empty = next.content.querySelector('.empty');
   if (empty) results.append(empty);
   const pager = next.content.querySelector('.pager');
   if (pager) results.append(pager);
-  const n = cardCount;
-  return [...next.content.children].find((el) => el.dataset.count != null)?.dataset.count ?? `${n} match${n === 1 ? '' : 'es'}`;
+  syncLinks();
+  syncWelcome();
+  return label ?? `${cardCount} match${cardCount === 1 ? '' : 'es'}`;
 }
 
 /** Show the cards for what's typed; `fresh` after a change to the pages themselves. */
@@ -151,7 +176,7 @@ async function search({ fresh = false, keepPage = false } = {}) {
   const key = fragmentUrl(q);
   results.setAttribute('aria-busy', 'true');
   try {
-    let html = cache.get(key);
+    let html = cache.get(key)?.html;
     if (html == null) {
       const r = await fetch(key, { signal: request.signal });
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
@@ -161,7 +186,7 @@ async function search({ fresh = false, keepPage = false } = {}) {
     count.textContent = show(html);
     if (!cache.has(key)) remember(key, html);
   } catch {
-    if (request.current) count.textContent = 'Search failed. Try again.';
+    if (request.current) count.textContent = 'Search failed. Showing previous results. Press Enter to retry.';
   } finally {
     if (request.current) results.setAttribute('aria-busy', 'false');
     request.finish();
@@ -169,30 +194,25 @@ async function search({ fresh = false, keepPage = false } = {}) {
 }
 
 remember(fragmentUrl(), results.innerHTML); // what's on show now
+// Fragments hold the server's heart counts. After a successful click, discard
+// older counts and restart any in-flight read that could bring them back.
+document.addEventListener('heart-changed', () => {
+  clearCache();
+  if (reading.pending) search({ keepPage: true });
+});
 // Cached results show at once; otherwise wait for a pause in typing, but only a short one.
 box.addEventListener('input', () => {
   clearTimeout(timer); reading.cancel(); results.setAttribute('aria-busy', 'false'); page = '';
+  syncLinks();
   if (cache.has(fragmentUrl())) search(); else timer = setTimeout(search, 60);
 });
 box.form.addEventListener('submit', (e) => { e.preventDefault(); search(); });
-for (const t of toggles) t.addEventListener('click', (e) => { e.preventDefault(); setView(t.dataset.view); });
-// Keep the typed query and the layout when switching category. A click that opens a tab or
-// window (⌘, Ctrl, Shift, the middle button) is the browser's: the link has the rest.
-document.querySelectorAll('.chip').forEach((chip) => chip.addEventListener('click', (e) => {
+for (const t of toggles) t.addEventListener('click', (e) => {
   if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
   e.preventDefault();
-  const p = new URLSearchParams();
-  if (url.get('recursive') === '1') p.set('recursive', '1');
-  if (team) p.set('team', team);
-  const q = box.value.trim();
-  if (q) p.set('q', q);
-  if (chip.dataset.category) p.set('category', chip.dataset.category);
-  if (view !== 'grid') p.set('view', view);
-  if (sortFor(q)) p.set('sort', sortFor(q));
-  location.href = p.size ? `${BASE}?${p}` : BASE;
-}));
-
-if (view !== results.className) setView(view);
+  setView(t.dataset.view);
+});
+if (view !== results.className) setView(view); else syncLinks();
 
 // Sorting: re-fetch the cards in the new order, and remember the choice in this browser.
 sortSel?.addEventListener('change', () => {
@@ -313,9 +333,16 @@ if (selectBtn && bulk) {
 // --- upload: the Upload button, or files dropped anywhere on the page -----------------
 // Pages go to this folder (on a folder's page) unless the dialog says otherwise.
 const uploadBtn = document.getElementById('upload');
+function syncWelcome() {
+  const hint = results.querySelector('[data-publish-signin]');
+  if (hint) hint.hidden = browserSignIn().signedIn;
+}
 if (uploadBtn) {
   const open = (files = []) => openUpload({ files, folder: uploadBtn.dataset.folder || '',
     maxBytes: Number(uploadBtn.dataset.maxBytes), maxFiles: Number(uploadBtn.dataset.maxFiles), onUploaded: () => search({ fresh: true }) });
+  syncWelcome();
+  browserSignIn().subscribe(syncWelcome);
   uploadBtn.addEventListener('click', () => open());
+  results.addEventListener('click', (e) => { if (e.target.closest('[data-first-upload]')) open(); });
   acceptDrops(open);
 }

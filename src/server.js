@@ -5,7 +5,7 @@ import { gzipSync } from 'node:zlib';
 import { createHash } from 'node:crypto';
 import { fileBytes } from './files.js';
 import {
-  CLI_FROM_GITHUB, CARD_SNIPPETS, LIST_LIMIT, MAX_BODY_BYTES, MAX_EXCERPTS, SEARCH_LIMIT, SEARCH_RATE, PAGE_SIZE, POPULAR_MAX_WEEKS, POPULAR_WEEKS, PREVIEW_CSP, RENDER_CSP, renderCsp,
+  CLI_FROM_GITHUB, CARD_SNIPPETS, LIST_LIMIT, MAX_BODY_BYTES, MAX_PUBLISH_LINE_BYTES, MAX_EXCERPTS, SEARCH_LIMIT, SEARCH_RATE, PAGE_SIZE, POPULAR_MAX_WEEKS, POPULAR_WEEKS, PREVIEW_CSP, RENDER_CSP, renderCsp,
   githubSignIn,
   publicOrigin,
   sso,
@@ -15,7 +15,7 @@ import { bundleMime, decodeBundle, typedFiles } from './bundle.js';
 import { ACTIVE, TRASHED } from './lifecycle.js';
 import { cliPackage } from './package.js';
 import { SESSION_COOKIE, clearLoginCookie, clearSessionCookie, finishLogin, logoutUrl, sessionCookie, startLogin } from './sso.js';
-import { VIEWS, aboutMarkdown, accountPage, claimPage, claimProblemPage, claimedPage, countLabel, docsMarkdown, editPage, galleryPage, markdownPage, pagerNav, personSection, recentPage, resultsBody, reviewPage, statsPage, usageSection } from './pages.js';
+import { VIEWS, aboutMarkdown, accountPage, claimPage, claimProblemPage, claimedPage, countLabel, docsMarkdown, editPage, galleryPage, markdownPage, pagerNav, personSection, recentPage, resultsBody, reviewPage, statsPage, trashPage, usageSection } from './pages.js';
 import { exampleCategories, findExamples } from './examples.js';
 import { encodePath, pageUrl, parentPath, validatePath } from './paths.js';
 import { Store } from './store.js';
@@ -37,16 +37,20 @@ const CID = '(?<cid>\\d+)';
 // with no description stay off the page. The bare /<slug> page route matches last.
 export const ROUTES = [
   ['GET', '/(?<folder>[\\p{L}\\p{N}][\\p{L}\\p{N}\\p{M}_./-]*)/', 'folder', 'anyone*', 'Folder contents, subfolders, and scoped search. `?recursive=1` includes descendants'],
+  ['POST', '/api/upload-plan', 'uploadPlan', 'token', 'Preview up to 100 destinations with the upload sharing options and JSON `{"files":[{"kind":"page","path":"report.html"}]}`. Use kind page, bundle or asset. Send each returned check as `X-Upload-Plan` on its PUT to reject a changed destination, version or audience'],
+  ['PUT', `/api/publish/${SLUG}`, 'publish', 'token', 'Publish with attribution and category in one transaction. First line JSON {kind: "page", "bundle" or "content", made?, category?}, then LF and the ordinary upload body'],
+  ['POST', `/api/publish/${SLUG}`, 'publish', 'token', 'Same as PUT /api/publish, requiring a new name'],
   ['PUT', `/api/bundles/${SLUG}`, 'putBundle', 'token', 'Publish a static folder as one version. Send JSON with a files array of relative path and base64 pairs, including index.html. Accepts the same options as a page upload'],
   ['GET', '/_bundle/(?<id>[0-9]+)/(?<n>[0-9]+)/(?<key>[a-f0-9]{64})/(?<file>.*)', 'bundleFile', 'version file link', null],
   ['POST', `/api/artifacts/${SLUG}/preview`, 'preview', 'whoever may edit it',
     'A Markdown note as it would read with the Markdown in the body: the rendered note, for an editor\'s preview. Nothing is stored'],
   ['GET', `/api/artifacts/${SLUG}/data`, 'data', 'anyone*',
     'Page data: what a page keeps of what its readers do. `?scope=shared` (one value a key, everyone\'s), `each` (every reader\'s own value, with whose it is: votes, sign-ups)'
-    + ' or `mine` (yours alone); `&key=` for one key. Each item has `key`, `value`, `rev`, `updated_at` and `by`'],
+    + ' or `mine` (yours alone). Use `&key=` for one key. Each item has `key`, `value`, `rev`, `updated_at` and `by`. For shared data, `?snapshot=1` also reports whether the layout has been initialized'],
   ['PUT', `/api/artifacts/${SLUG}/data`, 'setData', 'anyone*',
     'Set a value: body `{"scope": "shared", "key": "agenda", "value": <any JSON>}`; `"if_rev": n` refuses (409) if it has changed since rev n (0: if it exists).'
     + ' Or several, all or none: `{"scope": "shared", "items": [{"key", "value", "if_rev"} or {"key", "delete": true}, …]}`, up to 100.'
+    + ' To initialize untouched shared data once, send `initialize` with the displayed version number and `items` with up to 1,000 distinct keys and values. A concurrent change returns 409.'
     + ' The owner always may. Others only on a page with `<meta name="html-server-data">`: `mine` anyone, `each` and `shared` when signed in'
     + ' (`content="shared-write=anyone"` opens them to all, `shared-write=owner` keeps `shared` to the owner)'],
   ['POST', `/api/artifacts/${SLUG}/room-ticket`, 'roomTicket', 'anyone*',
@@ -169,7 +173,7 @@ export const ROUTES = [
     + ' `?rename_from=` your page whose name differs only in case renames it (what `sync` does when a file is renamed so)'],
   ['PUT', '/api/artifacts/?', 'putNoName', 'token', null],
   ['POST', `/api/artifacts/${SLUG}`, 'put', 'token', 'Same as PUT'],
-  ['GET', `/api/artifacts/${SLUG}`, 'describe', 'anyone*', 'Metadata and version history'],
+  ['GET', `/api/artifacts/${SLUG}`, 'describe', 'anyone*', 'Metadata and version history. Use ?summary=1 for metadata without versions, moves or attribution'],
   ['GET', `/api/artifacts/${SLUG}/versions/(?<n>\\d+)`, 'raw', 'anyone*', 'The source of version n as text: HTML, or a note\'s Markdown. `?download=1` saves it as a file under the page\'s name'],
   ['POST', `/api/artifacts/${SLUG}/duplicate`, 'duplicate', 'token',
     'Copy a page you can read into a new private page of your own: body `{"to": "my-copy.html"}`. The copy starts at v1 from the latest version, with its bundled files, and keeps the file extension'],
@@ -184,8 +188,8 @@ export const ROUTES = [
   ['POST', `/api/artifacts/${SLUG}/share`, 'rotateShare', 'owner', 'Revoke the old share link and return a new owner-only share_url'],
   ['DELETE', `/api/artifacts/${SLUG}`, 'delete', 'owner',
     'Move to trash. `?purge=1` deletes permanently, and only works on something already trashed'],
-  ['POST', `/api/artifacts/${SLUG}/restore`, 'restore', 'owner', 'Take out of the trash'],
-  ['GET', `/api/artifacts/${SLUG}/comments`, 'comments', 'anyone*', 'Comments, oldest first. `?version=n` for one version'],
+  ['POST', `/api/artifacts/${SLUG}/restore`, 'restore', 'owner', 'Take out of the trash. Optional `?trashed_at=` must match the trashed page’s `updated_at`'],
+  ['GET', `/api/artifacts/${SLUG}/comments`, 'comments', 'anyone*', 'Comments, oldest first. `?version=n` for one version. `can_change` marks comments the viewer can resolve or delete, and replies they can delete'],
   ['POST', `/api/artifacts/${SLUG}/comments`, 'addComment', 'token',
     'Comment: body `{"body": "..."}`, optionally `"version": n` (default latest) or `"parent": id` to reply'],
   ['GET', '/api/comments', 'openComments', 'token',
@@ -217,6 +221,7 @@ export const ROUTES = [
   ['GET', '/api/oidc/login', 'oidcLogin', 'anyone', 'Sign in through the OIDC provider (single sign-on, when it\'s set up); `?next=` is where to go after'],
   ['GET', '/api/oidc/callback', 'oidcCallback', 'anyone', 'Where the OIDC provider sends the browser back after signing in'],
   ['POST', '/api/oidc/logout', 'oidcLogout', 'anyone', 'Sign out: ends this browser\'s session, and the provider\'s too if it offers that'],
+  ['GET', '/account/trash', 'trashPage', 'anyone', 'Your trashed pages and Restore, filled in after sign-in'],
   ['GET', '/account/recent', 'recentPage', 'anyone', 'The pages you viewed last, the newest pages, your own newest and your pins, in full (filled in the browser from `/api/recent`)'],
   ['GET', '/account', 'account', 'signed in', 'Your account: make or replace your API token (for the CLI, MCP and scripts); an admin also sees the users'],
   ['GET', '/api/claim/callback', 'claimCallback', 'anyone', 'Where GitHub sends someone back after signing in for a claim link (with GitHub sign-in on)'],
@@ -426,8 +431,8 @@ class Ctx {
         return `${base}${p.size ? `?${p}` : ''}`;
       });
     }
-    if (this.query.get('fragment')) return this.html(resultsBody(items, opts.q, { base, page: opts.page, pager: opts.pager, count: countLabel(items, opts) }));
     const view = VIEWS.includes(this.query.get('view')) ? this.query.get('view') : 'grid';
+    if (this.query.get('fragment')) return this.html(resultsBody(items, opts.q, { ...opts, base, view, count: countLabel(items, opts) }));
     this.html(galleryPage(items, { ...opts, ...page(), view, explorer: this.explorer() }));
   }
 
@@ -491,20 +496,21 @@ class Ctx {
     return Number(v);
   }
 
-  async body() {
+  async body(extra = 0) {
     const chunks = [];
     let size = 0;
     for await (const c of this.req) {
       size += c.length;
-      if (size > MAX_BODY_BYTES) throw new ApiError(413, `too big: this server takes up to ${+(MAX_BODY_BYTES / 1024 / 1024).toFixed(1)} MB per upload`);
+      if (size > MAX_BODY_BYTES + extra) throw new ApiError(413, `too big: this server takes up to ${+(MAX_BODY_BYTES / 1024 / 1024).toFixed(1)} MB per upload`);
       chunks.push(c);
     }
     return Buffer.concat(chunks);
   }
 
-  async jsonBody() {
+  async jsonBody(bytes) {
+    bytes ??= await this.body();
     let data;
-    try { data = JSON.parse((await this.body()).toString('utf8') || '{}'); } catch { throw new ApiError(400, 'body must be JSON'); }
+    try { data = JSON.parse(bytes.toString('utf8') || '{}'); } catch { throw new ApiError(400, 'body must be JSON'); }
     if (!data || typeof data !== 'object' || Array.isArray(data)) throw new ApiError(400, 'body must be a JSON object');
     return data;
   }
@@ -645,18 +651,18 @@ const handlers = {
     const viewer = c.viewerId();
     const { folders } = c.store.folder(folder, viewer);
     const q = (c.query.get('q') || '').trim(), sort = c.query.get('sort') || '';
-    const recursive = !!q || c.query.get('recursive') === '1';
+    const recursive = c.query.get('recursive') === '1';
     const category = c.query.get('category') || '';
     const conceptType = c.query.get('concept_type') || '';
     const page = c.pageNumber();
     // A bundle's index.md is shown above the cards and its log.md linked beside it, so neither is a card.
-    const filters = { folder, recursive, category, conceptType: conceptType || undefined, listed: true };
+    const filters = { folder, recursive: !!q || recursive, category, conceptType: conceptType || undefined, listed: true };
     const items = c.store.list(viewer, { ...filters, q, sort: sort || undefined, limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE });
     const total = c.store.count(viewer, filters);
     const found = q ? c.store.count(viewer, { ...filters, q }) : total;
     c.listing(items, { q, sort, category, conceptType, section: 'pages', base: `/${encodePath(folder)}/`, folder, folders, folderTeam: c.store.folderInfo(folder),
       recursive, total, found, page, pages: Math.ceil(found / PAGE_SIZE) },
-    () => ({ conceptTypes: c.store.conceptTypes(viewer, { folder, recursive, listed: true }), folderFiles: c.store.folderFiles(folder, viewer) }));
+    () => ({ conceptTypes: c.store.conceptTypes(viewer, { folder, recursive: filters.recursive, listed: true }), folderFiles: c.store.folderFiles(folder, viewer) }));
   },
   async movePages(c) {
     const user = c.user();
@@ -738,7 +744,7 @@ const handlers = {
     if (state === TRASHED && viewer == null) throw new ApiError(401, 'trash is visible to its owner only');
     c.json(200, c.store.list(viewer, {
       q: c.query.get('q') || undefined,
-      state,
+      state, pinnedFirst: state !== TRASHED,
       limit: Math.min(c.int('limit') ?? 50, LIST_LIMIT),
       offset: c.int('offset') ?? 0,
       owner: c.query.get('owner') || undefined,
@@ -759,7 +765,7 @@ const handlers = {
       viewed: viewer != null ? c.store.recentlyViewed(viewer, limit) : c.store.pagesViewed(null, c.recentViews()).slice(0, limit),
       added: c.store.recentlyAdded(viewer, { limit }),
       added_by_you: c.store.recentlyAdded(viewer, { mine: true, limit }),
-      pinned: c.store.pinsOf(viewer),
+      pinned: c.store.pinsOf(viewer, limit),
     });
   },
   /** Forget what was viewed: the browser's list, and signed in, the account's. */
@@ -836,7 +842,7 @@ const handlers = {
   /** The site's icon (public/favicon.svg), at the path every browser asks for, so pages need no <link> for it. */
   favicon(c) { c.send(200, 'image/svg+xml', fileBytes('public/favicon.svg'), { 'Cache-Control': 'public, max-age=86400', 'X-Content-Type-Options': 'nosniff' }); },
   notFound(c) { c.send(404, 'application/json', `${JSON.stringify({ error: 'not found' })}\n`, { 'Cache-Control': 'public, max-age=86400' }); },
-  async putAsset(c, { slug }) { const u = c.user(); c.json(200, c.store.putAsset(u.id, slug, await c.body())); },
+  async putAsset(c, { slug }) { const u = c.user(); c.json(200, c.store.putAsset(u.id, slug, await c.body(), c.req.headers['x-upload-plan'])); },
   deleteAsset(c, { slug }) { c.store.deleteAsset(c.user().id, slug); c.json(200, { deleted: slug }); },
   search(c) {
     // Counted before any work is done: a signed-in caller by who they are, anyone else by address.
@@ -875,7 +881,7 @@ const handlers = {
   },
   pin(c, { slug }) { c.json(200, c.store.pin(c.user(), slug, true)); },
   unpin(c, { slug }) { c.json(200, c.store.pin(c.user(), slug, false)); },
-  describe(c, { slug }) { c.json(200, c.store.describe(slug, c.viewerId())); },
+  describe(c, { slug }) { c.json(200, c.store.describe(slug, c.viewerId(), { summary: c.query.get('summary') === '1' })); },
   raw(c, { slug, n }) {
     const body = c.store.versionHtml(slug, Number(n), c.viewerId());
     if (!['1', 'true'].includes(c.query.get('download'))) return c.text(body);
@@ -997,6 +1003,7 @@ const handlers = {
     c.send(303, 'text/plain; charset=utf-8', '', { Location: sso() ? await logoutUrl(c.origin()) : '/', 'Set-Cookie': clearSessionCookie(secure), 'Cache-Control': 'no-store' });
   },
   recentPage(c) { c.html(recentPage()); },
+  trashPage(c) { c.html(trashPage()); },
   account(c) {
     const s = sso();
     if (!s) return c.html(accountPage({ sso: null }));
@@ -1039,10 +1046,37 @@ const handlers = {
   },
 
   // --- writes, owner only ---
+  async uploadPlan(c) {
+    const user = c.user(), { files } = await c.jsonBody();
+    if (!Array.isArray(files) || !files.length || files.length > 100) throw new ApiError(400, 'supply 1 to 100 files');
+    const options = c.uploadAccess();
+    c.json(200, { results: files.map((file) => {
+      try { return c.store.planUpload(user.id, file ?? {}, options); }
+      catch (e) {
+        if (!e.status) throw e;
+        return { status: e.status, error: e.message };
+      }
+    }) });
+  },
+  // A separate route ensures an older server cannot mistake metadata for a page
+  // or ignore it. Only the short first line is JSON, so raw uploads stay byte-exact.
+  async publish(c, params) {
+    c.user();
+    const input = await c.body(MAX_PUBLISH_LINE_BYTES + 1);
+    const at = input.indexOf(10);
+    if (at < 0 || at > MAX_PUBLISH_LINE_BYTES) throw new ApiError(400, 'start with a JSON metadata line of up to 64 KB');
+    const { kind, made, category } = await c.jsonBody(input.subarray(0, at));
+    const bytes = input.subarray(at + 1);
+    if (bytes.length > MAX_BODY_BYTES) throw new ApiError(413, 'upload exceeds the server size limit');
+    const meta = { made, category, create: c.req.method === 'POST' };
+    if (kind === 'content') return handlers.putContent(c, params, bytes, meta);
+    if (kind !== 'page' && kind !== 'bundle') throw new ApiError(400, 'kind must be page, bundle or content');
+    return handlers.put(c, params, kind === 'bundle', bytes, meta);
+  },
   putBundle(c, params) { return handlers.put(c, params, true); },
-  async put(c, { slug }, folder = false) {
+  async put(c, { slug }, folder = false, bytes, metadata) {
     const u = c.user();
-    const bytes = await c.body();
+    bytes ??= await c.body();
     if (folder && !/\.html?$/i.test(slug)) throw new ApiError(400, 'give the folder an HTML page name ending in .html');
     const bundle = folder ? decodeBundle(bytes) : null;
     const doc = bundle ? bundle.get('index.html') : bytes;
@@ -1050,6 +1084,8 @@ const handlers = {
     const h = c.req.headers;
     const res = c.store.putVersion(u.id, slug, doc, {
       bundle,
+      uploadCheck: h['x-upload-plan'],
+      ...metadata,
       title: c.query.get('title') || h['x-title'],
       note: c.query.get('note') || h['x-note'] || '',
       ...c.uploadAccess(),
@@ -1071,12 +1107,14 @@ const handlers = {
   // A browser that isn't signed in keeps an id of its own, for its 'mine' values (public/data-bridge.js).
   data(c, { slug }) {
     const scope = c.query.get('scope') || 'shared';
-    c.json(200, { scope, items: c.store.pageData(slug, c.viewerId(), scope, { key: c.query.get('key') ?? undefined, anon: c.req.headers['x-reader'] }) });
+    const snapshot = scope === 'shared' && c.query.get('snapshot') === '1';
+    const rows = c.store.pageData(slug, c.viewerId(), scope, { key: c.query.get('key') ?? undefined, anon: c.req.headers['x-reader'], snapshot });
+    c.json(200, snapshot ? { scope, ...rows } : { scope, items: rows });
   },
   async setData(c, { slug }) {
     const viewer = c.viewerId();
-    const { scope = 'shared', key, value, if_rev: ifRev, items } = await c.jsonBody();
-    if (items !== undefined) return c.json(200, { scope, items: c.store.setPageDataBatch(slug, viewer, scope, items, { anon: c.req.headers['x-reader'] }) });
+    const { scope = 'shared', key, value, if_rev: ifRev, items, initialize } = await c.jsonBody();
+    if (items !== undefined || initialize !== undefined) return c.json(200, { scope, items: c.store.setPageDataBatch(slug, viewer, scope, items, { anon: c.req.headers['x-reader'], initialize }) });
     c.json(200, c.store.setPageData(slug, viewer, scope, key, value, { anon: c.req.headers['x-reader'], ifRev }));
   },
   roomTicket(c, { slug }) {
@@ -1121,9 +1159,9 @@ const handlers = {
     const files = c.store.bundlePaths(a, n).filter((f) => f !== 'index.html');
     c.json(200, { name: a.slug, version: n, latest_version: a.latest_version, ...typed, ...(files.length ? { files } : {}) });
   },
-  async putContent(c, { slug }) {
+  async putContent(c, { slug }, bytes, metadata) {
     const u = c.user();
-    const body = await c.jsonBody();
+    const body = await c.jsonBody(bytes);
     if (!/\.html?$/i.test(slug)) throw new ApiError(400, 'a page made from a type is an HTML page: give it a name ending in .html');
     if (body.type_version != null && body.type_version !== 'latest') throw new ApiError(400, 'type_version can only be "latest": move the page to the newest version of its type');
     let a = null;
@@ -1143,6 +1181,7 @@ const handlers = {
     const doc = renderTemplate(type, body.content);
     const res = c.store.putVersion(u.id, slug, doc, {
       typePin: type.pin,
+      ...metadata,
       bundle: typedFiles(body.files, doc),
       create: c.req.method === 'POST',
       note: c.query.get('note') || c.req.headers['x-note'] || '',
@@ -1164,7 +1203,7 @@ const handlers = {
     c.json(200, c.store.setTeam(c.user().id, slug, c.query.get('to')));
   },
   rotateShare(c, { slug }) { c.json(200, c.store.rotateShare(c.user().id, slug)); },
-  restore(c, { slug }) { c.json(200, c.store.apply(c.user().id, slug, 'restore')); },
+  restore(c, { slug }) { c.json(200, c.store.apply(c.user().id, slug, 'restore', c.query.get('trashed_at'))); },
   delete(c, { slug }) {
     const purge = ['1', 'true'].includes(c.query.get('purge'));
     c.json(200, c.store.apply(c.user().id, slug, purge ? 'purge' : 'trash'));
@@ -1198,10 +1237,10 @@ const handlers = {
  * `sandboxAllow`: extra sandbox permissions for this server's rendered pages, on top of
  * the default (see renderCsp in config.js). Checked here, so a typo fails at startup.
  */
-export function makeServer(store, { sandboxAllow = [] } = {}) {
+export function makeServer(store, { sandboxAllow = [], accessLog } = {}) {
   const csp = renderCsp(sandboxAllow);
   const server = createServer((req, res) => {
-    handleRequest(store, req, res, { csp }).catch((e) => {
+    handleRequest(store, req, res, { csp, accessLog }).catch((e) => {
       console.error(e);
       if (!res.headersSent) res.writeHead(500, { 'Content-Type': 'application/json', 'X-Content-Type-Options': 'nosniff' }).end('{"error":"internal error"}');
       else res.destroy();
@@ -1217,7 +1256,8 @@ export function makeServer(store, { sandboxAllow = [] } = {}) {
  * node:http; other runtimes adapt their own requests to it (cloudflare/worker.js).
  * `csp`: the policy rendered pages are sent with (default: RENDER_CSP).
  */
-export async function handleRequest(store, req, res, { csp = RENDER_CSP } = {}) {
+export async function handleRequest(store, req, res, { csp = RENDER_CSP, accessLog = (line) => console.info(line) } = {}) {
+  const started = Date.now();
   {
     let url;
     try { url = new URL(req.url, 'http://localhost'); } catch {
@@ -1251,7 +1291,10 @@ export async function handleRequest(store, req, res, { csp = RENDER_CSP } = {}) 
       if (!res.headersSent) c.json(e.status || 500, { error: e.status ? e.message : 'internal error' });
     } finally {
       // Health checks come every few seconds: neither logged nor counted as API use.
-      if (c.route?.handler !== 'health') console.error(`${req.method} ${logPath(c, url)}`);
+      if (c.route?.handler !== 'health') {
+        const line = `${req.method} ${logPath(c, url)} ${c.status ?? 500} ${Date.now() - started}ms`;
+        accessLog(line);
+      }
       if (url.pathname.startsWith('/api/') && !['docsSource', 'health'].includes(c.route?.handler)) recordApiCall(store, req, c);
     }
   }
@@ -1265,8 +1308,8 @@ export async function handleRequest(store, req, res, { csp = RENDER_CSP } = {}) 
 function logPath(c, url) {
   const h = c.route?.handler;
   if (h === 'bundleFile' || url.pathname.startsWith('/_bundle/')) return '/_bundle/…';
-  if (h === 'renderShare') return '/v/…';
-  if (h?.startsWith('claim') && h !== 'claimLink' && h !== 'claimCallback') return '/api/claim/…';
+  if (h === 'renderShare' || url.pathname.startsWith('/v/')) return '/v/…';
+  if (h === 'claim' || h === 'claimPage' || (url.pathname.startsWith('/api/claim/') && h !== 'claimCallback')) return '/api/claim/…';
   return url.pathname;
 }
 

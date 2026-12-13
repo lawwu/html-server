@@ -10,6 +10,14 @@ export function createSignIn({ session = '', storage, fetch: send, leave = () =>
   const token = () => session ? '' : volatile ? memory : read(TOKEN, memory);
   const notify = () => listeners.forEach((fn) => fn());
   if (session) { remove(TOKEN); remove(USER); }
+  // Other tabs share a saved token. Change the visible identity and any live
+  // readers with it, even when the next request would already see the new token.
+  else storage.watch?.(TOKEN, () => {
+    if (volatile) return;
+    memory = read(TOKEN);
+    pending = null;
+    notify();
+  });
 
   const auth = {
     get session() { return session; },
@@ -61,6 +69,12 @@ export function createSignIn({ session = '', storage, fetch: send, leave = () =>
   return auth;
 }
 
+/** A top-level navigation cannot carry a saved API token. Use a page's authorized
+ * share link only when opening a restricted page without an SSO session. */
+export function readingPath(page, session) {
+  return page.visibility !== 'public' && !session && page.share_url ? page.share_url : page.url;
+}
+
 let browser;
 export function browserSignIn() {
   return browser ??= createSignIn({
@@ -70,6 +84,9 @@ export function browserSignIn() {
       getItem: (key) => localStorage.getItem(key),
       setItem: (key, value) => localStorage.setItem(key, value),
       removeItem: (key) => localStorage.removeItem(key),
+      watch: (key, change) => addEventListener('storage', (e) => {
+        if ((e.key === key || e.key === null) && e.storageArea === localStorage) change();
+      }),
     },
     fetch: (...args) => fetch(...args),
     leave: (session) => {
