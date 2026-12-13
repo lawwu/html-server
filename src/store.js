@@ -39,12 +39,14 @@ export function pageMeta(slug, text, { path = slug, root = '' } = {}) {
     const nb = parseNotebook(text);
     const data = { ...nb.metadata, ...nb.front };
     const tags = noteTags({ tags: data.tags ?? data.keywords ?? [] }).map(normalizeTag).filter(Boolean);
+    const category = normalizeTag(data.category);
+    if (category && !tags.includes(category)) tags.push(category);
     const md = notebookMarkdown(nb);
     return {
       kind: 'notebook',
       title: data.title ? String(data.title) : noteTitle({}, markdownCells(nb), slug.replace(/\.ipynb$/i, '.md')),
       description: String(data.description ?? data.summary ?? ''),
-      category: normalizeTag(data.category) || tags[0] || '',
+      category: category || tags[0] || '',
       tags,
       body: extractText(renderMarkdown(md)).body,
       links: noteLinks(markdownCells(nb), { path, root }),
@@ -56,11 +58,13 @@ export function pageMeta(slug, text, { path = slug, root = '' } = {}) {
   if (isMarkdown(slug)) {
     const { data, body } = parseFrontmatter(text);
     const tags = noteTags(data).map(normalizeTag).filter(Boolean);
+    const category = normalizeTag(data.category);
+    if (category && !tags.includes(category)) tags.push(category);
     return {
       kind: 'markdown',
       title: noteTitle(data, body, slug),
       description: String(data.description ?? data.summary ?? ''),
-      category: normalizeTag(data.category) || tags[0] || '',
+      category: category || tags[0] || '',
       tags,
       body: extractText(renderMarkdown(text)).body,
       links: noteLinks(text, { path, root }),
@@ -418,6 +422,10 @@ const ADDED_COLUMNS = {
     // 'log' or 'file'; '' for a page that wasn't synced as part of one). See src/okf.js.
     ['concept_type', "TEXT NOT NULL DEFAULT ''"],
     ['okf', "TEXT NOT NULL DEFAULT ''"],
+    // New page-data keys must start beyond every deleted revision, even after clearing a scope.
+    ['data_rev_floor', 'INTEGER NOT NULL DEFAULT 0'],
+    ['shared_initialized', 'INTEGER NOT NULL DEFAULT 0',
+      "UPDATE artifacts SET shared_initialized = 1 WHERE id IN (SELECT artifact_id FROM page_data WHERE scope = 'shared')"],
     ['name_key', "TEXT NOT NULL DEFAULT ''",
       "UPDATE artifacts SET name_key = lower(CASE WHEN slug LIKE '%.markdown' THEN substr(slug, 1, length(slug) - 9) WHEN slug LIKE '%.html' THEN substr(slug, 1, length(slug) - 5) WHEN slug LIKE '%.htm' OR slug LIKE '%.md' THEN substr(slug, 1, length(slug) - (CASE WHEN slug LIKE '%.htm' THEN 4 ELSE 3 END)) ELSE slug END)"],
   ],
@@ -470,6 +478,15 @@ const usageWindow = (days) => {
 };
 /** Local midnight `back` days before today. Counted on the calendar (setDate), so a DST change can't skip a day or repeat one. */
 const dayStart = (back) => { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - back); return d; };
+// The cookie is newest first. Keep the first occurrence and bound the SQL list.
+function recentIds(views) {
+  const at = new Map();
+  for (const v of views) {
+    if (Number.isSafeInteger(v.id) && v.id > 0 && !at.has(v.id)) at.set(v.id, v.at);
+    if (at.size >= RECENT_KEPT) break;
+  }
+  return { at, ids: [...at.keys()] };
+}
 const VIEWS = '(SELECT COUNT(*) FROM views v WHERE v.artifact_id = a.id) AS views';
 const TAGS = "(SELECT group_concat(t.tag, ',') FROM tags t WHERE t.artifact_id = a.id) AS tags_csv";
 const PREVIEW_CHARS = 420; // how much of a page a hover preview shows
@@ -514,8 +531,12 @@ export function normalizeTag(t) {
 }
 const ASSET_META = 'id, name, mime, sha256, size, owner_id, updated_at'; // an asset's columns but its file
 const assetInfo = (a) => ({ name: a.name, mime: a.mime, size: a.size, sha256: a.sha256, url: `/assets/${encodeURIComponent(a.name)}`, updated_at: a.updated_at });
-const COMMENT_SELECT = 'SELECT c.id, c.n AS version, c.parent_id AS parent, u.name AS author, c.body,'
+const COMMENT_SELECT = 'SELECT c.id, c.n AS version, c.parent_id AS parent, c.author_id, u.name AS author, c.body,'
   + ' c.created_at, c.resolved_at FROM comments c JOIN users u ON u.id = c.author_id';
+const mayChangeComment = (userId, authorId, ownerId) => userId != null && (userId === authorId || userId === ownerId);
+const commentForViewer = ({ author_id, ...c }, viewerId, ownerId) => ({
+  ...c, author: displayName(c.author, viewerId), can_change: mayChangeComment(viewerId, author_id, ownerId),
+});
 
 
 /** Does this HTML page say it keeps data from its readers: <meta name="html-server-data" content="..."> (the content may be empty)? */
@@ -655,6 +676,15 @@ export class Store {
     if (this.setting('tags_index') !== '1') { // 0.5.0: categories become each page's first tag
       this.run("INSERT OR IGNORE INTO tags (artifact_id, tag) SELECT id, category FROM artifacts WHERE category != ''");
       this.setSetting('tags_index', '1');
+    }
+    // Earlier servers only changed tags when assigning categories. Rebuild the
+    // displayed value without removing any existing tags, even on an ambiguous page.
+    if (this.setting('category_index') !== '1') {
+      this.tx(() => {
+        const names = this.siteCategories().map((c) => c.name);
+        if (names.length) this.#indexCategories(names);
+        this.setSetting('category_index', '1');
+      });
     }
     if (this.setting('page_data_readers') !== '1') {
       // Earlier databases can retain a deleted account's reader key after its author FK was cleared.
@@ -1592,15 +1622,7 @@ export class Store {
   }
 
   // --- writes ----------------------------------------------------------------------
-  /**
-   * Add a version to the page of exactly this name, or create it. A name that is new but
-   * already finds another page (a different case or extension, a note's file name or alias)
-   * is refused with a "did you mean": that's almost always the page the uploader meant.
-   * `base`: the version the uploader started from; refuse if someone has added one since.
-   * `renameFrom`: the uploader's page that this is, renamed in case only (sync sends it).
-   * `create`: refuse if a page of this name exists (duplicate or typed-page creation).
-   */
-  putVersion(userId, slug, doc, { title, note = '', visibility, team, newVisibility, base, source, nameKey, path, renameFrom, basePath, bundle, restoreFilesFrom, typePin, draft, okf, create = false } = {}) {
+  #uploadAddress(slug, { visibility, newVisibility }) {
     validatePath(slug);
     if (this.oldAddress(slug)) throw new ApiError(409, 'this address has moved; fetch the current page address before publishing');
     if (visibility != null && !VISIBILITIES.includes(visibility)) {
@@ -1609,6 +1631,86 @@ export class Store {
     if (newVisibility != null && !['private', 'team-or-private'].includes(newVisibility)) {
       throw new ApiError(400, 'new_visibility must be private or team-or-private');
     }
+  }
+
+  // Publishing and previewing a destination must use the same name resolution,
+  // permissions, team defaults, visibility transitions and version checks.
+  #destination(userId, slug, a, { visibility, newVisibility, team, base, create }) {
+    // Create-only callers require a new page, even when the user owns the existing one.
+    if (a && create) throw new ApiError(409, `'${slug}' already exists; pick another name`);
+    if (a && !this.canEdit(a, userId)) { // someone else's: say whose only if this user can see the page
+      throw new ApiError(409, `'${slug}' is taken${this.sees(a, userId) ? ` by ${a.owner}` : ''}; pick another file name`);
+    }
+    const near = a ? null : slug.includes('/') ? this.address(slug) : this.pick(slug, (x) => x.state === ACTIVE && this.sees(x, userId));
+    if (near) {
+      throw new ApiError(409, `no page is named '${slug}', but '${near.slug}' answers to that name: did you mean '${near.slug}'? `
+        + 'Upload to that name to add a version, or pick another name for a new page');
+    }
+    if (a && a.owner_id !== userId && visibility != null && visibility !== a.visibility) {
+      throw new ApiError(403, `only ${a.owner} can change the visibility of '${slug}'`);
+    }
+    // A new page in a team's folder is that team's to make, and starts as its page.
+    const home = a ? null : this.folderTeam(slug);
+    if (home && !this.teamIds(userId).has(home.team_id)) {
+      throw new ApiError(403, `'${home.path}/' is the ${home.team} team's folder: only its members add pages there`);
+    }
+    // The team is the owner's to set, to one they're in ('' for none); kept when not given.
+    let teamId = a ? a.team_id : home?.team_id ?? null;
+    let teamName = a ? a.team : home?.team ?? null;
+    if (team != null && a && a.owner_id !== userId) {
+      if (String(team).trim().toLowerCase() !== (a.team ?? '')) throw new ApiError(403, `only ${a.owner} can change the team of '${slug}'`);
+    } else if (team != null) {
+      const selected = String(team).trim() === '' ? null : this.#memberTeam(userId, team);
+      teamId = selected?.id ?? null;
+      teamName = selected?.name ?? null;
+    }
+    let vis = visibility ?? a?.visibility ?? (home?.team_only ? 'team' : DEFAULT_VISIBILITY);
+    if (!a && newVisibility != null) vis = newVisibility === 'team-or-private' && teamId != null ? 'team' : 'private';
+    if (vis === 'team' && teamId == null) {
+      if (visibility === 'team') throw new ApiError(400, `say which team may read '${slug}': ?team=NAME (X-Team), one you're in`);
+      vis = 'private'; // it was its team's alone, and now has none
+    }
+    if (base != null && a && a.latest_version !== base) {
+      throw new ApiError(409, `'${slug}' is at v${a.latest_version} now, but you started from v${base}; `
+        + `see what changed (diff ${base} ${a.latest_version}) and upload again`);
+    }
+    const state = transition(a ? a.state : NONE, a ? 'update' : 'create');
+    return { state, vis, teamId, teamName };
+  }
+
+  #uploadCheck(...parts) {
+    return createHmac('sha256', this.visitorSecret).update(JSON.stringify(['upload', ...parts])).digest('base64url');
+  }
+
+  #pagePlan(userId, slug, kind, a, { vis, teamId, teamName }) {
+    const base = a?.latest_version ?? 0;
+    return {
+      path: slug, kind, base, next_version: base + 1, visibility: vis, team: teamName,
+      check: this.#uploadCheck(userId, kind, slug, a?.id, a?.created_at, base, a?.visibility, a?.team_id, vis, teamId, teamName),
+    };
+  }
+
+  /** Read only. The check is a precondition, never a substitute for authorization. */
+  planUpload(userId, { kind, path } = {}, options = {}) {
+    if (typeof path !== 'string') throw new ApiError(400, 'a file needs a path');
+    if (kind === 'asset') return this.#assetPlan(userId, this.#assetDestination(userId, path));
+    if (kind !== 'page' && kind !== 'bundle') throw new ApiError(400, 'kind must be page, bundle or asset');
+    if (kind === 'bundle' && !/\.html?$/i.test(path)) throw new ApiError(400, 'give the folder an HTML page name ending in .html');
+    this.#uploadAddress(path, options);
+    const a = this.one(`${SELECT} WHERE a.slug = ?`, path);
+    return this.#pagePlan(userId, path, kind, a, this.#destination(userId, path, a, options));
+  }
+
+  /**
+   * Add a version to the page of exactly this name, or create it. A name that is new but
+   * already finds another page (a different case or extension, a note's file name or alias)
+   * is refused with a "did you mean": that's almost always the page the uploader meant.
+   * `base`: the version the uploader started from; refuse if someone has added one since.
+   * `renameFrom`: the uploader's page that this is, renamed in case only (sync sends it).
+   * `create`: refuse if a page of this name exists (duplicate or typed-page creation).
+   */
+  putVersion(userId, slug, doc, { title, note = '', visibility, team, newVisibility, base, source, nameKey, path, renameFrom, basePath, bundle, restoreFilesFrom, typePin, draft, okf, create = false, uploadCheck, made, category: choice } = {}) {
+    this.#uploadAddress(slug, { visibility, newVisibility });
     const text = Buffer.from(doc).toString('utf8');
     const t = now();
     this.tx(() => {
@@ -1623,42 +1725,11 @@ export class Store {
         this.run('UPDATE artifacts SET slug = ? WHERE id = ?', slug, old.id);
         a = this.one(`${SELECT} WHERE a.slug = ?`, slug);
       }
-      // Create-only callers require a new page, even when the user owns the existing one.
-      if (a && create) throw new ApiError(409, `'${slug}' already exists; pick another name`);
-      if (a && !this.canEdit(a, userId)) { // someone else's: say whose only if this user can see the page
-        throw new ApiError(409, `'${slug}' is taken${this.sees(a, userId) ? ` by ${a.owner}` : ''}; pick another file name`);
+      const destination = this.#destination(userId, slug, a, { visibility, newVisibility, team, base, create });
+      if (uploadCheck != null && this.#pagePlan(userId, slug, bundle ? 'bundle' : 'page', a, destination).check !== uploadCheck) {
+        throw new ApiError(409, 'the destination, version or audience changed. Review this file before uploading again');
       }
-      const near = a ? null : slug.includes('/') ? this.address(slug) : this.pick(slug, (x) => x.state === ACTIVE && this.sees(x, userId));
-      if (near) {
-        throw new ApiError(409, `no page is named '${slug}', but '${near.slug}' answers to that name: did you mean '${near.slug}'? `
-          + 'Upload to that name to add a version, or pick another name for a new page');
-      }
-      if (a && a.owner_id !== userId && visibility != null && visibility !== a.visibility) {
-        throw new ApiError(403, `only ${a.owner} can change the visibility of '${slug}'`);
-      }
-      // A new page in a team's folder is that team's to make, and starts as its page.
-      const home = a ? null : this.folderTeam(slug);
-      if (home && !this.teamIds(userId).has(home.team_id)) {
-        throw new ApiError(403, `'${home.path}/' is the ${home.team} team's folder: only its members add pages there`);
-      }
-      // The team is the owner's to set, to one they're in ('' for none); kept when not given.
-      let teamId = a ? a.team_id : home?.team_id ?? null;
-      if (team != null && a && a.owner_id !== userId) {
-        if (String(team).trim().toLowerCase() !== (a.team ?? '')) throw new ApiError(403, `only ${a.owner} can change the team of '${slug}'`);
-      } else if (team != null) {
-        teamId = String(team).trim() === '' ? null : this.#memberTeam(userId, team).id;
-      }
-      let vis = visibility ?? a?.visibility ?? (home?.team_only ? 'team' : DEFAULT_VISIBILITY);
-      if (!a && newVisibility != null) vis = newVisibility === 'team-or-private' && teamId != null ? 'team' : 'private';
-      if (vis === 'team' && teamId == null) {
-        if (visibility === 'team') throw new ApiError(400, `say which team may read '${slug}': ?team=NAME (X-Team), one you're in`);
-        vis = 'private'; // it was its team's alone, and now has none
-      }
-      if (base != null && a && a.latest_version !== base) {
-        throw new ApiError(409, `'${slug}' is at v${a.latest_version} now, but you started from v${base}; `
-          + `see what changed (diff ${base} ${a.latest_version}) and upload again`);
-      }
-      const state = transition(a ? a.state : NONE, a ? 'update' : 'create');
+      const { vis, teamId, state } = destination;
       const authoredPath = basePath || (source && a?.source === source && a.path === path ? this.versionBase(a) : slug.includes('/') ? slug : path ?? a?.path ?? slug);
       const meta = pageMeta(slug, text, { path: authoredPath, root: publishedRoot(authoredPath, path ?? a?.path) });
       const { title: htmlTitle, body, description, category } = meta;
@@ -1733,9 +1804,13 @@ export class Store {
       // Tags a page declares (HTML: its category; Markdown: frontmatter tags) follow
       // the page: newly declared ones are added, ones it stopped declaring are removed.
       // Tags added by hand, which the page never declared, are left alone.
-      const before = a ? pageMeta(a.slug, this.version(a, a.latest_version).toString('utf8')).tags : [];
-      for (const t of meta.tags) if (!before.includes(t)) this.run('INSERT OR IGNORE INTO tags (artifact_id, tag) VALUES (?, ?)', id, t);
-      for (const t of before) if (!meta.tags.includes(t)) this.run('DELETE FROM tags WHERE artifact_id = ? AND tag = ?', id, t);
+      const before = a && pageMeta(a.slug, this.version(a, a.latest_version).toString('utf8'));
+      const add = meta.tags.filter((t) => !before?.tags.includes(t));
+      const remove = before?.tags.filter((t) => !meta.tags.includes(t)) ?? [];
+      const listed = this.siteCategories().map((c) => c.name);
+      if (choice === undefined) this.#oneCategory(meta.tags, listed);
+      this.#writeTags(a ?? { id }, listed, { add, remove, choice, source: category === before?.category ? a.category : category, stored: category });
+      if (made !== undefined) this.#writeMade(id, n, made);
       this.index(id, `${description} ${body}`); // last: its aliases and tags are searchable
       this.setSetting('links_upto', String(t)); // the links reflect this version
     });
@@ -1895,7 +1970,7 @@ export class Store {
   }
 
   /** trash / restore / purge */
-  apply(userId, slug, event) {
+  apply(userId, slug, event, trashedAt = null) {
     const a = this.owned(slug, userId);
     const next = transition(a.state, event);
     if (next === PURGED) {
@@ -1907,7 +1982,11 @@ export class Store {
       this.changed();
       return { slug: a.slug, state: PURGED };
     }
-    this.run('UPDATE artifacts SET state = ?, updated_at = ? WHERE id = ?', next, now(), a.id);
+    const guard = event === 'restore' && trashedAt != null;
+    if (guard && !Number.isFinite(Number(trashedAt))) throw new ApiError(400, 'trashed_at must be a time');
+    const result = this.run('UPDATE artifacts SET state = ?, updated_at = ? WHERE id = ? AND state = ?' + (guard ? ' AND updated_at = ?' : ''),
+      next, Math.max(now(), a.updated_at + 0.001), a.id, a.state, ...(guard ? [Number(trashedAt)] : []));
+    if (!result.changes) throw new ApiError(409, 'the page changed. Refresh Trash and try again');
     this.changed(); // links to it are kept, and followed again once it's restored
     return this.describe(a.slug, userId);
   }
@@ -1927,6 +2006,11 @@ export class Store {
     const a = this.editable(slug, userId);
     const v = n ?? a.latest_version;
     if (!this.one('SELECT 1 AS ok FROM versions WHERE artifact_id = ? AND n = ?', a.id, v)) throw new ApiError(404, `'${a.slug}' has no v${v}`);
+    this.tx(() => this.#writeMade(a.id, v, made));
+    return { slug: a.slug, version: v, made: this.madeFor(a, v, userId) };
+  }
+
+  #writeMade(id, v, made) {
     if (made == null || typeof made !== 'object' || Array.isArray(made)) throw new ApiError(400, 'send JSON: {"prompt": "...", "model": "...", "tool": "...", "skills": ["..."], "trace": "..."}');
     const unknown = Object.keys(made).filter((k) => !MADE_FIELDS.includes(k));
     if (unknown.length) throw new ApiError(400, `unknown field ${unknown.join(', ')}: give any of ${MADE_FIELDS.join(', ')}`);
@@ -1941,20 +2025,19 @@ export class Store {
       if (f[k].length > most) throw new ApiError(400, `${k} is at most ${most} characters`);
     }
     if (f.trace) validatePath(f.trace);
-    this.tx(() => {
-      this.run('DELETE FROM version_made WHERE artifact_id = ? AND n = ?', a.id, v);
-      if (MADE_FIELDS.some((k) => f[k])) this.run('INSERT INTO version_made (artifact_id, n, prompt, model, tool, skills, trace) VALUES (?, ?, ?, ?, ?, ?, ?)', a.id, v, f.prompt, f.model, f.tool, f.skills, f.trace);
-    });
-    return { slug: a.slug, version: v, made: this.#made(a.id, userId).get(v) ?? null };
+    this.run('DELETE FROM version_made WHERE artifact_id = ? AND n = ?', id, v);
+    if (MADE_FIELDS.some((k) => f[k])) this.run('INSERT INTO version_made (artifact_id, n, prompt, model, tool, skills, trace) VALUES (?, ?, ?, ?, ?, ?, ?)', id, v, f.prompt, f.model, f.tool, f.skills, f.trace);
   }
 
   /** How one version of a page was made, as this viewer may see it, or null. */
-  madeFor(a, n, viewerId) { return this.#made(a.id, viewerId).get(Number(n)) ?? null; }
+  madeFor(a, n, viewerId) { return this.#made(a.id, viewerId, Number(n)).get(Number(n)) ?? null; }
 
   /** How each version of a page was made, by version number; a trace is named only to those who may read it. */
-  #made(id, viewerId) {
+  #made(id, viewerId, n) {
     const out = new Map();
-    for (const r of this.all('SELECT n, prompt, model, tool, skills, trace FROM version_made WHERE artifact_id = ?', id)) {
+    const sql = 'SELECT n, prompt, model, tool, skills, trace FROM version_made WHERE artifact_id = ?';
+    const rows = n == null ? this.all(sql, id) : this.all(sql + ' AND n = ?', id, n);
+    for (const r of rows) {
       const page = r.trace ? this.find(r.trace, { exact: true }) : null;
       const trace = page && this.sees(page, viewerId) ? page.slug : '';
       const made = Object.fromEntries(Object.entries({ prompt: r.prompt, model: r.model, tool: r.tool, skills: r.skills ? r.skills.split(', ') : '', trace }).filter(([, v]) => v));
@@ -1964,21 +2047,28 @@ export class Store {
   }
 
   // --- reads -----------------------------------------------------------------------
-  describe(slug, viewerId) {
+  describe(slug, viewerId, { summary = false } = {}) {
     const a = this.readable(slug, viewerId);
+    const details = {
+      ...this.summarize(a, viewerId),
+      // Browser drafts follow a move, and stay separate for each viewer and page.
+      ...(viewerId == null ? {} : { draft_key: createHmac('sha256', this.visitorSecret)
+        .update(`draft/${viewerId}/${a.id}/${a.created_at}`).digest('base64url') }),
+      can_move: a.owner_id === viewerId && a.state === ACTIVE,
+      pinned_by_you: this.hasPin(viewerId, a), // the viewer's own pin; `pinned` is featured, for everyone
+      ...this.#hearts(a, viewerId),
+      can_edit: this.canEdit(a, viewerId), // for the viewer: may they add or restore versions?
+      synced: !!a.source, // kept in step with a folder by `sync`: an edit made here is replaced by the next one
+    };
+    if (summary) return details;
     const versions = this.all('SELECT v.n, v.sha256, v.size, v.note, v.created_at, u.name AS author'
       + ' FROM versions v LEFT JOIN users u ON u.id = v.author_id WHERE v.artifact_id = ? ORDER BY v.n', a.id);
     const made = this.#made(a.id, viewerId);
     for (const v of versions) if (made.has(Number(v.n))) v.made = made.get(Number(v.n));
     return {
-      ...this.summarize(a, viewerId),
-      made: made.get(Number(a.latest_version)) ?? null, // how the latest version was made, if its publisher said
-      can_move: a.owner_id === viewerId && a.state === ACTIVE,
-      pinned_by_you: this.hasPin(viewerId, a), // the viewer's own pin; `pinned` is featured, for everyone
-      ...this.#hearts(a, viewerId),
+      ...details,
+      made: made.get(Number(a.latest_version)) ?? null,
       moves: this.all('SELECT old_path, new_path, created_at FROM moves WHERE artifact_id = ? ORDER BY id', a.id),
-      can_edit: this.canEdit(a, viewerId), // for the viewer: may they add or restore versions?
-      synced: !!a.source, // kept in step with a folder by `sync`: an edit made here is replaced by the next one
       versions: versions.map((v) => ({ ...v, author: v.author ? displayName(v.author, viewerId) : '(deleted user)' })),
     };
   }
@@ -2022,9 +2112,7 @@ export class Store {
    * that this viewer may read now, in that order, each with `viewed_at`.
    */
   pagesViewed(viewerId, views) {
-    const at = new Map();
-    for (const v of views) if (Number.isSafeInteger(v.id) && v.id > 0 && !at.has(v.id)) at.set(v.id, v.at);
-    const ids = [...at.keys()].slice(0, RECENT_KEPT);
+    const { at, ids } = recentIds(views);
     if (!ids.length) return [];
     const reads = this.readsTeams(viewerId);
     const rows = this.all(`${SELECT} WHERE a.id IN (${ids.map(() => '?').join(',')}) AND a.state = ? AND ${CAN_READ}`, ...ids, ACTIVE, ...viewerArgs(viewerId));
@@ -2038,9 +2126,7 @@ export class Store {
    * can't read are skipped, so the history never says a private page exists.
    */
   noteViewed(userId, views) {
-    const at = new Map();
-    for (const v of views) if (Number.isSafeInteger(v.id) && v.id > 0 && !at.has(v.id)) at.set(v.id, v.at);
-    const ids = [...at.keys()].slice(0, RECENT_KEPT);
+    const { at, ids } = recentIds(views);
     if (!ids.length) return;
     const readable = this.all(`SELECT a.id FROM artifacts a WHERE a.id IN (${ids.map(() => '?').join(',')}) AND a.state = ? AND ${CAN_READ}`, ...ids, ACTIVE, ...viewerArgs(userId));
     if (!readable.length) return;
@@ -2168,8 +2254,13 @@ export class Store {
     if (owner) { where += ' AND u.name = ?'; args.push(owner.toLowerCase()); }
     if (team) { where += ' AND a.team_id = (SELECT tm.id FROM teams tm WHERE tm.name = ?)'; args.push(team.toLowerCase()); }
     if (source) { where += ' AND a.source = ? AND a.owner_id = ?'; args.push(source, viewerId ?? -1); } // your synced pages
-    // ?category= is the older name for a tag filter; both match a page's tags.
-    if (category) { where += ' AND EXISTS (SELECT 1 FROM tags t WHERE t.artifact_id = a.id AND t.tag = ?)'; args.push(category); }
+    // An upgraded page can still carry two formerly ordinary tags that became
+    // categories. Match only its chosen one for a listed category, as the chips do.
+    if (category) {
+      where += this.siteCategories().some((c) => c.name === category)
+        ? ' AND a.category = ?' : ' AND EXISTS (SELECT 1 FROM tags t WHERE t.artifact_id = a.id AND t.tag = ?)';
+      args.push(category);
+    }
     // A concept's type, as its frontmatter writes it (case aside).
     if (type) { where += ' AND lower(a.concept_type) = ?'; args.push(type.toLowerCase()); }
     // What a folder's cards list: not a bundle's index.md (the folder page shows it) or log.md.
@@ -2356,9 +2447,9 @@ export class Store {
    * other tag in use.
    */
   categories(viewerId) {
-    const counts = new Map(this.tags(viewerId).map(({ tag, count }) => [tag, Number(count)]));
     const listed = this.siteCategories();
     const names = new Set(listed.map((c) => c.name));
+    const counts = new Map(this.tags(viewerId, [...names]).map(({ tag, count }) => [tag, Number(count)]));
     return [
       ...listed.map((c) => ({ category: c.name, count: counts.get(c.name) ?? 0, listed: true, description: c.description })),
       ...[...counts].filter(([tag]) => !names.has(tag)).map(([tag, count]) => ({ category: tag, count })),
@@ -2388,7 +2479,20 @@ export class Store {
       if (description.length > CATEGORY_DESCRIPTION_MAX) throw new ApiError(400, `a description is at most ${CATEGORY_DESCRIPTION_MAX} characters`);
       out.push({ name, description });
     }
-    this.setSetting('site_categories', JSON.stringify(out));
+    this.tx(() => {
+      const names = out.map((c) => c.name);
+      if (names.length) {
+        const choices = `tag IN (${names.map(() => '?').join(', ')})`;
+        const clash = this.one(`SELECT artifact_id FROM tags WHERE ${choices} GROUP BY artifact_id HAVING COUNT(*) > 1 LIMIT 1`, ...names);
+        if (clash) {
+          // The admin may not have access to the page. Only identify the conflicting tags.
+          const tags = this.all(`SELECT tag FROM tags WHERE artifact_id = ? AND ${choices} ORDER BY tag`, clash.artifact_id, ...names);
+          throw new ApiError(409, `a page has more than one proposed category (${tags.map((r) => r.tag).join(', ')}). Remove the overlap before listing them`);
+        }
+        this.#indexCategories(names);
+      } else if (this.siteCategories().length) this.run("UPDATE artifacts SET category = ''");
+      this.setSetting('site_categories', JSON.stringify(out));
+    });
     this.changed();
     return out;
   }
@@ -2399,20 +2503,52 @@ export class Store {
    * Its other tags stay. With no list, any tag's name will do.
    */
   setCategory(userId, slug, category) {
-    const listed = this.siteCategories().map((c) => c.name);
-    const name = category ? normalizeTag(category) : '';
-    if (category && !name) throw new ApiError(400, `'${category}' can't be a category: use letters, digits and dashes (up to 40)`);
-    if (name && listed.length && !listed.includes(name)) throw new ApiError(400, `'${name}' isn't one of this site's categories: ${listed.join(', ')}`);
-    return this.tx(() => {
+    const result = this.tx(() => {
       const a = this.editable(slug, userId);
-      const current = this.all('SELECT tag FROM tags WHERE artifact_id = ?', a.id).map((r) => r.tag);
-      const tags = [...new Set([...current.filter((t) => !listed.includes(t)), ...(name ? [name] : [])])].sort();
-      if (tags.length > MAX_TAGS_PER_PAGE) throw new ApiError(400, `at most ${MAX_TAGS_PER_PAGE} tags per page`);
-      for (const t of current) if (!tags.includes(t)) this.run('DELETE FROM tags WHERE artifact_id = ? AND tag = ?', a.id, t);
-      if (name) this.run('INSERT OR IGNORE INTO tags (artifact_id, tag) VALUES (?, ?)', a.id, name);
-      this.index(a.id); // tags are searchable
-      return { slug: a.slug, category: name, tags };
+      const listed = this.siteCategories().map((c) => c.name);
+      const changes = this.#writeTags(a, listed, { choice: category });
+      this.index(a.id);
+      return { slug: a.slug, ...changes };
     });
+    this.changed();
+    return result;
+  }
+
+  #indexCategories(names) {
+    this.run(`UPDATE artifacts SET category = COALESCE((SELECT MIN(tag) FROM tags
+      WHERE artifact_id = artifacts.id AND tag IN (${names.map(() => '?').join(', ')})), '')`, ...names);
+  }
+
+  #oneCategory(tags, listed) {
+    const found = listed.filter((t) => tags.includes(t));
+    if (found.length > 1) throw new ApiError(400, `choose only one category from ${found.join(', ')}`);
+    return found[0] ?? '';
+  }
+
+  // Shared by publishing, bulk tags and category assignment. A single newly added
+  // category replaces an old one. An explicit choice takes precedence over source tags.
+  #writeTags(a, listed, { add = [], remove = [], choice, source, stored = a.category }) {
+    const current = a.tags_csv ? a.tags_csv.split(',') : [];
+    let tags = [...new Set([...current.filter((t) => !remove.includes(t)), ...add])];
+    let category = source ?? (remove.includes(a.category) ? '' : a.category);
+    if (choice !== undefined) {
+      if (typeof choice !== 'string') throw new ApiError(400, 'category must be text');
+      category = choice ? normalizeTag(choice) : '';
+      if (choice && !category) throw new ApiError(400, `'${choice}' can't be a category: use letters, digits and dashes (up to 40)`);
+      if (category && listed.length && !listed.includes(category)) throw new ApiError(400, `'${category}' isn't one of this site's categories: ${listed.join(', ')}`);
+      tags = tags.filter((t) => !listed.includes(t));
+      if (category && !tags.includes(category)) tags.push(category);
+    } else if (listed.length) {
+      category = this.#oneCategory(add, listed) || this.#oneCategory(tags, listed);
+      tags = tags.filter((t) => !listed.includes(t) || t === category);
+    }
+    if ((source === undefined || choice !== undefined) && tags.length > MAX_TAGS_PER_PAGE) {
+      throw new ApiError(400, `at most ${MAX_TAGS_PER_PAGE} tags per page`);
+    }
+    for (const t of current) if (!tags.includes(t)) this.run('DELETE FROM tags WHERE artifact_id = ? AND tag = ?', a.id, t);
+    for (const t of tags) if (!current.includes(t)) this.run('INSERT OR IGNORE INTO tags (artifact_id, tag) VALUES (?, ?)', a.id, t);
+    if (stored !== category) this.run('UPDATE artifacts SET category = ? WHERE id = ?', category ?? '', a.id);
+    return { category, tags: tags.sort() };
   }
 
   /**
@@ -2494,9 +2630,12 @@ export class Store {
   }
 
   /** Tags in use on pages this viewer can see, with counts, alphabetical. */
-  tags(viewerId) {
+  tags(viewerId, categories = []) {
+    // Keep the full tag inventory for editors. Category counts use the single
+    // indexed choice even before an editor resolves any pre-upgrade overlap.
+    const selected = categories.length ? ` AND (t.tag = a.category OR t.tag NOT IN (${categories.map(() => '?').join(', ')}))` : '';
     return this.all('SELECT t.tag, COUNT(*) AS count FROM tags t JOIN artifacts a ON a.id = t.artifact_id'
-      + ` WHERE a.state = ? AND ${CAN_READ} GROUP BY t.tag ORDER BY t.tag`, ACTIVE, ...viewerArgs(viewerId))
+      + ` WHERE a.state = ? AND ${CAN_READ}${selected} GROUP BY t.tag ORDER BY t.tag`, ACTIVE, ...viewerArgs(viewerId), ...categories)
       .map((r) => ({ ...r }));
   }
 
@@ -2513,15 +2652,12 @@ export class Store {
     }))];
     [add, remove] = [fix(add), fix(remove)];
     if (!slugs.length || (!add.length && !remove.length)) throw new ApiError(400, 'give pages and tags to add or remove');
+    const listed = this.siteCategories().map((c) => c.name);
+    this.#oneCategory(add, listed);
     const out = this.tx(() => slugs.map((slug) => {
       try {
         const a = this.editable(slug, userId);
-        // Checked before anything is written: a page that would go over the limit is left as it was.
-        const current = this.all('SELECT tag FROM tags WHERE artifact_id = ?', a.id).map((r) => r.tag);
-        const tags = [...new Set([...current.filter((t) => !remove.includes(t)), ...add])].sort();
-        if (tags.length > MAX_TAGS_PER_PAGE) throw new ApiError(400, `at most ${MAX_TAGS_PER_PAGE} tags per page`);
-        for (const t of remove) this.run('DELETE FROM tags WHERE artifact_id = ? AND tag = ?', a.id, t);
-        for (const t of add) this.run('INSERT OR IGNORE INTO tags (artifact_id, tag) VALUES (?, ?)', a.id, t);
+        const { tags } = this.#writeTags(a, listed, { add, remove });
         this.index(a.id); // tags are searchable
         return { slug: a.slug, tags };
       } catch (e) {
@@ -2534,18 +2670,41 @@ export class Store {
   }
 
   // --- assets: images and PDFs that notes embed ---------------------------------------
-  /** Store (or replace) an asset by file name. Names follow notes' rule: "My Photo.png" → "My-Photo.png". */
-  putAsset(userId, name, data) {
+  #assetDestination(userId, name) {
     const ext = (name.match(/\.([a-z0-9]+)$/i)?.[1] || '').toLowerCase();
     if (!ASSET_TYPES[ext]) throw new ApiError(400, `assets must be one of: ${Object.keys(ASSET_TYPES).join(', ')}`);
-    if (!data.length || data.length > MAX_ASSET_BYTES) throw new ApiError(413, `an asset must be 1 byte to ${MAX_ASSET_BYTES / 1024 / 1024} MB`);
     const clean = name.trim().replace(/\s+/g, '-');
     if (!SLUG_RE.test(clean)) throw new ApiError(400, 'asset names must be file names (letters, digits, . _ -)');
-    const old = this.one('SELECT id, owner_id FROM assets WHERE name = ?', clean);
+    const old = this.one('SELECT id, owner_id, sha256, updated_at FROM assets WHERE name = ?', clean);
     if (old && old.owner_id !== userId) throw new ApiError(409, `'${clean}' belongs to someone else`);
+    return { clean, old, ext };
+  }
+
+  #assetPlan(userId, { clean, old }) {
+    // A note can refer to a file before it is uploaded. Its grant already counts.
+    const grants = this.all('SELECT DISTINCT a.visibility, t.name AS team FROM asset_grants r'
+      + ' JOIN artifacts a ON a.id = r.artifact_id LEFT JOIN teams t ON t.id = a.team_id'
+      + ' WHERE a.owner_id = ? AND a.state = ? AND r.name = ? ORDER BY a.visibility, t.name', userId, ACTIVE, clean);
+    const teams = grants.filter((g) => g.visibility === 'team').map((g) => g.team);
+    const visibility = grants.some((g) => g.visibility === 'public') ? 'public' : teams.length ? 'team' : 'private';
+    return { kind: 'asset', path: clean, replace: !!old, visibility, teams,
+      check: this.#uploadCheck(userId, 'asset', clean, old?.id, old?.sha256, old?.updated_at, grants) };
+  }
+
+  /** Store (or replace) an asset by file name. */
+  putAsset(userId, name, data, uploadCheck) {
+    if (!data.length || data.length > MAX_ASSET_BYTES) throw new ApiError(413, `an asset must be 1 byte to ${MAX_ASSET_BYTES / 1024 / 1024} MB`);
     const sha = createHash('sha256').update(data).digest('hex');
-    if (old) this.run('UPDATE assets SET data = ?, sha256 = ?, size = ?, mime = ?, updated_at = ? WHERE id = ?', data, sha, data.length, ASSET_TYPES[ext], now(), old.id);
-    else this.run('INSERT INTO assets (name, mime, data, sha256, size, owner_id, updated_at) VALUES (?,?,?,?,?,?,?)', clean, ASSET_TYPES[ext], data, sha, data.length, userId, now());
+    const clean = this.tx(() => {
+      const target = this.#assetDestination(userId, name);
+      if (uploadCheck != null && this.#assetPlan(userId, target).check !== uploadCheck) {
+        throw new ApiError(409, 'the asset or its audience changed. Review this file before uploading again');
+      }
+      const { old, clean, ext } = target;
+      if (old) this.run('UPDATE assets SET data = ?, sha256 = ?, size = ?, mime = ?, updated_at = ? WHERE id = ?', data, sha, data.length, ASSET_TYPES[ext], now(), old.id);
+      else this.run('INSERT INTO assets (name, mime, data, sha256, size, owner_id, updated_at) VALUES (?,?,?,?,?,?,?)', clean, ASSET_TYPES[ext], data, sha, data.length, userId, now());
+      return clean;
+    });
     this.changed();
     return assetInfo(this.asset(clean, { data: false }));
   }
@@ -2951,13 +3110,14 @@ export class Store {
   }
 
   /** A page's data in one scope, by key: 'shared' and 'mine' one item a key; 'each' every reader's. `key` narrows it to one. */
-  pageData(slug, viewerId, scope, { key, anon } = {}) {
+  pageData(slug, viewerId, scope, { key, anon, snapshot = false } = {}) {
     const { a, reader } = this.#dataAccess(slug, viewerId, scope, anon, false);
     const rows = this.all('SELECT d.scope, d.reader, d.key, d.value, d.rev, d.updated_at, u.name AS author FROM page_data d'
       + ' LEFT JOIN users u ON u.id = d.author_id WHERE d.artifact_id = ? AND d.scope = ?'
       + `${scope === 'each' ? '' : ' AND d.reader = ?'}${key != null ? ' AND d.key = ?' : ''} ORDER BY d.key, d.updated_at, d.reader`,
     ...[a.id, scope, ...(scope === 'each' ? [] : [reader]), ...(key != null ? [key] : [])]);
-    return rows.map((r) => this.#dataItem(r, reader, viewerId));
+    const items = rows.map((r) => this.#dataItem(r, reader, viewerId));
+    return snapshot ? { items, initialized: !!a.shared_initialized } : items;
   }
 
   /**
@@ -2966,7 +3126,7 @@ export class Store {
    */
   setPageData(slug, viewerId, scope, key, value, { anon, ifRev } = {}) {
     const { a, reader } = this.#dataAccess(slug, viewerId, scope, anon, true);
-    const row = this.tx(() => this.#setOne(a, reader, viewerId, scope, { key, value, ifRev }));
+    const [row] = this.#writeData(a, reader, viewerId, scope, [{ key, value, ifRev }], false);
     this.#dataChanged({ artifactId: a.id, scope, items: [this.#eventItem(row)] });
     return this.#dataItem(row, reader, viewerId);
   }
@@ -2981,28 +3141,32 @@ export class Store {
     this.run('INSERT INTO live_drafts (artifact_id, state, gen, base_version, updated_at) VALUES (?, ?, ?, ?, ?)',
       id, Buffer.from(state), gen, base, now());
   }
-  saveLiveDraft(id, { state, gen, base, unsaved, by }) {
-    this.run('UPDATE live_drafts SET state = ?, base_version = ?, unsaved = ?, updated_by = ?, updated_at = ? WHERE artifact_id = ? AND gen = ?',
-      Buffer.from(state), base, unsaved ? 1 : 0, by ?? null, now(), id, gen);
+  saveLiveDraft(id, { state, gen, base, unsaved, by, previous = gen }) {
+    const result = this.run('UPDATE live_drafts SET state = ?, gen = ?, base_version = ?, unsaved = ?, updated_by = ?, updated_at = ? WHERE artifact_id = ? AND gen = ?',
+      Buffer.from(state), gen, base, unsaved ? 1 : 0, by ?? null, now(), id, previous);
+    if (!result.changes) throw new ApiError(409, 'this draft has been replaced');
   }
 
   /**
    * Several values at once, all or none: `items` is [{ key, value, if_rev }] (`delete: true`
    * removes the key, if_rev checked as for a set). For a board laying out many things at once.
    */
-  setPageDataBatch(slug, viewerId, scope, items, { anon } = {}) {
-    if (!Array.isArray(items) || !items.length) throw new ApiError(400, 'items must be a list of {key, value} (or {key, delete: true})');
-    if (items.length > MAX_DATA_BATCH) throw new ApiError(413, `at most ${MAX_DATA_BATCH} items at once`);
+  setPageDataBatch(slug, viewerId, scope, items, { anon, initialize } = {}) {
+    const first = initialize !== undefined;
+    if (first && (scope !== 'shared' || !Number.isSafeInteger(initialize) || initialize < 1)) throw new ApiError(400, 'initialize needs a shared scope and a version number');
+    if (!Array.isArray(items) || (!first && !items.length)) throw new ApiError(400, 'items must be a list of {key, value} (or {key, delete: true})');
+    // The whole initial layout must fit in one transaction, including labels.
+    const max = first ? MAX_DATA_SHARED_KEYS : MAX_DATA_BATCH;
+    if (items.length > max) throw new ApiError(413, `at most ${max} items at once`);
+    if (first && (items.some((i) => i?.delete) || new Set(items.map((i) => i?.key)).size !== items.length)) {
+      throw new ApiError(400, 'initialize needs distinct keys with values');
+    }
     const { a, reader } = this.#dataAccess(slug, viewerId, scope, anon, true);
-    const rows = this.tx(() => items.map((item, i) => {
-      if (item === null || typeof item !== 'object' || Array.isArray(item)) throw new ApiError(400, `items[${i}] must be {key, value} or {key, delete: true}`);
-      const ifRev = item.if_rev ?? item.ifRev;
-      try {
-        return item.delete === true ? this.#deleteOne(a, reader, scope, item.key, ifRev) : this.#setOne(a, reader, viewerId, scope, { key: item.key, value: item.value, ifRev });
-      } catch (e) { if (e instanceof ApiError) throw new ApiError(e.status, `items[${i}]: ${e.message}`); throw e; }
-    }));
+    const rows = this.#writeData(a, reader, viewerId, scope, items, true, initialize);
     const done = rows.filter(Boolean);
-    if (done.length) this.#dataChanged({ artifactId: a.id, scope, items: done.map((r) => this.#eventItem(r)) });
+    for (let i = 0; i < done.length; i += MAX_DATA_BATCH) {
+      this.#dataChanged({ artifactId: a.id, scope, items: done.slice(i, i + MAX_DATA_BATCH).map((r) => this.#eventItem(r)) });
+    }
     return rows.map((r, i) => (r?.deleted ? { key: items[i].key, deleted: true } : r ? this.#dataItem(r, reader, viewerId) : { key: items[i].key, deleted: false }));
   }
 
@@ -3011,42 +3175,78 @@ export class Store {
       : { key: r.key, reader: r.reader, value: JSON.parse(r.value), rev: r.rev, updated_at: r.updated_at, author: r.author };
   }
 
-  /** One set, inside a transaction; returns the row as stored. */
-  #setOne(a, reader, viewerId, scope, { key, value, ifRev }) {
-    if (typeof key !== 'string' || !/^[\w.:/-]{1,200}$/.test(key)) throw new ApiError(400, 'a key is 1-200 letters, digits or _ . : / -');
-    if (value === undefined) throw new ApiError(400, 'give a value (any JSON)');
-    if (ifRev != null && !Number.isSafeInteger(ifRev)) throw new ApiError(400, 'if_rev must be a whole number');
-    const json = JSON.stringify(value);
-    const bytes = Buffer.byteLength(json);
-    if (bytes > MAX_DATA_VALUE_BYTES) throw new ApiError(413, `a value is at most ${MAX_DATA_VALUE_BYTES / 1024} KB as JSON`);
-    const where = 'artifact_id = ? AND scope = ? AND reader = ? AND key = ?', at = [a.id, scope, reader, key];
-    const old = this.one(`SELECT rev, value FROM page_data WHERE ${where}`, ...at);
-    if (ifRev != null && (old?.rev ?? 0) !== ifRev) {
-      throw new ApiError(409, old ? `'${key}' is at rev ${old.rev} now, but you read rev ${ifRev}; read it again` : `'${key}' is no longer there; read it again`);
-    }
-    if (!old) {
-      const keys = this.one('SELECT COUNT(*) AS n FROM page_data WHERE artifact_id = ? AND scope = ? AND reader = ?', a.id, scope, reader).n;
+  // One quota calculation for the whole transaction. Each change sees the previous
+  // item's effect, including a delete and recreation of the same key in one batch.
+  #writeData(a, reader, viewerId, scope, items, batch, initialize) {
+    return this.tx(() => {
+      if (initialize !== undefined) {
+        const result = this.run('UPDATE artifacts SET shared_initialized = 1 WHERE id = ? AND latest_version = ? AND shared_initialized = 0', a.id, initialize);
+        if (!result.changes) throw new ApiError(409, 'shared data already initialized or the page changed. Read it again');
+      }
+      const usage = this.one('SELECT COALESCE(SUM(octet_length(value)), 0) AS bytes,'
+        + ' COUNT(CASE WHEN scope = ? AND reader = ? THEN 1 END) AS keys,'
+        + ' (SELECT data_rev_floor FROM artifacts WHERE id = ?) AS floor FROM page_data WHERE artifact_id = ?', scope, reader, a.id, a.id);
       const most = scope === 'shared' ? MAX_DATA_SHARED_KEYS : MAX_DATA_READER_KEYS;
-      if (keys >= most) throw new ApiError(413, `this page keeps at most ${most} ${scope === 'shared' ? 'shared keys' : 'keys for each reader'}`);
-    }
-    const size = this.one('SELECT COALESCE(SUM(octet_length(value)), 0) AS n FROM page_data WHERE artifact_id = ?', a.id).n;
-    if (Number(size) - (old ? Buffer.byteLength(old.value) : 0) + bytes > MAX_DATA_PAGE_BYTES) throw new ApiError(413, `this page's data is full (${MAX_DATA_PAGE_BYTES / 1024 / 1024} MB)`);
-    const rev = (old?.rev ?? 0) + 1, t = now();
-    if (old) this.run(`UPDATE page_data SET value = ?, rev = ?, author_id = ?, updated_at = ? WHERE ${where}`, json, rev, viewerId, t, ...at);
-    else this.run('INSERT INTO page_data (artifact_id, scope, reader, key, value, rev, author_id, updated_at) VALUES (?,?,?,?,?,?,?,?)', ...at, json, rev, viewerId, t);
-    return this.one('SELECT d.scope, d.reader, d.key, d.value, d.rev, d.updated_at, u.name AS author FROM page_data d'
-      + ` LEFT JOIN users u ON u.id = d.author_id WHERE d.${where.replace(/ AND /g, ' AND d.')}`, ...at);
+      const author = viewerId == null ? null : this.userName(viewerId);
+      const keys = [...new Set(items.map((item) => item?.key).filter((key) => typeof key === 'string'))];
+      const existing = new Map();
+      // Stay below the Worker's bound-parameter limit, even for a full batch.
+      for (let i = 0; i < keys.length; i += 90) {
+        const part = keys.slice(i, i + 90);
+        for (const r of this.all('SELECT key, rev, octet_length(value) AS bytes FROM page_data'
+          + ` WHERE artifact_id = ? AND scope = ? AND reader = ? AND key IN (${part.map(() => '?').join(',')})`,
+        a.id, scope, reader, ...part)) existing.set(r.key, r);
+      }
+      let floor = usage.floor;
+      const rows = items.map((item, i) => {
+        try {
+          if (!item || typeof item !== 'object' || Array.isArray(item)) throw new ApiError(400, 'give {key, value} or {key, delete: true}');
+          const { key, value } = item;
+          if (typeof key !== 'string' || !/^[\w.:/-]{1,200}$/.test(key)) throw new ApiError(400, 'a key is 1-200 letters, digits or _ . : / -');
+          const ifRev = item.if_rev ?? item.ifRev;
+          if (ifRev != null && !Number.isSafeInteger(ifRev)) throw new ApiError(400, 'if_rev must be a whole number');
+          const old = existing.get(key);
+          if (ifRev != null && (old?.rev ?? 0) !== ifRev) {
+            throw new ApiError(409, old ? `'${key}' is at rev ${old.rev} now, but you read rev ${ifRev}; read it again` : `'${key}' is no longer there; read it again`);
+          }
+          usage.bytes -= old?.bytes ?? 0;
+          if (item.delete === true) {
+            if (!old) return null;
+            this.run('DELETE FROM page_data WHERE artifact_id = ? AND scope = ? AND reader = ? AND key = ?', a.id, scope, reader, key);
+            floor = Math.max(floor, old.rev);
+            usage.keys--;
+            existing.delete(key);
+            return { key, reader, deleted: true, rev: old.rev };
+          }
+          if (value === undefined) throw new ApiError(400, 'give a value (any JSON)');
+          const json = JSON.stringify(value);
+          const bytes = Buffer.byteLength(json);
+          if (bytes > MAX_DATA_VALUE_BYTES) throw new ApiError(413, `a value is at most ${MAX_DATA_VALUE_BYTES / 1024} KB as JSON`);
+          if (!old) usage.keys++;
+          if (usage.keys > most) throw new ApiError(413, `this page keeps at most ${most} ${scope === 'shared' ? 'shared keys' : 'keys for each reader'}`);
+          usage.bytes += bytes;
+          if (usage.bytes > MAX_DATA_PAGE_BYTES) throw new ApiError(413, `this page's data is full (${MAX_DATA_PAGE_BYTES / 1024 / 1024} MB)`);
+          const rev = (old?.rev ?? floor) + 1, updated_at = now();
+          this.run('INSERT INTO page_data (artifact_id, scope, reader, key, value, rev, author_id, updated_at) VALUES (?,?,?,?,?,?,?,?)'
+            + ' ON CONFLICT(artifact_id, scope, reader, key) DO UPDATE SET value = excluded.value, rev = excluded.rev, author_id = excluded.author_id, updated_at = excluded.updated_at',
+          a.id, scope, reader, key, json, rev, viewerId, updated_at);
+          existing.set(key, { rev, bytes });
+          return { key, reader, scope, value: json, rev, author, updated_at };
+        } catch (e) {
+          if (batch && e instanceof ApiError) throw new ApiError(e.status, `items[${i}]: ${e.message}`);
+          throw e;
+        }
+      });
+      if (floor > usage.floor) this.#rememberDeleted(a.id, floor);
+      if (scope === 'shared' && !a.shared_initialized && initialize === undefined && rows.some(Boolean)) {
+        this.run('UPDATE artifacts SET shared_initialized = 1 WHERE id = ?', a.id);
+      }
+      return rows;
+    });
   }
 
-  /** One delete, inside a transaction; returns { key, reader, deleted: true } or null if it wasn't there. */
-  #deleteOne(a, reader, scope, key, ifRev) {
-    if (typeof key !== 'string' || !key.length) throw new ApiError(400, 'give a key');
-    const where = 'FROM page_data WHERE artifact_id = ? AND scope = ? AND reader = ? AND key = ?', at = [a.id, scope, reader, key];
-    const old = this.one(`SELECT rev ${where}`, ...at);
-    if (ifRev != null && (old?.rev ?? 0) !== ifRev) throw new ApiError(409, old ? `'${key}' is at rev ${old.rev} now, but you read rev ${ifRev}; read it again` : `'${key}' is no longer there; read it again`);
-    if (!old) return null;
-    this.run(`DELETE ${where}`, ...at);
-    return { key, reader, deleted: true, rev: old.rev };
+  #rememberDeleted(id, rev) {
+    if (rev) this.run('UPDATE artifacts SET data_rev_floor = ? WHERE id = ? AND data_rev_floor < ?', rev, id, rev);
   }
 
   /**
@@ -3058,11 +3258,17 @@ export class Store {
     if (key == null) {
       if (!owner) throw new ApiError(403, `only ${a.owner} can empty this page's data; give a key to delete your own`);
       const where = 'FROM page_data WHERE artifact_id = ? AND scope = ?';
-      const n = this.tx(() => { const { n } = this.one(`SELECT COUNT(*) AS n ${where}`, a.id, scope); this.run(`DELETE ${where}`, a.id, scope); return Number(n); });
+      const n = this.tx(() => {
+        const row = this.one(`SELECT COUNT(*) AS n, MAX(rev) AS rev ${where}`, a.id, scope);
+        this.#rememberDeleted(a.id, row.rev);
+        if (scope === 'shared' && !a.shared_initialized) this.run('UPDATE artifacts SET shared_initialized = 1 WHERE id = ?', a.id);
+        this.run(`DELETE ${where}`, a.id, scope);
+        return Number(row.n);
+      });
       if (n) this.#dataChanged({ artifactId: a.id, scope, cleared: true });
       return n;
     }
-    const gone = this.tx(() => this.#deleteOne(a, reader, scope, key));
+    const [gone] = this.#writeData(a, reader, viewerId, scope, [{ key, delete: true }], false);
     if (gone) this.#dataChanged({ artifactId: a.id, scope, items: [this.#eventItem(gone)] });
     return gone ? 1 : 0;
   }
@@ -3073,7 +3279,7 @@ export class Store {
     return (n != null
       ? this.all(`${COMMENT_SELECT} WHERE c.artifact_id = ? AND c.n = ? ORDER BY c.id`, a.id, n)
       : this.all(`${COMMENT_SELECT} WHERE c.artifact_id = ? ORDER BY c.id`, a.id))
-      .map((c) => ({ ...c, author: displayName(c.author, viewerId) }));
+      .map((c) => commentForViewer(c, viewerId, a.owner_id));
   }
 
   /**
@@ -3114,14 +3320,14 @@ export class Store {
     if (n < 1 || n > a.latest_version) throw new ApiError(404, 'no such version');
     const id = this.run('INSERT INTO comments (artifact_id, n, parent_id, author_id, body, created_at) VALUES (?,?,?,?,?,?)',
       a.id, n, parentId || null, userId, body, now()).lastInsertRowid;
-    return { ...this.one(`${COMMENT_SELECT} WHERE c.id = ?`, id) };
+    return commentForViewer(this.one(`${COMMENT_SELECT} WHERE c.id = ?`, id), userId, a.owner_id);
   }
 
   /** The comment, if this user wrote it or owns the page. */
   commentForChange(userId, id) {
     const c = this.one('SELECT c.*, a.owner_id FROM comments c JOIN artifacts a ON a.id = c.artifact_id WHERE c.id = ?', id);
     if (!c) throw new ApiError(404, 'no such comment');
-    if (userId !== c.author_id && userId !== c.owner_id) {
+    if (!mayChangeComment(userId, c.author_id, c.owner_id)) {
       throw new ApiError(403, "only the comment's author or the page's owner can do that");
     }
     return c;
@@ -3131,7 +3337,7 @@ export class Store {
     const c = this.commentForChange(userId, id);
     if (c.parent_id) throw new ApiError(400, 'resolve the top-level comment; replies go with it');
     this.run('UPDATE comments SET resolved_at = ? WHERE id = ?', resolved ? now() : null, id);
-    return { ...this.one(`${COMMENT_SELECT} WHERE c.id = ?`, id) };
+    return commentForViewer(this.one(`${COMMENT_SELECT} WHERE c.id = ?`, id), userId, c.owner_id);
   }
 
   deleteComment(userId, id) {

@@ -26,6 +26,8 @@ export const BACKUP_DIR = join(HOME_DIR, 'backups');
 export const DEFAULT_HOST = '127.0.0.1';
 export const DEFAULT_PORT = 8765;
 export let MAX_BODY_BYTES = 16 * 1024 * 1024; // 16 MB per version
+// /api/publish sends a separate JSON metadata line before the version bytes.
+export const MAX_PUBLISH_LINE_BYTES = 64 * 1024; // excluding the line feed
 
 // A page's name is its uploaded file name: no slashes or spaces, starts with a letter or
 // digit (of any script: "Über-uns.md" and "日本語メモ.md" are names too), up to 100 characters.

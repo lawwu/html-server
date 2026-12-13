@@ -15,10 +15,15 @@ terminal: `html-server history NAME` and `html-server diff NAME FROM TO`.
 **Review** (`/review/<name>`): the page at the top (drag its bottom edge to resize) and its
 comments for that version underneath, with a version picker, **Show changes**, **History**
 (the same table and Compare, in place) and **Make this version current**. Anyone can read
-a public page's comments; commenting needs a token, pasted once and saved in that browser
-only. The review page asks for changes and history with that token, so a private page's
-work there too, and shows changes sandboxed, like the page. A comment's author or the
-page's owner can resolve or delete it; replies go one level deep.
+a public page's comments. Sign in to post. A comment's author and the page's owner can
+resolve or delete it. Replies go one level deep. In the same browser tab, signed-in
+drafts stay with the account, page, version and thread where you started them. Posting
+clears that draft. If browser storage is unavailable, drafts last until you leave the page.
+
+**Copy open feedback** previews unresolved threads and replies from all versions.
+It marks older threads as stale. Choose **Copy text** to copy the preview. Each link
+opens Review on the original revision and thread. A recipient still needs permission
+to read the page. Check the text before sharing it.
 
 **Comments waiting on you.** `html-server comments open` lists the open comments on your own
 pages, newest first, each with its replies, the version it was made on and whether the page

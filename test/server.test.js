@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { ACTIVE, PURGED, TRASHED } from '../src/lifecycle.js';
 import { accountPage } from '../src/pages.js';
-import { SEARCH_RATE } from '../src/config.js';
+import { MAX_BODY_BYTES, MAX_PUBLISH_LINE_BYTES, SEARCH_RATE, setUploadLimits } from '../src/config.js';
 import { ROUTES, makeServer, searchLimiter, searchLog } from '../src/server.js';
 import { SKILLS, SKILLS_REPO, examples } from '../src/examples.js';
 import { normalizeTag } from '../src/store.js';
@@ -81,6 +81,11 @@ test('versions, rendering, search and the lifecycle', async () => {
   assert.equal(a.state, TRASHED);
   assert.equal((await req('GET', '/trip.html'))[0], 404);
   assert.equal((await put('trip.html', '<p>x</p>'))[0], 409); // trashed: no new versions
+  const guard = `?trashed_at=${a.updated_at}`;
+  [s, a] = await req('POST', '/api/artifacts/trip.html/restore' + guard, { token: admin });
+  assert.equal(a.state, ACTIVE);
+  await req('DELETE', '/api/artifacts/trip.html', { token: admin });
+  assert.equal((await req('POST', '/api/artifacts/trip.html/restore' + guard, { token: admin }))[0], 409);
   [s, a] = await req('POST', '/api/artifacts/trip.html/restore', { token: admin });
   assert.equal(a.state, ACTIVE);
   assert.equal((await req('DELETE', '/api/artifacts/trip.html?purge=1', { token: admin }))[0], 409); // trash first
@@ -191,6 +196,12 @@ test('comments', async () => {
 
   const [, cs] = await req('GET', '/api/artifacts/handout.html/comments?version=1'); // public page: anyone reads
   assert.deepEqual(cs.map((x) => x.body), ['Soften the second point', 'Done in v2']);
+  assert.equal(cs.some((x) => x.can_change || 'author_id' in x), false);
+  for (const [token, expected] of [[admin, [true, true]], [reviewer, [true, false]], [stranger, [false, false]]]) {
+    const [, comments] = await req('GET', '/api/artifacts/handout.html/comments', { token });
+    assert.deepEqual(comments.map((x) => x.can_change), expected);
+    assert.equal(comments.some((x) => 'author_id' in x), false);
+  }
   assert.deepEqual((await req('GET', '/api/artifacts/handout.html/comments?version=2'))[1], []);
   assert.equal((await post({ body: 'No such version', version: 0 }, reviewer))[0], 404);
   assert.deepEqual((await req('GET', '/api/artifacts/handout.html/comments?version=0'))[1], []);
@@ -353,11 +364,9 @@ test('legacy /pages/{slug} URLs: new uploads, with or without .html', async () =
   assert.equal((await req('GET', '/pages/'))[0], 404);
   assert.equal((await put('pages', '<p>x</p>'))[0], 400); // reserved name
 
-  // The gallery links to the /pages/ form; the review page's "Open page", for the owner, to
-  // the share link, which a new tab can open for a private page too (its own address needs a
-  // token); for anyone else (who gets no share link), to the page's address.
+  // The gallery links to the /pages/ form. Review keeps the exact version it displays.
   assert.match((await req('GET', '/'))[1], /href="\/pages\/roadmap"/);
-  assert.match((await req('GET', '/_static/review.js'))[1], /\$\('open'\)\.href = `\$\{meta\.share_url \|\| meta\.url\}/);
+  assert.ok((await req('GET', '/_static/review.js'))[1].includes("$('open').href = `${readingPath(meta, auth.session)}?v=${cur}`"));
   assert.match((await req('GET', '/review/roadmap'))[1], /<a id="open" target="_blank" rel="noopener">/);
 });
 
@@ -643,7 +652,7 @@ test('site header, title and search box', async () => {
   assert.match(page, /<title>HTML Server<\/title>/);
   assert.match(page, /<header class="topbar">[^]*<a class="brand" href="\/" target="_top">HTML Server<\/a>/);
   assert.match(page, /<a href="\/gallery" target="_top">Gallery<\/a>/);
-  assert.match(page, /placeholder="Search pages"/);
+  assert.match(page, /placeholder="Filter this view"/);
   assert.doesNotMatch(page, /typos are fine/);
   assert.match((await req('GET', '/docs'))[1], /<a href="\/docs" target="_top" class="on"/);
 });
@@ -724,7 +733,7 @@ test('footer and docs link to the GitHub release that is running, not the reposi
 test('cards put the category chip beside the title', async () => {
   await put('c.html', '<title>Chart</title><meta name="category" content="data-viz">');
   assert.match((await req('GET', '/'))[1],
-    /<div class="head"><h2><a href="\/pages\/c.html\?bar=1">Chart<\/a><\/h2>\s*<span class="tags"><a class="tag" href="\/\?category=data-viz">Data visualization<\/a><\/span><\/div>/);
+    /<div class="head"><h2><a href="\/pages\/c.html\?bar=1">Chart<\/a><\/h2>\s*<span class="tags"><a class="tag" data-category="data-viz" href="\/\?category=data-viz">Data visualization<\/a><\/span><\/div>/);
 });
 
 test('graph: pages and the links between them, visibility-aware, local or global', async () => {
@@ -970,7 +979,8 @@ test('People: who made API calls and, with track-people on, who viewed which pag
   const palId = store.one("SELECT id FROM users WHERE name = 'people-pal'").id;
   const [, page] = await put('read-me.html', '<title>Read me</title><p>hello</p>');
   await put('pal-private.html', '<title>Pal private</title><p>mine</p>', pal, '?visibility=private');
-  const viewers = () => store.all('SELECT viewer_id FROM views ORDER BY at').map((r) => r.viewer_id);
+  // Requests can share a timestamp. Check membership after each step instead of assuming a tie order.
+  const viewers = () => store.all('SELECT viewer_id FROM views ORDER BY viewer_id IS NOT NULL, viewer_id').map((r) => r.viewer_id);
 
   // Off (the default): views stay anonymous, as before.
   assert.equal(store.trackPeople, false);
@@ -981,11 +991,13 @@ test('People: who made API calls and, with track-people on, who viewed which pag
   store.setTrackPeople('on');
   await req('GET', '/read-me.html', { token: pal });
   await req('GET', '/pal-private.html', { token: pal });
+  assert.deepEqual(viewers(), [null, palId, palId]);
   await req('GET', page.share_url, { token: pal }); // a share link knows who's signed in too
+  assert.deepEqual(viewers(), [null, palId, palId, palId]);
   assert.equal((await req('GET', page.share_url, { token: 'ak_not-a-token' }))[0], 200); // and still opens with a bad token
   await req('GET', '/read-me.html'); // not signed in: anonymous, as ever
   await req('GET', '/read-me.html', { token: pal, ua: 'curl/8.7' }); // tools still aren't views
-  assert.deepEqual(viewers(), [null, palId, palId, palId, null, null]);
+  assert.deepEqual(viewers(), [null, null, null, palId, palId, palId]);
   await fetch(`${base}/api/tags`, { headers: { authorization: `Bearer ${pal}`, 'x-html-server-client': 'cli/tags' } });
 
   const u = (await req('GET', '/api/stats/usage', { token: admin }))[1];
@@ -1192,7 +1204,7 @@ test('markdown notes: rendered pages, wikilinks across kinds, backlinks, tags, s
   assert.match(page, /<a class="wikilink" href="\/pages\/launch-plan.html">Launch Plan<\/a>/); // wikilink to an HTML page
   assert.match(page, /wikilink missing[^>]*>Missing Note</);
   assert.match(page, /class="callout callout-tip"/);
-  assert.match(page, /<section class="backlinks"><h3>Backlinks<\/h3><ul><li><a href="\/pages\/launch-plan.html" target="_top">Launch plan<\/a>/);
+  assert.match(page, /<section class="backlinks"><h2>Backlinks<\/h2><ul><li><a href="\/pages\/launch-plan.html" target="_top">Launch plan<\/a>/);
   assert.match(page, /<a class="tag-link" href="\/\?category=planning" target="_top">planning<\/a>/);
   assert.match(page, /<section class="graph-view">[^]*href="\/pages\/launch-plan.html"/); // the local graph: its linked page
   assert.match(page, /<a class="wikilink" href="\/pages\/launch-plan.html"/);
@@ -1251,11 +1263,11 @@ test('an HTML page opened from the site or with ?frame=1 gets the frame; other t
   assert.equal(await views(), 0); // the frame isn't a view; the iframe loading the page is
   await get('/pages/framed', 'iframe');
   assert.equal(await views(), 1);
-  assert.match(frame, /<iframe class="page-frame auto" src="\/pages\/framed.html\?embed=1" title="Framed"><\/iframe>/);
+  assert.match(frame, /<iframe class="page-frame auto" src="\/pages\/framed.html\?v=1&amp;embed=1" title="Framed"><\/iframe>/);
   assert.match(frame, /<aside class="sidebar left" id="left-sidebar">/);
   assert.match(frame, /<a class="tag-link" href="\/\?category=trips">trips<\/a>/);
   assert.match(frame, /data-src="\/api\/artifacts\/framed.html\/versions\/1">.*<span>Copy HTML<\/span>/);
-  assert.match(frame, /<section class="backlinks"><h3>Backlinks<\/h3><ul><li><a href="\/pages\/Points.md"/);
+  assert.match(frame, /<section class="backlinks"><h2>Backlinks<\/h2><ul><li><a href="\/pages\/Points.md"/);
   assert.match(frame, /"Points.md":\{"title":"Points"/); // its hover preview
   assert.equal(fh.get('content-security-policy'), null); // the frame is the server's own page; the page inside stays sandboxed
   for (const [path, dest] of [['/pages/framed', 'iframe'], ['/pages/framed', undefined], ['/pages/framed?raw=1', 'document']]) {
@@ -1269,7 +1281,7 @@ test('an HTML page opened from the site or with ?frame=1 gets the frame; other t
   for (const site of ['none', 'cross-site', null]) {
     const [alone, h] = await get('/pages/framed', 'document', site);
     assert.match(alone, /<header class="page-bar">/, String(site));
-    assert.match(alone, /<iframe class="page-frame" src="\/pages\/framed.html\?embed=bar" title="Framed"><\/iframe>/);
+    assert.match(alone, /<iframe class="page-frame" src="\/pages\/framed.html\?v=1&amp;embed=bar" title="Framed"><\/iframe>/);
     assert.doesNotMatch(alone, /<p>inside<\/p>|id="left-sidebar"/);
     assert.equal(h.get('content-security-policy'), null);
   }
@@ -1502,7 +1514,7 @@ test('page data: the page gets its script only when it asks, and its frame the b
 test('page types: a page made from content alone, changed by sending new content, and read back', async () => {
   const [, list] = await req('GET', '/api/types');
   assert.deepEqual(list.map((t) => t.name), ['dashboard', 'slides', 'trace', 'whiteboard']);
-  for (const t of list) assert.deepEqual([typeof t.description, t.version, t.schema.type, typeof t.example.title, t.template], ['string', t.name === 'trace' ? 2 : 1, 'object', 'string', undefined]);
+  for (const t of list) assert.deepEqual([typeof t.description, t.version, t.schema.type, typeof t.example.title, t.template], ['string', ['trace', 'whiteboard'].includes(t.name) ? 2 : 1, 'object', 'string', undefined]);
   const deck = { title: 'Q3 <review>', subtitle: 'What shipped and what slipped', slides: [{ title: 'Latency fell by a third', bullets: ['p95 down </script><script>window.pwned=1</script>'], notes: 'Pause here' }] };
   const send = (name, body, token = admin, query = '') => req('PUT', `/api/artifacts/${name}/content${query}`, { token, body: JSON.stringify(body) });
   assert.equal((await send('deck.html', { type: 'slides', content: deck }, null))[0], 401);
@@ -1706,7 +1718,7 @@ test('notes are pages of the site: sidebars, footer and stylesheet; previews wit
   assert.match(note, /<style>[^<]*\.sidebar \{[^<]*\.article-title/s); // the site's styles and the note's, inlined
   assert.match(note, /<header class="topbar">[^]*<a class="brand" href="\/" target="_top">HTML Server<\/a>[^]*<\/header><aside class="sidebar left" id="left-sidebar">/);
   assert.match(note, /<details class="explorer" open>[^]*<a href="\/pages\/Note.md" target="_top" class="on" aria-current="page">Note<\/a>/);
-  assert.match(note, /<aside class="sidebar right">/);
+  assert.match(note, /<aside class="sidebar right" aria-label="On this page">/);
   assert.match(note, /<footer class="site-foot">/);
   assert.match(note, /<a href="\/history\/Note.md" target="_top">history<\/a>/);
   assert.match(note, /<span>Copy markdown<\/span>/);
@@ -2602,16 +2614,16 @@ test('claim links: the token is shown once, in the browser, never to whatever as
   }
   // The button: the token, once.
   const lines = [];
-  const log = console.error;
-  console.error = (...a) => lines.push(a.join(' '));
+  const log = console.info;
+  console.info = (...a) => lines.push(a.join(' '));
   let shown;
-  try { shown = await req('POST', link.claim_path); } finally { console.error = log; }
+  try { shown = await req('POST', link.claim_path); } finally { console.info = log; }
   assert.equal(shown[0], 200);
   assert.equal(shown[2].get('cache-control'), 'no-store');
   const token = shown[1].match(/id="claim-token" readonly value="(ak_[\w-]+)"/)[1];
   assert.match(shown[1], /<code>html-server login<\/code>, give it <code>http:\/\/127\.0\.0\.1:\d+<\/code>/);
   assert.deepEqual(await (await fetch(`${base}/api/me`, { headers: { Authorization: `Bearer ${token}` } })).json(), { name: 'octo-cat', is_admin: false });
-  assert.ok(lines.some((l) => l === 'POST /api/claim/…'), lines.join('\n')); // the code stays out of the server's log
+  assert.ok(lines.some((l) => /^POST \/api\/claim\/… 200 \d+ms$/.test(l)), lines.join('\n')); // the code stays out of the server's log
   assert.ok(!lines.some((l) => l.includes(link.claim_path.split('/').pop())));
   for (const method of ['POST', 'GET']) { // used: gone
     const [s, page] = await req(method, link.claim_path);
@@ -2706,10 +2718,10 @@ test("the server's log never shows a share link's id", async () => {
   const [, a] = await put('secret.html', '<title>Secret</title><p>shh</p>', admin, '?visibility=private');
   const id = a.share_url.split('/').pop();
   const lines = [];
-  const log = console.error;
-  console.error = (...x) => lines.push(x.join(' '));
-  try { assert.equal((await req('GET', a.share_url))[0], 200); } finally { console.error = log; }
-  assert.ok(lines.includes('GET /v/…'), lines.join('\n'));
+  const log = console.info;
+  console.info = (...x) => lines.push(x.join(' '));
+  try { assert.equal((await req('GET', a.share_url))[0], 200); } finally { console.info = log; }
+  assert.ok(lines.some((l) => /^GET \/v\/… 200 \d+ms$/.test(l)), lines.join('\n'));
   assert.ok(!lines.some((l) => l.includes(id)), lines.join('\n'));
 });
 
@@ -2795,6 +2807,9 @@ test('a page made from a type keeps files beside it, served next to the page, un
 });
 
 test('recent pages: viewed is the browser\'s cookie, kept with the account when signed in; added by anyone and by you; pins of your own', async () => {
+  // The client and server share this event loop. Seeding 205 pages synchronously
+  // can outlast the idle timeout before the client can retire its connection.
+  server.keepAliveTimeout = 0;
   const pal = store.createUser('recent-pal');
   await put('recent/one.html', '<title>One</title>');
   await put('recent/two.md', '# Two');
@@ -2893,6 +2908,7 @@ test('recent pages: viewed is the browser\'s cookie, kept with the account when 
   await req('POST', '/api/artifacts/recent/one.html/my-pin', { token: pal }); // twice is once
   await req('POST', '/api/artifacts/recent/pal.html/my-pin', { token: pal });
   assert.deepEqual((await recent(pal)).pinned, ['recent/pal.html', 'recent/one.html']);
+  assert.equal((await req('GET', '/api/recent?limit=1', { token: pal }))[1].pinned.length, 1);
   assert.deepEqual((await recent(admin)).pinned, []);
   assert.equal((await req('GET', '/api/artifacts/recent/one.html', { token: pal }))[1].pinned_by_you, true);
   assert.equal((await req('GET', '/api/artifacts/recent/one.html', { token: admin }))[1].pinned_by_you, false);
@@ -3051,13 +3067,13 @@ test('how a page was made: its publisher says, readers see it, and "Make it my o
   assert.match(history, /<span class="meta made-with">Claude Opus 4\.5 · Claude Code<\/span>/);
   const copied = (html) => JSON.parse(html.match(/<script id="remix-prompt" type="application\/json">([^]*?)<\/script>/)[1]);
   const prompt = copied(history);
-  assert.ok(prompt.startsWith(`Make me my own version of this page: "Sales chart"\n${base}/made/chart.html\n`));
+  assert.ok(prompt.startsWith(`Make me my own version of this page: "Sales chart"\n${base}/made/chart.html?v=2\n`));
   assert.match(prompt, /It was made from this prompt:\n\nChart <b>sales<\/b> by region\.\n\nIt was made with Claude Opus 4\.5 in Claude Code\.\nSkills used: dataviz\.\n\nWhat I want different: $/);
   assert.doesNotMatch(history.match(/<script id="remix-prompt"[^]*?<\/script>/)[0], /<b>/); // never markup in the page
   // A page nobody described still has the button: the prompt names the page.
   const [, plain] = await req('GET', '/history/made/note.md');
   assert.match(plain, /Nobody has said how this page was made\./);
-  assert.equal(copied(plain), `Make me my own version of this page: "Made note"\n${base}/made/note.md\n\nRead it first (with the html-server get_page tool if you have it, otherwise fetch ${base}/made/note.md?raw=1), then publish a new page of my own made from it. Leave the original as it is.\n\nWhat I want different: `);
+  assert.equal(copied(plain), `Make me my own version of this page: "Made note"\n${base}/made/note.md?v=1\n\nRead it first (with the html-server get_page tool and version 1 if you have it, otherwise fetch ${base}/made/note.md?v=1&raw=1), then publish a new page of my own made from it. Leave the original as it is.\n\nWhat I want different: `);
 
   // The same button under the page bar, in the site's frame and on a note; an older version copies its own.
   const tab = { 'user-agent': BROWSER, 'sec-fetch-dest': 'document', 'sec-fetch-site': 'none' };
@@ -3066,12 +3082,96 @@ test('how a page was made: its publisher says, readers see it, and "Make it my o
   assert.match(bar, /<a role="menuitem" href="\/history\/made\/chart\.html#made">How it was made<\/a>/);
   assert.match(bar, /<li role="none"><button type="button" class="copy-source remix" data-copy-source="remix-prompt" role="menuitem" /);
   assert.match(copied(bar), /Claude Opus 4\.5 in Claude Code/);
-  assert.doesNotMatch(copied(await open('/pages/made/chart.html?bar=1&v=1')), /It was made/);
+  const earlier = copied(await open('/pages/made/chart.html?bar=1&v=1'));
+  assert.doesNotMatch(earlier, /It was made/);
+  assert.match(earlier, /get_page tool and version 1/);
+  assert.ok(earlier.includes('/made/chart.html?v=1&raw=1'));
+  const [, summary] = await req('GET', '/api/artifacts/made/chart.html?summary=1', { token: admin });
+  assert.equal(summary.latest_version, 2);
+  assert.equal(summary.can_move, true);
+  for (const key of ['versions', 'moves', 'made']) assert.ok(!Object.hasOwn(summary, key));
   assert.match(copied(await open('/pages/made/chart.html?frame=1')), /Skills used: dataviz\./);
   await set('made/note.md', { model: 'Claude Haiku 4.5' });
   assert.match(copied(await open('/pages/made/note.md')), /It was made with Claude Haiku 4\.5\./);
   assert.doesNotMatch(await open('/pages/made/note.md?preview=1'), /remix-prompt/);
 
+});
+
+test('publishing limits the metadata line separately from the exact bytes of the page', async (t) => {
+  const original = MAX_BODY_BYTES;
+  t.after(() => setUploadLimits({ body: original }));
+  setUploadLimits({ body: 128 });
+  const line = JSON.stringify({ kind: 'page', made: { prompt: 'Exact fit' } }).padEnd(MAX_PUBLISH_LINE_BYTES);
+  const page = '<title>Boundary</title>'.padEnd(128);
+  const send = (header, text) => req('PUT', '/api/publish/boundary.html', { body: header + '\n' + text, token: admin });
+  assert.equal((await send(line, page))[0], 201);
+  assert.equal((await send(line.trim(), page + 'x'))[0], 413);
+  assert.equal((await send(line + ' ', 'short'))[0], 400);
+  assert.equal((await put('plain.html', page + 'x'))[0], 413);
+  const saved = store.find('boundary.html');
+  assert.equal(saved.latest_version, 1);
+  assert.equal(store.version(saved, 1).toString(), page);
+});
+
+test('upgrades preserve shared boards, untouched layouts and older category choices', async () => {
+  const user = store.userForToken(admin);
+  const board = 'older-board.html', untouched = 'untouched.html';
+  await put(board, '<title>Board</title>');
+  await put(untouched, '<title>Untouched</title>');
+  store.setPageData(board, user.id, 'shared', 'el/old', { x: 42 });
+  store.setPageData(untouched, user.id, 'mine', 'zoom', 2);
+  store.tagPages(user.id, [board], { add: ['notes', 'home', 'work'] });
+  store.setSetting('site_categories', JSON.stringify([{ name: 'work' }, { name: 'home' }]));
+  store.run("DELETE FROM meta WHERE key = 'category_index'");
+  store.db.exec('ALTER TABLE artifacts DROP COLUMN shared_initialized');
+  store.db.exec('ALTER TABLE artifacts DROP COLUMN data_rev_floor');
+  store.close();
+  store = db.open();
+
+  const snapshot = (slug) => store.pageData(slug, user.id, 'shared', { snapshot: true });
+  assert.equal(snapshot(board).initialized, true);
+  assert.deepEqual(snapshot(board).items[0].value, { x: 42 });
+  assert.equal(snapshot(untouched).initialized, false);
+  assert.equal(store.describe(board, user.id).category, 'home');
+  assert.deepEqual(store.describe(board, user.id).tags, ['home', 'notes', 'work']);
+  const counts = () => store.categories(null).map(({ category, count }) => [category, count]);
+  assert.deepEqual(counts(), [['work', 0], ['home', 1], ['notes', 1]]);
+  assert.deepEqual(store.list(null, { category: 'home' }).map((p) => p.slug), [board]);
+  assert.equal(store.count(null, { category: 'work' }), 0);
+  store.setCategory(user.id, board, 'work');
+  assert.deepEqual(counts(), [['work', 1], ['home', 0], ['notes', 1]]);
+  store.deletePageData(board, user.id, 'shared');
+  store.close();
+  store = db.open();
+  assert.deepEqual(snapshot(board), { items: [], initialized: true });
+  assert.ok(store.setPageData(board, user.id, 'shared', 'el/old', { x: 30 }).rev > 1);
+  assert.deepEqual(store.describe(board, user.id).tags, ['notes', 'work']);
+});
+
+test('publishing, category selection and bulk tags agree on one listed category', async () => {
+  const user = store.userForToken(admin), name = 'listing.md';
+  const list = (names) => store.setSiteCategories(user, names.map((name) => ({ name })));
+  await put(name, '---\ntags: [x, y]\n---\n# Title');
+  assert.throws(() => list(['x', 'y']), /more than one/);
+  assert.deepEqual(store.siteCategories(), []);
+  list(['red', 'blue']);
+  const graph = () => store.graph(null).nodes.find((n) => n.slug === name).tags;
+  assert.deepEqual(graph(), ['x', 'y']);
+  store.setCategory(user.id, name, 'red');
+  assert.deepEqual(graph(), ['red', 'x', 'y']);
+  assert.equal(store.describe(name, user.id).category, 'red');
+  store.tagPages(user.id, [name], { add: ['blue'] });
+  assert.deepEqual(graph(), ['blue', 'x', 'y']);
+  assert.equal(store.describe(name, user.id).category, 'blue');
+  assert.throws(() => store.tagPages(user.id, [name], { add: ['red', 'blue'] }), /one category/);
+  assert.equal((await put(name, '---\ntags: [red, blue]\n---\n# Conflict'))[0], 400);
+  assert.equal(store.find(name).latest_version, 1);
+  assert.deepEqual(graph(), ['blue', 'x', 'y']);
+  await put(name, '---\ncategory: red\ntags: [x]\n---\n# Red');
+  assert.deepEqual(graph(), ['red', 'x']);
+  store.tagPages(user.id, [name], { remove: ['red'] });
+  assert.equal(store.describe(name, user.id).category, '');
+  assert.deepEqual(graph(), ['x']);
 });
 
 test("the site's categories: an admin lists them, a page is put in one, and the chips lead with them", async () => {
@@ -3178,4 +3278,91 @@ test('hearts: one each on any page you may read, counted for everyone, and a sor
   // Taken back; and a deleted account's hearts go with it.
   assert.deepEqual((await heart('hearts/loved.html', fan, 'DELETE'))[1], { slug: 'hearts/loved.html', hearts: 1, hearted_by_you: false });
   assert.deepEqual((await heart('hearts/loved.html', fan, 'DELETE'))[1].hearts, 1);
+});
+
+test('upload planning is read-only and guards the page identity, version, audience and uploader', async () => {
+  const url = '/api/upload-plan', files = [{ kind: 'page', path: 'quarterly.html' }];
+  const plan = async (query = '') => (await req('POST', url + query, { token: admin, body: JSON.stringify({ files }) }))[1].results[0];
+  const upload = (check, query = '', who = admin) => fetch(base + '/api/artifacts/quarterly.html' + query, {
+    method: 'PUT', headers: { Authorization: 'Bearer ' + who, 'X-Upload-Plan': check }, body: '<p>Previewed</p>',
+  });
+  assert.equal((await req('POST', url, { body: JSON.stringify({ files }) }))[0], 401);
+  assert.equal((await req('POST', url, { token: admin, body: '{"files":[]}' }))[0], 400);
+  const first = await plan();
+  assert.deepEqual([first.path, first.kind, first.base, first.next_version, first.visibility], ['quarterly.html', 'page', 0, 1, 'public']);
+  assert.equal(store.find(first.path), undefined);
+  const other = store.createUser('planner');
+  assert.equal((await upload(first.check, '', other)).status, 409);
+  assert.equal((await upload(first.check, '?visibility=private')).status, 409);
+  assert.equal((await upload(first.check)).status, 201);
+  assert.equal((await upload(first.check)).status, 409);
+  const update = await plan();
+  assert.deepEqual([update.base, update.next_version], [1, 2]);
+  await req('POST', '/api/artifacts/quarterly.html/visibility?to=private', { token: admin });
+  assert.equal((await upload(update.check)).status, 409);
+  const secret = await plan();
+  assert.deepEqual([secret.base, secret.visibility], [1, 'private']);
+  assert.equal((await upload(secret.check)).status, 200);
+  const stale = await plan();
+  await put('quarterly.html', '<p>Concurrent revision</p>');
+  assert.equal((await upload(stale.check)).status, 409);
+  assert.equal(store.find('quarterly.html').latest_version, 3);
+  const mixed = { files: [...files, null, { kind: 'bundle', path: 'manual.md' }, { kind: 'page', path: 'manual/report' }] };
+  const [, batch] = await req('POST', url, { token: other, body: JSON.stringify(mixed) });
+  assert.deepEqual(batch.results.map((r) => r.status), [409, 400, 400, 400]);
+  assert.doesNotMatch(JSON.stringify(batch), /admin|private|Previewed/);
+});
+
+test('upload checks track folder ownership and referenced asset visibility even before creation', async () => {
+  const owner = store.userForToken(admin), path = 'reports/summary.html';
+  const first = store.planUpload(owner.id, { kind: 'bundle', path });
+  store.createTeam(owner, 'editors');
+  store.setTeamMember(owner, 'editors', owner.name);
+  store.setFolderTeam(owner, 'reports', 'editors', { teamOnly: true });
+  const plan = store.planUpload(owner.id, { kind: 'bundle', path });
+  assert.deepEqual([plan.visibility, plan.team], ['team', 'editors']);
+  const bundle = new Map([['index.html', Buffer.from('Hello')]]);
+  const write = (uploadCheck) => store.putVersion(owner.id, path, bundle.get('index.html'), { bundle, uploadCheck });
+  assert.throws(() => write(first.check), { status: 409 });
+  assert.equal(store.find(path), undefined);
+  assert.equal(write(plan.check).visibility, 'team');
+  const file = { kind: 'asset', path: 'My File.png' };
+  const asset = () => store.planUpload(owner.id, file);
+  const original = asset();
+  assert.deepEqual([original.visibility, original.replace, original.path], ['private', false, 'My-File.png']);
+  await put('attachment.md', '# Chart\n\n![graph](/assets/My-File.png)');
+  const linked = asset();
+  assert.equal(linked.visibility, 'public');
+  assert.throws(() => store.putAsset(owner.id, file.path, PNG, original.check), { status: 409 });
+  assert.equal(store.asset(file.path), null);
+  store.putAsset(owner.id, file.path, PNG, linked.check);
+  assert.equal(asset().replace, true);
+  assert.throws(() => store.putAsset(owner.id, file.path, PNG, linked.check), { status: 409 });
+});
+
+test('access logs include status and duration while actual server failures reach the error channel', async () => {
+  const access = [], errors = [], failure = new Error('controlled database failure');
+  const { info, error } = console, describe = store.describe;
+  console.info = (line) => access.push(line);
+  console.error = (e) => errors.push(e);
+  try {
+    await put('status.html', '<p>ok</p>');
+    assert.equal((await req('GET', '/api/artifacts/missing.html?x=hidden-query'))[0], 404);
+    assert.equal((await req('GET', '/v/hidden-link?x=hidden-query'))[0], 404);
+    assert.deepEqual(errors, []);
+    store.describe = () => { throw failure; };
+    const [status, body] = await req('GET', '/api/artifacts/status.html?x=hidden-query');
+    assert.deepEqual([status, body.error], [500, 'internal error']);
+  } finally {
+    store.describe = describe;
+    console.info = info;
+    console.error = error;
+  }
+  assert.deepEqual(errors, [failure]);
+  assert.equal(access.length, 4);
+  assert.match(access[0], /^PUT \/api\/artifacts\/status\.html 201 \d+ms$/);
+  assert.match(access[1], /^GET \/api\/artifacts\/missing\.html 404 \d+ms$/);
+  assert.match(access[2], /^GET \/v\/… 404 \d+ms$/);
+  assert.match(access[3], /^GET \/api\/artifacts\/status\.html 500 \d+ms$/);
+  assert.doesNotMatch(access.join('\n'), /hidden-link|hidden-query/);
 });

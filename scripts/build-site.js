@@ -58,7 +58,7 @@ function get(store, url) {
       writeHead(status, headers) { Object.assign(this, { status, headers, headersSent: true }); },
       end(body) { done({ status: this.status, type: this.headers['Content-Type'] || '', body: Buffer.from(body ?? '') }); },
     };
-    handleRequest(store, req, res).catch(failed);
+    handleRequest(store, req, res, { accessLog: () => {} }).catch(failed); // internal render, keep build output clean
   });
 }
 

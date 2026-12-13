@@ -38,7 +38,7 @@ that says `did you mean 'trip-plan.html'?`, and uploading a new `trip-plan` whil
 | Copy a page as your own · save its source | `curl -X POST -H "$H" -d '{"to":"my-plan.html"}' $A/api/artifacts/trip-plan.html/duplicate` · `curl -OJ "$A/api/artifacts/trip-plan.html/versions/1?download=1"` |
 | Search | `curl "$A/api/search?q=beach+shelling"` (`&tag=`, `&folder=`, `&owner=`, `&team=`, `&limit=`, `&offset=`) · a phrase, and pages to leave out: `curl -G $A/api/search --data-urlencode 'q="packing list" -draft'` · longer passages: `&excerpts=3` · see [Narrowing a search](site.md#navigation-and-search) · 300 searches a minute from one address, 900 with a token, then a 429 with `Retry-After` |
 | List | `curl $A/api/artifacts` · `?q=`, `&owner=alice`, `&category=`, `&limit=` (up to 500) and `&offset=` for the next ones |
-| Metadata and version history | `curl $A/api/artifacts/trip-plan.html` |
+| Metadata and version history | `curl $A/api/artifacts/trip-plan.html` · `?summary=1` omits history, moves and attribution |
 | Source of version n | `curl $A/api/artifacts/trip-plan.html/versions/2` |
 | What changed | `curl $A/api/artifacts/trip-plan.html/diff` (previous vs latest) · `?from=1&to=3` · `?of=source` |
 | Make an old version current | `curl -X POST -H "$H" $A/api/artifacts/trip-plan.html/versions/2/restore` |
@@ -70,3 +70,43 @@ fetch the new owner metadata to share it again. Owners can also rotate a private
 link with `POST /api/artifacts/<name>/share`. After upgrading from an older version, rotate
 links for private pages that were previously public, since their metadata may have exposed
 the old capability.
+
+## Check an upload before sending its contents
+
+Send `POST /api/upload-plan` with your usual sharing options and up to 100 paths.
+This example checks a new or existing page without sending the file or reserving
+the name.
+
+```sh
+curl -H "$H" -H 'Content-Type: application/json' \
+  -d '{"files":[{"kind":"page","path":"reports/weekly.html"}]}' \
+  "$A/api/upload-plan?visibility=private"
+```
+
+Each entry in `results` corresponds to the file at the same position. Look for an
+error on each row. For a page or bundle, check `path`, `base` (zero for a new page),
+`next_version`, `visibility` and `team`. The available kinds are `page`, `bundle` and
+`asset`. An asset shows whether it will replace a file and who can see it now.
+
+Send the returned `check` as `X-Upload-Plan` on the corresponding page, bundle or asset
+PUT with the same credentials, destination and sharing choices. The server checks
+the destination again when saving. If it changed, get another preview and review it
+before retrying. Each file is a separate write.
+
+## Publish content and metadata together
+
+Use `PUT /api/publish/<name>` to create or append, or `POST` to require an unused name.
+Start the body with one JSON line (up to 64 KiB) followed by a line feed. Set `kind`
+to `page`, `bundle` or `content` and optionally include `category` and `made`. Follow
+the line feed with the usual raw page bytes, bundle JSON or typed content JSON.
+For example, this shell command creates a page with attribution.
+
+```sh
+{ printf '%s\n' '{"kind":"page","made":{"model":"Example"}}'
+  cat trip-plan.html
+} | curl -X POST -H "$H" --data-binary @- "$A/api/publish/trip-plan.html"
+```
+
+If either the metadata or the content is invalid, the entire write fails. Update
+the server before using a newer CLI or MCP client to publish with these fields.
+Plain uploads still use their existing routes.

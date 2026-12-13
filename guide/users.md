@@ -20,7 +20,9 @@ stores only its hash.
   a review page. It's kept in that browser's storage for this site only, out of reach of
   the sandboxed pages. Or paste it into **Sign in** in the menu at the top right. While it's
   there that menu says who you're signed in as, with **Sign out** to forget it. The token
-  still works everywhere else; to stop it working, replace it (`POST /api/me/token`).
+  still works elsewhere until you replace it (`POST /api/me/token`).
+  Tabs in the same browser follow a change of account. An open editor reloads for
+  the new reader. Drafts saved on the device stay with the account that wrote them.
 
 **A new user:** an admin runs `html-server create-user bob` (on the server) or
 `POST /api/users`, and sends bob the token over a private channel; bob runs

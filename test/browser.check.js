@@ -104,6 +104,34 @@ test('a page opened from outside the site is on its own under the page bar; open
   await page.waitForURL(base + '/pages/beta.md');
 });
 
+test('a publish between wrapper and frame requests cannot change the revision being discussed', async () => {
+  const owner = store.userForToken(token).id;
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  for (const mode of ['bar', 'frame']) {
+    const name = `race-${mode}.html`;
+    const put = (body) => store.putVersion(owner, name, Buffer.from(`<title>Race</title><p>${body}</p>`));
+    put('first');
+    await page.route((url) => url.pathname === '/pages/' + name && url.searchParams.has('embed'), async (route) => {
+      put('second');
+      await route.continue();
+    }, { times: 1 });
+    await page.goto(`${base}/pages/${name}?${mode}=1&region=one&region=two#slide`);
+    const frame = page.frameLocator('.page-frame');
+    await frame.getByText('first', { exact: true }).waitFor();
+    const url = new URL(await frame.locator('body').evaluate(() => location.href));
+    assert.deepEqual(url.searchParams.getAll('region'), ['one', 'two']);
+    assert.equal(url.hash, '#slide');
+    assert.equal(url.searchParams.get('v'), '1');
+    assert.equal(store.find(name).latest_version, 2);
+    if (mode === 'bar') {
+      await page.goto(`${base}/pages/${name}?bar=1&v=2`);
+      await page.locator('#page-share-btn').click();
+      await page.locator('.page-bar-status', { hasText: 'Link copied' }).waitFor();
+      assert.equal(await page.evaluate(() => navigator.clipboard.readText()), `${base}/pages/${name}?v=2`);
+    } else assert.equal(await page.getByRole('link', { name: 'comments', exact: true }).getAttribute('href'), `/review/${name}?v=1`);
+  }
+});
+
 test('the page bar: a guest reads, the owner features, comments, duplicates and trashes; the page reaches none of it', async () => {
   const put = (name, body) => store.putVersion(store.userForToken(token).id, name, Buffer.from(body));
   put('barred.html', '<title>Barred</title><h1>Barred</h1><p style="height:200vh">tall</p>');
@@ -167,8 +195,14 @@ test('the page bar: a guest reads, the owner features, comments, duplicates and 
   page.once('dialog', (d) => d.accept());
   await button.click();
   await menu.getByRole('menuitem', { name: 'Move to trash' }).click();
-  await page.waitForURL(base + '/');
+  await page.waitForURL(base + '/account/trash');
   assert.equal(store.find('barred.html').state, 'trashed');
+  await page.locator('#trash-notice', { hasText: 'Moved “Barred” to Trash.' }).waitFor();
+  await page.reload();
+  await page.getByRole('button', { name: 'Undo barred.html' }).click();
+  await page.locator('#trash-notice', { hasText: 'Restored “Barred”.' }).waitFor();
+  assert.equal(store.find('barred.html').state, 'active');
+  assert.equal(store.comments('barred.html', null, 2)[0].body, 'Tighten the intro');
 
   // Under the bar, as in the frame, a page can't read the saved token or the bar, or send the tab anywhere by itself.
   await page.goto(base + '/pages/hostile.html');
@@ -380,8 +414,14 @@ test('editing a note: type, see the preview, save a version; a second tab is tol
   await preview.getByText('Someone else was quicker').waitFor();
   await source.fill('# Editable\n\nMerged by hand');
   await page.locator('#note').fill('merge');
+  let locked;
+  await page.route('**/api/artifacts/editable.md?base=*', async (route) => {
+    locked = !await source.isEditable();
+    await route.continue();
+  }, { times: 1 });
   await page.keyboard.press('ControlOrMeta+s');
   await page.waitForURL(base + '/pages/editable.md');
+  assert.equal(locked, true, 'typing during a pending save cannot be lost');
   const saved = store.describe('editable.md', owner);
   assert.deepEqual([saved.latest_version, saved.versions.at(-1).note, saved.versions.at(-1).author], [3, 'merge', 'browser-owner']);
 
@@ -512,6 +552,51 @@ test('the graph beside a note opens the graph of all pages in a dialog that rest
   assert.equal(await page.evaluate(() => !!document.activeElement.closest('.graph-panel')), true);
   await page.keyboard.press('Escape');
   assert.equal(await expand.evaluate((el) => document.activeElement === el), true);
+});
+
+test('an empty library offers upload and examples, while a filtered miss offers Clear filters', async () => {
+  const fresh = new Store(join(home, 'empty.db')), app = makeServer(fresh);
+  await new Promise((r) => app.listen(0, '127.0.0.1', r));
+  const site = `http://127.0.0.1:${app.address().port}`;
+  try {
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.goto(site + '/');
+    assert.equal(await page.locator('#q, #sort, #select, .vt').evaluateAll((els) => els.some((el) => el.offsetWidth)), false);
+    assert.equal(await page.locator('[data-publish-signin]').isVisible(), true);
+    await page.getByRole('button', { name: 'Upload your first page' }).click();
+    await page.locator('.upload-dialog').waitFor();
+    await page.keyboard.press('Escape');
+    await page.getByRole('link', { name: 'Browse examples' }).click();
+    await page.locator('.card').first().waitFor();
+    await page.goto(site + '/?concept_type=Metric');
+    await page.getByText('No matches.', { exact: true }).waitFor();
+    await page.getByRole('link', { name: 'Clear filters' }).click();
+    await page.waitForURL(site + '/');
+    await page.locator('[data-first-upload]').waitFor();
+  } finally {
+    await page.goto('about:blank');
+    await new Promise((r) => app.close(r));
+    fresh.close();
+  }
+});
+
+test('fallback search leaves Enter for all pages until a title is selected', async () => {
+  await page.route('**/api/search?*', (r) => r.fulfill({ status: 429, headers: { 'Retry-After': '12' }, body: '' }));
+  await page.goto(base + '/');
+  await page.keyboard.press('Control+k');
+  await page.locator('.search-modal input').fill('Beta');
+  await page.locator('.search-status', { hasText: 'Retry in 12s' }).waitFor();
+  assert.equal(await page.locator('.search-results [aria-selected=true]').count(), 0);
+  await page.keyboard.press('Enter');
+  await page.waitForURL(base + '/?q=Beta');
+  await page.unroute('**/api/search?*');
+  await page.route('**/api/search?*', (r) => r.abort());
+  await page.keyboard.press('Control+k');
+  await page.locator('.search-modal input').fill('Beta');
+  await page.locator('.search-status', { hasText: 'Titles only' }).waitFor();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await page.waitForURL(base + '/pages/beta.md');
 });
 
 test('a search starting with no results reports its newly inserted card', async () => {
@@ -673,6 +758,89 @@ test('typing invalidates the pending preview before the next debounced request',
   await page.frameLocator('#preview').getByText('Changed').waitFor();
 });
 
+test('late sign-in and guest menu responses cannot replace the latest account or its pins', async () => {
+  const second = store.createUser('latest-sign-in');
+  store.pinFor(store.userForToken(second).id, 'links.html', true);
+  await deferReads(['/api/me', '/api/recent?limit=5']);
+  await page.goto(base + '/docs');
+  await page.locator('.user-menu-btn').click();
+  const input = page.getByLabel('Sign in with your token');
+  await input.fill(token);
+  await input.press('Enter');
+  await page.waitForFunction(() => testReads.length === 2);
+  await input.fill(second);
+  await input.press('Enter');
+  await page.waitForFunction(() => testReads.length === 3);
+  await page.evaluate(() => testReads[2].respond('{}'));
+  await page.waitForFunction(() => testReads.length === 5);
+  await page.evaluate(() => {
+    for (const r of testReads.slice(3)) r.respond(JSON.stringify(r.path === '/api/me' ? { name: 'latest-sign-in' }
+      : { pinned: [{ title: 'Links', slug: 'links.html', url: '/pages/links.html', visibility: 'public' }] }));
+    testReads[1].respond('{}');
+    testReads[0].respond('{"pinned":[]}');
+  });
+  await page.locator('[data-session-who]', { hasText: 'latest-sign-in' }).waitFor();
+  await page.locator('[data-recent=pinned] a', { hasText: 'Links' }).waitFor();
+  assert.equal(await page.evaluate((t) => localStorage.getItem('artifact_token') === t, second), true);
+});
+
+test('account changes in another tab close the previous editor and keep its draft with its author', async () => {
+  const owner = store.userForToken(token).id, slug = 'tab-change.md';
+  const other = store.createUser('other-editor');
+  store.putVersion(owner, slug, Buffer.from('# Private journal'), { visibility: 'private' });
+  const signIn = await context.newPage();
+  await signIn.goto(base + '/docs');
+  const change = (value) => signIn.evaluate(async (v) => (await import('/_static/signin.js')).browserSignIn().save(v), value);
+  await change(token);
+  await page.route('**/room-ticket', (route) => route.abort());
+  await page.goto(base + '/review/' + slug + '?edit=1');
+  await page.locator('#source').fill('# Unsent entry');
+  await page.locator('#note').fill('Private note');
+  await change(other);
+  await page.locator('#problem', { hasText: 'private' }).waitFor();
+  assert.equal(await page.locator('#source').inputValue(), '');
+  assert.equal(await page.locator('#note').inputValue(), '');
+  assert.equal(await page.locator('#title').textContent(), '');
+  assert.equal(await page.locator('#save').isDisabled(), true);
+  assert.equal(await page.locator('#cancel').getAttribute('href'), null);
+  assert.equal(await page.locator('#local-draft').isVisible(), false);
+  await change(token);
+  await page.locator('#status', { hasText: 'Unsaved changes from before' }).waitFor();
+  assert.equal(await page.locator('#source').inputValue(), '# Unsent entry');
+});
+
+test('a heart mutation wins over an older read on both copies, and changes with the account', async () => {
+  const owner = store.userForToken(token).id, slug = 'heart-delay.html';
+  store.putVersion(owner, slug, Buffer.from('<title>Heart delay</title>'), { made: { prompt: 'Example' } });
+  await page.goto(base + '/docs');
+  await page.evaluate((t) => localStorage.setItem('artifact_token', t), token);
+  await deferReads(['/api/hearts']);
+  await page.goto(base + '/pages/' + slug + '?bar=1');
+  await page.waitForFunction(() => testReads.length === 1);
+  await page.locator('.page-bar > .heart').click();
+  await page.waitForFunction(() => document.querySelectorAll('button.heart[aria-pressed=true]').length === 2);
+  await page.evaluate(() => testReads[0].respond('{"pages":[]}'));
+  assert.equal(await page.locator('button.heart[aria-pressed=true]').count(), 2);
+  assert.equal(store.describe(slug, owner).hearted_by_you, true);
+  await page.evaluate(async () => (await import('/_static/signin.js')).browserSignIn().save(''));
+  assert.equal(await page.locator('button.heart[aria-pressed=true]').count(), 0);
+});
+
+test('pinned private pages open from Recent through an authenticated review without a token in the link', async () => {
+  const owner = store.userForToken(token).id, name = 'recent/private-note.md';
+  store.putVersion(owner, name, Buffer.from('# Pinned private note'), { visibility: 'private' });
+  store.pinFor(owner, name, true);
+  await page.goto(base + '/docs');
+  await page.evaluate((t) => localStorage.setItem('artifact_token', t), token);
+  await page.goto(base + '/account/recent');
+  const link = page.locator('[data-recent-full=pinned] a', { hasText: 'Pinned private note' });
+  assert.equal(await link.getAttribute('href'), '/review/' + name);
+  await link.click();
+  await page.frameLocator('#frame').getByRole('heading', { name: 'Pinned private note' }).first().waitFor();
+  assert.equal(new URL(page.url()).pathname, '/review/' + name);
+  store.pinFor(owner, name, false);
+});
+
 test('changing the token invalidates the page bar’s pending identity lookup', async () => {
   await deferReads(['/api/me']);
   await page.goto(base + '/pages/links.html?bar=1#comments');
@@ -701,7 +869,7 @@ test('gallery keeps the latest results when older reads fail, and recovers from 
   await page.locator('#q').fill('Gamma');
   await page.waitForFunction(() => testReads.length === 3);
   await page.evaluate(() => testReads[2].fail());
-  await page.getByText('Search failed. Try again.', { exact: true }).waitFor();
+  await page.getByText('Search failed. Showing previous results. Press Enter to retry.', { exact: true }).waitFor();
   await page.locator('#q').press('Enter');
   await page.waitForFunction(() => testReads.length === 4);
   await page.evaluate(() => testReads[3].respond('<div data-count="Recovered"></div><div class="cards"></div>'));
@@ -991,12 +1159,14 @@ test('upload: choose files, sign in, publish, fix a refused name, and drop more'
   await row.locator('input').fill('plan');
   await dialog.getByLabel('Folder for pages').fill('trips');
   await dialog.getByRole('checkbox', { name: /Private/ }).check();
-  await dialog.getByRole('button', { name: 'Upload', exact: true }).click();
   await row.getByText(/needs its file extension/).waitFor();
+  assert.equal(await dialog.locator('[type=submit]').isDisabled(), true);
   await row.locator('input').fill('plan.md');
   await dialog.getByRole('button', { name: 'Upload', exact: true }).click();
   await dialog.getByText('Uploaded 1.').waitFor();
-  const href = await row.getByRole('link').getAttribute('href');
+  const href = await row.getByRole('link', { name: 'Open trips/plan.md' }).getAttribute('href');
+  assert.match(href, /\?v=1$/);
+  assert.equal(await row.getByRole('link', { name: 'Review' }).getAttribute('href'), '/review/trips/plan.md?v=1');
   assert.match(href, /^\/v\//); // a private page opens by its share link: a new tab sends no token
   assert.equal((await fetch(base + '/trips/plan.md')).status, 404);
   assert.equal((await fetch(base + href)).status, 200);
@@ -1024,7 +1194,7 @@ test('how it was made: the History page shows it, and Make it my own copies a pr
   await panel.getByRole('button', { name: 'Make it my own' }).click();
   await panel.getByRole('button', { name: 'Copied' }).waitFor();
   const copied = await clipboard();
-  assert.ok(copied.startsWith(`Make me my own version of this page: "Made here"\n${base}/pages/made-here.html\n`));
+  assert.ok(copied.startsWith(`Make me my own version of this page: "Made here"\n${base}/pages/made-here.html?v=1\n`));
   assert.match(copied, /It was made from this prompt:\n\nA page that says x\.\nKeep it short\.\n\nIt was made with Claude Opus 4\.5 in Claude Code\.\nSkills used: dataviz\.\n\nWhat I want different: $/);
 
   await page.evaluate(() => navigator.clipboard.writeText(''));
@@ -1038,6 +1208,26 @@ test('how it was made: the History page shows it, and Make it my own copies a pr
   await about.getByRole('button', { name: 'Make it my own' }).click();
   await about.getByRole('button', { name: 'Copied' }).waitFor();
   assert.equal(await clipboard(), copied);
+  for (const width of [320, 375, 600, 820, 1024, 1061, 1100, 1280]) {
+    await page.setViewportSize({ width, height: 812 });
+    if (width === 1061) await page.evaluate(() => {
+      document.documentElement.style.fontSize = '20px';
+      document.querySelector('.page-bar-title').textContent = 'A long page title '.repeat(12);
+      document.querySelector('.page-bar-by').textContent = 'A long author name '.repeat(6);
+      document.querySelector('header .heart-count').textContent = '129841';
+      document.querySelector('#page-comments-btn span').textContent = 'Comments (121002)';
+    });
+    const clipped = await page.locator('.page-bar > button,.page-bar-home,#page-menu-btn,.page-bar .user-menu-btn').evaluateAll((buttons) =>
+      buttons.filter((el) => {
+        const r = el.getBoundingClientRect();
+        return r.width < 24 || r.left < 0 || r.right > innerWidth || !el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+      }).map((el) => el.id || el.className));
+    assert.deepEqual(clipped, [], `toolbar at ${width}px`);
+    if (width === 375) {
+      const names = await new AxeBuilder({ page }).include('.page-bar').withRules(['button-name']).analyze();
+      assert.deepEqual(names.violations, []);
+    }
+  }
   await page.evaluate(() => navigator.clipboard.writeText(''));
   // Closed, it stays closed on the next page; the bar's own button is always there.
   await page.getByRole('button', { name: 'Prompt' }).click();
@@ -1312,6 +1502,18 @@ for (const colorScheme of ['light', 'dark']) {
   });
 }
 
+test('trusted pages have distinct landmarks, headings and table headers', async () => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  for (const path of ['/', '/docs', '/pages/alpha.md', '/pages/links.html?bar=1', '/review/alpha.md']) {
+    await page.goto(base + path);
+    if (path.startsWith('/review/')) await page.locator('#hist').click();
+    const result = await new AxeBuilder({ page }).options({ iframes: false, runOnly: {
+      type: 'rule', values: ['landmark-one-main', 'landmark-no-duplicate-banner', 'landmark-unique', 'page-has-heading-one', 'heading-order', 'empty-table-header'],
+    } }).analyze();
+    assert.deepEqual(result.violations.map((v) => ({ id: v.id, targets: v.nodes.map((n) => n.target) })), [], path);
+  }
+});
+
 test("Copy HTML never copies an error as if it were the page", async () => {
   await page.goto(base + '/pages/links.html?frame=1');
   await page.route('**/api/artifacts/links.html/versions/*', (r) => r.fulfill({ status: 401, contentType: 'application/json', body: '{"error":"sign in, or send a bearer token"}' }));
@@ -1368,6 +1570,67 @@ test('a browser folder upload and copied embed load the selected version’s mod
   await page.frameLocator('iframe').last().getByText('Second', { exact: true }).waitFor();
 });
 
+test('a replacement never absorbs offline typing, including after leaving the editor', async () => {
+  const { roomHub } = await import('../src/rooms.js');
+  const owner = store.userForToken(token).id, slug = 'lost-connection.md', path = base + '/review/' + slug + '?edit=1';
+  const put = (text) => store.putVersion(owner, slug, Buffer.from(text));
+  put('old');
+  await page.goto(base + '/docs');
+  await page.evaluate((t) => localStorage.setItem('artifact_token', t), token);
+  await page.goto(path);
+  const source = page.locator('#source');
+  await page.locator('#status', { hasText: 'Saved' }).waitFor();
+  const closed = roomHub(store).connections(store.find(slug).id)[0];
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  await page.route('**/room-ticket', async (route) => { await gate; await route.continue(); }, { times: 1 });
+  closed.socket.close(1012, 'test');
+  await page.locator('#status', { hasText: 'Offline' }).waitFor();
+  await source.fill('local-old');
+  await page.locator('#status', { hasText: 'Saved on this device' }).waitFor();
+  put('new');
+  release();
+  await page.waitForFunction(() => document.getElementById('source').value === 'new');
+  assert.equal(await page.locator('#local-text').inputValue(), 'local-old');
+  assert.equal(await page.locator('#save').isDisabled(), true);
+  assert.equal(store.find(slug).latest_version, 2);
+
+  await page.goto(base + '/docs');
+  await page.goto(path);
+  await page.locator('#local-draft summary').click();
+  assert.equal(await page.locator('#local-text').inputValue(), 'local-old');
+  assert.equal(await source.inputValue(), 'new');
+  page.once('dialog', (d) => d.accept());
+  await page.locator('#discard-draft').click();
+  await source.fill('edited v2');
+  await page.locator('#status', { hasText: 'Draft saved to server' }).waitFor();
+  assert.deepEqual(await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('live-edit:'))), []);
+  assert.equal(store.liveDraft(store.find(slug).id).unsaved, true);
+});
+
+test('saving an exact recovered live copy in the classic editor retires only that copy', async () => {
+  const owner = store.userForToken(token).id, slug = 'classic-recovery.md';
+  store.putVersion(owner, slug, Buffer.from('Published'));
+  const key = store.describe(slug, owner).draft_key;
+  await page.goto(base + '/docs');
+  await page.evaluate(({ token, key }) => {
+    localStorage.setItem('artifact_token', token);
+    localStorage.setItem('live-edit:' + key + ':first', JSON.stringify({ base: 1, text: 'Other tab', at: 1 }));
+    localStorage.setItem('live-edit:' + key + ':second', JSON.stringify({ base: 1, text: 'Recovered', at: 2 }));
+  }, { token, key });
+  await page.route('**/room-ticket', (route) => route.abort());
+  await page.goto(base + '/review/' + slug + '?edit=1');
+  await page.locator('#local-draft summary').click();
+  page.once('dialog', (d) => d.accept());
+  await page.getByRole('button', { name: 'Use this text' }).click();
+  await page.locator('#save').click();
+  await page.waitForURL(base + '/pages/' + slug);
+  assert.equal(store.version(store.find(slug), 2).toString(), 'Recovered');
+  await page.goto(base + '/docs');
+  assert.deepEqual(await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('live-edit:'))
+    .map((k) => JSON.parse(localStorage.getItem(k)).text)), ['Other tab']);
+});
+
 test('a tab draft can be recovered into a live note while a reader watches', async () => {
   const slug = 'live-recovery.md', path = `/review/${slug}?edit=1`;
   store.putVersion(store.userForToken(token).id, slug, Buffer.from('Published'));
@@ -1399,12 +1662,7 @@ test('a tab draft can be recovered into a live note while a reader watches', asy
   } finally { await guest.close(); }
 });
 
-test('a whiteboard reconciles a conflicting move and fetches changes missed during reconnect', async () => {
-  const { renderTyped } = await import('../src/types.js');
-  const { roomHub } = await import('../src/rooms.js');
-  const owner = store.userForToken(token).id, slug = 'shared-board.html';
-  store.putVersion(owner, slug, renderTyped('whiteboard', { title: 'Planning' }));
-  store.setPageData(slug, owner, 'shared', 'el/shape', { id: 'shape', type: 'rectangle', x: 0, y: 0, width: 60, height: 60 });
+async function captureBoard() {
   // Capture the documented Excalidraw API passed to the component so two edits can be timed precisely.
   await page.route('**/react/umd/react.production.min.js', async (route) => {
     const response = await route.fetch();
@@ -1416,6 +1674,43 @@ test('a whiteboard reconciles a conflicting move and fetches changes missed duri
   });
   await page.goto(base + '/docs');
   await page.evaluate((t) => localStorage.setItem('artifact_token', t), token);
+}
+test('the last starter shape stays deleted even after the tombstone is gone', async () => {
+  const { renderTyped } = await import('../src/types.js');
+  const owner = store.userForToken(token).id, slug = 'starter-board.html';
+  const elements = [{ type: 'rectangle', id: 'first', x: 150, y: 120, width: 250, height: 180 }];
+  store.putVersion(owner, slug, renderTyped('whiteboard', { title: 'Starter', elements }));
+  await captureBoard();
+  const open = async () => {
+    await page.goto(base + '/pages/' + slug);
+    await page.frameLocator('.page-frame').locator('canvas').first().waitFor();
+    const frame = page.frames().find((f) => f.url().includes('embed='));
+    await frame.waitForFunction(() => !!window.htmlServer.room.me() && window.boardAPI && !window.boardAPI.getAppState().viewModeEnabled);
+    return frame;
+  };
+  const first = await open();
+  const row = () => store.pageData(slug, owner, 'shared')[0];
+  assert.equal(row().key, 'el/first');
+  const write = page.waitForResponse((r) => r.request().method() === 'PUT' && r.url().endsWith('/data') && r.request().postDataJSON().items[0]?.value?.isDeleted);
+  await first.locator('.excalidraw canvas').last().click({ position: { x: 300, y: 220 }, force: true });
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.press('Backspace');
+  await write;
+  assert.equal(row().value.isDeleted, true);
+  await page.goto(base + '/docs');
+  store.deletePageData(slug, owner, 'shared', 'el/first');
+  const second = await open();
+  assert.deepEqual(await second.evaluate(() => window.boardAPI.getSceneElements()), []);
+  assert.equal(row(), undefined);
+});
+
+test('a whiteboard reconciles a conflicting move and fetches changes missed during reconnect', async () => {
+  const { renderTyped } = await import('../src/types.js');
+  const { roomHub } = await import('../src/rooms.js');
+  const owner = store.userForToken(token).id, slug = 'shared-board.html';
+  store.putVersion(owner, slug, renderTyped('whiteboard', { title: 'Planning' }));
+  store.setPageData(slug, owner, 'shared', 'el/shape', { id: 'shape', type: 'rectangle', x: 0, y: 0, width: 60, height: 60 });
+  await captureBoard();
   await page.goto(base + '/pages/' + slug);
   await page.frameLocator('.page-frame').locator('canvas').first().waitFor();
   const frame = page.frames().find((f) => f.url().includes('embed='));
@@ -1472,4 +1767,348 @@ test('a whiteboard reconciles a conflicting move and fetches changes missed duri
   await current.waitForFunction(() => window.htmlServer.room.me() && window.boardAPI?.getSceneElements().some((e) => e.id === 'other'));
   await page.goto(base + '/docs');
   await until(() => !hub.connections(id).length, 'room stayed open after the board left');
+});
+
+test('gallery types, tags and layout survive search, sorting, pagination and reload', async () => {
+  const owner = store.userForToken(token).id;
+  for (let i = 0; i < 26; i++) store.putVersion(owner, 'measure-' + i + '.md', Buffer.from(
+    '---\ntype: ' + (i === 25 ? 'Table' : 'Metric') + '\ntags: [analytics]\n---\n# Datalog ' + i));
+  await page.goto(base + '/?category=analytics');
+  await page.locator('#q').fill('Datalog');
+  await page.locator('[data-view=list]').click();
+  const metric = page.locator('.chip[data-concept-type="Metric"]');
+  const url = new URL(await metric.getAttribute('href'), base);
+  assert.deepEqual(Object.fromEntries(url.searchParams), { category: 'analytics', q: 'Datalog', view: 'list', concept_type: 'Metric' });
+  await metric.click();
+  await page.waitForURL(url.href);
+  await page.locator('#sort').selectOption('title');
+  await page.locator('#results[aria-busy=false]').waitFor();
+  assert.equal(await page.locator('.card:visible').count(), 24);
+  await page.locator('.pager [rel=next]').click();
+  await page.waitForURL(/page=2/);
+  await page.reload();
+  assert.deepEqual(Object.fromEntries(new URL(page.url()).searchParams), { ...Object.fromEntries(url.searchParams), sort: 'title', page: '2' });
+  assert.equal(await page.locator('.chip.on[data-concept-type="Metric"]').count(), 1);
+  assert.equal(await page.locator('.card:visible').count(), 1);
+  assert.equal(await page.locator('.card:visible .concept-type').textContent(), 'Metric');
+  for (const href of await page.locator('.card:visible .tags a').evaluateAll((links) => links.map((a) => a.href))) {
+    assert.deepEqual(Object.fromEntries(new URL(href).searchParams), { ...Object.fromEntries(url.searchParams), sort: 'title' });
+  }
+  await page.locator('#q').fill('doesnotexist');
+  await page.locator('.empty').waitFor();
+  assert.equal(await page.locator('#count').textContent(), '0 matches');
+  await page.getByText('Clear filters', { exact: true }).click();
+  await page.waitForURL(base + '/?view=list&sort=title');
+});
+
+test('card filters and folder depth track the current search and preserve the chosen layout', async () => {
+  const owner = store.userForToken(token).id;
+  store.putVersion(owner, 'branching/sub/topic.md', Buffer.from('---\ntype: Notebook\ntags: [research]\n---\n# My journal'));
+  store.putVersion(owner, 'branching/intro.md', Buffer.from('# Intro'));
+  await page.goto(base + '/branching/');
+  const depth = page.getByRole('link', { name: 'Include subfolders' });
+  await page.getByRole('link', { name: 'List view' }).click();
+  assert.equal(await depth.getAttribute('href'), '/branching/?view=list&recursive=1');
+  await page.locator('#q').fill('journal');
+  await page.getByText('Search includes subfolders', { exact: true }).waitFor();
+  assert.equal(await depth.count(), 0);
+  await page.locator('.card:visible .concept-type').waitFor();
+  await page.getByRole('link', { name: 'Grid view' }).click();
+  await page.getByRole('link', { name: 'List view' }).click();
+  const tag = page.locator('.card:visible .tag:not(.concept-type)');
+  const link = new URL(await tag.getAttribute('href'), base);
+  assert.deepEqual(Object.fromEntries(link.searchParams), { q: 'journal', category: 'research', view: 'list' });
+  await tag.click();
+  await page.waitForURL(link.href);
+  await page.getByText('Clear filters', { exact: true }).click();
+  await page.waitForURL(base + '/branching/?view=list');
+  await depth.waitFor();
+  assert.equal(await page.locator('.card:visible').count(), 1);
+  await depth.click();
+  await page.getByRole('link', { name: 'Show direct contents' }).waitFor();
+  assert.equal(await page.locator('.card:visible').count(), 2);
+  assert.match(await page.locator('.card:visible .concept-type').getAttribute('href'), /concept_type=Notebook&view=list&recursive=1/);
+});
+
+test('gallery releases older hidden frames and restores a selection after eviction', async () => {
+  const owner = store.userForToken(token).id;
+  const search = page.locator('#q');
+  const words = 'brachiosaurus fernwood limestone pottery kitchen typewriter alpine evergreen cyclone knapsack observatory satellite sunset chestnut lightning feather archivebox raspberry capybara telescope'.split(' ');
+  words.forEach((word, i) => store.putVersion(owner, 'eviction/evict-' + i + '.html', Buffer.from('<title>' + word + '</title>')));
+  await page.goto(base + '/eviction/?q=' + words[0]);
+  await page.locator('#select').click();
+  await page.locator('.card:visible input').check();
+  for (const i of [...Array.from({ length: words.length - 1 }, (_, i) => i + 1), 0]) {
+    await search.fill(words[i]);
+    await page.locator('.card:visible[data-slug="eviction/evict-' + i + '.html"]').waitFor();
+    assert.ok((await page.locator('.card iframe').count()) <= 2);
+  }
+  assert.equal(await page.locator('.card:visible input').isChecked(), true);
+  assert.equal(await page.locator('#bulk-count').textContent(), '1 selected');
+});
+
+test('comment drafts follow their account, version and thread across review, the page bar and failed writes', async () => {
+  const owner = store.userForToken(token), name = 'discussion.html', other = store.createUser('discussion-reader');
+  for (const title of ['First', 'Second']) store.putVersion(owner.id, name, Buffer.from('<title>' + title + '</title>'));
+  const [one, two] = ['First thread', 'Second thread'].map((text) => store.addComment(owner.id, name, text, 2));
+  const reply = (id) => page.locator('[data-replyform="' + id + '"] textarea');
+  const main = page.locator('#body');
+  await page.goto(base + '/docs');
+  await page.evaluate((t) => localStorage.setItem('artifact_token', t), other);
+  await page.goto(base + '/review/' + name);
+  await page.locator('#list [data-reply]').first().waitFor();
+  assert.equal(await page.locator('#list [data-del], #list [data-resolve]').count(), 0);
+  await main.fill('General thoughts');
+  for (const { id } of [one, two]) {
+    await page.locator('[data-reply="' + id + '"]').click();
+    await reply(id).fill('Draft for ' + id);
+  }
+  await page.locator('#ver').selectOption('1');
+  await page.locator('#ctitle', { hasText: 'Comments on v1' }).waitFor();
+  assert.equal(await main.inputValue(), '');
+  await main.fill('Only on one');
+  await page.locator('#ver').selectOption('2');
+  await reply(one.id).waitFor();
+  assert.equal(await main.inputValue(), 'General thoughts');
+  assert.equal(await reply(one.id).inputValue(), 'Draft for ' + one.id);
+  await page.route('**/api/artifacts/discussion.html/comments', (route) => route.fulfill({
+    status: 409, contentType: 'application/json', body: JSON.stringify({ error: 'Retry that reply' }),
+  }), { times: 1 });
+  const send = page.locator('#reply-' + one.id + ' button');
+  await send.click();
+  await page.locator('#comment-' + one.id + ' .err', { hasText: 'Retry that reply' }).waitFor();
+  assert.equal(await page.locator('#err').textContent(), '');
+  await send.click();
+  await page.locator('#list .r .b', { hasText: 'Draft for ' + one.id }).waitFor();
+  assert.equal(await reply(one.id).inputValue(), '');
+  assert.equal(await reply(two.id).inputValue(), 'Draft for ' + two.id);
+  assert.equal(await main.inputValue(), 'General thoughts');
+  assert.equal(await page.locator('.r [data-del]').count(), 1);
+  await page.goto(base + '/pages/' + name + '?bar=1&v=2#comments');
+  await reply(two.id).waitFor();
+  assert.equal(await reply(two.id).inputValue(), 'Draft for ' + two.id);
+  assert.equal(await main.inputValue(), 'General thoughts');
+  await page.evaluate((t) => localStorage.setItem('artifact_token', t), token);
+  await page.reload();
+  await page.locator('#list [data-resolve]').first().waitFor();
+  assert.equal(await page.locator('#list [data-del]').count(), 3);
+  assert.equal(await reply(two.id).inputValue(), '');
+  assert.equal(await main.inputValue(), '');
+});
+
+test('open feedback previews unresolved threads and links back to the exact version without share keys', async () => {
+  const owner = store.userForToken(token).id, name = 'feedback/decisions.md';
+  const put = (text) => store.putVersion(owner, name, Buffer.from('# ' + text), { visibility: 'private' });
+  put('Version one');
+  const share = store.describe(name, owner).share_url;
+  const original = store.addComment(owner, name, 'Check growth ' + base + share, 1);
+  const reply = store.addComment(owner, name, 'What about Friday?', 1, original.id);
+  const closed = store.addComment(owner, name, 'Already handled', 1);
+  store.addComment(owner, name, 'Closed reply', 1, closed.id);
+  store.resolveComment(owner, closed.id, true);
+  put('Decisions');
+  store.addComment(owner, name, 'Check totals', 2);
+  await page.setViewportSize({ width: 375, height: 812 });
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.goto(base + '/docs');
+  await page.evaluate((t) => localStorage.setItem('artifact_token', t), token);
+  await page.goto(base + '/review/' + name);
+  await page.getByRole('button', { name: 'Copy open feedback' }).click();
+  const preview = page.getByLabel('Feedback preview');
+  await preview.waitFor();
+  const text = await preview.inputValue();
+  assert.ok(await preview.evaluate((el) => el.scrollHeight > el.clientHeight && el.scrollTop === 0),
+    'a long feedback preview starts at its heading');
+  const link = base + '/review/' + name + '?v=1#comment-' + original.id;
+  for (const expected of ['Decisions', name, link, 'Thread #' + original.id + ' · v1 · stale', 'Reply #' + reply.id, 'browser-owner', 'What about Friday?', 'Check totals']) {
+    assert.ok(text.includes(expected), expected);
+  }
+  assert.ok(!text.includes(share.slice(3)));
+  assert.doesNotMatch(text, /Already handled|Closed reply/);
+  await page.getByRole('button', { name: 'Copy text' }).click();
+  await page.getByText('Feedback copied.').waitFor();
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), text);
+  put('Version three');
+  await page.goto(link);
+  await page.waitForFunction((id) => document.activeElement.id === 'comment-' + id, original.id);
+  assert.equal(page.url(), link);
+  assert.equal(await page.locator('#ver').inputValue(), '1');
+  await page.locator('[data-reply="' + original.id + '"]').click();
+  await page.locator('#reply-' + original.id + ' textarea').fill('Still on one');
+  await page.locator('#reply-' + original.id + ' button').click();
+  await page.locator('.r .b', { hasText: 'Still on one' }).waitFor();
+  assert.equal(store.comments(name, owner, 1).at(-1).parent, original.id);
+});
+
+test('Trash opens from the account menu and restores a private page after paging and a retry', async () => {
+  const reader = store.createUser('trash-reader'), id = store.userForToken(reader).id;
+  const name = 'archive/not-for-everyone.md';
+  store.putVersion(id, name, Buffer.from('# Private first'), { visibility: 'private' });
+  store.putVersion(id, name, Buffer.from('# Private second'));
+  const before = store.describe(name, id);
+  store.addComment(id, name, 'On version one', 1);
+  store.apply(id, name, 'trash');
+  for (let i = 0; i < 25; i++) {
+    const slug = 'trash-' + i + '.md';
+    store.putVersion(id, slug, Buffer.from('# Trash ' + i), { visibility: 'private' });
+    store.apply(id, slug, 'trash');
+  }
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto(base + '/account/trash');
+  const inset = async (selector) => (await page.locator(selector).boundingBox()).x;
+  const heading = await inset('.trash-page h1');
+  assert.ok(heading > 0);
+  assert.equal(await inset('.topbar .brand'), heading);
+  assert.equal(await inset('.site-foot a:first-of-type'), heading);
+  await page.getByText('Sign in from your menu', { exact: false }).waitFor();
+  assert.equal(await page.locator('#trash-list li').count(), 0);
+  await page.evaluate((t) => localStorage.setItem('artifact_token', t), reader);
+  await page.goto(base + '/docs');
+  await page.locator('.user-menu-btn').click();
+  await page.getByRole('link', { name: 'Trash', exact: true }).click();
+  await page.locator('#trash-next').click();
+  await page.locator('#trash-list', { hasText: name + ' · v2 · Private' }).waitFor();
+  assert.equal(await page.locator('#trash-list li').count(), 1);
+  const scan = await new AxeBuilder({ page }).analyze();
+  assert.deepEqual(scan.violations.map((v) => v.id), []);
+  await page.route('**/restore?trashed_at=*', (route) => route.fulfill({ status: 503, body: '' }), { times: 1 });
+  const restore = page.getByRole('button', { name: 'Restore ' + name });
+  await restore.click();
+  await page.locator('#trash-status', { hasText: 'Could not restore' }).waitFor();
+  assert.equal(store.find(name).state, 'trashed');
+  await page.locator('#trash-retry').click();
+  await restore.click();
+  await page.locator('#trash-notice a').click();
+  await page.frameLocator('#frame').getByRole('heading', { name: 'Private second' }).first().waitFor();
+  const after = store.describe(name, id);
+  assert.deepEqual([after.visibility, after.versions, after.share_url], ['private', before.versions, before.share_url]);
+  assert.equal(store.comments(name, id)[0].body, 'On version one');
+});
+
+test('upload previews follow path, folder and sharing and require review of a concurrent change', async () => {
+  const owner = store.userForToken(token).id, name = 'quarterly-1.html';
+  const put = (n) => store.putVersion(owner, name, Buffer.from('<title>Quarterly ' + n + '</title>'));
+  put(1);
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.addInitScript((t) => { if (window === window.top) localStorage.setItem('artifact_token', t); }, token);
+  await page.goto(base + '/');
+  await drop([[name, '<title>From mobile</title>']]);
+  const d = page.locator('.upload-dialog'), folder = d.getByLabel('Folder for pages');
+  const preview = (text) => d.locator('.upload-plan', { hasText: text }).waitFor();
+  const submit = d.locator('button[type=submit]');
+  await preview(name + ' · Update v1 → v2 · Public');
+  assert.equal(await submit.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    return r.bottom <= innerHeight && document.elementFromPoint(r.left + 10, r.top + 10) === el;
+  }), true);
+  await folder.fill('briefs');
+  await preview('briefs/' + name + ' · New page · Public');
+  await d.locator('[name=private]').check();
+  await preview('briefs/' + name + ' · New page · Private');
+  await folder.fill('');
+  await d.locator('[name=private]').uncheck();
+  await preview(name + ' · Update v1 → v2 · Public');
+  put(2);
+  await submit.click();
+  await preview(name + ' · Update v2 → v3 · Public');
+  await d.getByText(/Destination changed/).waitFor();
+  assert.equal(store.find(name).title, 'Quarterly 2');
+  store.setVisibility(owner, name, 'private');
+  await submit.click();
+  await preview(name + ' · Update v2 → v3 · Private');
+  assert.equal(store.find(name).title, 'Quarterly 2');
+  await submit.click();
+  await d.getByRole('link', { name: 'Open ' + name }).waitFor();
+  assert.equal(await d.getByRole('link', { name: 'Review' }).getAttribute('href'), '/review/' + name + '?v=3');
+  assert.equal(store.find(name).title, 'From mobile');
+  assert.equal(store.find(name).visibility, 'private');
+  assert.equal(await d.evaluate((el) => el.scrollWidth <= el.clientWidth), true);
+});
+
+test('two upload rows cannot silently publish to the same name', async () => {
+  await page.addInitScript((t) => { if (window === window.top) localStorage.setItem('artifact_token', t); }, token);
+  await page.goto(base + '/');
+  await drop([['Plan a.md', '# First'], ['Plan-a.md', '# Second']]);
+  const d = page.locator('.upload-dialog');
+  await d.getByText(/Two files have this destination/).first().waitFor();
+  assert.equal(await d.locator('[type=submit]').isDisabled(), true);
+  await d.getByLabel('Name for Plan-a.md').fill('Plan-b.md');
+  await d.getByText('Plan-b.md · New page · Public').waitFor();
+  assert.equal(await d.locator('[type=submit]').isEnabled(), true);
+});
+
+test('a change of account stops an upload batch after the current request without restoring old credentials', async () => {
+  const first = 'switch-first.html', second = 'switch-next.html';
+  const other = store.createUser('other-uploader');
+  const signIn = await context.newPage();
+  await signIn.goto(base + '/docs');
+  const change = (value) => signIn.evaluate(async (v) => (await import('/_static/signin.js')).browserSignIn().save(v), value);
+  await change(token);
+  await page.goto(base + '/');
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  await page.route('**/api/artifacts/' + first, async (route) => {
+    const response = await route.fetch();
+    await gate;
+    await route.fulfill({ response });
+  });
+  await drop([[first, '<title>First</title>'], [second, '<title>Second</title>']]);
+  const d = page.locator('.upload-dialog');
+  const submit = d.locator('button[type=submit]');
+  await Promise.all([page.waitForRequest('**/api/artifacts/' + first), submit.click()]);
+  try {
+    await change(other);
+    await page.waitForFunction(() => document.querySelector('[data-session-who]').textContent === 'other-uploader');
+  } finally { release(); }
+  await d.locator('.upload-status', { hasText: 'Sign-in changed' }).waitFor();
+  assert.ok(!store.find(second));
+  assert.equal(await page.evaluate((t) => localStorage.getItem('artifact_token') === t, other), true);
+  assert.equal(await d.locator('.upload-out a').count(), 0);
+  await submit.click();
+  await d.getByRole('link', { name: 'Open ' + second }).waitFor();
+  assert.equal(store.find(first).owner, 'browser-owner');
+  assert.equal(store.find(second).owner, 'other-uploader');
+});
+
+test('a delayed upload preview cannot replace a new name and an unavailable check can be retried', async () => {
+  await deferReads(['/api/upload-plan']);
+  await page.addInitScript((t) => { if (window === window.top) localStorage.setItem('artifact_token', t); }, token);
+  await page.goto(base + '/');
+  await drop([['earlier.html', '<h1>Retained</h1>']]);
+  const d = page.locator('.upload-dialog'), submit = d.locator('[type=submit]');
+  await page.waitForFunction(() => testReads.length === 1);
+  assert.equal(await submit.isDisabled(), true);
+  await d.getByLabel('Name for earlier.html').fill('later.html');
+  await page.waitForFunction(() => testReads.length === 2);
+  await page.evaluate(() => testReads[1].fail());
+  await d.getByText('Check destinations again').click();
+  await page.waitForFunction(() => testReads.length === 3);
+  const plan = (path) => store.planUpload(store.userForToken(token).id, { path, kind: 'page' });
+  await page.evaluate((r) => testReads[2].respond(JSON.stringify({ results: [r] })), plan('later.html'));
+  await d.getByText('later.html · New page · Public').waitFor();
+  await page.evaluate((r) => testReads[0].respond(JSON.stringify({ results: [r] })), plan('earlier.html'));
+  assert.equal(await d.locator('.upload-plan').textContent(), 'later.html · New page · Public');
+  await submit.click();
+  await d.getByText('Uploaded 1.').waitFor();
+  assert.equal(store.find('earlier.html'), undefined);
+  assert.equal(store.find('later.html').latest_version, 1);
+});
+
+test('a heart count agrees with its pressed state when a cached card comes back', async () => {
+  const name = 'meadowlark.html';
+  store.putVersion(store.userForToken(token).id, name, Buffer.from('<title>Meadowlark</title>'));
+  await page.addInitScript((t) => { if (window === window.top) localStorage.setItem('artifact_token', t); }, token);
+  await page.goto(base + '/?q=Meadowlark');
+  const card = page.locator('.card[data-slug="meadowlark.html"]:visible');
+  await card.locator('button.heart').click();
+  await card.locator('button[aria-pressed=true]').waitFor();
+  for (const q of ['Alpha', 'Beta', 'Meadowlark']) {
+    await page.locator('#q').fill(q);
+    await page.locator('.card:visible h2 mark', { hasText: q }).first().waitFor();
+  }
+  assert.equal(await card.locator('button.heart').getAttribute('aria-pressed'), 'true');
+  assert.equal(await card.locator('.heart-count').textContent(), '1');
+  await card.locator('button.heart').click();
+  await card.locator('button[aria-pressed=false]').waitFor();
+  assert.equal(store.describe(name).hearts, 0);
 });

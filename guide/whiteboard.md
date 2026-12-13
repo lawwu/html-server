@@ -18,6 +18,20 @@ last one that runs without a build step, so features added to excalidraw.com sin
 aren't here. Images are turned off, since a board's elements are page data and an image would
 not fit in one.
 
+## Upgrading an existing board
+
+Each published version keeps its original template. To pick up the fix for deleted
+starter shapes on a board published with `whiteboard@1`, publish its existing content
+as a new version. For example, if the board is at v3, run
+
+```sh
+html-server content get boards/retro.html > retro.json
+html-server content put boards/retro.html retro.json "Update board template" --base 3
+```
+
+Existing shared shapes stay in place. If the old board lost the last deletion before
+the upgrade, remove the unwanted starter shapes once in the new version.
+
 ## Where the board lives
 
 The page itself holds only the title, a description and, if you like, a starting layout
@@ -32,7 +46,9 @@ element, at the key `el/<id>`. That means:
   `html-server data set`, or `PUT /api/artifacts/<name>/data`). People with the board open see
   each change land as it's made.
 - The starting layout in `elements` is copied into page data the first time someone who can
-  change the board opens it. Where the page runs on its own (`?raw=1`, a share link, an embed
+  change the board opens it. Two simultaneous first opens use the same layout. The
+  board stays empty after you delete the last shape, even when its key is freed.
+  Where the page runs on its own (`?raw=1`, a share link, an embed
   elsewhere) it draws the starting layout, read-only.
 - A removed element is kept for a day, marked `isDeleted`, so everyone sees it go. Then the
   next editor to open the board frees its key. A board holds up to 1,000 keys (page data's

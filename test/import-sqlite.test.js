@@ -39,6 +39,8 @@ function makeSource(file) {
   s.setTeam(a, 'plan.html', 'trip'); // still public; its team's to edit
   s.setFolderTeam(s.userForToken(admin), 'trips', 'trip', { teamOnly: true });
   s.setEditing('open');
+  s.setEmailDomains('example.org,example.net');
+  s.setSiteCategories(s.userForToken(admin), [{ name: 'travel', description: 'Trip plans' }, { name: 'food', description: 'Restaurants' }]);
   const c = s.addComment(b, 'plan.html', 'Porto too?');
   s.addComment(a, 'plan.html', 'Yes', null, c.id);
   s.setPageData('plan.html', a, 'shared', 'agenda', ['Lisbon', 'Porto']);
@@ -80,7 +82,7 @@ test('a preview checks both sides and imports nothing', { skip: live }, () => {
   const before = fileSha(source);
   const r = importSqlite(source, dest);
   assert.deepEqual([r.applied, r.problems], [false, []]);
-  assert.match(r.report[0], /^source: users 2, teams 1, team_members 2, folder_teams 1, artifacts 5, page_addresses 1, moves 1, versions 6, bundle_files 2, views 1, api_calls 1, api_calls_daily 1, api_calls_user_daily 1, search_queries_daily 1, comments 2, live_drafts 1, recent_views 0, user_pins 0, hearts 0, version_made 0, page_data 2, tags 1, aliases 1, assets 1, asset_grants 1, meta 4$/);
+  assert.match(r.report[0], /^source: users 2, teams 1, team_members 2, folder_teams 1, artifacts 5, page_addresses 1, moves 1, versions 6, bundle_files 2, views 1, api_calls 1, api_calls_daily 1, api_calls_user_daily 1, search_queries_daily 1, comments 2, live_drafts 1, recent_views 0, user_pins 0, hearts 0, version_made 0, page_data 2, tags 1, aliases 1, assets 1, asset_grants 1, meta 6$/);
   assert.deepEqual(destinationState(dest), { content: {}, settings: [], telemetry: {} });
   assert.equal(fileSha(source), before); // the source is only ever read
 });
@@ -97,7 +99,7 @@ test('--apply keeps everything: users and tokens, ids, addresses, history, bytes
     for (const sql of ['SELECT id, slug, title, owner_id, visibility, team_id, state, share_id, latest_version, pinned_at, name_key, created_at FROM artifacts ORDER BY id',
       'SELECT id, name, token_hash, is_admin FROM users ORDER BY id', 'SELECT path, artifact_id FROM page_addresses',
       'SELECT artifact_id, n, sha256, note, author_id FROM versions ORDER BY artifact_id, n', 'SELECT id, parent_id, body FROM comments ORDER BY id',
-      "SELECT key, value FROM meta WHERE key IN ('visitor_secret', 'editing', 'track_people', 'track_searches') ORDER BY key",
+      "SELECT key, value FROM meta WHERE key IN ('visitor_secret', 'editing', 'email_domains', 'site_categories', 'track_people', 'track_searches') ORDER BY key",
       'SELECT day, query, searches, empty FROM search_queries_daily',
       'SELECT artifact_id, viewer_id FROM views', 'SELECT day, user_id, client, name, calls, errors FROM api_calls_user_daily',
       'SELECT artifact_id, name FROM asset_grants ORDER BY artifact_id, name',
@@ -139,7 +141,27 @@ test('--apply keeps everything: users and tokens, ids, addresses, history, bytes
   assert.match(again.problems.join('\n'), /already has content \(users 3, teams 1, team_members 2, folder_teams 1, artifacts 6/);
 });
 
+test('a previously unknown setting cannot be silently skipped', { skip: live }, () => {
+  const file = join(dir, 'future.db');
+  const s = new Store(file);
+  s.setSetting('future_setting', 'sensitive-value');
+  s.close();
+  for (const apply of [false, true]) {
+    const result = importSqlite(file, dest, { apply });
+    assert.equal(result.applied, false);
+    assert.match(result.problems.join(), /future_setting/);
+    assert.doesNotMatch(JSON.stringify(result), /sensitive-value/);
+  }
+});
+
 test('never into a database already in use: content, settings, or (unless asked) usage records', { skip: live }, () => {
+  for (const key of ['email_domains', 'site_categories', 'future_setting']) {
+    dest.setSetting(key, key === 'email_domains' ? 'other.example' : '[]');
+    for (const apply of [false, true]) {
+      assert.match(importSqlite(source, dest, { apply }).problems.join('\n'), new RegExp(key));
+    }
+    dest.run('DELETE FROM meta WHERE key = ?', key);
+  }
   dest.setEditing('owner');
   assert.match(importSqlite(source, dest, { apply: true }).problems.join('\n'), /already has settings of its own \(editing\)/);
   dest.run("DELETE FROM meta WHERE key = 'editing'");

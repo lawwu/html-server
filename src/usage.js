@@ -54,7 +54,8 @@ Use a running server:
   new TYPE NAME CONTENT.json [NOTE] [--private | [--team NAME] [--team-only]]
                                         make a page from a type; only the content is yours to write
   new trace NAME --from SESSION.jsonl [NOTE] [--title TEXT] [--private | [--team NAME] [--team-only]]
-                                        an agent trace page from a Claude Code transcript (~/.claude/projects/...)
+                                        a new trace from a Claude Code or Codex transcript
+                                        choose a fresh name. Private unless you choose a team.
   trace SESSION.jsonl [--title TEXT]    print a transcript's trace content, to read or trim before new trace
   content get NAME | content put NAME CONTENT.json [NOTE] [--base N] [--upgrade]
                                         read a typed page's content, or give it new content as its next version;

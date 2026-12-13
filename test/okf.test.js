@@ -244,7 +244,7 @@ test('a folder page shows its index.md as the listing, links its log.md, and lis
   assert.match(tables, /<h2>Sales tables<\/h2><ul><li><a href="\/catalog\/tables\/orders\.md">Customer Orders<\/a> <span class="desc">One row per completed/);
   assert.match(tables, /<span class="missing" title="Not written yet">Refunds<\/span>/); // listed, not written
   assert.match(tables, /<a href="\/catalog\/tables\/log\.md">Update log<\/a>/);
-  assert.match(tables, /class="tag concept-type" href="\/catalog\/tables\/\?concept_type=BigQuery%20Table">BigQuery Table<\/a>/); // on each card
+  assert.match(tables, /class="tag concept-type" data-concept-type="BigQuery Table" href="\/catalog\/tables\/\?concept_type=BigQuery\+Table">BigQuery Table<\/a>/); // on each card
   assert.match(tables, /<p id="count" class="meta">2 pages<\/p>/);
   // A folder without an index.md lists itself, as every folder does.
   assert.doesNotMatch(await page('/catalog/metrics/'), /folder-index/);
@@ -258,6 +258,10 @@ test('type is a filter: on folder pages, the home page, the API and search', asy
   assert.match(all, /<nav class="chips type-chips" aria-label="Types">/);
   assert.match(all, /concept_type=BigQuery\+Table&amp;recursive=1">BigQuery Table <span>2<\/span><\/a>/);
   assert.match(all, /concept_type=Metric&amp;recursive=1">Metric <span>2<\/span>/);
+  for (const fragment of ['', '&fragment=1']) {
+    const html = await page('/catalog/?q=orders&view=list&sort=title&recursive=1' + fragment);
+    assert.match(html, /class="tag concept-type"[^>]*href="\/catalog\/\?q=orders&amp;concept_type=BigQuery\+Table&amp;view=list&amp;sort=title&amp;recursive=1"/);
+  }
   const tables = await page('/catalog/?recursive=1&concept_type=BigQuery+Table');
   assert.match(tables, /<p id="count" class="meta">2 pages<\/p>/);
   assert.match(tables, /data-slug="catalog\/tables\/orders\.md"/);
@@ -307,4 +311,13 @@ test('at the top of the server a bundle\'s root links are the server\'s own; a f
   assert.equal(store.find('tables/index.md').okf, 'index');
   assert.ok(!backlinks('tables/orders.md').includes('index.md'));
   assert.equal((await sync(copy, { okf: true })).counts.unchanged, 10);
+  assert.equal((await sync(copy, { dryRun: true })).counts.updated, 10);
+  assert.equal(store.find('tables/index.md').okf, 'index');
+  writeFileSync(join(copy, 'index.md'), '# Updated plain notes\n');
+  assert.equal((await sync(copy)).counts.updated, 10);
+  assert.equal(store.find('tables/index.md').okf, '');
+  assert.equal(store.find('index.md').okf, '');
+  assert.match(await page('/tables/'), /data-slug="tables\/index\.md"/);
+  assert.doesNotMatch(await page('/tables/'), /folder-index/);
+  assert.equal((await sync(copy)).counts.unchanged, 10);
 });

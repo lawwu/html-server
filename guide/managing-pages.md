@@ -1,5 +1,12 @@
 # Managing pages
 
+## Restore from Trash
+
+From the page menu, choose **Move to trash**. On the Trash page, choose **Undo**
+to bring it back immediately. To come back later, sign in and open **Trash** in
+your account menu. **Restore** brings a page back at its original address with
+the same access, history, comments and share link. Only the page owner sees it in Trash.
+
 ## Manage pages from the CLI and MCP
 
 ```sh

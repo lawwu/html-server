@@ -186,9 +186,12 @@ linking here, Markdown or HTML).
   a preview that follows what you type, drawn by the server as the saved note would be.
   Everyone with the editor open edits the same text at once: you see each other's typing
   as it happens, a caret with a name for each of the others, and who's there in the header.
-  Until someone saves, the changes are a draft the server keeps, so closing the tab, losing
-  the connection or restarting the server loses nothing; typing done offline is sent when
-  the connection comes back.
+  The browser keeps a recovery copy on this device until the server confirms the draft
+  was saved. **Saved on this device** means some typing still needs to reach the server.
+  Keep the tab open if browser storage is unavailable. When you reconnect, changes
+  to the same draft and version are sent automatically. If someone replaced the note
+  or you closed the tab offline, compare the local text with the current note before
+  restoring it, copying it elsewhere or discarding it.
   **Save as new version** (or ⌘S) makes the next version of everyone's changes, with a line
   on what changed. A draft nobody has touched for two minutes is saved as a version on its
   own, noted "autosaved". If a version is made some other way meanwhile (an upload, `put`,

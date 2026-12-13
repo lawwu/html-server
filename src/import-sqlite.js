@@ -21,6 +21,12 @@ import { isPagePath } from './paths.js';
 import { Store } from './store.js';
 
 // --- assumptions, in one place ------------------------------------------------------
+// The same persistent settings drive copying, digest verification and the destination guard.
+const SETTINGS = ['usernames', 'email_domains', 'editing', 'team_creation', 'track_people', 'track_searches', 'site_categories'];
+const MARKERS = ['category_index', 'tags_index', 'page_data_readers', 'search_index', 'links_resolved', 'links_index', 'links_upto', 'concept_types', 'asset_grants'];
+const keysSql = (keys) => keys.map((key) => `'${key}'`).join(', ');
+const ignored = keysSql(['visitor_secret', ...MARKERS]);
+
 /** At most this many rows, and about this many bytes, per INSERT. Versions can be 16 MB each. */
 export const BATCH_ROWS = 500;
 export const BATCH_BYTES = 8 * 1024 * 1024;
@@ -58,12 +64,10 @@ export const TABLES = [
   // Which files each page's owner let it show, history included: who may see a private
   // file. Not worked out again from the pages, since an editor's mention isn't a grant.
   { name: 'asset_grants', key: ['artifact_id', 'name:text'] },
-  { name: 'meta', key: ['key:text'], where: "key IN ('visitor_secret', 'usernames', 'editing', 'team_creation', 'track_people', 'track_searches')" },
+  { name: 'meta', key: ['key:text'], where: `key IN ('visitor_secret', ${keysSql(SETTINGS)})` },
 ];
 /** Rebuilt from the pages, whatever markers the source has (the search index's table too). */
 const DERIVED = ['links', 'link_targets', 'link_names', 'asset_refs', 'artifacts_fts'];
-/** Settings someone chose: a destination with either already has a configuration of its own. */
-const SETTINGS = ['usernames', 'editing', 'team_creation', 'track_people', 'track_searches'];
 /** What visitors and API calls leave behind: the only rows an unused destination may hold. */
 const TELEMETRY = ['views', 'api_calls', 'api_calls_daily', 'search_queries_daily'];
 /** Tables with an identity id, whose sequence must move past the imported ids. */
@@ -122,6 +126,9 @@ export function openSource(path, { DatabaseSync = process.getBuiltinModule('node
     new Store(snapshot).close();
     db = new DatabaseSync(snapshot);
     const problems = [];
+    for (const { key } of db.prepare(`SELECT key FROM meta WHERE key NOT IN (${ignored}, ${keysSql(SETTINGS)})`).all()) {
+      problems.push(`unrecognized SQLite setting '${key}'. Use an importer that understands this setting`);
+    }
     for (const r of db.prepare('PRAGMA foreign_key_check').all()) {
       problems.push(`${r.table} row ${r.rowid} points at a missing ${r.parent} row`);
     }
@@ -162,7 +169,7 @@ export function destinationState(store) {
     const n = count(t);
     if (n) content[t] = n;
   }
-  const settings = store.db.raw(`SELECT key FROM meta WHERE key IN (${SETTINGS.map((k) => `'${k}'`).join(', ')})`).map((r) => r.key);
+  const settings = store.db.raw(`SELECT key FROM meta WHERE key NOT IN (${ignored})`).map((r) => r.key);
   const telemetry = {};
   for (const t of TELEMETRY) { const n = count(t); if (n) telemetry[t] = n; }
   return { content, settings, telemetry };
