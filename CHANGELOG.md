@@ -8,12 +8,25 @@ couldn't be migrated would be a major version.
 
 ## Unreleased
 
+## 0.30.0 (2026-12-12)
+
 - **Search finds the right page more often.**
-  - **Fewer wrong guesses at typos.** A typo is guessed only for a word of five letters or more that finds nothing as typed. `sso` no longer also finds "so", `back` "ack" or `sign` "design", and `docker`, on a site with pages about Docker, no longer finds "blocker". **Three- and four-letter typos (`tirp`, `plna`) are no longer corrected:** at that length a word that isn't on the site is one letter from several that are (`game` found "same", "name" and "gave").
-  - **Words written together or apart find each other.** `backup` also finds "back up", `ratelimit` "rate limit" and `signin` "sign-in", and `back up` finds "backup", when pages write it the other way. `expanded` in `/api/search` names what matched.
-  - **Pages with the words close together rank higher,** and so do pages with each word whole: `rate limit` puts a page that says "rate limit" above one with "rates" in one place and "limitations" in another.
-  - **Questions can be asked as they are.** `how do I back up` looks for "back" and "up": a search doesn't insist on "how", "do", "I", "the", "to" and the like (English only) when it has other words. Alone, in quotes or after `-`, they count as before.
-  - **On PostgreSQL, the first 131,072 characters of a page's text are searchable, not the first 32,768,** so a long page such as this changelog is found by words near its end. The server rebuilds the search index once on startup.
+  - **Fewer wrong guesses.** Search only guesses a typo for a word of five letters or
+    more when no indexed word starts with it. `sso` no longer finds “so” and `docker`
+    no longer finds “blocker” on a site that mentions Docker. **Three- and four-letter
+    typos** such as `tirp` and `plna` **are no longer corrected**.
+  - **Words written together or apart find each other.** `backup` also finds “back up”
+    and vice versa. `ratelimit` finds “rate limit” and `signin` finds “sign-in”.
+    The `expanded` field in `/api/search` shows what matched.
+  - **Whole words and nearby words rank higher.** After title matches, a search for
+    `rate limit` favors pages that say “rate limit” over ones with “rates” in one
+    place and “limitations” in another.
+  - **Ask a question as you would say it.** `how do I back up` looks for “back” and
+    “up”. Common English words like “how”, “the” and “to” still count when alone,
+    in quotes or after `-`.
+  - **PostgreSQL rebuilds the search index once on startup.** It now indexes the
+    first 131,072 characters of each page's text, up from 32,768. The indexed title
+    is limited to 8,192 characters. The full title and page text are preserved.
 - **Recover edits.** Live notes keep unconfirmed typing on this device and say when the
   server has stored it. If someone replaces the note, compare, copy or discard the
   saved text before applying it. The classic editor holds the text steady during Save.
