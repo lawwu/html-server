@@ -2807,6 +2807,9 @@ test('a page made from a type keeps files beside it, served next to the page, un
 });
 
 test('recent pages: viewed is the browser\'s cookie, kept with the account when signed in; added by anyone and by you; pins of your own', async () => {
+  // The client and server share this event loop. Seeding 205 pages synchronously
+  // can outlast the idle timeout before the client can retire its connection.
+  server.keepAliveTimeout = 0;
   const pal = store.createUser('recent-pal');
   await put('recent/one.html', '<title>One</title>');
   await put('recent/two.md', '# Two');
