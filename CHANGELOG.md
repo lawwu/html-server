@@ -8,6 +8,13 @@ couldn't be migrated would be a major version.
 
 ## Unreleased
 
+- **Single sign-on.** [Failed sign-ins](guide/sso.md#troubleshooting-failed-sign-ins) now
+  have a request ID and a JSON log entry identifying the failed step without recording
+  credentials or personal details. The Cloudflare configuration also redacts query
+  strings. Two pending sign-ins can finish in either order. Custom scopes retain
+  `openid`, Basic-only providers work, and reloading settings picks up a rotated secret.
+  The callback checks that the destination from the temporary cookie is still local.
+
 ## 0.30.0 (2026-12-12)
 
 - **Search finds the right page more often.**

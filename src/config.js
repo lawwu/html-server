@@ -78,12 +78,14 @@ export function setSso(env = {}) {
   // before replacing SSO, so a rejected reconfiguration preserves the existing gate.
   if (configured && missing.length) throw new Error(`incomplete single sign-on configuration: set ${missing.join(', ')}, or unset all three OIDC credentials to disable it`);
   const list = (v) => String(v ?? '').split(/[\s,]+/).filter(Boolean);
+  const scopes = list(env.OIDC_SCOPES || 'openid profile email');
+  if (!scopes.includes('openid')) scopes.unshift('openid'); // otherwise the provider may return only an access token
   const num = (v, fallback) => (v != null && v !== '' && Number.isFinite(Number(v)) && Number(v) >= 0 ? Number(v) : fallback);
   SSO = configured ? {
     issuer: env.OIDC_ISSUER, clientId: env.OIDC_CLIENT_ID, clientSecret: env.OIDC_CLIENT_SECRET,
     redirectUri: env.OIDC_REDIRECT_URI || '', // default: this server's /api/oidc/callback, as the browser reached it
     postLogoutRedirectUri: env.OIDC_POST_LOGOUT_REDIRECT_URI || '', // default: this server's /
-    scopes: list(env.OIDC_SCOPES || 'openid profile email').join(' '),
+    scopes: scopes.join(' '),
     adminEmails: list(env.OIDC_ADMIN_EMAILS).map((e) => e.toLowerCase()),
     adminClaim: env.OIDC_ADMIN_CLAIM || '', adminClaimValues: list(env.OIDC_ADMIN_CLAIM_VALUES),
     sessionHours: num(env.OIDC_SESSION_HOURS, SSO_SESSION_HOURS) || SSO_SESSION_HOURS,
