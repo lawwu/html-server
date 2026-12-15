@@ -20,11 +20,10 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v7.2.0
+      - uses: lawwu/actions/npm-ci@v1.1.0
         with:
-          node-version: 24
-          cache: npm
-      - run: npm ci
+          node-version: '24'
+          cache: 'true'
       - run: npm test
 
   # Every test again with PostgreSQL as the database (test/fixture.js: a schema per test),
@@ -54,11 +53,10 @@ jobs:
           persist-credentials: false
       - name: Native-driver prerequisites (libpq and a C toolchain, for pg-native)
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libpq-dev build-essential python3
-      - uses: actions/setup-node@v7.2.0
+      - uses: lawwu/actions/npm-ci@v1.1.0
         with:
-          node-version: 24
-          cache: npm
-      - run: npm ci
+          node-version: '24'
+          cache: 'true'
       - name: The PostgreSQL driver loads
         run: npm ls pg-native libpq && node -e "require('pg-native'); console.log('pg-native loaded')"
       - name: npm test, on PostgreSQL
@@ -83,10 +81,9 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v7.2.0
+      - uses: lawwu/actions/npm-ci@v1.1.0
         with:
-          node-version: 24
-          cache: npm
-      - run: npm ci
+          node-version: '24'
+          cache: 'true'
       - run: npx playwright install --with-deps chromium
       - run: npm run test:browser
