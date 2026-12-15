@@ -8,6 +8,10 @@ couldn't be migrated would be a major version.
 
 ## Unreleased
 
+- **Featured pages.** Only admins can pin or unpin pages in Featured. Existing pins
+  stay in place. Admins can remove one with **Stop featuring** in the page menu,
+  **Select → Unfeature** on the home page or `html-server unpin NAME`. Everyone
+  signed in can still use **Pin for me**.
 - **Single sign-on.** [Failed sign-ins](guide/sso.md#troubleshooting-failed-sign-ins) now
   have a request ID and a JSON log entry identifying the failed step without recording
   credentials or personal details. The Cloudflare configuration also redacts query

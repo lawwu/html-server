@@ -7,7 +7,7 @@ stores only its hash.
 | --- | --- |
 | Anyone (no token) | Browse, search and read public pages, their history and their comments |
 | User | Upload pages, then change, trash or delete **their own**; comment; rotate their own token. Create [teams](teams.md) where team creation is open and delete teams they maintain. Add versions to their teams' pages and read team-only pages. Under open editing, also add versions to anyone's public pages |
-| Admin | Everything a user can, plus create, list and delete users and reset their tokens, and delete any team and change its members (with `config teams admin`, only admins make teams). An admin can read every team's own pages, in the team or not, but not edit them, and can't read anyone's private pages |
+| Admin | Everything a user can, plus feature and unfeature pages, create, list and delete users and reset their tokens, and delete any team and change its members (with `config teams admin`, only admins make teams). An admin can read every team's own pages, in the team or not, but not edit them, and can't read anyone's private pages |
 | Claims-only | Make [claim links](#tokens-from-a-github-workflow) for new and ordinary users, and replace its own token. Nothing else: no pages, no reading, no user management, and no links for admins or other claims-only users. For CI: `create-user ci-bot --claims-only`, or `"claims_only": true` |
 | Shell access to the server | `html-server create-user NAME [--admin]` and `reset-token NAME`, with no token needed: how the first admin is made, and how a lost admin token is recovered |
 
@@ -143,10 +143,10 @@ What happens:
 
 For local testing, make a separate app with the callback `http://localhost:8765/api/claim/callback`.
 
-Admin is a user-management role only: admins can't edit, delete or see other people's
-private pages. A new admin is made by an existing admin (`"admin": true` when creating) or
-from the shell. There's no admin UI and no way yet to promote an existing user; user
-management goes through the API.
+Admins can feature pages they can read. They can't edit, delete or see other people's
+private pages. An existing admin can create another admin through the API
+(`"admin": true` when creating a user). You can also create one from the shell.
+There's no way yet to promote an existing user.
 
 **Usernames: handles or emails, per deployment.** By default usernames are short handles
 (`alice`). For a deployment where they should be email addresses, run

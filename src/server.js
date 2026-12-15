@@ -158,8 +158,8 @@ export const ROUTES = [
   ['POST', '/api/tags', 'tagPages', 'token',
     'Tag many pages at once: body `{"pages": ["a.html", "b"], "add": ["trips"], "remove": ["draft"]}`.'
     + ' Each page needs edit rights; the result reports each page\'s tags or its error'],
-  ['POST', `/api/artifacts/${SLUG}/pin`, 'pin', 'owner or admin', 'Feature a page: pin it to the top of the home page'],
-  ['DELETE', `/api/artifacts/${SLUG}/pin`, 'unpin', 'owner or admin', 'Unpin a featured page'],
+  ['POST', `/api/artifacts/${SLUG}/pin`, 'pin', 'admin', 'Pin a page to the Featured section of the home page'],
+  ['DELETE', `/api/artifacts/${SLUG}/pin`, 'unpin', 'admin', 'Unpin a featured page'],
   ['POST', `/api/artifacts/${SLUG}/my-pin`, 'pinMine', 'token', 'Pin a page you may read for yourself: only you see your pins (`pinned` in `/api/recent`, `pinned_by_you` on a page)'],
   ['DELETE', `/api/artifacts/${SLUG}/my-pin`, 'unpinMine', 'token', 'Remove your own pin'],
   ['POST', `/api/artifacts/${SLUG}/heart`, 'heart', 'token', 'Give a page you may read a heart, one each: answers `{slug, hearts, hearted_by_you}`. A page says how many it has (`hearts`), never who gave them'],
@@ -881,8 +881,8 @@ const handlers = {
     };
     c.json(200, { results: c.store.tagPages(u.id, list(pages ?? [], 'pages'), { add: list(add, 'add'), remove: list(remove, 'remove') }) });
   },
-  pin(c, { slug }) { c.json(200, c.store.pin(c.user(), slug, true)); },
-  unpin(c, { slug }) { c.json(200, c.store.pin(c.user(), slug, false)); },
+  pin(c, { slug }) { c.json(200, c.store.pin(c.user({ admin: true }), slug, true)); },
+  unpin(c, { slug }) { c.json(200, c.store.pin(c.user({ admin: true }), slug, false)); },
   describe(c, { slug }) { c.json(200, c.store.describe(slug, c.viewerId(), { summary: c.query.get('summary') === '1' })); },
   raw(c, { slug, n }) {
     const body = c.store.versionHtml(slug, Number(n), c.viewerId());

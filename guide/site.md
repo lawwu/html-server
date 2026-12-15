@@ -107,11 +107,13 @@ menu (the title in the page bar) and **Pin for me**. Your pins show in your menu
 **Pinned by you** list above the cards on the home page, and on Recent pages. Nobody else
 sees them. Over HTTP: `POST` or `DELETE /api/artifacts/<name>/my-pin`.
 
-**Featured pages** are pinned to the top for everyone: their own section on the home page, first in
-`html-server ls` (marked `[featured]`) and in lists over the API, in the order they were
-pinned. Pin with `html-server pin NAME` (`unpin` to undo), or press **Select** on the home
-page, tick pages and press **Feature** (**Unfeature** to undo). A page's owner or an admin
-can pin it.
+**Featured pages** appear at the top of the home page for everyone who can read them.
+They come first in `html-server ls` (marked `[featured]`) and API lists, in pin order.
+Only admins can pin or unpin pages here. From the page bar, open the title menu and
+choose **Feature** or **Stop featuring**. To change several pages, press **Select** on
+the home page, tick the pages, then press **Feature** or **Unfeature**. The CLI commands
+are `html-server pin NAME` and `html-server unpin NAME`. Unpinning leaves the page,
+its history and readers' personal pins intact.
 
 **Categories** sort pages into a short list the site keeps. An admin lists them, each with
 a line saying what belongs in it; that line is what a person or an agent chooses by.
