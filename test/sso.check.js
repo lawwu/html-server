@@ -53,6 +53,28 @@ after(async () => {
   rmSync(home, { recursive: true, force: true });
 });
 
+test('SSO in Chromium: two tabs can return from the provider in reverse order', async (t) => {
+  const context = await browser.newContext();
+  t.after(() => context.close());
+  idp.st.next = { sub: 'two-tabs', email: 'two-tabs@example.com' };
+  const tabs = [];
+  for (const next of ['/stats', '/account']) {
+    const page = await context.newPage();
+    // Pause before the provider. The request shares the browser's real cookie jar.
+    const login = await page.request.get(`${base}/api/oidc/login?next=${next}`, { maxRedirects: 0 });
+    assert.equal(login.status(), 302);
+    tabs.push({ page, next, url: login.headers().location });
+  }
+  const pending = async () => (await context.cookies(`${base}/api/oidc/callback`)).filter((c) => c.name.startsWith('html_server_oidc'));
+  assert.equal((await pending()).length, 2);
+  assert.ok((await pending()).every((c) => c.httpOnly && c.sameSite === 'Lax' && c.path === '/api/oidc'));
+  for (const [i, tab] of tabs.reverse().entries()) {
+    assert.equal((await tab.page.goto(tab.url)).status(), 200);
+    assert.equal(tab.page.url(), base + tab.next);
+    assert.equal((await pending()).length, 1 - i);
+  }
+});
+
 test('SSO in Chromium: sign in, upload without a token, and an uploaded page gets nothing of the session', async () => {
   const context = await browser.newContext();
   const page = await context.newPage();
