@@ -4,17 +4,19 @@
 version: 'v0.0.3'
 workflows:
     '.github/workflows/actions.yml':
-        - 'lawwu/actions@v1.1.0'
+        - 'lawwu/actions@verify-actions-lock/v1.0.0'
+        - 'lawwu/actions@zizmor/v1.0.0'
     '.github/workflows/dependabot-merge.yml': []
     '.github/workflows/docker.yml': []
     '.github/workflows/latest.yml': []
     '.github/workflows/pages.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/upload-pages-artifact@v5.0.0'
-        - 'lawwu/actions@v1.1.0'
+        - 'lawwu/actions@deploy-pages/v1.0.0'
+        - 'lawwu/actions@npm-ci/v1.0.0'
     '.github/workflows/test.yml':
         - 'actions/checkout@v7.0.1'
-        - 'lawwu/actions@v1.1.0'
+        - 'lawwu/actions@npm-ci/v1.0.0'
 dependencies:
     'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1':
         ref: 'v7.0.1'
@@ -58,16 +60,35 @@ dependencies:
         commit: 'sha1-33d7b85da1a04171e211befe2c739303b9a4c066'
         owner_id: 9919
         repo_id: 259445878
-    'lawwu/actions@v1.1.0':
-        ref: 'v1.1.0'
-        commit: 'sha1-cb8f5ac82485c710a5a5efad0c0f09a7964a712e'
+    'lawwu/actions@deploy-pages/v1.0.0':
+        ref: 'deploy-pages/v1.0.0'
+        commit: 'sha1-59173ae257e522d98b2ef8600bc75237e4fa1875'
+        owner_id: 9869041
+        repo_id: 1497499642
+        uses:
+            - 'actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d'
+            - 'actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346'
+    'lawwu/actions@npm-ci/v1.0.0':
+        ref: 'npm-ci/v1.0.0'
+        commit: 'sha1-d038bf4e386986c4b9fb6b2b9b52d5c0280481ea'
+        owner_id: 9869041
+        repo_id: 1497499642
+        uses:
+            - 'actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce'
+    'lawwu/actions@verify-actions-lock/v1.0.0':
+        ref: 'verify-actions-lock/v1.0.0'
+        commit: 'sha1-8d7b4e7a5dc318a0ce84c52d949dd7606fe9fa13'
         owner_id: 9869041
         repo_id: 1497499642
         uses:
             - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
-            - 'actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d'
-            - 'actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346'
-            - 'actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce'
+    'lawwu/actions@zizmor/v1.0.0':
+        ref: 'zizmor/v1.0.0'
+        commit: 'sha1-82d5dd4229f5a920e8a6c21c27af3bdbe8afb250'
+        owner_id: 9869041
+        repo_id: 1497499642
+        uses:
+            - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
             - 'zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1'
     'zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1':
         ref: 'v0.9.2'

@@ -20,7 +20,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: lawwu/actions/npm-ci@v1.1.0
+      - uses: lawwu/actions/npm-ci@npm-ci/v1.0.0
         with:
           node-version: '24'
           cache: 'true'
@@ -53,7 +53,7 @@ jobs:
           persist-credentials: false
       - name: Native-driver prerequisites (libpq and a C toolchain, for pg-native)
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libpq-dev build-essential python3
-      - uses: lawwu/actions/npm-ci@v1.1.0
+      - uses: lawwu/actions/npm-ci@npm-ci/v1.0.0
         with:
           node-version: '24'
           cache: 'true'
@@ -81,7 +81,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: lawwu/actions/npm-ci@v1.1.0
+      - uses: lawwu/actions/npm-ci@npm-ci/v1.0.0
         with:
           node-version: '24'
           cache: 'true'
