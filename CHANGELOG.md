@@ -8,16 +8,23 @@ couldn't be migrated would be a major version.
 
 ## Unreleased
 
-- **Featured pages.** Only admins can pin or unpin pages in Featured. Existing pins
-  stay in place. Admins can remove one with **Stop featuring** in the page menu,
+## 0.31.0 (2026-12-15)
+
+- **Only admins can feature or unfeature pages.** This includes pages you own.
+  Scripts that send `POST` or `DELETE` to `/api/artifacts/<name>/pin` with a
+  non-admin token now receive HTTP 403. Existing pins stay in place.
+  Admins can remove one with **Stop featuring** in the page menu,
   **Select → Unfeature** on the home page or `html-server unpin NAME`. Everyone
   signed in can still use **Pin for me**.
-- **Single sign-on.** [Failed sign-ins](guide/sso.md#troubleshooting-failed-sign-ins) now
-  have a request ID and a JSON log entry identifying the failed step without recording
-  credentials or personal details. The Cloudflare configuration also redacts query
-  strings. Two pending sign-ins can finish in either order. Custom scopes retain
+- **Diagnose [failed sign-ins](guide/sso.md#troubleshooting-failed-sign-ins).** Match
+  the first failed response's `X-Request-ID` to the `oidc_sign_in_failed` JSON event.
+  It identifies the failed step without recording credentials or personal details.
+  The supplied Cloudflare configuration also redacts query strings.
+- **Sign in from two tabs.** When a second tab starts signing in while the first
+  sign-in cookie is present, either tab can finish first. The callback checks that
+  the destination from the temporary cookie is still local.
+- **OIDC provider compatibility.** Custom scopes retain
   `openid`, Basic-only providers work, and reloading settings picks up a rotated secret.
-  The callback checks that the destination from the temporary cookie is still local.
 
 ## 0.30.0 (2026-12-12)
 
