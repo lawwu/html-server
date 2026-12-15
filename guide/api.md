@@ -45,7 +45,9 @@ that says `did you mean 'trip-plan.html'?`, and uploading a new `trip-plan` whil
 | Make private or public | `curl -X POST -H "$H" "$A/api/artifacts/trip-plan.html/visibility?to=private"` |
 | Share a private page | send the owner-only `share_url` (`/v/<random id>`); `?v=n` works there too |
 | Revoke a share link | `curl -X POST -H "$H" $A/api/artifacts/trip-plan.html/share` returns a replacement; the old link stops working |
-| Tag or feature | `POST /api/tags` with `{"pages": [...], "add": [...], "remove": [...]}` · `POST /api/artifacts/<name>/pin` |
+| Tag | `POST /api/tags` with `{"pages": [...], "add": [...], "remove": [...]}` |
+| Feature or unfeature (admin) | `POST /api/artifacts/<name>/pin` to pin a page · `DELETE /api/artifacts/<name>/pin` to unpin it |
+| Pin or unpin for yourself | `POST /api/artifacts/<name>/my-pin` · `DELETE /api/artifacts/<name>/my-pin` |
 | Images and PDFs for notes | `curl -T diagram.png -H "$H" $A/api/assets/` · served at `/assets/diagram.png` to those who may see it · yours: `curl -H "$H" $A/api/assets` |
 | Comments | `curl $A/api/artifacts/trip-plan.html/comments` · waiting on your pages: `curl -H "$H" $A/api/comments` · add: `curl -X POST -H "$H" -d '{"body":"..."}' $A/api/artifacts/trip-plan.html/comments` |
 | Page views (owner) | `curl -H "$H" $A/api/artifacts/trip-plan.html/views` |

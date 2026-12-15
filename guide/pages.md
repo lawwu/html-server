@@ -138,9 +138,10 @@ adds: a card can't open windows, show alerts or send the gallery's tab elsewhere
 a menu: when it was last edited and which version is on show, **Copy link** (a private page's
 owner gets its share link), **Download**, **Open in site** (the frame), **Page alone**
 (`?raw=1`: the page with nothing of the site's, as a share link, an embed and curl get it) and
-**History**. The page's owner, signed in, also gets **Feature**, **Rename or move…** and
-**Move to trash**, and anyone signed in gets **Duplicate…**: a private copy of their own to
-change, starting at v1 (`html-server cp FROM TO`, or `duplicate_page` over MCP). **Comments**
+**History**. Admins get **Feature** or **Stop featuring**. The page's owner gets
+**Rename or move…** and **Move to trash**. Anyone signed in can choose **Pin for me**
+to add a personal pin. **Duplicate…** makes a private copy starting at v1 for any
+signed-in reader (`html-server cp FROM TO`, or `duplicate_page` over MCP). **Comments**
 opens that version's comments beside the page, to read, add, reply to and resolve without
 leaving it; sign in there with a token, as on the review page. An old version says "v2 of 6 ·
 see current" in the bar. The bar is the site's own page and the page under it stays

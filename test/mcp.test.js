@@ -128,7 +128,11 @@ test('tags, comments, featuring, listing; errors come back as tool results', asy
   assert.deepEqual(data(await call('list_pages', { tag: 'meetings' })).map((p) => p.name), ['notes.html']);
   assert.equal(data(await call('add_comment', { name: 'notes.html', body: 'add the agenda' })).posted, true);
   assert.equal(data(await call('list_comments', { name: 'notes.html' }))[0].body, 'add the agenda');
-  assert.equal(data(await call('feature_page', { name: 'notes.html', featured: true })).featured, true);
+  for (const featured of [true, false]) {
+    const denied = await call('feature_page', { name: 'notes.html', featured });
+    assert.equal(denied.isError, true);
+    assert.match(denied.content[0].text, /admin only/);
+  }
   assert.equal(data(await call('server_info', {})).signed_in_as, 'agent');
   const missing = await call('get_page', { name: 'nope' });
   assert.equal(missing.isError, true);

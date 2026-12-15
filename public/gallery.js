@@ -230,14 +230,19 @@ if (sortSel && !url.get('sort')) {
 }
 
 // --- select mode: tag, untag, feature or unfeature many pages at once ---------------
-// Uses the same saved sign-in as the review page (this site's localStorage only).
+// Use the current browser session or saved token, just like the review page.
 const selectBtn = document.getElementById('select');
 const bulk = document.getElementById('bulk');
 if (selectBtn && bulk) {
   const picked = new Set();
   const msg = document.getElementById('bulk-msg');
   const tagBox = document.getElementById('bulk-tag');
+  const signIn = document.getElementById('bulk-signin');
+  const tokenInput = signIn.querySelector('input');
   const auth = browserSignIn();
+  const roleRead = latestRequest();
+  const pinButtons = bulk.querySelectorAll('[data-act="pin"], [data-act="unpin"]');
+  const showPinButtons = (show) => { for (const button of pinButtons) button.hidden = !show; };
   const writing = singleAction((pending) => {
     bulk.setAttribute('aria-busy', String(pending));
     bulk.querySelectorAll('button, input').forEach((el) => { el.disabled = pending; });
@@ -258,7 +263,8 @@ if (selectBtn && bulk) {
     document.body.classList.toggle('selecting', on);
     bulk.hidden = !on;
     selectBtn.textContent = on ? 'Selecting…' : 'Select';
-    if (!on) { picked.clear(); say(''); }
+    if (!on) { picked.clear(); say(''); signIn.reset(); }
+    refreshActions();
     sync();
   };
   selectBtn.addEventListener('click', () => setSelecting(!document.body.classList.contains('selecting')));
@@ -271,6 +277,25 @@ if (selectBtn && bulk) {
   });
   new MutationObserver(sync).observe(results, { childList: true, subtree: true });
 
+  // The top bar can use a cached name. Check the current role when Select opens
+  // or the credential changes, and leave pinning hidden until it's confirmed.
+  async function refreshActions() {
+    roleRead.cancel();
+    showPinButtons(false);
+    signIn.hidden = auth.signedIn;
+    if (bulk.hidden || !auth.signedIn) return;
+    const request = roleRead.start();
+    try {
+      const r = await auth.request('/api/me', { signal: request.signal });
+      const me = r.ok ? await r.json() : null;
+      if (!request.current) return;
+      if (r.status === 401) return askToken();
+      showPinButtons(me?.is_admin === true);
+    } catch { /* other actions still work if the role check fails */ }
+    finally { request.finish(); }
+  }
+  auth.subscribe(refreshActions);
+
   async function call(method, path, body) {
     const r = await auth.request(path, {
       method, body: body && JSON.stringify(body),
@@ -282,18 +307,20 @@ if (selectBtn && bulk) {
   }
 
   function askToken() {
-    say('');
-    const wrap = document.createElement('span');
-    wrap.className = 'bulk-msg';
-    wrap.innerHTML = 'Sign in to change pages: <input type="password" placeholder="paste your token" aria-label="Token"> <button type="button">Save</button>';
-    msg.replaceChildren(wrap);
-    const [input, save] = [wrap.querySelector('input'), wrap.querySelector('button')];
-    input.focus();
-    save.onclick = () => {
-      auth.save(input.value);
-      say(auth.signedIn ? 'Signed in. Try again.' : '');
-    };
+    roleRead.cancel();
+    showPinButtons(false);
+    if (auth.session) return say('Your session expired. Reload to sign in again.', true);
+    signIn.hidden = false;
   }
+  signIn.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const token = tokenInput.value.trim();
+    if (!token || writing.pending) return;
+    signIn.reset();
+    say('');
+    if (token === auth.token) refreshActions();
+    else auth.save(token);
+  });
 
   bulk.addEventListener('click', async (e) => {
     const act = e.target.dataset?.act;
@@ -301,6 +328,7 @@ if (selectBtn && bulk) {
     if (act === 'done') return setSelecting(false);
     if (!picked.size) return say('Tick some pages first.', true);
     if (act === 'move') return openMove([...picked], () => location.reload());
+    if (!signIn.hidden) return tokenInput.focus();
     if (!auth.signedIn) return askToken();
     if ((act === 'add' || act === 'remove') && !tagBox.value.trim()) { tagBox.focus(); return say('Type a tag first.', true); }
     const pages = [...picked];
@@ -312,10 +340,11 @@ if (selectBtn && bulk) {
           const { results: out } = await call('POST', '/api/tags', { pages, [act]: [tag] });
           failures = out.filter((r) => r.error).map((r) => `${r.slug}: ${r.error}`);
           say(`${act === 'add' ? 'Tagged' : 'Untagged'} ${out.length - failures.length} of ${out.length}.`);
-        } else {
+        } else if (act === 'pin' || act === 'unpin') {
           for (const slug of pages) {
             try { await call(act === 'pin' ? 'POST' : 'DELETE', `/api/artifacts/${encodeURIComponent(slug)}/pin`); } catch (err) {
               if (err.status === 401) throw err;
+              if (err.status === 403) { showPinButtons(false); throw err; }
               failures.push(`${slug}: ${err.message}`);
             }
           }
