@@ -30,6 +30,32 @@ again. On [PostgreSQL](postgresql.md), back up with `pg_dump` instead.
 To roll back, reinstall the previous tag and restart. Older versions ignore columns they
 don't know about. Restore the backup only if the data itself went wrong.
 
+## Webhooks
+
+An admin can have the server tell Slack, Discord, ntfy or any address when a page is
+published, commented on, or opened by a [limited link](managing-pages.md#limited-links):
+
+```sh
+html-server webhooks add https://hooks.slack.com/services/T000/B000/XXXX
+html-server webhooks add https://ntfy.sh/our-pages --events comment.added
+html-server webhooks add https://example.com/hook --all-pages --secret "$HOOK_SECRET"
+html-server webhooks                 # each, with how its last request was answered
+html-server webhooks test 1a2b3c4d
+html-server webhooks rm 1a2b3c4d
+```
+
+Each event is one POST, sent once, with a 5-second limit. A webhook that is down fails
+nothing. Slack and Discord addresses get their own `{text}` / `{content}` message, ntfy gets
+one line of text, and any other address gets the whole event as JSON: `event`
+(`page.published`, `comment.added`, `link.opened`), `at`, `page` (`name`, `title`, `url`,
+`visibility`, `owner`), `version`, `url`, `text`, and `by`, `note`, `comment` or `link` as
+fits. `--format` picks one. **A webhook hears only of public pages** unless it was added with
+`--all-pages`: a channel shouldn't learn a private page's title because the site has a
+webhook. With `--secret`, each request carries `X-HTML-Server-Signature: sha256=<HMAC-SHA256
+of the body>`. Links in events use `HTML_SERVER_PUBLIC_URL` when set, else the address the
+server was last reached at. Over HTTP: `GET`/`POST /api/webhooks`,
+`DELETE /api/webhooks/<id>`, `POST /api/webhooks/<id>/test`.
+
 ## Behind a reverse proxy
 
 Most deployments sit behind something that terminates HTTPS: nginx, Caddy, a cloud load

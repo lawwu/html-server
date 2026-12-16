@@ -30,7 +30,13 @@ async function call(slug, { op, scope = 'mine', key, value, ifRev, items }) {
   if (['get', 'delete'].includes(op) && (typeof key !== 'string' || !key.length)) throw new Error('give a key');
   const q = new URLSearchParams({ scope });
   if (key != null) q.set('key', String(key));
-  if (op === 'viewer') { const me = await auth.identity().catch(() => null); return me ? { name: me.name } : null; }
+  if (op === 'viewer') {
+    const me = await auth.identity().catch(() => null);
+    if (!me) return null;
+    // Owner and editor as the API says for this reader; the page never learns their id or token.
+    const page = await send(`/api/artifacts/${encodeURIComponent(slug)}?summary=1`).catch(() => null);
+    return { name: me.name, owner: !!page && page.owner === me.name, editor: !!page?.can_edit };
+  }
   if (op === 'snapshot') return send(`${path}?scope=shared&snapshot=1`);
   if (op === 'list') return (await send(`${path}?${q}`)).items;
   // One key: its item in 'mine' and 'shared' (null if unset); in 'each', every reader's.

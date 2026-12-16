@@ -15,7 +15,7 @@ import { bundleMime, decodeBundle, typedFiles } from './bundle.js';
 import { ACTIVE, TRASHED } from './lifecycle.js';
 import { cliPackage } from './package.js';
 import { SESSION_COOKIE, clearLoginCookie, clearSessionCookie, finishLogin, logoutUrl, sessionCookie, startLogin } from './sso.js';
-import { VIEWS, aboutMarkdown, accountPage, claimPage, claimProblemPage, claimedPage, countLabel, docsMarkdown, editPage, galleryPage, markdownPage, pagerNav, personSection, recentPage, resultsBody, reviewPage, statsPage, trashPage, usageSection } from './pages.js';
+import { VIEWS, aboutMarkdown, accountPage, claimPage, claimProblemPage, claimedPage, sharedLinkPage, countLabel, docsMarkdown, editPage, galleryPage, markdownPage, pagerNav, personSection, recentPage, resultsBody, reviewPage, statsPage, trashPage, usageSection } from './pages.js';
 import { exampleCategories, findExamples } from './examples.js';
 import { encodePath, pageUrl, parentPath, validatePath } from './paths.js';
 import { Store } from './store.js';
@@ -26,6 +26,8 @@ import { RateLimiter, clientAddress } from './rate-limit.js';
 import { attachRooms, roomHub } from './rooms.js';
 import { SearchLog } from './search-log.js';
 import { vendorFile } from './vendor.js';
+import { Webhooks, webhook, webhookInfo } from './webhooks.js';
+import { wantsMarkdown, pageMarkdown, llmsTxt } from './markdown-form.js';
 import { buildTypePage, renderTemplate, typeDefinition, typeInfo, typeNamed, typedContent, types } from './types.js';
 
 const FILE = '(?<slug>[\\p{L}\\p{N}][\\p{L}\\p{N}\\p{M}_.-]*)'; // a page or asset name (see SLUG_RE)
@@ -117,6 +119,7 @@ export const ROUTES = [
   // Asked for by browsers and crawlers on every visit: answered straight away, never a page lookup.
   ['GET', '/favicon\\.ico', 'favicon', 'anyone', null],
   ['GET', '/robots\\.txt', 'notFound', 'anyone', null],
+  ['GET', '/llms\\.txt', 'llmsTxt', 'anyone*', 'The site\'s index for agents ([llmstxt.org](https://llmstxt.org)): the pages you may read, newest first, each linked as Markdown, and where the API is'],
   ['GET', `/pages/${SLUG}`, 'render', 'anyone*',
     'The page itself, e.g. `/pages/trip-plan` or `/pages/trip-plan.html` (`.html` optional). `?v=n` for an old version.'
     + ' A note always renders in the site layout; an HTML page in a browser tab is shown on its own under the page bar (`?bar=1` asks for that),'
@@ -124,7 +127,8 @@ export const ROUTES = [
     + ' as other clients get it. `?embed=1`: the page as the frame shows it, sized to fit'],
   ['GET', `/${SLUG}`, 'render', 'anyone*', 'Short alias for `/pages/<slug>`, e.g. `/trip-plan.html`'],
   ['GET', '/v/(?<share>[\\w-]+)', 'renderShare', 'anyone with the link',
-    'A page by its `share_url`; works for private pages. `?v=n` for an old version'],
+    'A page by its `share_url`, or by a limited link (`/api/artifacts/<name>/links`); works for private pages. `?v=n` for an old version'],
+  ['POST', '/v/(?<share>[\\w-]+)', 'openShare', 'anyone with the link', null],
   ['GET', `/review/${SLUG}`, 'review', 'anyone*',
     'Review page in a browser: the page with its comments underneath, a version picker, changes and restore. `?edit=1`: edit a Markdown note beside its preview and save it as a new version'],
   ['GET', `/history/${SLUG}`, 'history', 'anyone*',
@@ -153,6 +157,13 @@ export const ROUTES = [
   ['GET', '/api/categories', 'categories', 'anyone', 'Categories, with counts: the site\'s own list first (`listed`, each with its `description`), then every other tag in use, as `{category, count}`'],
   ['PUT', '/api/categories', 'setCategories', 'admin', 'Set the site\'s list of categories: `{"categories": [{"name", "description"}]}`, in the order to show them. A description says what belongs there: it is what people and agents choose by'],
   ['PUT', `/api/artifacts/${SLUG}/category`, 'setCategory', 'whoever may edit it', 'Put a page in one of the site\'s categories: `{"category": "name"}`, or `""` for none. A page has one at most; its other tags stay'],
+  ['GET', '/api/webhooks', 'webhooks', 'admin', 'The site\'s webhooks: `id`, `url`, `events`, `scope`, `format`, `signed`, and `last` (when one was last sent and how it was answered, since the server started)'],
+  ['POST', '/api/webhooks', 'addWebhook', 'admin',
+    'Add a webhook: `{"url": "https://..."}`, told by POST when something happens. `"events"`: any of `page.published`, `comment.added`, `link.opened` (default: all).'
+    + ' `"scope"`: `public` (default: only what happens to public pages) or `all`. `"format"`: `json` (the whole event), `slack`, `discord` or `text` (one line and a link; chosen from the address for Slack, Discord and ntfy.sh).'
+    + ' `"secret"`: each request is then signed, `X-HTML-Server-Signature: sha256=<HMAC of the body>`. Up to 20'],
+  ['DELETE', '/api/webhooks/(?<id>[0-9a-f]{8})', 'deleteWebhook', 'admin', 'Remove a webhook'],
+  ['POST', '/api/webhooks/(?<id>[0-9a-f]{8})/test', 'testWebhook', 'admin', 'Send a test event to a webhook and report how it was answered: `{status, error}`'],
   ['GET', '/api/tags', 'tags', 'anyone*', 'Tags in use on pages you can see, with counts'],
   ['POST', '/api/tags', 'tagPages', 'token',
     'Tag many pages at once: body `{"pages": ["a.html", "b"], "add": ["trips"], "remove": ["draft"]}`.'
@@ -185,13 +196,19 @@ export const ROUTES = [
     '`?to=public`, `?to=team` (only its team reads it; `&team=NAME` gives it one of yours first) or `?to=private`. When fewer people may read a page than before, its old share link stops working'],
   ['POST', `/api/artifacts/${SLUG}/team`, 'pageTeam', 'owner',
     'Give a page to a team you are in: `?to=NAME`, so its members add versions to it; `?to=` (empty) takes it back. A page only its team could read becomes private when it loses its team'],
-  ['POST', `/api/artifacts/${SLUG}/share`, 'rotateShare', 'owner', 'Revoke the old share link and return a new owner-only share_url'],
+  ['POST', `/api/artifacts/${SLUG}/share`, 'rotateShare', 'owner', 'Revoke the old share link and return a new owner-only share_url. The page\'s limited links end with it'],
+  ['GET', `/api/artifacts/${SLUG}/links`, 'shareLinks', 'owner', 'The page\'s limited links, newest first: `id`, `url`, `expires_at`, `max_views`, `views`, `has_password`, `version`, `note`, and `active` (false once it ran out)'],
+  ['POST', `/api/artifacts/${SLUG}/links`, 'createShareLink', 'owner',
+    'Make a limited link, which opens the page like its share link until it runs out: body `{"expires_in": "7d"}` (or seconds; at most a year), `"max_views": n`, `"password": "..."` (asked before the page is shown; link previews are refused),'
+    + ' `"version": n` (that version only), `"note": "who it is for"`. At least one limit. Up to 50 a page'],
+  ['DELETE', '/api/links/(?<id>\\d+)', 'revokeShareLink', 'owner', 'Revoke a limited link'],
   ['DELETE', `/api/artifacts/${SLUG}`, 'delete', 'owner',
     'Move to trash. `?purge=1` deletes permanently, and only works on something already trashed'],
   ['POST', `/api/artifacts/${SLUG}/restore`, 'restore', 'owner', 'Take out of the trash. Optional `?trashed_at=` must match the trashed page’s `updated_at`'],
   ['GET', `/api/artifacts/${SLUG}/comments`, 'comments', 'anyone*', 'Comments, oldest first. `?version=n` for one version. `can_change` marks comments the viewer can resolve or delete, and replies they can delete'],
   ['POST', `/api/artifacts/${SLUG}/comments`, 'addComment', 'token',
-    'Comment: body `{"body": "..."}`, optionally `"version": n` (default latest) or `"parent": id` to reply'],
+    'Comment: body `{"body": "..."}`, optionally `"version": n` (default latest) or `"parent": id` to reply.'
+    + ' `"quote": "text from the page"` says which words the comment is about (or `"anchor": {"quote", "prefix", "suffix"}`, with the text on either side when the words appear more than once); the page shows it there'],
   ['GET', '/api/comments', 'openComments', 'token',
     'The comments waiting on you: open (unresolved) comments on your own pages, newest first, each with its replies, the version it was made on and'
     + ' whether the page has moved on since (`stale`). `?page=` for one page you may edit; `?since=` (seconds, or a date) for those made after'],
@@ -360,14 +377,14 @@ class Ctx {
   text(body) { this.send(200, 'text/plain; charset=utf-8', body); }
 
   /** Adapt a complete delivery result to HTTP; only trusted site pages get SSO identity. */
-  deliver(kind, key) {
+  deliver(kind, key, extra = {}) {
     const cookie = this.req.headers.cookie || '';
     const delivery = new PageDelivery(this.store, {
       origin: this.origin(), query: this.url.search, document: this.req.headers['sec-fetch-dest'] === 'document',
       fromSite: this.req.headers['sec-fetch-site'] === 'same-origin',
       viewer: () => this.viewerId(), visit: this.visit(), sso: !!sso(),
       theme: cookie.match(/(?:^|;\s*)theme=(dark|light)/)?.[1],
-      sidebar: cookie.match(/(?:^|;\s*)sidebar=(hidden)(?:;|$)/)?.[1],
+      sidebar: cookie.match(/(?:^|;\s*)sidebar=(hidden)(?:;|$)/)?.[1], ...extra,
     });
     const result = delivery[kind](key);
     // A page opened in a tab goes first in this browser's recently viewed (see recentViews).
@@ -377,6 +394,14 @@ class Ctx {
       Location: asciiLocation(result.location), ...(result.noStore ? { 'Cache-Control': 'no-store' } : {}),
     });
     const headers = { 'Content-Security-Policy': result.preview ? PREVIEW_CSP : this.csp, 'X-Content-Type-Options': 'nosniff', ...seen };
+    if (kind === 'named' || kind === 'shared') {
+      // The same address answers with Markdown when that is asked for (pageAsMarkdown): say so, and where.
+      headers.Vary = 'Accept-Encoding, Accept';
+      const md = new URL(this.url);
+      md.searchParams.set('format', 'md');
+      for (const k of ['bar', 'frame', 'embed', 'raw', 'preview']) md.searchParams.delete(k);
+      headers.Link = `<${asciiLocation(md.pathname + md.search)}>; rel="alternate"; type="text/markdown"`;
+    }
     if (result.preview) {
       // A page of cards asks for every preview again on each visit. The browser may keep
       // one, but asks each time whether it still stands (no-cache), so who may read the
@@ -489,6 +514,9 @@ class Ctx {
     };
   }
 
+  /** Markdown asked for, not the page: `?format=md` or an Accept header preferring text/markdown (src/markdown-form.js). */
+  wantsMarkdown() { return wantsMarkdown(this.query, this.req.headers.accept); }
+
   int(name) {
     const v = this.query.get(name);
     if (v == null || v === '') return null;
@@ -580,6 +608,67 @@ class Ctx {
     const forwarded = String(this.req.headers['x-forwarded-for'] || '').split(',')[0].trim();
     return [forwarded || this.req.socket.remoteAddress, this.req.headers['user-agent'] || ''];
   }
+}
+
+// Each store's webhooks (src/webhooks.js): told of what the store says happened. Exported for the tests.
+const webhookSenders = new WeakMap();
+export function webhooksFor(store) {
+  if (!webhookSenders.has(store)) {
+    const hooks = new Webhooks(store, { origin: () => publicOrigin() ?? hooks.seen ?? '' });
+    webhookSenders.set(store, hooks);
+    store.notify = (events) => hooks.handle(events);
+  }
+  return webhookSenders.get(store);
+}
+function adminOnly(c) {
+  const u = c.user();
+  if (!u.is_admin) throw new ApiError(403, 'only an admin sets the site\'s webhooks');
+  return u;
+}
+
+// A page as Markdown, for agents (src/markdown-form.js): by its name, or by a share link (`share`).
+// Who may read it is asked as for the page itself; it counts as a visit like any other.
+const LLMS_TXT_PAGES = 500;
+function pageAsMarkdown(c, slug, share) {
+  const n = c.int('v'), viewer = (() => { try { return c.viewerId(); } catch (e) { if (share) return null; throw e; } })();
+  if (slug) {
+    const a = c.store.readable(slug, viewer), old = c.store.oldAddress(slug);
+    if (old?.artifact_id === a.id && a.state === ACTIVE) return c.send(302, 'text/plain', '', { Location: asciiLocation(pageUrl(a.slug) + c.url.search), 'Cache-Control': 'no-store' });
+  }
+  const r = share ? c.store.renderShare(share, n, c.visit(), viewer, { password: c.req.headers['x-share-password'] }) : c.store.render(slug, n, viewer, c.visit());
+  const url = c.origin() + (share ? `/v/${encodeURIComponent(share)}` : pageUrl(r.slug));
+  c.send(200, 'text/markdown; charset=utf-8', pageMarkdown(r.page, r.body, { url }), {
+    'X-Content-Type-Options': 'nosniff', Vary: 'Accept-Encoding, Accept', 'Cache-Control': 'private, no-cache',
+    'Content-Location': `${url}?format=md${n ? `&v=${n}` : ''}`, 'X-HTML-Server-Version': String(r.n),
+  });
+}
+
+// A limited link (/v/<token>): the page, or in a browser a page saying it ran out or asking its password.
+const GATE_HEADERS = { 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Robots-Tag': 'noindex' };
+function openShared(c, share, password) {
+  try { c.deliver('shared', share, { password }); } catch (e) {
+    const browser = /\btext\/html\b/.test(c.req.headers.accept || '');
+    if (!(e instanceof ApiError) || !browser || !(e.status === 410 || (e.status === 401 && e.password))) throw e;
+    const page = e.status === 410 ? sharedLinkPage({ title: 'This link no longer works', text: `${e.message[0].toUpperCase()}${e.message.slice(1)}. Ask whoever sent it for a new one.` })
+      : sharedLinkPage({ title: 'This page needs a password', text: 'Whoever sent you this link has the password.', password: true, error: password != null ? 'That password is not right.' : '' });
+    c.send(e.status, 'text/html; charset=utf-8', page, GATE_HEADERS);
+  }
+}
+/** A limited link's address in full, as its owner copies it. */
+const withOrigin = (c, link) => ({ ...link, url: c.origin() + link.url });
+/** "7d", "12h", "30m", "90s" or a number of seconds, as seconds. */
+function seconds(v) {
+  if (typeof v === 'number') return v;
+  const m = /^(\d+(?:\.\d+)?)\s*([smhdw])$/i.exec(String(v).trim());
+  if (!m) throw new ApiError(400, 'expires_in is a number of seconds, or a length of time like "30m", "12h" or "7d"');
+  return Number(m[1]) * { s: 1, m: 60, h: 3600, d: 86400, w: 604800 }[m[2].toLowerCase()];
+}
+// Password tries on limited links, per link and client.
+const LINK_PASSWORD_RATE = 10; // a minute
+const linkLimiters = new WeakMap();
+function linkLimiter(store) {
+  if (!linkLimiters.has(store)) linkLimiters.set(store, new RateLimiter());
+  return linkLimiters.get(store);
 }
 
 // Each store's count of searches per client (src/rate-limit.js): one server, one count.
@@ -723,8 +812,62 @@ const handlers = {
       'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store',
     });
   },
-  render(c, { slug }) { c.deliver('named', slug); },
-  renderShare(c, { share }) { c.deliver('shared', share); },
+  render(c, { slug }) {
+    if (c.wantsMarkdown()) return pageAsMarkdown(c, slug);
+    c.deliver('named', slug);
+  },
+  renderShare(c, { share }) {
+    if (c.wantsMarkdown()) return pageAsMarkdown(c, null, share);
+    openShared(c, share);
+  },
+  /** The site's index for agents (llmstxt.org): the pages this reader may read, as Markdown links. */
+  llmsTxt(c) {
+    const pages = c.store.list(c.viewerId(), { limit: LLMS_TXT_PAGES + 1, sort: 'updated', listed: true, snippets: 0 });
+    c.send(200, 'text/markdown; charset=utf-8', llmsTxt({ origin: c.origin(), pages: pages.slice(0, LLMS_TXT_PAGES).map((p) => ({ ...p, url: pageUrl(p.slug) })), more: pages.length > LLMS_TXT_PAGES }),
+      { 'Cache-Control': 'private, no-cache', Vary: 'Authorization, Cookie' });
+  },
+  /** A limited link's password, from the form its page shows (pages.js sharedLinkPage). */
+  async openShare(c, { share }) {
+    const wait = linkLimiter(c.store).take(`${share} ${clientAddress(c.req)}`, LINK_PASSWORD_RATE);
+    if (wait) {
+      return c.send(429, 'text/html; charset=utf-8', sharedLinkPage({ title: 'Too many tries', text: `Wait ${wait} seconds, then try the password again.` }), { ...GATE_HEADERS, 'Retry-After': String(wait) });
+    }
+    const form = new URLSearchParams((await c.body()).toString('utf8').slice(0, 4096));
+    openShared(c, share, form.get('password') ?? '');
+  },
+  shareLinks(c, { slug }) { c.json(200, c.store.shareLinks(c.user().id, slug).map((l) => withOrigin(c, l))); },
+  async createShareLink(c, { slug }) {
+    const d = await c.jsonBody();
+    const expiresIn = d.expires_in ?? d.expires;
+    c.json(201, withOrigin(c, c.store.createShareLink(c.user().id, slug, {
+      expiresIn: expiresIn == null ? undefined : seconds(expiresIn), maxViews: d.max_views ?? undefined, password: d.password ?? undefined, version: d.version ?? undefined, note: d.note ?? '',
+    })));
+  },
+  webhooks(c) {
+    adminOnly(c);
+    const hooks = webhooksFor(c.store);
+    c.json(200, c.store.webhooks().map((h) => webhookInfo(h, hooks.last.get(h.id))));
+  },
+  async addWebhook(c) {
+    const u = adminOnly(c), list = c.store.webhooks();
+    const hook = webhook(await c.jsonBody(), list);
+    c.store.setWebhooks(u, [...list, hook]);
+    c.json(201, webhookInfo(hook));
+  },
+  deleteWebhook(c, { id }) {
+    const u = adminOnly(c), list = c.store.webhooks();
+    if (!list.some((h) => h.id === id)) throw new ApiError(404, 'no such webhook');
+    c.store.setWebhooks(u, list.filter((h) => h.id !== id));
+    c.json(200, { deleted: id });
+  },
+  async testWebhook(c, { id }) {
+    adminOnly(c);
+    const hook = c.store.webhooks().find((h) => h.id === id);
+    if (!hook) throw new ApiError(404, 'no such webhook');
+    const origin = c.origin();
+    c.json(200, await webhooksFor(c.store).deliver(hook, { event: 'test', at: new Date().toISOString(), url: origin, text: `A test from HTML Server at ${origin}: this webhook works` }));
+  },
+  revokeShareLink(c, { id }) { c.json(200, c.store.revokeShareLink(c.user().id, Number(id))); },
   // Always the shell: the script loads the page with the viewer's saved token, so
   // private pages work and missing ones show "not found" in place.
   review(c, { slug }) { c.html(c.query.get('edit') ? editPage(slug) : reviewPage(slug)); },
@@ -1214,7 +1357,7 @@ const handlers = {
     for (const k of ['version', 'parent']) {
       if (data[k] != null && !Number.isInteger(data[k])) throw new ApiError(400, 'version and parent must be numbers');
     }
-    c.json(201, c.store.addComment(u.id, slug, data.body, data.version, data.parent));
+    c.json(201, c.store.addComment(u.id, slug, data.body, data.version, data.parent, data.anchor ?? data.quote));
   },
   openComments(c) {
     const u = c.user();
@@ -1267,6 +1410,7 @@ export async function handleRequest(store, req, res, { csp = RENDER_CSP, accessL
     }
     const c = new Ctx(store, req, res, url, csp);
     c.head = req.method === 'HEAD';
+    webhooksFor(store).seen = c.requestOrigin(); // where the site is, for the links webhooks carry (unless a public address is set)
     try {
       let path = url.pathname;
       try { path = decodeURIComponent(path); } catch { throw new ApiError(400, 'bad URL encoding'); }

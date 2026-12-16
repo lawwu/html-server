@@ -10,13 +10,14 @@ import { ASSET_RE, pageHref, parseFrontmatter, publishedRoot, renderMarkdown, sa
 import { bundleInfo, concept, frontmatter } from './okf.js';
 import { encodePath, isPagePath, pageUrl, parentPath } from './paths.js';
 import { isNote, isNotebook, parseNotebook, renderNotebook } from './notebook.js';
-import { keepsData, keepsRoom, pageMeta, summary } from './store.js';
+import { asksViewer, keepsData, keepsRoom, pageMeta, summary } from './store.js';
 import { ApiError, decodeEntities, escapeHtml, extractText, metaContent } from './text.js';
 
 export class PageDelivery {
-  #store; #origin; #query; #document; #fromSite; #viewerId; #visit; #theme; #sidebar; #sso; #search;
+  #store; #origin; #query; #document; #fromSite; #viewerId; #visit; #theme; #sidebar; #sso; #search; #password; #via = null;
 
-  constructor(store, { origin, query = '', document = false, fromSite = false, viewer = null, visit = null, theme, sidebar, sso = false } = {}) {
+  constructor(store, { origin, query = '', document = false, fromSite = false, viewer = null, visit = null, theme, sidebar, sso = false, password } = {}) {
+    this.#password = password;
     this.#store = store;
     this.#origin = origin;
     this.#query = new URLSearchParams(query);
@@ -57,7 +58,9 @@ export class PageDelivery {
     // Viewer identity attributes visits only; the share itself authorizes access.
     let viewer = null;
     try { viewer = this.#viewer(); } catch { /* invalid credentials don't invalidate a share */ }
-    const r = this.#store.renderShare(share, this.#int('v'), this.#preview() ? null : this.#visit, viewer);
+    const r = this.#store.renderShare(share, this.#int('v'), this.#preview() ? null : this.#visit, viewer, { password: this.#password });
+    // Opened by a limited link: the page's files are asked for by that link, never by the page's own.
+    if (r.via) this.#via = { page: r.page.id, key: r.via };
     // A share link may be private, whose history requires signing in.
     return this.#opened(this.#artifact(this.#decorate(r, { current: `/v/${encodeURIComponent(share)}` })), r.page);
   }
@@ -95,6 +98,9 @@ export class PageDelivery {
     const [from, to, a, b] = this.#store.diff(slug, this.#viewer(), this.#int('from'), this.#int('to'), this.#query.get('of') || 'text');
     return this.#artifact(diffPage(from, to, a, b, { back: this.#query.get('back') ? `/history/${encodePath(slug)}` : null }));
   }
+
+  /** What a page's file links carry (?from=) so they load without a sign-in: its share id, or the limited link it was opened by. */
+  #from(page) { return this.#via?.page === page.id ? this.#via.key : page.share_id; }
 
   // Resolve only when needed: a standalone example needs no viewer, and malformed
   // page paths fail before authentication. HTTP remains responsible for credentials.
@@ -230,7 +236,7 @@ export class PageDelivery {
         const a = this.#store.asset(name);
         if (!a || !this.#store.canReadAsset(a, null, { via: page?.share_id })) return null;
         // With SSO a note's own requests carry no sign-in (it's sandboxed), so its files go by the page's link too.
-        const url = `/assets/${encodeURIComponent(a.name)}${page && (page.visibility !== 'public' || this.#sso) ? `?from=${encodeURIComponent(page.share_id)}` : ''}`;
+        const url = `/assets/${encodeURIComponent(a.name)}${page && (page.visibility !== 'public' || this.#sso) ? `?from=${encodeURIComponent(this.#from(page))}` : ''}`;
         const small = inline && a.mime.startsWith('image/') && a.size <= MAX_INLINE_BYTES;
         return { mime: a.mime, url, src: small ? `data:${a.mime};base64,${Buffer.from(a.data).toString('base64')}` : url };
       },
@@ -338,14 +344,14 @@ export class PageDelivery {
         if (doc) { body = doc; based = true; }
       }
       // A private page or a team's own, too: it's opened by its share link, in a tab that sends no token.
-      if (this.#sso || page.visibility !== 'public') body = withAssetLinks(body, page.share_id);
+      if (this.#sso || page.visibility !== 'public') body = withAssetLinks(body, this.#from(page));
     }
     // A page that keeps data gets the script it asks through, wherever it's shown (its own
     // scripts count on it). Only under the page bar or in the site's frame is there anyone
     // to ask: the trusted page around it (data-bridge.js).
     if (page && !note) {
-      const { data, room } = live(body);
-      if (data || room) body = withPageData(body, !this.#preview() && ['1', 'bar'].includes(this.#query.get('embed')), room);
+      const { data, room, viewerOnly } = live(body);
+      if (data || room) body = withPageData(body, !this.#preview() && ['1', 'bar'].includes(this.#query.get('embed')), room, viewerOnly);
     }
     if (this.#preview()) return body;
     if (this.#query.get('embed') === 'external') return based ? withInPageLinks(body) : body;
@@ -452,15 +458,18 @@ function withAssetLinks(doc, shareId) {
  * window.htmlServer.data for a page that keeps data (public/page-data.js). In the <head>, so
  * the page's own scripts find it there. `bridge`: is the page going into one of the site's frames?
  */
-function withPageData(doc, bridge, room = false) {
+function withPageData(doc, bridge, room = false, viewerOnly = false) {
   const code = PAGE_DATA_SCRIPT.replace(/<\/script/gi, '<\\/script');
-  return Buffer.from(inHead(doc.toString('utf8'), `<script data-html-server-data="${bridge ? 1 : 0}"${room ? ` data-html-server-room="${bridge ? 1 : 0}"` : ''}>${code}</script>`));
+  return Buffer.from(inHead(doc.toString('utf8'), `<script data-html-server-data="${bridge ? 1 : 0}"${room ? ` data-html-server-room="${bridge ? 1 : 0}"` : ''}${viewerOnly ? ' data-html-server-only="viewer"' : ''}>${code}</script>`));
 }
 
-/** What a page asks of the site around it: page data (`data`), its live room (`room`). The bridge serves both. */
+/**
+ * What a page asks of the site around it: page data (`data`), its live room (`room`), or only
+ * who is reading it (`viewerOnly`: <meta name="html-server-viewer">). The bridge serves all three.
+ */
 function live(source) {
-  const html = source.toString('utf8'), room = keepsRoom(html);
-  return { data: keepsData(html) || room, room };
+  const html = source.toString('utf8'), room = keepsRoom(html), kept = keepsData(html) || room;
+  return { data: kept || asksViewer(html), room, viewerOnly: !kept && asksViewer(html) };
 }
 
 /** Keep links to a place on the page (#section) on the page: public/in-page-links.js. */

@@ -3,6 +3,8 @@
 export const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 export const when = (t) => new Date(t * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
 
+const clip = (s, max = 160) => { s = String(s).replace(/\s+/g, ' ').trim(); return s.length > max ? `${s.slice(0, max - 1)}…` : s; };
+
 /** The server states permissions for each comment, including each reply. */
 export function commentCard(c, replies = [], signedIn = false) {
   const reply = signedIn && !c.parent;
@@ -13,6 +15,7 @@ export function commentCard(c, replies = [], signedIn = false) {
     change && `<button data-del="${c.id}">Delete</button>`,
   ].filter(Boolean).join('');
   return `<div id="comment-${c.id}" tabindex="-1" class="${c.parent ? 'r' : 'c'}${c.resolved_at ? ' done' : ''}"><div class="meta">${esc(c.author)} · ${when(c.created_at)}${c.resolved_at ? ' · resolved' : ''}</div>
+    ${c.anchor ? `<button type="button" class="quote" data-quote="${c.id}" data-q="${esc(c.anchor.quote)}" data-p="${esc(c.anchor.prefix ?? '')}" data-s="${esc(c.anchor.suffix ?? '')}" title="Show these words on the page"><span class="sr-only">Show on the page: </span><q>${esc(clip(c.anchor.quote))}</q></button>` : ''}
     <div class="b">${esc(c.body)}</div>${actions ? `<div class="acts">${actions}</div><div class="err" role="status"></div>` : ''}
     ${replies.map((r) => commentCard(r, [], signedIn)).join('')}
     ${reply ? `<form id="reply-${c.id}" data-replyform="${c.id}" hidden><textarea aria-label="Reply to ${esc(c.author)}" placeholder="Reply"></textarea><button>Reply</button></form>` : ''}</div>`;
@@ -37,11 +40,45 @@ export function commentList(all, signedIn) {
 }
 
 /** Both trusted comment surfaces use one draft per account, page, version and parent.
- * The server's opaque key follows moves. Guests and blocked storage use memory only. */
-export function commentForms(auth, api, act) {
+ * The server's opaque key follows moves. Guests and blocked storage use memory only.
+ * `frame`: the iframe the page is shown in, for comments on particular words: the page
+ * says what its reader selected (public/in-frame.js), the next new comment quotes it, and
+ * the page marks the words each comment points at. What the page sends is its own word
+ * for what was selected: text to show and store, never markup. */
+export function commentForms(auth, api, act, { frame = () => null } = {}) {
   const form = document.getElementById('new'), body = document.getElementById('body'), list = document.getElementById('list');
+  const quoting = document.getElementById('quoting'), quoteText = document.getElementById('quote-text');
   const memory = new Map();
-  let scope;
+  let scope, anchor = null, marked = [];
+  const text = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '');
+  function quote(next) {
+    anchor = next;
+    if (!quoting) return;
+    quoting.hidden = !anchor;
+    quoteText.textContent = anchor ? clip(anchor.quote, 240) : '';
+  }
+  const toFrame = (message) => frame()?.contentWindow?.postMessage(message, '*');
+  /** The comments whose words the page should mark: the open ones that point somewhere. */
+  function mark(all) {
+    marked = all.filter((c) => c.anchor && !c.parent && !c.resolved_at).map((c) => ({ id: c.id, ...c.anchor }));
+    toFrame({ htmlServer: 'quotes', list: marked });
+  }
+  addEventListener('message', (e) => {
+    const f = frame(), d = e.data;
+    if (!f || e.source !== f.contentWindow || typeof d?.htmlServer !== 'string') return;
+    if (d.htmlServer === 'selection' && quoting) {
+      const q = text(d.quote, 1000);
+      if (q.trim()) quote({ quote: q, prefix: text(d.prefix, 64), suffix: text(d.suffix, 64) });
+    } else if (d.htmlServer === 'quotes-ready') toFrame({ htmlServer: 'quotes', list: marked });
+    else if (d.htmlServer === 'quotes-found' && Array.isArray(d.ids)) {
+      // A comment whose words this version of the page no longer has says so.
+      for (const b of list.querySelectorAll('[data-quote]')) b.classList.toggle('gone', !d.ids.includes(Number(b.dataset.quote)) && marked.some((m) => m.id === Number(b.dataset.quote)));
+    } else if (d.htmlServer === 'quote-click') {
+      const card = document.getElementById('comment-' + Number(d.id));
+      if (card && list.contains(card)) { document.dispatchEvent(new CustomEvent('comment-shown', { detail: Number(d.id) })); card.focus({ preventScroll: true }); card.scrollIntoView({ block: 'center' }); }
+    }
+  });
+  document.getElementById('quote-clear')?.addEventListener('click', () => { quote(null); body.focus(); });
   function read(key, persistent) {
     if (memory.has(key)) return memory.get(key);
     if (persistent) try { return sessionStorage.getItem(key) || ''; } catch { /* this visit */ }
@@ -75,6 +112,7 @@ export function commentForms(auth, api, act) {
   function context(page, version) {
     const prefix = page && 'comment:' + (page.draft_key || 'guest') + ':' + version + ':';
     if (scope?.prefix === prefix) return;
+    quote(null);
     scope = page ? { prefix, version, slug: page.slug, persistent: !!page.draft_key, token: auth.token } : null;
     body.value = scope ? read(key(0), scope.persistent) : '';
     restore();
@@ -95,17 +133,20 @@ export function commentForms(auth, api, act) {
   form.onsubmit = list.onsubmit = (e) => {
     e.preventDefault();
     const f = e.target, parent = Number(f.dataset.replyform) || undefined;
-    const field = f.querySelector('textarea'), text = field.value;
+    const field = f.querySelector('textarea'), text = field.value, about = parent ? undefined : anchor ?? undefined;
     run(parent, async (current) => {
       const sent = key(parent);
       await api('/api/artifacts/' + encodeURIComponent(current.slug) + '/comments', {
-        method: 'POST', body: JSON.stringify({ body: text, version: current.version, parent }),
+        method: 'POST', body: JSON.stringify({ body: text, version: current.version, parent, anchor: about }),
       });
       if (read(sent, true) === text) save(sent, '', true);
       if (scope === current && field.value === text) field.value = '';
+      if (about && anchor === about) quote(null);
     });
   };
   list.onclick = (e) => {
+    const shown = e.target.closest('[data-quote]');
+    if (shown) return toFrame({ htmlServer: 'show-quote', anchor: { id: Number(shown.dataset.quote), quote: shown.dataset.q, prefix: shown.dataset.p, suffix: shown.dataset.s } });
     const d = e.target.dataset;
     if (d.reply) {
       const open = document.getElementById('reply-' + d.reply).hidden;
@@ -117,7 +158,7 @@ export function commentForms(auth, api, act) {
       run(d.del, () => api('/api/comments/' + d.del, { method: 'DELETE' }));
     }
   };
-  return { context, restore, error };
+  return { context, restore, error, mark };
 }
 
 /** The preview uses readable comment data and ordinary Review links. Never export

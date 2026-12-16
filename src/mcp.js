@@ -7,8 +7,9 @@
 // Publication defaults, including the stricter rule for traces, live in publish.js.
 import { SERVER, api, withClient } from './client.js';
 import { publisher } from './publish.js';
-import { setCategory, siteCategories, listTrash, restorePage, sharePage, readPage, restoreVersion, listAssets, putAsset, deleteAsset, resolveComment, listTypes, getType, pageContent, pageData, setPageData, setPageDataMany, deletePageData, openComments } from './manage.js';
+import { setCategory, siteCategories, listTrash, restorePage, sharePage, shareLinks, createShareLink, revokeShareLink, readPage, restoreVersion, listAssets, putAsset, deleteAsset, resolveComment, listTypes, getType, pageContent, pageData, setPageData, setPageDataMany, deletePageData, openComments } from './manage.js';
 import { MAX_ASSET_BYTES, VERSION } from './config.js';
+import { pageMarkdown } from './markdown-form.js';
 
 const PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05']; // newest first
 const MAX_SOURCE_CHARS = 200_000; // get_page truncates past this, so one call can't flood the context
@@ -69,6 +70,38 @@ export const TOOLS = [
     inputSchema: { type: 'object', properties: { name: exactPageArg }, required: ['name'] },
     annotations: { destructiveHint: true, idempotentHint: false },
     async run({ name }) { return sharePage(name, true); },
+  },
+  {
+    name: 'create_share_link',
+    description: 'Make a limited link to a page: it opens the page like the share link, but stops working after a time or so many views, can ask a password, and can stay on one version. Use it to hand a private page to someone for a while. Owner only. At least one of expires_in, max_views, password and version.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: exactPageArg,
+        expires_in: { type: 'string', description: 'How long the link works: "30m", "12h", "7d" (at most a year)' },
+        max_views: { type: 'integer', description: 'How many times the page may be opened by it' },
+        password: { type: 'string', description: 'Asked before the page is shown (4 characters or more). Tell the reader it separately' },
+        version: { type: 'integer', description: 'Show this version only, whatever is published later' },
+        note: { type: 'string', description: 'Who or what the link is for, shown in the owner\'s list' },
+      },
+      required: ['name'],
+    },
+    annotations: { idempotentHint: false },
+    async run({ name, ...limits }) { return createShareLink(name, limits); },
+  },
+  {
+    name: 'list_share_links',
+    description: 'A page\'s limited links, newest first: where each leads, when it expires, how often it was opened, and whether it still works (active). Owner only.',
+    inputSchema: { type: 'object', properties: { name: exactPageArg }, required: ['name'] },
+    annotations: { readOnlyHint: true },
+    async run({ name }) { return (await shareLinks(name)).map((l) => ({ ...l, created: iso(l.created_at), created_at: undefined, expires: l.expires_at == null ? null : iso(l.expires_at), expires_at: undefined })); },
+  },
+  {
+    name: 'revoke_share_link',
+    description: 'End one limited link, by the id list_share_links gives. Owner only. The page\'s own share link and its other limited links keep working.',
+    inputSchema: { type: 'object', properties: { id: { type: 'integer' } }, required: ['id'] },
+    annotations: { destructiveHint: true },
+    async run({ id }) { return revokeShareLink(id); },
   },
   {
     name: 'list_assets',
@@ -458,10 +491,19 @@ export const TOOLS = [
     name: 'get_page',
     title: 'Read a page',
     description: 'Get a page\'s HTML source (latest version, or a given one) with its details and version list. Use it before editing a page, then publish_page with base_version.',
-    inputSchema: { type: 'object', properties: { name: pageArg, version: { type: 'integer', description: 'Version number (default: latest)' } }, required: ['name'] },
+    inputSchema: { type: 'object', properties: {
+      name: pageArg, version: { type: 'integer', description: 'Version number (default: latest)' },
+      markdown: { type: 'boolean', description: 'Return what a reader sees, as Markdown (`markdown`), instead of the HTML source: shorter, for reading rather than editing' },
+    }, required: ['name'] },
     annotations: { readOnlyHint: true },
-    async run({ name, version }) {
+    async run({ name, version, markdown }) {
       const { page, version: n, source } = await readPage(name, version);
+      if (markdown) {
+        let text = pageMarkdown(page, source, { url: `${SERVER}${page.url}` });
+        const truncated = text.length > MAX_SOURCE_CHARS;
+        if (truncated) text = text.slice(0, MAX_SOURCE_CHARS);
+        return { ...brief(page), version: n, latest_version: page.latest_version, truncated, markdown: text };
+      }
       let html = source.toString('utf8');
       const truncated = html.length > MAX_SOURCE_CHARS;
       if (truncated) html = html.slice(0, MAX_SOURCE_CHARS);
@@ -516,25 +558,28 @@ export const TOOLS = [
   {
     name: 'list_comments',
     title: 'Read comments',
-    description: 'Reviewers\' comments on a page, oldest first, with replies and whether each is resolved.',
+    description: 'Reviewers\' comments on a page, oldest first, with replies and whether each is resolved. quote: the words of the page a comment points at, when its author chose some.',
     inputSchema: { type: 'object', properties: { name: pageArg, version: { type: 'integer', description: 'Only comments on this version' } }, required: ['name'] },
     annotations: { readOnlyHint: true },
     async run({ name, version }) {
       const list = await api('GET', `/api/artifacts/${enc(name)}/comments${version != null ? `?version=${version}` : ''}`);
-      return list.map((c) => ({ id: c.id, version: c.version, reply_to: c.parent, author: c.author, at: iso(c.created_at), resolved: !!c.resolved_at, body: c.body }));
+      return list.map((c) => ({ id: c.id, version: c.version, reply_to: c.parent, author: c.author, at: iso(c.created_at), resolved: !!c.resolved_at, ...(c.anchor ? { quote: c.anchor.quote } : {}), body: c.body }));
     },
   },
   {
     name: 'add_comment',
     title: 'Comment on a page',
-    description: 'Add a comment to a page (latest version by default), or reply to a comment.',
+    description: 'Add a comment to a page (latest version by default), or reply to a comment. Give quote to point at particular words of the page: readers see the comment beside them.',
     inputSchema: {
       type: 'object',
-      properties: { name: pageArg, body: { type: 'string' }, version: { type: 'integer' }, reply_to: { type: 'integer', description: 'Comment id to reply to' } },
+      properties: {
+        name: pageArg, body: { type: 'string' }, version: { type: 'integer' }, reply_to: { type: 'integer', description: 'Comment id to reply to' },
+        quote: { type: 'string', description: 'The words of the page the comment is about, exactly as the page has them (up to 1,000 characters). Not with reply_to' },
+      },
       required: ['name', 'body'],
     },
-    async run({ name, body, version, reply_to: parent }) {
-      const c = await api('POST', `/api/artifacts/${enc(name)}/comments`, { body: JSON.stringify({ body, version, parent }), auth: 'required', json: true });
+    async run({ name, body, version, reply_to: parent, quote }) {
+      const c = await api('POST', `/api/artifacts/${enc(name)}/comments`, { body: JSON.stringify({ body, version, parent, quote }), auth: 'required', json: true });
       return { id: c.id, version: c.version, posted: true };
     },
   },

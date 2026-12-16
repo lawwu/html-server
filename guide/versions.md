@@ -20,6 +20,15 @@ resolve or delete it. Replies go one level deep. In the same browser tab, signed
 drafts stay with the account, page, version and thread where you started them. Posting
 clears that draft. If browser storage is unavailable, drafts last until you leave the page.
 
+**Comments on particular words.** Select words on the page, under the page bar or on the
+review page, and the comment box says **About “…”**: the comment is then about those words
+(× drops them). The page marks each open comment's words; click marked words to go to the
+comment, or a comment's quote to scroll the page to its words. When a later version no longer
+has them, the quote stays on the comment and is shown struck through. Over HTTP and MCP a new
+comment takes `quote` (up to 1,000 characters), and listed comments carry it. Marking needs a
+browser with the CSS Custom Highlight API; words that run across two blocks with no space
+between them are matched as if joined.
+
 **Copy open feedback** previews unresolved threads and replies from all versions.
 It marks older threads as stale. Choose **Copy text** to copy the preview. Each link
 opens Review on the original revision and thread. A recipient still needs permission

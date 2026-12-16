@@ -15,7 +15,7 @@ const kb = (n) => (n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} KB`);
 let meta, cur, view = 'page';
 const loading = latestRequest(), diffs = latestRequest(), comments = latestRequest(), identity = latestRequest();
 const writing = singleAction(syncControls);
-const discussion = commentForms(auth, api, act), feedback = latestRequest();
+const discussion = commentForms(auth, api, act, { frame: () => $('frame') }), feedback = latestRequest();
 function syncControls() {
   const busy = loading.pending || writing.pending;
   $('ver').disabled = writing.pending;
@@ -135,6 +135,8 @@ async function load(n, { diff = false } = {}) {
   $('ver').innerHTML = meta.versions.slice().reverse().map((v) =>
     `<option value=${v.n} ${v.n === cur ? 'selected' : ''}>v${v.n}${v.n === meta.latest_version ? ' (current)' : ''} · ${esc(v.author)}${v.note ? ` · ${esc(v.note)}` : ''}</option>`).join('');
   $('move-page').hidden = !meta.can_move;
+  $('share-links').hidden = !meta.can_move;
+  $('share-links').onclick = async () => (await import('./share-links.js')).openShareLinks({ slug: meta.slug, title: meta.title, version: cur, api });
   $('move-page').onclick = () => openMove([meta.slug], (out) => { location.href = `/review/${out[0].slug.split('/').map(encodeURIComponent).join('/')}`; });
   const openMoveOnLoad = meta.can_move && new URLSearchParams(location.search).get('move');
   $('restore').hidden = cur === meta.latest_version || !meta.can_edit;
@@ -160,7 +162,7 @@ async function loadComments(anchor) {
     $('ctitle').textContent = label;
     $('jump').textContent = total ? `Comments (${total})` : 'Comments';
     $('list').innerHTML = total ? html : '<p class="meta">No comments on this version yet.</p>';
-    discussion.restore();
+    discussion.restore(); discussion.mark(all);
     syncControls();
     if (anchor && location.hash === anchor) {
       const target = $(anchor.slice(1));

@@ -14,7 +14,7 @@ const $ = (id) => document.getElementById(id);
 const status = document.querySelector('.page-bar-status');
 const menu = $('page-menu'), menuBtn = $('page-menu-btn'), panel = $('page-comments'), panelBtn = $('page-comments-btn');
 const describing = latestRequest(), comments = latestRequest(), identity = latestRequest();
-const discussion = commentForms(auth, api, act);
+const discussion = commentForms(auth, api, act, { frame: () => document.querySelector('.page-frame') });
 function syncControls() {
   for (const el of document.querySelectorAll('#page-menu button, #page-comments button, #page-comments textarea')) {
     el.disabled = writing.pending || (!meta && !!el.closest('#list, #new'));
@@ -54,6 +54,7 @@ async function describe() {
   show('pin', owner);
   show('mypin', auth.signedIn && !!meta);
   show('move', owner);
+  show('links', !!meta?.share_url && !!meta?.can_move);
   show('trash', owner);
   show('duplicate', auth.signedIn && !!meta);
   menu.querySelector('[data-owner]').hidden = !owner;
@@ -92,6 +93,7 @@ async function copyLink() {
 
 const ACTIONS = {
   share: copyLink,
+  links: async () => (await import('./share-links.js')).openShareLinks({ slug: meta.slug, title: meta.title, version: N, api }),
   mypin: () => writing.run(async () => {
     await api(`/api/artifacts/${S}/my-pin`, { method: meta.pinned_by_you ? 'DELETE' : 'POST' });
     say(meta.pinned_by_you ? 'Unpinned' : 'Pinned for you: it\'s in your menu and on the home page');
@@ -153,7 +155,7 @@ async function loadComments() {
     panelBtn.querySelector('span').textContent = open ? `Comments (${open})` : 'Comments';
     $('ctitle').textContent = `Comments on v${N}${total ? ` (${total}${open < total ? `, ${open} open` : ''})` : ''}`;
     $('list').innerHTML = total ? html : '<p class="meta">No comments on this version yet.</p>';
-    discussion.restore();
+    discussion.restore(); discussion.mark(all);
     syncControls();
   } catch (e) { if (request.current) $('err').textContent = e.message; }
   finally { request.finish(); }
@@ -173,6 +175,7 @@ function openPanel(open) {
   try { sessionStorage.setItem('page-comments', open ? 'open' : ''); } catch { /* this visit only */ }
   if (open) { whoami(); loadComments(); }
 }
+document.addEventListener('comment-shown', () => { if (panel.hidden) { openAbout(false, false); openPanel(true); } });
 panelBtn.onclick = () => { if (panel.hidden) openAbout(false, false); openPanel(panel.hidden); };
 // (a page nobody described has neither the button nor the panel)
 

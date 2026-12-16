@@ -71,6 +71,25 @@ link with `POST /api/artifacts/<name>/share`. After upgrading from an older vers
 links for private pages that were previously public, since their metadata may have exposed
 the old capability.
 
+## Pages as Markdown for agents
+
+Any page comes as Markdown when asked: `Accept: text/markdown` (preferred over `text/html`)
+or `?format=md` on its address or its share link. A note is its own source; a notebook is
+its Markdown and code cells; an HTML page is what a reader sees, with its headings, lists,
+links (made whole), tables and code, and without its scripts, styles and drawings. Who may
+read the page may read its Markdown, and `?v=n` asks for an old version. HTML answers carry
+`Link: <...?format=md>; rel="alternate"; type="text/markdown"`.
+
+```sh
+curl -H "Accept: text/markdown" $A/pages/trip-plan.html
+curl "$A/pages/trip-plan.html?format=md&v=2"
+```
+
+`/llms.txt` ([llmstxt.org](https://llmstxt.org)) lists the pages you may read, newest
+first and up to 500, each linked as Markdown, and says where the API is. Send a token to
+see your own pages there too. Over MCP, `get_page` with `"markdown": true` returns the
+Markdown in place of the HTML source.
+
 ## Check an upload before sending its contents
 
 Send `POST /api/upload-plan` with your usual sharing options and up to 100 paths.

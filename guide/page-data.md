@@ -71,6 +71,27 @@ belongs to the page, not to a version: it survives new versions and a move, isn'
 keeps 1,000 shared keys, 100 for each reader, and 5 MB in all, measured in UTF-8 bytes.
 Deleting an account removes its `mine` and `each` entries across pages.
 
+## Who is reading
+
+`htmlServer.viewer()` says who is reading: `{ name, owner, editor }` for a signed-in reader
+(`owner`: the page is theirs; `editor`: they may publish its next version), or `null` for a
+guest or where there is nobody to ask. It is there for any page with page data or a room. A
+page that only wants to know who reads it (to greet them, or show its owner an edit panel)
+says so with `<meta name="html-server-viewer">` and keeps no data:
+
+```html
+<meta name="html-server-viewer">
+<p id="hello"></p>
+<script>
+htmlServer.viewer().then((me) => {
+  document.getElementById('hello').textContent = me ? `Hello, ${me.name}` : 'Hello';
+});
+</script>
+```
+
+The page never sees the reader's token or account id, and it can't use the answer to prove
+who someone is: the page's own code can say anything about it. Check on the server.
+
 ## From outside the page
 
 An agent or a script reads what people answered and feeds a page

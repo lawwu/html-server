@@ -19,7 +19,7 @@ import { encodePath } from './paths.js';
 import { isBuiltInName } from './types.js';
 import { packTrace, traceFromFile } from './trace.js';
 import { publisher } from './publish.js';
-import { setMade, setCategory, siteCategories, listTrash, restorePage, sharePage, readPage, restoreVersion, listAssets, putAsset, deleteAsset, resolveComment, listTypes, getType, pageContent, pageData, setPageData, deletePageData, openComments } from './manage.js';
+import { setMade, setCategory, siteCategories, listTrash, restorePage, sharePage, shareLinks, createShareLink, revokeShareLink, readPage, restoreVersion, listAssets, putAsset, deleteAsset, resolveComment, listTypes, getType, pageContent, pageData, setPageData, deletePageData, openComments } from './manage.js';
 import { usage } from './usage.js';
 import { BACKUP_DIR, CREDENTIALS_FILE, DEFAULT_DB, DEFAULT_HOST, DEFAULT_PORT, FALLBACK_URL, HOME_DIR } from './config.js';
 
@@ -356,6 +356,7 @@ const accountCommands = {
 /** Call the API. Returns parsed JSON, or text for non-JSON responses. */
 const enc = encodeURIComponent;
 const day = (t) => new Date(t * 1000).toLocaleDateString('en-CA');
+const oneLine = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
 
 function printList(items) {
   if (!items.length) return console.log('(nothing)');
@@ -421,7 +422,35 @@ const clientCommands = {
     if (op === 'ls') printList(result); else console.log(`${result.slug} → ${result.state}`);
   },
   async share([name, ...extra], opts) {
-    if (!name || extra.length) fail('usage: share NAME [--rotate] [--json]');
+    const usage = 'usage: share NAME [--rotate] | share NAME --expires 7d [--views N] [--password TEXT] [--pin VERSION] [--for WHOM] | share NAME --links | share --revoke ID   [--json]';
+    const limited = opts.expires != null || opts.views != null || opts.password != null || opts.pin != null;
+    if (opts.revoke != null) {
+      if (name || limited || !/^\d+$/.test(opts.revoke)) fail(usage);
+      const result = await revokeShareLink(opts.revoke);
+      return opts.json ? printJson(result) : console.log(`revoked link ${result.revoked} to ${result.page}`);
+    }
+    if (!name || extra.length || (limited && (opts.rotate || opts.links))) fail(usage);
+    const when = (t) => (t == null ? 'never' : new Date(t * 1000).toISOString().slice(0, 16).replace('T', ' ') + 'Z');
+    if (opts.links) {
+      const links = await shareLinks(name);
+      if (opts.json) return printJson(links);
+      if (!links.length) return console.log(`no limited links to ${name}`);
+      for (const l of links) {
+        console.log(`${l.id}  ${l.url}\n      ${l.active ? '' : 'ran out · '}expires ${when(l.expires_at)} · ${l.views}${l.max_views != null ? ` of ${l.max_views}` : ''} views`
+          + `${l.has_password ? ' · password' : ''}${l.version != null ? ` · v${l.version} only` : ''}${l.note ? ` · ${l.note}` : ''}`);
+      }
+      return;
+    }
+    if (limited) {
+      const number = (v, flag) => { if (v == null) return undefined; if (!/^\d+$/.test(v)) fail(`${flag} takes a whole number`); return Number(v); };
+      const link = await createShareLink(name, {
+        expires_in: opts.expires, max_views: number(opts.views, '--views'), password: opts.password, version: number(opts.pin, '--pin'), note: opts.for ?? '',
+      });
+      if (opts.json) return printJson(link);
+      console.log(link.url);
+      console.error(`link ${link.id}: expires ${when(link.expires_at)}${link.max_views != null ? `, ${link.max_views} views` : ''}${link.has_password ? ', asks the password' : ''}${link.version != null ? `, v${link.version} only` : ''}`);
+      return;
+    }
     const result = await sharePage(name, opts.rotate);
     if (opts.json) return printJson(result);
     console.log(result.share_url);
@@ -448,6 +477,7 @@ const clientCommands = {
       if (!waiting.length) return console.log(value ? `no open comments on ${value}` : 'no open comments on your pages');
       for (const c of waiting) {
         console.log(`${c.id}  ${c.page} v${c.version}${c.stale ? ` (now v${c.latest_version})` : ''}  ${c.author}: ${c.body}`);
+        if (c.quote) console.log(`      on “${oneLine(c.quote)}”`);
         for (const r of c.replies) console.log(`      ↳ ${r.author}: ${r.body}`);
       }
       return;
@@ -455,7 +485,7 @@ const clientCommands = {
     if (extra.length || !value || !['ls', 'resolve', 'reopen'].includes(op)) fail('usage: comments open [NAME] | comments ls NAME | comments resolve ID | comments reopen ID');
     const result = op === 'ls' ? await api('GET', `/api/artifacts/${enc(value)}/comments`) : await resolveComment(value, op === 'reopen');
     if (opts.json) return printJson(result);
-    if (op === 'ls') for (const c of result) console.log(`${c.id}  ${c.author}${c.resolved_at ? ' [resolved]' : ''}: ${c.body}`);
+    if (op === 'ls') for (const c of result) console.log(`${c.id}  ${c.author}${c.resolved_at ? ' [resolved]' : ''}: ${c.body}${c.anchor ? `\n      on “${oneLine(c.anchor.quote)}”` : ''}`);
     else console.log(`comment ${value} ${op === 'resolve' ? 'resolved' : 'reopened'}`);
   },
   async put([file, note = ''], opts) {
@@ -649,6 +679,28 @@ const clientCommands = {
       if (r.error) { failed++; console.error(`failed  ${r.slug}: ${r.error}`); } else console.log(`${r.slug.padEnd(40)} ${r.tags.join(', ') || '(no tags)'}`);
     }
     if (failed) process.exitCode = 1;
+  },
+  /** The site's webhooks (an admin's): what is told to Slack, Discord, ntfy or any address when pages are published, commented on or opened by a limited link. */
+  async webhooks([op = 'ls', value, ...extra], opts) {
+    const usage = 'usage: webhooks [ls] | webhooks add URL [--events page.published,comment.added,link.opened] [--all-pages] [--format json|slack|discord|text] [--secret TEXT] | webhooks test ID | webhooks rm ID   [--json]';
+    if (extra.length || !['ls', 'add', 'rm', 'test'].includes(op) || (op === 'ls') === (value != null)) fail(usage);
+    const send = (method, path, body) => api(method, path, { auth: 'required', ...(body ? { body: JSON.stringify(body), json: true } : {}) });
+    const line = (h) => `${h.id}  ${h.url}\n          ${h.events.join(', ')} · ${h.scope === 'all' ? 'every page' : 'public pages'} · ${h.format}${h.signed ? ' · signed' : ''}`
+      + (h.last ? `\n          last: ${h.last.event} at ${h.last.at} → ${h.last.error ?? h.last.status}` : '');
+    if (op === 'ls') {
+      const hooks = await send('GET', '/api/webhooks');
+      if (opts.json) return printJson(hooks);
+      return console.log(hooks.length ? hooks.map(line).join('\n') : 'no webhooks: add one with `html-server webhooks add URL`');
+    }
+    const result = op === 'add' ? await send('POST', '/api/webhooks', {
+      url: value, ...(opts.events ? { events: opts.events.split(',').map((e) => e.trim()).filter(Boolean) } : {}),
+      ...(opts['all-pages'] ? { scope: 'all' } : {}), ...(opts.format ? { format: opts.format } : {}), ...(opts.secret ? { secret: opts.secret } : {}),
+    }) : await send(op === 'rm' ? 'DELETE' : 'POST', `/api/webhooks/${enc(value)}${op === 'test' ? '/test' : ''}`);
+    if (opts.json) return printJson(result);
+    if (op === 'add') console.log(`added\n${line(result)}`);
+    else if (op === 'rm') console.log(`removed webhook ${result.deleted}`);
+    else if (result.error) fail(`the webhook did not take it: ${result.error}`);
+    else console.log(`sent: answered ${result.status}`);
   },
   /**
    * The site's categories: list them; `add NAME [DESCRIPTION]` and `rm NAME` change the
@@ -902,6 +954,17 @@ export async function main(argv) {
     from: { type: 'string' },
     title: { type: 'string' },
     rotate: { type: 'boolean', default: false },
+    expires: { type: 'string' }, //         share: a limited link
+    views: { type: 'string' },
+    password: { type: 'string' },
+    pin: { type: 'string' },
+    for: { type: 'string' },
+    links: { type: 'boolean', default: false },
+    events: { type: 'string' }, //          webhooks add
+    'all-pages': { type: 'boolean', default: false },
+    format: { type: 'string' },
+    secret: { type: 'string' },
+    revoke: { type: 'string' },
     upgrade: { type: 'boolean', default: false },
     json: { type: 'boolean', default: false },
     url: { type: 'string' },

@@ -5,13 +5,13 @@
 // file's SQL and brings its own search index (a database's `search`; see sqliteSearch). Each request's handler runs to completion against a
 // synchronous database, so each method is atomic without locks; multi-statement writes
 // still go through tx() so a failure leaves nothing half-done.
-import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, pbkdf2Sync, randomBytes, timingSafeEqual } from 'node:crypto';
 import {
   API_CALL_RETENTION_DAYS, ASSET_TYPES, BOT_UA_RE, CLAIM_LINK_MINUTES, CLIENT_KINDS, GITHUB_LOGIN_RE, MAX_ASSET_BYTES, MAX_TAGS_PER_PAGE, SEARCH_MATCH, SEARCH_WEIGHTS, TAG_RE, DEFAULT_EDITING, DEFAULT_USERNAMES, DEFAULT_VISIBILITY, EDITING_MODES, MASK_EMAILS_FOR_ANONYMOUS, MAX_COMMENT_CHARS,
   DATA_SCOPES, LIST_LIMIT, MAX_DATA_BATCH, MAX_DATA_PAGE_BYTES, MAX_DATA_READER_KEYS, MAX_DATA_SHARED_KEYS, MAX_DATA_VALUE_BYTES,
   PAGE_EXT_RE, POPULAR_WEEKS, SEARCH_SORT, SLUG_HINT, SLUG_RE, SORTS, USERNAME_RULES,
   DEFAULT_TEAM_CREATION, TEAM_CREATION, TEAM_NAME, TEAM_ROLES, VIEW_REPORT_DAYS, VISIBILITIES,
-  RECENT_KEPT, RECENT_SHOWN, MADE_FIELDS, MADE_PROMPT_MAX, MADE_FIELD_MAX, MADE_SKILLS_MAX, MAX_SITE_CATEGORIES, CATEGORY_DESCRIPTION_MAX,
+  RECENT_KEPT, RECENT_SHOWN, COMMENT_QUOTE_MAX, COMMENT_ANCHOR_CONTEXT, SHARE_LINK_MAX_DAYS, SHARE_LINKS_PER_PAGE, MADE_FIELDS, MADE_PROMPT_MAX, MADE_FIELD_MAX, MADE_SKILLS_MAX, MAX_SITE_CATEGORIES, CATEGORY_DESCRIPTION_MAX,
 } from './config.js';
 import { encodePath, isPagePath, pageUrl, parentPath, validatePath } from './paths.js';
 import { ACTIVE, NONE, PURGED, TRASHED, transition } from './lifecycle.js';
@@ -251,6 +251,23 @@ CREATE TABLE IF NOT EXISTS hearts (
     PRIMARY KEY (user_id, artifact_id)
 );
 CREATE INDEX IF NOT EXISTS hearts_by_page ON hearts (artifact_id);
+-- Limited links: a page's owner hands out /v/<token> links beside the page's own share link,
+-- each of which stops working at a time, after so many views, or when it is revoked, and may
+-- ask for a password (stored as salt:hash) or stay on one version.
+CREATE TABLE IF NOT EXISTS share_links (
+    id INTEGER PRIMARY KEY,
+    artifact_id INTEGER NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
+    token TEXT NOT NULL UNIQUE,
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at REAL NOT NULL,
+    expires_at REAL,
+    max_views INTEGER,
+    views INTEGER NOT NULL DEFAULT 0,
+    password TEXT,
+    n INTEGER,
+    note TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS share_links_by_page ON share_links (artifact_id);
 -- How a version was made, as whoever published it said: the prompt, the model, the tool, the
 -- skills it used, and a trace page of the whole session. Shown to whoever may read the page; nothing checks it.
 CREATE TABLE IF NOT EXISTS version_made (
@@ -429,6 +446,11 @@ const ADDED_COLUMNS = {
     ['name_key', "TEXT NOT NULL DEFAULT ''",
       "UPDATE artifacts SET name_key = lower(CASE WHEN slug LIKE '%.markdown' THEN substr(slug, 1, length(slug) - 9) WHEN slug LIKE '%.html' THEN substr(slug, 1, length(slug) - 5) WHEN slug LIKE '%.htm' OR slug LIKE '%.md' THEN substr(slug, 1, length(slug) - (CASE WHEN slug LIKE '%.htm' THEN 4 ELSE 3 END)) ELSE slug END)"],
   ],
+  comments: [
+    // Where on the page a top-level comment points: JSON {quote, prefix, suffix}, the text its
+    // reader selected with a little of what stood on either side. NULL: the page as a whole.
+    ['anchor', 'TEXT'],
+  ],
   versions: [
     ['type_artifact_id', 'INTEGER REFERENCES artifacts(id) ON DELETE SET NULL'],
     ['type_version', 'INTEGER'], // retained after a type is purged to distinguish a broken pin from an unpinned upload
@@ -532,16 +554,47 @@ export function normalizeTag(t) {
 const ASSET_META = 'id, name, mime, sha256, size, owner_id, updated_at'; // an asset's columns but its file
 const assetInfo = (a) => ({ name: a.name, mime: a.mime, size: a.size, sha256: a.sha256, url: `/assets/${encodeURIComponent(a.name)}`, updated_at: a.updated_at });
 const COMMENT_SELECT = 'SELECT c.id, c.n AS version, c.parent_id AS parent, c.author_id, u.name AS author, c.body,'
-  + ' c.created_at, c.resolved_at FROM comments c JOIN users u ON u.id = c.author_id';
-const mayChangeComment = (userId, authorId, ownerId) => userId != null && (userId === authorId || userId === ownerId);
-const commentForViewer = ({ author_id, ...c }, viewerId, ownerId) => ({
-  ...c, author: displayName(c.author, viewerId), can_change: mayChangeComment(viewerId, author_id, ownerId),
+  + ' c.created_at, c.resolved_at, c.anchor FROM comments c JOIN users u ON u.id = c.author_id';
+const sameText = (a, b) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
+/** A limited link's password as stored: salt:hash (PBKDF2, SHA-256). */
+function hashLinkPassword(password, salt = randomBytes(12).toString('base64url')) {
+  return `${salt}:${pbkdf2Sync(password, salt, 100_000, 32, 'sha256').toString('base64url')}`;
+}
+const checkLinkPassword = (password, stored) => sameText(hashLinkPassword(password, stored.split(':')[0]), stored);
+/** A limited link as its owner sees it. The password is never shown again: only that there is one. */
+const shareLinkInfo = (l) => ({
+  id: l.id, url: `/v/${l.token}`, created_at: l.created_at, expires_at: l.expires_at ?? null, max_views: l.max_views ?? null, views: l.views,
+  has_password: !!l.password, version: l.n ?? null, note: l.note,
+  active: !(l.expires_at != null && l.expires_at <= now()) && !(l.max_views != null && l.views >= l.max_views),
 });
+const mayChangeComment = (userId, authorId, ownerId) => userId != null && (userId === authorId || userId === ownerId);
+const commentForViewer = ({ author_id, anchor, ...c }, viewerId, ownerId) => ({
+  ...c, author: displayName(c.author, viewerId), can_change: mayChangeComment(viewerId, author_id, ownerId),
+  ...(anchor ? { anchor: JSON.parse(anchor) } : {}),
+});
+/**
+ * A comment's anchor as it is stored: the quoted text and up to COMMENT_ANCHOR_CONTEXT
+ * characters from either side of it, which tell one occurrence from another. Whitespace is
+ * kept as sent: the browser finds the quote again in the page's text as the reader saw it.
+ */
+function commentAnchor(anchor) {
+  if (anchor == null) return null;
+  const quote = typeof anchor === 'string' ? anchor : anchor?.quote;
+  if (typeof quote !== 'string' || !quote.trim() || quote.length > COMMENT_QUOTE_MAX) throw new ApiError(400, `a comment's quote must be 1-${COMMENT_QUOTE_MAX} characters of the page's text`);
+  const side = (v, name) => {
+    if (v == null) return '';
+    if (typeof v !== 'string' || v.length > COMMENT_ANCHOR_CONTEXT) throw new ApiError(400, `anchor.${name} must be at most ${COMMENT_ANCHOR_CONTEXT} characters`);
+    return v;
+  };
+  return JSON.stringify({ quote, prefix: side(anchor.prefix, 'prefix'), suffix: side(anchor.suffix, 'suffix') });
+}
 
 
 /** Does this HTML page say it keeps data from its readers: <meta name="html-server-data" content="..."> (the content may be empty)? */
 export const keepsData = (html) => /<meta\b[^>]*\bname\s*=\s*["']?html-server-data["'\s>/]/i.test(html);
 /** Whether a page asks for its live room (<meta name="html-server-room">): who's here, their cursors, data as it changes (src/rooms.js). */
+/** Whether a page asks who is reading it (<meta name="html-server-viewer">), and nothing more: htmlServer.viewer() alone. */
+export const asksViewer = (html) => /<meta\b[^>]*\bname\s*=\s*["']?html-server-viewer["'\s>/]/i.test(html);
 export const keepsRoom = (html) => /<meta\b[^>]*\bname\s*=\s*["']?html-server-room["'\s>/]/i.test(html);
 
 /**
@@ -896,16 +949,52 @@ export class Store {
   }
 
   tx(fn) {
-    if (this.db.transaction) return this.db.transaction(fn); // the database runs it (Durable Objects forbid BEGIN)
-    this.db.exec('BEGIN');
+    // What happened inside a transaction that fails didn't happen: its events (emit) go with it.
+    const mark = this.events?.length ?? 0;
     try {
-      const out = fn();
-      this.db.exec('COMMIT');
-      return out;
+      if (this.db.transaction) return this.db.transaction(fn); // the database runs it (Durable Objects forbid BEGIN)
+      this.db.exec('BEGIN');
+      try {
+        const out = fn();
+        this.db.exec('COMMIT');
+        return out;
+      } catch (e) {
+        this.db.exec('ROLLBACK');
+        throw e;
+      }
     } catch (e) {
-      this.db.exec('ROLLBACK');
+      if (this.events) this.events.length = Math.min(this.events.length, mark);
       throw e;
     }
+  }
+
+  /**
+   * Something happened that the site's webhooks may tell of: a version published, a comment
+   * made, a limited link opened. Handed to `notify` (the server sets it; src/webhooks.js)
+   * once the code that caused it has finished, so never from inside a transaction that may
+   * yet fail. Nobody listening: nothing is kept.
+   */
+  emit(event) {
+    if (!this.notify) return;
+    this.events ??= [];
+    if (!this.events.length) {
+      queueMicrotask(() => {
+        const events = this.events.splice(0);
+        try { if (events.length) this.notify?.(events); } catch (e) { console.error(e); }
+      });
+    }
+    this.events.push(event);
+  }
+
+  /** The site's webhooks, as an admin set them (src/webhooks.js validates and sends). */
+  webhooks() {
+    try { return JSON.parse(this.setting('webhooks', '[]')); } catch { return []; }
+  }
+
+  setWebhooks(user, list) {
+    if (!user?.is_admin) throw new ApiError(403, 'only an admin sets the site\'s webhooks');
+    this.setSetting('webhooks', JSON.stringify(list));
+    return list;
   }
 
   one(sql, ...args) { return this.statement(sql).get(...args); }
@@ -1771,6 +1860,7 @@ export class Store {
       }
       this.run('INSERT INTO versions (artifact_id, n, html, sha256, size, note, created_at, author_id, base_path, type_artifact_id, type_version) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
         id, n, doc, sha256(doc), doc.length, note, t, userId, authoredPath, typePin?.id ?? null, typePin?.version ?? null);
+      this.emit({ type: 'page.published', page: id, version: n, by: userId, created: !a, note });
       if (draft) this.saveLiveDraft(id, { state: draft.state, gen: draft.gen, base: n, unsaved: false, by: userId });
       if (bundle) {
         for (const [file, bytes] of bundle) {
@@ -1963,6 +2053,77 @@ export class Store {
 
   replaceShare(id) {
     this.run('UPDATE artifacts SET share_id = ? WHERE id = ?', randomBytes(12).toString('base64url'), id);
+    this.run('DELETE FROM share_links WHERE artifact_id = ?', id); // the limited links end with the link they stood beside
+  }
+
+  /**
+   * A limited link to a page: /v/<token>, which works until `expiresIn` seconds from now
+   * (at most SHARE_LINK_MAX_DAYS), for `maxViews` openings, or until revoked. `password`:
+   * asked for before the page is shown. `version`: the link shows that version only.
+   */
+  createShareLink(userId, slug, { expiresIn, maxViews, password, version, note = '' } = {}) {
+    const a = this.owned(slug, userId);
+    if (a.state !== ACTIVE) throw new ApiError(409, 'restore the page before sharing it');
+    if (expiresIn != null && !(Number.isFinite(expiresIn) && expiresIn >= 60 && expiresIn <= SHARE_LINK_MAX_DAYS * 86400)) throw new ApiError(400, `expires_in must be between 60 seconds and ${SHARE_LINK_MAX_DAYS} days`);
+    if (maxViews != null && !(Number.isSafeInteger(maxViews) && maxViews >= 1 && maxViews <= 1_000_000)) throw new ApiError(400, 'max_views must be a whole number from 1');
+    if (password != null && (typeof password !== 'string' || password.length < 4 || password.length > 200)) throw new ApiError(400, 'password must be 4-200 characters');
+    if (version != null && !(Number.isSafeInteger(version) && version >= 1 && version <= a.latest_version)) throw new ApiError(404, 'no such version');
+    if (typeof note !== 'string' || note.length > 200) throw new ApiError(400, 'note must be at most 200 characters');
+    if (expiresIn == null && maxViews == null && password == null && version == null) throw new ApiError(400, "a limited link needs a limit: expires_in, max_views, password or version. The page's own share link has none");
+    if (this.one('SELECT COUNT(*) AS n FROM share_links WHERE artifact_id = ?', a.id).n >= SHARE_LINKS_PER_PAGE) throw new ApiError(409, `a page has at most ${SHARE_LINKS_PER_PAGE} limited links: revoke one first`);
+    const t = now();
+    const id = this.run('INSERT INTO share_links (artifact_id, token, created_by, created_at, expires_at, max_views, password, n, note) VALUES (?,?,?,?,?,?,?,?,?)',
+      a.id, randomBytes(18).toString('base64url'), userId, t, expiresIn != null ? t + expiresIn : null, maxViews ?? null,
+      password != null ? hashLinkPassword(password) : null, version ?? null, note.trim()).lastInsertRowid;
+    return shareLinkInfo(this.one('SELECT * FROM share_links WHERE id = ?', id));
+  }
+
+  /** A page's limited links, newest first, for its owner: those that ran out stay listed until revoked. */
+  shareLinks(userId, slug) {
+    const a = this.owned(slug, userId);
+    return this.all('SELECT * FROM share_links WHERE artifact_id = ? ORDER BY id DESC', a.id).map(shareLinkInfo);
+  }
+
+  revokeShareLink(userId, id) {
+    const link = this.one('SELECT l.id, a.slug FROM share_links l JOIN artifacts a ON a.id = l.artifact_id WHERE l.id = ?', id);
+    if (!link) throw new ApiError(404, 'no such link');
+    this.owned(link.slug, userId);
+    this.run('DELETE FROM share_links WHERE id = ?', id);
+    return { revoked: id, page: link.slug };
+  }
+
+  /** What a page's own files are asked with (?from=) when it was opened by a limited link: the link and proof it was opened. */
+  #linkKey(link) {
+    return `${link.token}~${createHmac('sha256', this.visitorSecret).update(`link/${link.token}/${link.password ?? ''}`).digest('base64url').slice(0, 22)}`;
+  }
+
+  /** The share id a ?from= value stands for: itself, or the page's own when it is a limited link's key that still holds. */
+  #viaShare(via) {
+    if (typeof via !== 'string' || !via.includes('~')) return via;
+    const link = this.one('SELECT l.*, a.share_id FROM share_links l JOIN artifacts a ON a.id = l.artifact_id WHERE l.token = ?', via.split('~')[0]);
+    if (!link || (link.expires_at != null && link.expires_at <= now()) || !sameText(this.#linkKey(link), via)) return '';
+    return link.share_id;
+  }
+
+  /**
+   * Open a limited link. Throws 404 for one that doesn't exist (any more), 410 for one that
+   * ran out, and 401 (`password: true`) while the password is missing or wrong. `bot`: a
+   * link preview or crawler, which is refused where views are counted or a password asked,
+   * so an unfurl in a chat neither uses a view up nor shows the page.
+   */
+  #openLink(token, { password, bot = false, count = true } = {}) {
+    const link = this.one('SELECT * FROM share_links WHERE token = ?', token);
+    if (!link) throw new ApiError(404, 'not found');
+    if (link.expires_at != null && link.expires_at <= now()) throw new ApiError(410, 'this link has expired');
+    if (link.max_views != null && link.views >= link.max_views) throw new ApiError(410, 'this link has been opened as many times as it allows');
+    if (bot && (link.max_views != null || link.password)) throw new ApiError(403, 'this link is for people: open it in a browser');
+    if (link.password && !(typeof password === 'string' && checkLinkPassword(password, link.password))) {
+      throw Object.assign(new ApiError(401, password ? 'wrong password' : 'this link needs its password'), { password: true });
+    }
+    if (count && !this.run('UPDATE share_links SET views = views + 1 WHERE id = ? AND (max_views IS NULL OR views < max_views)', link.id).changes) {
+      throw new ApiError(410, 'this link has been opened as many times as it allows');
+    }
+    return link;
   }
 
   rotateShare(userId, slug) {
@@ -2727,6 +2888,7 @@ export class Store {
    */
   canReadAsset(x, viewerId, { via, publicPages = true } = {}) {
     if (viewerId != null && x.owner_id === viewerId) return true;
+    via = this.#viaShare(via);
     // `publicPages: false` (single sign-on, nobody signed in): only the page whose share id is `via`.
     // A team's own page vouches to those who read it (its members, admins), as a public page does to everyone.
     return !!this.one("SELECT 1 AS ok FROM asset_grants r JOIN artifacts a ON a.id = r.artifact_id WHERE r.name = ? AND a.owner_id = ?"
@@ -2809,13 +2971,19 @@ export class Store {
   }
 
   /** Capability link: works for private artifacts too, never for trashed ones. */
-  renderShare(shareId, n, visit, viewerId = null) {
-    const a = this.one('SELECT * FROM artifacts WHERE share_id = ?', shareId);
+  renderShare(shareId, n, visit, viewerId = null, { password } = {}) {
+    let a = this.one('SELECT * FROM artifacts WHERE share_id = ?', shareId), link = null;
+    if (!a) {
+      // A limited link (createShareLink). A request that isn't counted as a visit (HEAD, a card's preview) isn't a view of it either.
+      link = this.#openLink(shareId, { password, bot: !!visit && BOT_UA_RE.test(visit[1] || ''), count: !!visit });
+      a = this.one('SELECT * FROM artifacts WHERE id = ?', link.artifact_id);
+    }
     if (!a || a.state !== ACTIVE) throw new ApiError(404, 'not found');
-    n ??= a.latest_version;
+    n = link?.n ?? n ?? a.latest_version;
     const body = this.version(a, n);
     this.countView(a, n, visit, 'share', viewerId);
-    return { body, slug: a.slug, n, latest: a.latest_version, page: a };
+    if (link && visit) this.emit({ type: 'link.opened', page: a.id, version: n, link: { id: link.id, views: link.views + 1, max_views: link.max_views ?? null, note: link.note } });
+    return { body, slug: a.slug, n, latest: link?.n ?? a.latest_version, page: a, ...(link ? { via: this.#linkKey(link) } : {}) };
   }
 
   /**
@@ -3297,19 +3465,21 @@ export class Store {
     const where = `c.parent_id IS NULL AND c.resolved_at IS NULL AND a.state = ? AND ${page ? 'a.id = ?' : 'a.owner_id = ?'}${since != null ? ' AND c.created_at > ?' : ''}`;
     const args = [ACTIVE, page ? page.id : userId, ...(since != null ? [since] : [])];
     const from = 'FROM comments c JOIN artifacts a ON a.id = c.artifact_id';
-    const rows = this.all(`SELECT c.id, c.n AS version, c.body, c.created_at, u.name AS author, a.slug, a.title, a.latest_version ${from}`
+    const rows = this.all(`SELECT c.id, c.n AS version, c.body, c.created_at, c.anchor, u.name AS author, a.slug, a.title, a.latest_version ${from}`
       + ` JOIN users u ON u.id = c.author_id WHERE ${where} ORDER BY c.created_at DESC, c.id DESC LIMIT ?`, ...args, limit);
     const replies = this.all(`SELECT r.id, r.parent_id, r.body, r.created_at, u.name AS author FROM comments r JOIN comments c ON c.id = r.parent_id`
       + ` JOIN artifacts a ON a.id = c.artifact_id JOIN users u ON u.id = r.author_id WHERE ${where} ORDER BY r.id`, ...args);
     return rows.map((c) => ({
       id: c.id, page: c.slug, title: c.title, url: pageUrl(c.slug), version: c.version, latest_version: c.latest_version, stale: c.version < c.latest_version,
-      author: displayName(c.author, userId), body: c.body, created_at: c.created_at,
+      author: displayName(c.author, userId), body: c.body, created_at: c.created_at, ...(c.anchor ? { quote: JSON.parse(c.anchor).quote } : {}),
       replies: replies.filter((r) => r.parent_id === c.id).map((r) => ({ id: r.id, author: displayName(r.author, userId), body: r.body, created_at: r.created_at })),
     }));
   }
 
-  addComment(userId, slug, body, n, parentId) {
+  addComment(userId, slug, body, n, parentId, anchor) {
     body = (body || '').trim();
+    anchor = commentAnchor(anchor);
+    if (anchor && parentId) throw new ApiError(400, 'a reply has no quote of its own: it answers the comment it is under');
     if (!body || body.length > MAX_COMMENT_CHARS) throw new ApiError(400, `comment must be 1-${MAX_COMMENT_CHARS} characters`);
     const a = this.readable(slug, userId);
     if (a.state !== ACTIVE) throw new ApiError(409, 'restore the page before commenting on it');
@@ -3321,8 +3491,9 @@ export class Store {
     }
     n ??= a.latest_version;
     if (n < 1 || n > a.latest_version) throw new ApiError(404, 'no such version');
-    const id = this.run('INSERT INTO comments (artifact_id, n, parent_id, author_id, body, created_at) VALUES (?,?,?,?,?,?)',
-      a.id, n, parentId || null, userId, body, now()).lastInsertRowid;
+    const id = this.run('INSERT INTO comments (artifact_id, n, parent_id, author_id, body, created_at, anchor) VALUES (?,?,?,?,?,?,?)',
+      a.id, n, parentId || null, userId, body, now(), anchor).lastInsertRowid;
+    this.emit({ type: 'comment.added', page: a.id, version: n, by: userId, comment: Number(id) });
     return commentForViewer(this.one(`${COMMENT_SELECT} WHERE c.id = ?`, id), userId, a.owner_id);
   }
 

@@ -36,6 +36,11 @@ export async function sharePage(name, rotate = false) {
   if (!page.share_url) throw new ClientError('only the owner can retrieve a share link');
   return { name: page.slug, share_url: SERVER + page.share_url };
 }
+/** A page's limited links (owner only), newest first. */
+export const shareLinks = (name) => api('GET', `/api/artifacts/${enc(name)}/links`, { auth: 'required' });
+/** Make a limited link: {expires_in, max_views, password, version, note}, at least one limit. */
+export const createShareLink = (name, limits) => api('POST', `/api/artifacts/${enc(name)}/links`, { body: JSON.stringify(limits), json: true, auth: 'required' });
+export const revokeShareLink = (id) => api('DELETE', `/api/links/${Number(id)}`, { auth: 'required' });
 export async function readPage(name, version) {
   if (version != null) version = versionNumber(version);
   const page = await api('GET', `/api/artifacts/${enc(name)}`);

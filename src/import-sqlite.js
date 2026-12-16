@@ -22,7 +22,7 @@ import { Store } from './store.js';
 
 // --- assumptions, in one place ------------------------------------------------------
 // The same persistent settings drive copying, digest verification and the destination guard.
-const SETTINGS = ['usernames', 'email_domains', 'editing', 'team_creation', 'track_people', 'track_searches', 'site_categories'];
+const SETTINGS = ['usernames', 'email_domains', 'editing', 'team_creation', 'track_people', 'track_searches', 'site_categories', 'webhooks'];
 const MARKERS = ['category_index', 'tags_index', 'page_data_readers', 'search_index', 'links_resolved', 'links_index', 'links_upto', 'concept_types', 'asset_grants'];
 const keysSql = (keys) => keys.map((key) => `'${key}'`).join(', ');
 const ignored = keysSql(['visitor_secret', ...MARKERS]);
@@ -56,6 +56,7 @@ export const TABLES = [
   { name: 'recent_views', key: ['user_id', 'artifact_id'] },
   { name: 'user_pins', key: ['user_id', 'artifact_id'] },
   { name: 'hearts', key: ['user_id', 'artifact_id'] },
+  { name: 'share_links', key: ['id'] },
   { name: 'version_made', key: ['artifact_id', 'n'] },
   { name: 'page_data', key: ['artifact_id', 'scope:text', 'reader:text', 'key:text'] },
   { name: 'tags', key: ['artifact_id', 'tag:text'] },
