@@ -1,24 +1,23 @@
 # The site
 
-The pages the server draws borrow Quartz's default theme (MIT): its colours, its
-typefaces (Schibsted Grotesk, Source Sans 3, IBM Plex Mono, served from this server under
-the SIL Open Font License, licences in `public/fonts`) and its three-column layout.
+The library shows live previews of your pages. Notes use a three-column layout
+inspired by Quartz, with the explorer on the left and related pages on the right.
+HTML Server serves Funnel Display, Funnel Sans and DM Mono locally under the
+SIL Open Font License. The licences are in `public/fonts`.
 
 ## Navigation and search
 
-- **Top bar** on every page: the title, the running version (linking to its release), the
-  site's sections (Pages, Stats, Gallery, Docs, About), search, and **your menu** behind the
-  person icon at the right. It's on the review page too.
-- **Your menu** shows who you're signed in as, then up to five pages each of **Recently
-  viewed**, **Recently added** and **Pinned by you**, each with **See all**. Under them are
-  **History and your pages**, [Trash](managing-pages.md#restore-from-trash), **Account** (with single sign-on), the light/dark switch, and
-  **Sign out**. Not signed in, it has **Sign in**: through single sign-on where the server
-  has it, or a box to paste your token into. A note's page is sandboxed and can't sign in,
-  so its icon is a link to the recent pages, and its light/dark switch stays in the bar.
-- **Left sidebar** under it on every page: an **explorer** of your folders and pages. Every
-  page has the same frame, so nothing shifts as you move between them. The button at the
-  top bar's left hides it and
-  brings it back, and the choice is kept like light/dark; the top bar stays either way. An
+- **Top bar** links to Pages, Gallery, Docs and About. It includes search and
+  **your menu** behind the person icon at the right. On phones, open the navigation
+  menu to see the sections. The version in the footer links to the release notes.
+- **Your menu** links to **History and your pages** and **Stats**. It also has a
+  light/dark switch and lets you sign in with a token or single sign-on. Once signed
+  in, you'll see your name, [Trash](managing-pages.md#restore-from-trash), **Account**
+  (with single sign-on) and **Sign out**. Sandboxed notes show just the two links and
+  keep the theme switch in the top bar.
+- **Explorer** lists your folders and pages in the left sidebar. Click a folder name
+  to visit it or its arrow to show the pages inside. The button at the left of the top
+  bar hides the sidebar and brings it back. Your browser remembers the choice. An
   HTML page in the frame takes the whole width beside it (all of it when it's hidden). On a
   phone it collapses above the page.
 - **About** (`/about`): why HTML, from Thariq Shihipar's essay [The unreasonable
@@ -68,8 +67,23 @@ the SIL Open Font License, licences in `public/fonts`) and its three-column layo
 
 ## Browse and organize pages
 
-**Pages** (`/`) shows public pages as cards with live previews. Combine **Filter this view**
-with tags and note types. A tag or type on a card keeps the other filters and the layout.
+On a new server, open **Pages** (`/`) and drop in a file or choose **Upload**. You can
+also browse the examples in **Gallery** or copy the command for publishing a file.
+
+Click the **HTML Server** logo to return to the landing page. **Recently uploaded**
+shows new public pages in creation order. **Popular pages** uses the same two weeks
+of visits as Stats. When there are too few pages or visits, **From the gallery**
+shows bundled examples. Each window has previous, pause and next controls when
+there's more to show. With reduced motion enabled, use the controls to start rotation.
+
+In any library or folder, choose **Upload** to see the command before picking files.
+Under **Or use the CLI**, choose **Setup guide** to install and sign in, or **Copy** to
+copy `html-server put index.html`. Replace `index.html` with your file. The command
+includes `--folder` when you open a folder or enter one in **Folder for pages**.
+
+Once you have pages, **Pages** shows cards with live previews. Combine **Filter this view**
+with **All tags** and **All types** when available. Choosing a tag or type on a card
+keeps the other filters and the layout.
 **Clear filters** returns to the unfiltered listing. Searching a folder includes
 its subfolders. Clearing the search restores your previous choice of folder depth.
 The grid/list toggle switches to one compact row per page (remembered in
@@ -84,7 +98,7 @@ first, then the newer pages that mention it. The same works elsewhere:
 `html-server ls --sort views`, `html-server search WORDS --sort updated`, `?sort=` on
 `/api/artifacts` and `/api/search`, and the MCP `list_pages` and `search_pages` tools.
 
-**Recent pages** (`/account/recent`, **See all** in your menu) lists four things in full:
+**History and your pages** (`/account/recent`) contains four lists.
 
 - **Recently viewed:** the pages you opened last, newest first, each with when.
   - Signed in, it's a history kept with your account: your last 200 pages, the same on every
@@ -103,8 +117,8 @@ first, then the newer pages that mention it. The same works elsewhere:
 (`?limit=`, 5 unless said, up to 200), and `DELETE /api/recent` is **Clear**.
 
 **Your own pins.** Any signed-in reader can pin a page for themself: open the page, then its
-menu (the title in the page bar) and **Pin for me**. Your pins show in your menu, in a
-**Pinned by you** list above the cards on the home page, and on Recent pages. Nobody else
+menu (the title in the page bar) and **Pin for me**. Your pins show in the
+**Pinned by you** list above the cards on Pages and in **History and your pages**. Nobody else
 sees them. Over HTTP: `POST` or `DELETE /api/artifacts/<name>/my-pin`.
 
 **Featured pages** appear at the top of the home page for everyone who can read them.

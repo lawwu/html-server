@@ -439,7 +439,7 @@ test('history page: every version, view links, and compare any two', async () =>
   assert.match(page, /<td>second<\/td>/);
   assert.match(page, /<select name="from"[^>]*>.*<option value="2" selected>/s); // compare defaults: previous vs latest
   assert.match((await req('GET', '/review/guide/changes?from=1&to=3'))[1], /one/); // what the compare form opens
-  assert.match((await req('GET', '/'))[1], /href="\/history\/guide.html">history/);
+  assert.match((await req('GET', '/'))[1], /href="\/history\/guide\.html" title="History" aria-label="History of [^"]+"/);
   await put('hidden.html', '<p>x</p>', admin, '?visibility=private');
   assert.equal((await req('GET', '/history/hidden'))[0], 404);
   assert.equal((await req('GET', '/history/hidden', { token: admin }))[0], 200);
@@ -715,11 +715,51 @@ test('an older search index is rebuilt on startup, keeping every page findable',
 test('site header, title and search box', async () => {
   const [, page] = await req('GET', '/');
   assert.match(page, /<title>HTML Server<\/title>/);
-  assert.match(page, /<header class="topbar">[^]*<a class="brand" href="\/" target="_top">HTML Server<\/a>/);
+  assert.match(page, /<header class="topbar nav">[^]*<a class="brand" href="\/\?home=1" target="_top">HTML Server<\/a>/);
   assert.match(page, /<a href="\/gallery" target="_top">Gallery<\/a>/);
-  assert.match(page, /placeholder="Filter this view"/);
+  assert.match(page, /data-quick-search aria-label="Search all pages ⌘K"/);
+  assert.match(page, /<h1 id="first-page">Publish your first page<\/h1>/);
+  assert.match(page, /href="\/gallery">Browse gallery /);
+  assert.match(page, /From the gallery/);
+  assert.doesNotMatch(page, /data-strip="(?:recent|popular)"/);
+  assert.match(page, /data-first-upload/);
+  assert.doesNotMatch(page, /id="q"/);
+  assert.match((await req('GET', '/?q=none'))[1], /placeholder="Filter this view"/);
   assert.doesNotMatch(page, /typos are fine/);
   assert.match((await req('GET', '/docs'))[1], /<a href="\/docs" target="_top" class="on"/);
+});
+
+test('landing windows follow public creation order and the Stats ranking without recording preview visits', async () => {
+  await put('earlier.html', '<title>First</title>');
+  const landing = async () => (await req('GET', '/?home=1', { token: admin }))[1];
+  assert.match(await landing(), /data-strip="recent"[^]*data-strip="gallery"/);
+  await put('work/later.md', '# Second');
+  await put('earlier.html', '<title>Changed</title>');
+  await put('private.md', '# Not for the public site', admin, '?visibility=private');
+  await put('removed.html', '<title>Discard</title>');
+  await req('GET', '/pages/removed.html');
+  await req('DELETE', '/api/artifacts/removed.html', { token: admin });
+  for (const ua of ['reader one', 'reader two']) {
+    await req('GET', '/pages/earlier.html', { ua });
+    await req('GET', '/pages/private.md', { ua, token: admin });
+  }
+  await req('GET', '/work/later.md');
+  const home = await landing();
+  assert.match(home, /Publish your next page/);
+  assert.doesNotMatch(home, /private\.md|removed\.html|data-strip="gallery"/);
+  const urls = (strip) => [...home.split(`data-strip="${strip}"`)[1].split('</section>')[0].matchAll(/data-url="([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(urls('recent'), ['/work/later.md', '/pages/earlier.html']);
+  assert.deepEqual(urls('popular'), store.stats(null).popular.pages.map((p) => p.url));
+  assert.equal(urls('popular')[0], '/pages/earlier.html');
+  const before = store.stats(null).totals.views;
+  for (const [, url] of home.matchAll(/<iframe src="([^"]+)"/g)) {
+    assert.match(url, /\?preview=1$/);
+    assert.equal((await req('GET', url))[0], 200);
+  }
+  assert.equal(store.stats(null).totals.views, before);
+  const library = (await req('GET', '/'))[1];
+  assert.match(library, /id="results"/);
+  assert.doesNotMatch(library, /data-strip=/);
 });
 
 test('/gallery: the bundled example pages, filterable and searchable', async () => {
@@ -742,7 +782,10 @@ test('/gallery: the bundled example pages, filterable and searchable', async () 
   assert.match(h.get('content-security-policy'), /sandbox/);
   assert.equal((await req('GET', '/gallery/nope.html'))[0], 404);
   assert.equal((await req('GET', '/gallery/..%2Fpackage.json'))[0], 404);
-  assert.deepEqual((await req('GET', '/'))[1].match(/kmeans/), null); // examples aren't your pages
+  // The welcome screen can preview examples. The Pages library only searches uploads.
+  const [, uploads] = await req('GET', '/?q=kmeans&fragment=1');
+  assert.match(uploads, /data-count="0 matches"/);
+  assert.doesNotMatch(uploads, /kmeans-step-through/);
   assert.equal((await put('gallery', '<p>x</p>'))[0], 400); // reserved
 });
 
@@ -933,7 +976,7 @@ test('tags: categories become tags; tag many pages at once; filter by tag', asyn
 
   const [, home] = await req('GET', '/');
   assert.match(home, /<button type="button" id="select"/);
-  assert.match(home, /<button type="button" id="upload" class="select-btn"[^>]*>Upload<\/button>/); // public/upload.js
+  assert.match(home, /<button type="button" id="upload" class="select-btn"[^>]*><svg[^]*?<\/svg>Upload<\/button>/); // public/upload.js
   assert.match(home, /<div class="user-menu" data-user-menu>[\s\S]*data-sign-out>Sign out<\/button><\/li>\s*<\/ul><\/div><\/div><\/div><\/header>/); // the top bar's last: the menu, opened by the page's script
   assert.match(home, /<input type="checkbox" value="b.html"/);
   assert.match(home, /data-category="trip-plans"/); // tag chips in the filter bar
@@ -1381,7 +1424,7 @@ test('notes: rendered hover previews of linked notes, the site graph for the liv
   const graph = JSON.parse(note.match(/<script id="site-graph" type="application\/json">([^<]*)<\/script>/)[1]);
   assert.ok(graph.nodes.some(([, title]) => title === 'Beta'));
   assert.match(note, /url\(data:font\/woff2;base64,/); // the main typefaces travel with the sandboxed note
-  const font = await fetch(`${base}/_static/fonts/source-sans-3.woff2`);
+  const font = await fetch(`${base}/_static/fonts/funnel-sans.woff2`);
   assert.equal(font.headers.get('content-type'), 'font/woff2');
   const gz = await fetch(`${base}/pages/Alpha`, { headers: { 'accept-encoding': 'gzip' } });
   assert.equal(gz.headers.get('content-encoding'), 'gzip');
@@ -1440,7 +1483,7 @@ test('an HTML page opened from the site or with ?frame=1 gets the frame; other t
   // ⌘K inside the page opens search, and links it follows open in the tab: the page tells the frame, which checks the viewer clicked.
   assert.match(embedded, /<script data-html-server-in-frame>[^]*tell\('search'\)[^]*tell\('go', \{ href: url.href \}\)/);
   assert.match(frame, /if\(d.htmlServer==='go'\)[^<]*navigator.userActivation\?.isActive===true\)location.assign\(u.href\)/);
-  assert.match(frame, /<nav class="site-nav" aria-label="Site"><ul><li><a href="\/" target="_top" class="on" aria-current="page">Pages<\/a><\/li><li><a href="\/stats"/); // no Random or Graph link: /random still works
+  assert.match(frame, /<nav class="site-nav" aria-label="Site" id="site-menu"><ul><li><a href="\/" target="_top" class="on" aria-current="page">Pages<\/a><\/li><li><a href="\/gallery"/);
   assert.doesNotMatch(embedded, /data-artifact-toc-script|data-artifact-version-badge/);
   await put('app.html', '<html><head><meta name="html-server-frame" content="window"></head><body>app</body></html>');
   const [app] = await get('/pages/app?embed=1', 'iframe'); // a page can ask to stay at window height
@@ -1853,8 +1896,8 @@ test('notes are pages of the site: sidebars, footer and stylesheet; previews wit
   await put('raw.html', '<p>my own html</p>');
   const [, note] = await req('GET', '/pages/Note');
   assert.match(note, /<style>[^<]*\.sidebar \{[^<]*\.article-title/s); // the site's styles and the note's, inlined
-  assert.match(note, /<header class="topbar">[^]*<a class="brand" href="\/" target="_top">HTML Server<\/a>[^]*<\/header><aside class="sidebar left" id="left-sidebar">/);
-  assert.match(note, /<details class="explorer" open>[^]*<a href="\/pages\/Note.md" target="_top" class="on" aria-current="page">Note<\/a>/);
+  assert.match(note, /<header class="topbar">[^]*<a class="brand" href="\/\?home=1" target="_top">HTML Server<\/a>[^]*<\/header><aside class="sidebar left" id="left-sidebar">/);
+  assert.match(note, /<details class="explorer" open>[^]*<a href="\/pages\/Note.md" target="_top" class="on" aria-current="page"><svg[^]*?<\/svg>Note<\/a>/);
   assert.match(note, /<aside class="sidebar right" aria-label="On this page">/);
   assert.match(note, /<footer class="site-foot">/);
   assert.match(note, /<a href="\/history\/Note.md" target="_top">history<\/a>/);
@@ -1867,7 +1910,7 @@ test('notes are pages of the site: sidebars, footer and stylesheet; previews wit
   assert.equal(await hidden('theme=dark; sidebar=hidden'), '<html lang="en" data-theme="dark" data-sidebar="hidden">');
   assert.equal(await hidden('sidebar=shown'), '<html lang="en">');
   assert.equal(await hidden('sidebar=hiddenx'), '<html lang="en">');
-  assert.match(note, /<header class="topbar"><button type="button" class="icon-btn sidebar-toggle" data-sidebar-toggle aria-controls="left-sidebar" aria-expanded="true"\s+aria-label="Hide the sidebar" title="Hide the sidebar"><svg[^]*?<\/button><a class="brand"/);
+  assert.match(note, /<header class="topbar"><a class="skip-link" href="#main-content">Skip to content<\/a><button type="button" class="icon-btn sidebar-toggle" data-sidebar-toggle aria-controls="left-sidebar" aria-expanded="true"\s+aria-label="Hide the sidebar" title="Hide the sidebar"><svg[^]*?<\/button><a class="brand"/);
   assert.match(note, /localStorage.getItem\('sidebar'\)==='hidden'\)r.dataset.sidebar='hidden'/); // pages that can read storage: read in <head>
   const [, preview] = await req('GET', '/pages/Note?preview=1');
   assert.doesNotMatch(preview, /class="sidebar|<footer class="site-foot"/);
@@ -3119,7 +3162,7 @@ test('recent pages: viewed is the browser\'s cookie, kept with the account when 
   store.noteViewed(me, Array.from({ length: 205 }, (_, i) => ({ id: store.find(`recent/bulk-${i}.html`).id, at: 9e9 + i })));
   assert.equal(store.all('SELECT 1 FROM recent_views WHERE user_id = ?', me).length, 200);
   assert.equal((await recent(admin, '?limit=500')).viewed.length, 200);
-  assert.equal((await recent(admin)).viewed.length, 5); // the menu's
+  assert.equal((await recent(admin)).viewed.length, 5); // the API default
 
   // A page that's deleted drops out. Clearing forgets the browser's list and the account's.
   jar = browser;
@@ -3169,7 +3212,7 @@ test('recent pages: viewed is the browser\'s cookie, kept with the account when 
   assert.doesNotMatch(note, /data-user-menu/);
   await put('recent/note.md', '# Note');
   const md = (await req('GET', '/pages/recent/note.md'))[1];
-  assert.match(md, /<a class="icon-btn user-menu-btn" href="\/account\/recent" target="_top"/);
+  assert.match(md, /<details class="user-menu reading-menu">[^]*href="\/account\/recent" target="_top"[^]*href="\/stats" target="_top"/);
   assert.match(md, /data-theme-toggle/);
   assert.doesNotMatch(md, /data-user-menu/);
 });

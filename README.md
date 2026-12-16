@@ -1,8 +1,8 @@
 # HTML Server
 
 Host, version, search and link **HTML pages, Markdown notes and Jupyter notebooks** in one
-place, with a site that looks and works like [Quartz](https://quartz.jzhao.xyz): a sidebar
-explorer, ⌘K search, hover previews, backlinks and a graph of how everything links.
+place. Browse folders in the sidebar, search with ⌘K or Ctrl+K, and follow links using
+hover previews, backlinks and a graph inspired by [Quartz](https://quartz.jzhao.xyz).
 
 Push a file and it becomes a page, and every push is a new version you can view, diff and
 restore. Publish from the command line, from Claude and other AI apps over MCP, or with
@@ -72,9 +72,10 @@ contents list for each.
 
 ## License
 
-MIT, see [`LICENSE`](LICENSE). The site's look follows [Quartz](https://github.com/jackyzha0/quartz)'s
-default theme (MIT). The fonts are under the SIL Open Font License (licences in
-`public/fonts`). The explain-diff gallery page follows Geoffrey Litt's explain-diff format,
+MIT, see [`LICENSE`](LICENSE). The reader layout draws on [Quartz](https://github.com/jackyzha0/quartz)
+(MIT). See `public/NOTICE.txt` for design and icon credits. The
+fonts are under the SIL Open Font License (licences in `public/fonts`).
+The explain-diff gallery page follows Geoffrey Litt's explain-diff format,
 and the featured page summarizes and links to Thariq Shihipar's article; both are credited
 on the pages, and neither copies the original. The Effective HTML examples follow the skills
 of [plannotator/effective-html](https://github.com/plannotator/effective-html) (MIT), and

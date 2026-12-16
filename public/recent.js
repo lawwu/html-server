@@ -1,7 +1,4 @@
-// Recent pages: what you viewed, the newest pages, your own newest and your pins, all from
-// /api/recent as whoever is signed in in this browser. session.js uses these for the menu
-// at the top right; as a page's own script, this fills every [data-recent-full] section:
-// the lists on /account/recent, and "Pinned by you" on the home page.
+// History and your pages, plus the viewer's pins above the main library.
 import { browserSignIn } from './signin.js';
 const auth = browserSignIn();
 
@@ -22,14 +19,14 @@ const META = {
 };
 
 /** { viewed, added, added_by_you, pinned }: up to `limit` of each, as this browser's viewer. */
-export async function recent(limit, signal) {
-  const r = await auth.request(`/api/recent?limit=${limit}`, { signal });
+async function recent(limit) {
+  const r = await auth.request(`/api/recent?limit=${limit}`);
   if (!r.ok) throw new Error(r.statusText);
   return r.json();
 }
 
 /** Put `pages` in a <ul>, a link and its small print each. */
-export function fill(list, pages, kind) {
+function fill(list, pages, kind) {
   list.replaceChildren(...pages.map((p) => {
     const li = document.createElement('li');
     // A normal link cannot send a saved bearer token. Review authenticates on

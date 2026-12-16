@@ -29,7 +29,8 @@ function mount(box, nodes, edges, { current, global }) {
   const view = el('g', {}, svg);
   const gEdges = el('g', { class: 'edges' }, view);
   const gNodes = el('g', { class: 'nodes' }, view);
-  box.querySelector('svg')?.remove();
+  // Replace the static graph, leaving the expand link's icon in place.
+  box.querySelector(':scope > svg')?.remove();
   box.append(svg);
 
   const ns = nodes.map((n, i) => {
@@ -149,6 +150,11 @@ function mount(box, nodes, edges, { current, global }) {
     const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
     const k2 = Math.min(2, (w - pad * 2) / Math.max(x1 - x0, 1), (h - pad * 2) / Math.max(y1 - y0, 1));
     const from = { k, tx, ty }, to = { k: k2, tx: w / 2 - ((x0 + x1) / 2) * k2, ty: h / 2 - ((y0 + y1) / 2) * k2 };
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      ({ k, tx, ty } = to);
+      apply();
+      return;
+    }
     const t0 = performance.now();
     (function step(now) {
       const p = Math.min(1, (now - t0) / 400), e = 1 - (1 - p) ** 3;

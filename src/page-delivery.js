@@ -164,7 +164,7 @@ export class PageDelivery {
     const okf = nb ? null : this.#concept(page, text, { path: basePath, root, resolve: opts.resolve });
     const linked = [...html.matchAll(/href="\/(?:pages\/)?([^"?#]+)/g)].map((m) => safeDecode(m[1])).concat(backlinks.map((b) => b.slug), okf?.linked ?? []);
     return Buffer.from(notePage({
-      okf,
+      okf, inFrame: this.#query.get('embed') === '1',
       slug: page.slug, chrome, latest: page.latest_version, embedPinned: this.#query.has('v'), hearts: Number(page.hearts ?? 0),
       canEmbed: page.visibility === 'public' && !this.#sso,
       title: meta.title, description: meta.description, tags: meta.tags, version: n,

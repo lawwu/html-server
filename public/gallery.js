@@ -8,7 +8,8 @@
 import { galleryHref, galleryParams } from './gallery-links.js';
 import { openMove } from './move.js';
 import { browserSignIn } from './signin.js';
-import { acceptDrops, openUpload } from './upload.js';
+import { bindUpload } from './upload.js';
+import './copy.js';
 import { latestRequest, singleAction } from './async-state.js';
 const box = document.getElementById('q');
 const results = document.getElementById('results');
@@ -43,6 +44,16 @@ const href = (params) => galleryHref(BASE, params);
 
 // Keep normal, middle and modified clicks identical. Navigation is the browser's job.
 const filters = document.getElementById('filters');
+for (const menu of document.querySelectorAll('details.filters')) {
+  const outside = (e) => { if (!menu.contains(e.target)) menu.open = false; };
+  document.addEventListener('click', outside);
+  document.addEventListener('focusin', outside);
+  menu.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || !menu.open) return;
+    menu.open = false;
+    menu.querySelector('summary').focus();
+  });
+}
 const depth = document.querySelector('[data-folder-depth]');
 function syncLinks(q = box.value.trim()) {
   if (depth) {
@@ -262,7 +273,8 @@ if (selectBtn && bulk) {
   const setSelecting = (on) => {
     document.body.classList.toggle('selecting', on);
     bulk.hidden = !on;
-    selectBtn.textContent = on ? 'Selecting…' : 'Select';
+    selectBtn.setAttribute('aria-pressed', String(on));
+    selectBtn.querySelector('span').textContent = on ? 'Cancel' : 'Select';
     if (!on) { picked.clear(); say(''); signIn.reset(); }
     refreshActions();
     sync();
@@ -361,17 +373,13 @@ if (selectBtn && bulk) {
 
 // --- upload: the Upload button, or files dropped anywhere on the page -----------------
 // Pages go to this folder (on a folder's page) unless the dialog says otherwise.
-const uploadBtn = document.getElementById('upload');
 function syncWelcome() {
   const hint = results.querySelector('[data-publish-signin]');
   if (hint) hint.hidden = browserSignIn().signedIn;
 }
-if (uploadBtn) {
-  const open = (files = []) => openUpload({ files, folder: uploadBtn.dataset.folder || '',
-    maxBytes: Number(uploadBtn.dataset.maxBytes), maxFiles: Number(uploadBtn.dataset.maxFiles), onUploaded: () => search({ fresh: true }) });
+const open = bindUpload(() => search({ fresh: true }));
+if (open) {
   syncWelcome();
   browserSignIn().subscribe(syncWelcome);
-  uploadBtn.addEventListener('click', () => open());
   results.addEventListener('click', (e) => { if (e.target.closest('[data-first-upload]')) open(); });
-  acceptDrops(open);
 }

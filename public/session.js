@@ -1,20 +1,11 @@
-// The menu at the top right of trusted site pages: who is signed in, the pages they viewed
-// last, the newest pages and their own pins, then signing in or out. The top bar is a
-// caller of sign-in, just like upload, review and stats.
+// Account controls on trusted site pages. History and pins load on their own pages.
 import { browserSignIn } from './signin.js';
 import { latestRequest } from './async-state.js';
-import { fill, recent } from './recent.js';
 const auth = browserSignIn();
-const SHOWN = 5;
-const checks = latestRequest(), menuReads = new WeakMap();
+const checks = latestRequest();
 let revision = 0;
 
 function clearMenu(menu) {
-  menuReads.get(menu)?.cancel();
-  for (const section of menu.querySelectorAll('[data-recent]')) {
-    section.hidden = true;
-    section.querySelector('ul').replaceChildren();
-  }
   menu.querySelector('[data-token-form] .err').textContent = '';
 }
 
@@ -35,9 +26,8 @@ async function refresh() {
     const sso = 'sso' in document.body.dataset;
     const link = menu.querySelector('[data-sign-in]');
     link.hidden = !sso;
-    link.href = `/api/oidc/login?next=${encodeURIComponent(location.pathname + location.search)}`;
+    if (sso) link.href = `/api/oidc/login?next=${encodeURIComponent(location.pathname + location.search)}`;
     menu.querySelector('[data-token-form]').hidden = sso;
-    if (!menu.querySelector('.user-menu-panel').hidden) lists(menu);
   }
   if (!auth.signedIn || !menus.length) return;
   try {
@@ -55,29 +45,11 @@ async function refresh() {
   }
 }
 
-/** Fill the open menu's lists; a list with nothing in it stays hidden. */
-async function lists(menu) {
-  const reads = menuReads.get(menu) ?? latestRequest();
-  menuReads.set(menu, reads);
-  const request = reads.start();
-  try {
-    const data = await recent(SHOWN, request.signal);
-    if (!request.current) return;
-    for (const section of menu.querySelectorAll('[data-recent]')) {
-      const pages = (data[section.dataset.recent] ?? []).slice(0, SHOWN);
-      fill(section.querySelector('ul'), pages, section.dataset.recent);
-      section.hidden = !pages.length;
-    }
-  } catch { /* the menu still has its links, and retries next time */ }
-  finally { request.finish(); }
-}
-
 function open(menu, on) {
   const panel = menu.querySelector('.user-menu-panel'), btn = menu.querySelector('.user-menu-btn');
   panel.hidden = !on;
   btn.setAttribute('aria-expanded', String(on));
-  if (on) lists(menu);
-  else { checks.cancel(); clearMenu(menu); }
+  if (!on) { checks.cancel(); clearMenu(menu); }
 }
 
 document.addEventListener('click', (e) => {

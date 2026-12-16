@@ -2432,6 +2432,16 @@ export class Store {
     return me ? this.list(viewerId, { owner: me.name, sort: 'created', pinnedFirst: false, limit }) : [];
   }
 
+  /** Same ranking for Stats and the landing page. A visitor's hash changes daily,
+   * so each person contributes one visit per day to any one page. */
+  popularPages(viewerId, { weeks = POPULAR_WEEKS, limit = 6 } = {}) {
+    const since = weeks == null ? 0 : dayStart(7 * weeks - 1).getTime() / 1000;
+    const rows = this.all(`SELECT a.slug, a.title, COUNT(DISTINCT x.visitor) AS visits, COUNT(*) AS views FROM views x`
+      + ` JOIN artifacts a ON a.id = x.artifact_id WHERE a.state = 'active' AND ${CAN_READ} AND x.at >= ?`
+      + ` GROUP BY a.id ORDER BY visits DESC, views DESC, a.title, a.id LIMIT ?`, ...viewerArgs(viewerId), since, limit);
+    return rows.map((r) => ({ ...r, url: pageUrl(r.slug) }));
+  }
+
   /**
    * A search as /api/search answers it: one page of `results` (list()'s, by the same
    * filters), the `total` this viewer could page through, how the words were combined
@@ -2823,17 +2833,13 @@ export class Store {
     }
 
     const pageRows = (sql, ...more) => this.all(sql, ...v, ...more, top).map((r) => ({ ...r, url: pageUrl(r.slug) }));
-    // Visits: each visitor once a day per page. The visitor hash already changes every day
-    // (countView), so the distinct hashes a page has are its visits.
-    const popularSince = popular == null ? 0 : dayStart(7 * popular - 1).getTime() / 1000;
     return {
       totals,
       views_by_day: viewsByDay,
       uploads_by_week: uploadsByWeek,
       popular: {
         weeks: popular,
-        pages: pageRows(`SELECT a.slug, a.title, COUNT(DISTINCT x.visitor) AS visits, COUNT(*) AS views FROM views x`
-          + ` JOIN artifacts a ON a.id = x.artifact_id WHERE ${vis} AND x.at >= ? GROUP BY a.id ORDER BY visits DESC, views DESC, a.title LIMIT ?`, popularSince),
+        pages: this.popularPages(viewerId, { weeks: popular, limit: top }),
       },
       most_viewed: pageRows(`SELECT a.slug, a.title, (SELECT COUNT(*) FROM views x WHERE x.artifact_id = a.id) AS views FROM artifacts a`
         + ` WHERE ${vis} AND EXISTS (SELECT 1 FROM views x WHERE x.artifact_id = a.id) ORDER BY views DESC, a.title LIMIT ?`),
