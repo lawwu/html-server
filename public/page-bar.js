@@ -96,7 +96,7 @@ const ACTIONS = {
   links: async () => (await import('./share-links.js')).openShareLinks({ slug: meta.slug, title: meta.title, version: N, api }),
   mypin: () => writing.run(async () => {
     await api(`/api/artifacts/${S}/my-pin`, { method: meta.pinned_by_you ? 'DELETE' : 'POST' });
-    say(meta.pinned_by_you ? 'Unpinned' : 'Pinned for you in Pages and History');
+    say(meta.pinned_by_you ? 'Unpinned' : 'Pinned for you in Artifacts and History');
     await describe();
   }),
   pin: () => writing.run(async () => {

@@ -7,7 +7,7 @@ SIL Open Font License. The licences are in `public/fonts`.
 
 ## Navigation and search
 
-- **Top bar** links to Pages, Gallery, Docs and About. It includes search and
+- **Top bar** links to Artifacts, Gallery, Docs and About. It includes search and
   **your menu** behind the person icon at the right. On phones, open the navigation
   menu to see the sections. The version in the footer links to the release notes.
 - **Your menu** links to **History and your pages** and **Stats**. It also has a
@@ -28,7 +28,7 @@ SIL Open Font License. The licences are in `public/fonts`.
 - **A random page:** `/random` opens a random page you can see (there's no link to it;
   bookmark it). `/random?folder=research` or `/random?category=trips` picks one in a
   folder or with a tag, and `?not=NAME` skips a page.
-- **Search all pages** with ⌘K or Ctrl+K, including inside a framed HTML page.
+- **Search all artifacts** with ⌘K or Ctrl+K, including inside a framed HTML page.
   Use the arrow keys to select a result and Enter to open it. ⌘Enter, Ctrl+Enter,
   ⌘-click or a middle click opens a new tab. If only titles are available, Enter
   searches all pages unless you choose a title first. Press `/` to focus the filter
@@ -63,11 +63,14 @@ SIL Open Font License. The licences are in `public/fonts`.
 - **Graph view:** on notes and pages, a live local graph of the pages linked to or from
   this one (drag, zoom, hover for neighbours, click to open); its expand button opens the
   graph of every page over the current one.
+- **Sortable tables.** Click a column name to sort in ascending order. Click again to
+  reverse the order. You can also focus the name and press Enter or Space. Each table
+  sorts independently, including People, chart tables, History and Docs.
 - **Light and dark:** follows the system unless you pick one with the switch in your menu.
 
 ## Browse and organize pages
 
-On a new server, open **Pages** (`/`) and drop in a file or choose **Upload**. You can
+On a new server, open **Artifacts** (`/`) and drop in a file or choose **Upload**. You can
 also browse the examples in **Gallery** or copy the command for publishing a file.
 
 Click the **HTML Server** logo to return to the landing page. **Recently uploaded**
@@ -79,9 +82,9 @@ there's more to show. With reduced motion enabled, use the controls to start rot
 In any library or folder, choose **Upload** to see the command before picking files.
 Under **Or use the CLI**, choose **Setup guide** to install and sign in, or **Copy** to
 copy `html-server put index.html`. Replace `index.html` with your file. The command
-includes `--folder` when you open a folder or enter one in **Folder for pages**.
+includes `--folder` when you open a folder or enter one in **Folder for artifacts**.
 
-Once you have pages, **Pages** shows cards with live previews. Combine **Filter this view**
+**Artifacts** shows cards with live previews. Combine **Filter this view**
 with **All tags** and **All types** when available. Choosing a tag or type on a card
 keeps the other filters and the layout.
 **Clear filters** returns to the unfiltered listing. Searching a folder includes
@@ -118,7 +121,7 @@ first, then the newer pages that mention it. The same works elsewhere:
 
 **Your own pins.** Any signed-in reader can pin a page for themself: open the page, then its
 menu (the title in the page bar) and **Pin for me**. Your pins show in the
-**Pinned by you** list above the cards on Pages and in **History and your pages**. Nobody else
+**Pinned by you** list above the cards on Artifacts and in **History and your pages**. Nobody else
 sees them. Over HTTP: `POST` or `DELETE /api/artifacts/<name>/my-pin`.
 
 **Featured pages** appear at the top of the home page for everyone who can read them.
@@ -315,6 +318,7 @@ Sixteen of them show the skills of [effective-html](https://github.com/plannotat
 two per skill: filter by **Effective HTML**, or open them from the table on **About**. To make
 one your own, copy it and `html-server put` it.
 
-**Docs** (`/docs`, also `/api`): the command line, MCP and the HTTP API on one page, built
-from the CLI's own usage text, the MCP tool definitions and the route table, so it stays
-current. It's Markdown, with **Copy markdown**, and at `/docs.md` as is.
+**Docs** (`/docs`, also `/api`) covers the command line, MCP and the HTTP API on one page.
+Under **MCP → Tools** or **HTTP API → Endpoints**, choose a topic to jump to its sortable
+table. The server generates the tables from the tool definitions and route list.
+Use **Copy markdown** for the source or read it at `/docs.md`.

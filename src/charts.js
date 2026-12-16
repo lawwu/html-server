@@ -28,10 +28,12 @@ function barPath(x, y, w, h, r) {
 }
 
 /** A table view of a series, collapsed under the chart. */
-function tableView(caption, cols, rows) {
+function tableView(caption, cols, rows, values = (r) => [r.value]) {
+  const row = (r) => `<tr><td${r.date ? ` data-sort="${esc(r.date)}"` : ''}>${esc(r.label)}</td>`
+    + values(r).map((n) => `<td class="num">${typeof n === 'number' ? fmt(n) : esc(n)}</td>`).join('') + '</tr>';
   return `<details class="tview"><summary>Show as table</summary><div class="scroll"><table>
 <caption>${esc(caption)}</caption><thead><tr>${cols.map((c, i) => `<th${i ? ' class="num"' : ''}>${esc(c)}</th>`).join('')}</tr></thead>
-<tbody>${rows.map((r) => `<tr>${r.map((v, i) => `<td${i ? ' class="num"' : ''}>${typeof v === 'number' ? fmt(v) : esc(v)}</td>`).join('')}</tr>`).join('')}</tbody>
+<tbody>${rows.map(row).join('')}</tbody>
 </table></div></details>`;
 }
 
@@ -59,7 +61,7 @@ export function columnChart(points, { title, unit, height = 180, caption = title
   const xl = labelAt.map((i) => `<text class="tick" x="${left + i * slot + slot / 2}" y="${H - 6}" text-anchor="middle">${esc(points[i].short ?? points[i].label)}</text>`).join('');
   return `<figure class="chart">${chartHead(title, headline)}
 <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(caption)}">${grid}<line class="axis" x1="${left}" x2="${W - right}" y1="${y(0)}" y2="${y(0)}"/>${marks}${xl}</svg>
-${tableView(caption, ['Period', unit[0].toUpperCase() + unit.slice(1)], points.map((p) => [p.label, p.value]))}</figure>`;
+${tableView(caption, ['Period', unit[0].toUpperCase() + unit.slice(1)], points)}</figure>`;
 }
 
 /** A chart's title, with its headline number on the right ("1,204 views"). */
@@ -95,7 +97,7 @@ function cohortTable(rows, unit, label) {
     const rate = count / size, value = percent.format(rate);
     const heat = count === 0 ? 0 : Math.ceil(rate * 5);
     const tip = `${name} ${offset} · ${period || 'All eligible cohorts'} · ${fmt(count)} of ${fmt(size)} active (${value})`;
-    return `<td class="mark heat-${heat}" tabindex="-1" data-tip="${esc(tip)}" aria-label="${fmt(count)} of ${fmt(size)} active, ${value}">${value}</td>`;
+    return `<td class="mark heat-${heat}" tabindex="-1" data-sort="${rate}" data-tip="${esc(tip)}" aria-label="${fmt(count)} of ${fmt(size)} active, ${value}">${value}</td>`;
   };
   // Only cohorts old enough to have completed a column contribute to its total.
   const totals = rows.map(() => ({ users: 0, retained: 0 }));
@@ -110,11 +112,11 @@ function cohortTable(rows, unit, label) {
       }
       return cell(n, row.users, offset, periods[i + offset]);
     });
-    body.push(`<tr><th scope="row">${esc(labels[i])}</th><td>${fmt(row.users)}</td>${cells.join('')}</tr>`);
+    body.push(`<tr><th scope="row" data-sort="${esc(row.start)}">${esc(labels[i])}</th><td>${fmt(row.users)}</td>${cells.join('')}</tr>`);
   });
   if (body.length > 1) {
     const cells = totals.map((t, i) => cell(t.retained, t.users, i));
-    body.unshift(`<tr class="combined"><th scope="row">All cohorts</th><td>${fmt(totals[0].users)}</td>${cells.join('')}</tr>`);
+    body.unshift(`<tr class="combined" data-sort-fixed><th scope="row">All cohorts</th><td>${fmt(totals[0].users)}</td>${cells.join('')}</tr>`);
   }
   const scale = [0, 1, 2, 3, 4, 5].map((i) => `<i class="heat-${i}"></i>`).join('');
   const span = rows.length === 1 ? `Last full ${unit}` : `Last ${rows.length} full ${unit}s`;
@@ -128,7 +130,7 @@ function cohortTable(rows, unit, label) {
 }
 
 /**
- * Stacked columns over time: points = [{ label, short, values: { key: n } }], series =
+ * Stacked columns over time: points = [{ date, label, short, values: { key: n } }], series =
  * [{ key, label }] bottom to top, coloured --series-1… in that fixed order. Each column's
  * tooltip lists every series; the top segment gets the rounded data end.
  */
@@ -158,7 +160,7 @@ export function stackedColumnChart(points, series, { title, unit, height = 200, 
   const xl = labelAt.map((i) => `<text class="tick" x="${left + i * slot + slot / 2}" y="${H - 6}" text-anchor="middle">${esc(points[i].short ?? points[i].label)}</text>`).join('');
   return `<figure class="chart">${chartHead(title, headline)}${legend(series)}
 <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(caption)}">${grid}<line class="axis" x1="${left}" x2="${W - right}" y1="${y(0)}" y2="${y(0)}"/>${marks}${xl}</svg>
-${tableView(caption, ['Day', ...series.map((s) => s.label), 'Total'], points.map((p) => [p.label, ...series.map((s) => p.values[s.key] || 0), total(p)]))}</figure>`;
+${tableView(caption, ['Period', ...series.map((s) => s.label), 'Total'], points, (p) => [...series.map((s) => p.values[s.key] || 0), total(p)])}</figure>`;
 }
 
 /** A small trend line under a headline number: one series, 2px line over a faint area. */
@@ -192,5 +194,5 @@ export function barList(rows, { title, unit, empty = 'Nothing yet.', headline = 
   <span class="bl-track"><span class="bl-bar" style="width:${Math.max((r.value / max) * 100, 1.5).toFixed(1)}%"></span></span>
   <span class="bl-value">${fmt(r.value)}</span></li>`).join('');
   return `${figure}<ol class="barlist">${items}</ol>
-${tableView(title, ['Name', unit[0].toUpperCase() + unit.slice(1)], rows.map((r) => [r.label, r.value]))}</figure>`;
+${tableView(title, ['Name', unit[0].toUpperCase() + unit.slice(1)], rows)}</figure>`;
 }

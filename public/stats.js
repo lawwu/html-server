@@ -2,6 +2,7 @@
 // that follows the pointer (and keyboard focus, for the linked rows).
 import { browserSignIn } from './signin.js';
 import { latestRequest } from './async-state.js';
+import { sortableTables } from './tables.js';
 const tip = document.getElementById('tip');
 const show = (mark, x, y) => {
   tip.textContent = mark.dataset.tip;
@@ -72,6 +73,7 @@ async function loadUsage(token, { fromForm = false, days = new URLSearchParams(l
     if (r.ok) {
       if (fromForm && token) auth.save(token);
       usageBody.innerHTML = html;
+      sortableTables(usageBody);
       for (const table of usageBody.querySelectorAll('#cohorts table')) table.querySelector('td.mark').tabIndex = 0;
       if (cohortInterval) showCohorts(cohortInterval);
       if (days) history.replaceState(null, '', `?days=${encodeURIComponent(days)}#usage`);
@@ -100,7 +102,7 @@ usageBody?.addEventListener('change', (e) => {
   showCohorts(cohortInterval);
 });
 
-// One Tab stop per grid. Arrow keys explore the observed cells, skipping future periods.
+// One Tab stop in the grid body. After sorting, unfinished periods can be between observed cells.
 usageBody?.addEventListener('focusin', (e) => {
   const cell = e.target.closest('#cohorts td.mark');
   if (!cell || cell.tabIndex === 0) return;
@@ -114,7 +116,12 @@ usageBody?.addEventListener('keydown', (e) => {
   if (!step) return;
   e.preventDefault();
   const row = cell.parentElement;
-  const next = row.parentElement.rows[row.sectionRowIndex + step[0]]?.cells[cell.cellIndex + step[1]];
+  let i = row.sectionRowIndex, j = cell.cellIndex, next;
+  do {
+    i += step[0];
+    j += step[1];
+    next = row.parentElement.rows[i]?.cells[j];
+  } while (next?.classList.contains('pending'));
   if (!next?.classList.contains('mark')) return;
   next.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   next.focus({ preventScroll: true });
@@ -147,7 +154,10 @@ usageBody?.addEventListener('click', async (e) => {
   try {
     const r = await auth.request(`/stats/usage/people/${encodeURIComponent(link.dataset.person)}${days ? `?days=${encodeURIComponent(days)}` : ''}`, { token, signal: request.signal });
     const html = r.ok ? await r.text() : `<p class="meta">Couldn’t load it (HTTP ${r.status}).</p>`;
-    if (request.current) panel.innerHTML = html;
+    if (request.current) {
+      panel.innerHTML = html;
+      sortableTables(panel);
+    }
   } catch { if (request.current) panel.innerHTML = '<p class="meta">Couldn’t reach the server.</p>'; }
   if (request.current) panel.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   request.finish();
@@ -165,6 +175,7 @@ document.addEventListener('change', async (e) => {
     if (!r.ok || !next) throw new Error(`HTTP ${r.status}`);
     if (!request.current) return;
     document.getElementById('popular').replaceWith(next);
+    sortableTables(next);
     next.querySelector('select').focus(); // arrow keys keep choosing
     history.replaceState(null, '', `${url}#popular`);
   } catch { if (request.current) location.href = `${url}#popular`; }

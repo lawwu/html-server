@@ -36,7 +36,7 @@ function open() {
     modal = document.createElement('div');
     modal.className = 'search-modal';
     modal.innerHTML = '<div class="search-panel" role="dialog" aria-modal="true" aria-label="Search">'
-      + '<div class="search-field"><input type="search" placeholder="Search all pages" aria-label="Search all pages" autocomplete="off" role="combobox" aria-controls="global-results" aria-expanded="false" aria-autocomplete="list">'
+      + '<div class="search-field"><input type="search" placeholder="Search all artifacts" aria-label="Search all artifacts" autocomplete="off" role="combobox" aria-controls="global-results" aria-expanded="false" aria-autocomplete="list">'
       + '<button type="button" aria-label="Close search" aria-keyshortcuts="Escape">Close</button></div>'
       + '<p class="search-status" aria-live="polite"></p><ul id="global-results" class="search-results" role="listbox" aria-label="Search results"></ul></div>';
     document.body.append(modal);
@@ -157,7 +157,7 @@ async function run() {
     if (!request.current) return;
     const hits = titleMatches(q);
     const limit = e.status === 429 ? (e.retry > 0 ? `Search limited. Retry in ${e.retry}s. ` : 'Search limited. ') : '';
-    show(hits, limit + (hits.length ? 'Titles only. Use arrows to select a title. ' : '') + 'Press Enter to search all pages.', false);
+    show(hits, limit + (hits.length ? 'Titles only. Use arrows to select a title. ' : '') + 'Press Enter to search all artifacts.', false);
   } finally { request.finish(); }
 }
 

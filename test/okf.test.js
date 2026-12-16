@@ -238,14 +238,14 @@ test('a folder page shows its index.md as the listing, links its log.md, and lis
   assert.match(root, /Open Knowledge Format 0\.3 · License: CC-BY-4\.0 · <a href="\/catalog\/index\.md">index\.md<\/a> · <a href="\/catalog\/log\.md">Update log<\/a>/);
   assert.match(root, /data-slug="catalog\/README\.md"/);
   assert.doesNotMatch(root, /data-slug="catalog\/(index|log)\.md"/);
-  assert.match(root, /<p id="count" class="meta">1 page<\/p>/);
+  assert.match(root, /<p id="count" class="meta">1 artifact<\/p>/);
 
   const tables = await page('/catalog/tables/');
   assert.match(tables, /<h2>Sales tables<\/h2><ul><li><a href="\/catalog\/tables\/orders\.md">Customer Orders<\/a> <span class="desc">One row per completed/);
   assert.match(tables, /<span class="missing" title="Not written yet">Refunds<\/span>/); // listed, not written
   assert.match(tables, /<a href="\/catalog\/tables\/log\.md">Update log<\/a>/);
   assert.match(tables, /class="tag concept-type" data-concept-type="BigQuery Table" href="\/catalog\/tables\/\?concept_type=BigQuery\+Table">BigQuery Table<\/a>/); // on each card
-  assert.match(tables, /<p id="count" class="meta">2 pages<\/p>/);
+  assert.match(tables, /<p id="count" class="meta">2 artifacts<\/p>/);
   // A folder without an index.md lists itself, as every folder does.
   assert.doesNotMatch(await page('/catalog/metrics/'), /folder-index/);
   // The explorer names a folder by its index and doesn't list the index again.
@@ -263,7 +263,7 @@ test('type is a filter: on folder pages, the home page, the API and search', asy
     assert.match(html, /class="tag concept-type"[^>]*href="\/catalog\/\?q=orders&amp;concept_type=BigQuery\+Table&amp;view=list&amp;sort=title&amp;recursive=1"/);
   }
   const tables = await page('/catalog/?recursive=1&concept_type=BigQuery+Table');
-  assert.match(tables, /<p id="count" class="meta">2 pages<\/p>/);
+  assert.match(tables, /<p id="count" class="meta">2 artifacts<\/p>/);
   assert.match(tables, /data-slug="catalog\/tables\/orders\.md"/);
   assert.doesNotMatch(tables, /data-slug="catalog\/metrics/);
   assert.match(await page('/?concept_type=metric'), /data-slug="catalog\/metrics\/revenue\.md"/); // whatever its case

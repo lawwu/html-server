@@ -7,7 +7,7 @@ export async function openMove(pages, onMoved) {
   const dialog = document.createElement('dialog');
   dialog.className = 'move-dialog';
   dialog.setAttribute('aria-labelledby', 'move-title');
-  dialog.innerHTML = `<form><div class="dialog-fields"><h2 id="move-title">Move ${pages.length === 1 ? 'page' : 'pages'}</h2>
+  dialog.innerHTML = `<form><div class="dialog-fields"><h2 id="move-title">Move ${pages.length === 1 ? 'artifact' : 'artifacts'}</h2>
     <label>Folder <input name="folder" list="move-folders" placeholder="Leave empty for the top level"></label>
     <datalist id="move-folders"></datalist>
     ${pages.length === 1 ? '<label>File name <input name="filename" required></label>' : ''}

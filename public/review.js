@@ -1,6 +1,7 @@
 // The review page: the artifact full width on top, its comments underneath.
 // The commenting token lives in this origin's localStorage; artifacts can't read
 // it because they render sandboxed (opaque origin).
+import { sortableTables } from './tables.js';
 import { openMove } from './move.js';
 import { browserSignIn, readingPath } from './signin.js';
 import { latestRequest, singleAction } from './async-state.js';
@@ -94,17 +95,18 @@ async function showDiff({ from = cur - 1, to = cur, source = false } = {}) {
 function showHistory() {
   const vs = meta.versions.slice().reverse();
   const opts = (sel) => vs.map((v) => `<option value="${v.n}"${v.n === sel ? ' selected' : ''}>v${v.n}</option>`).join('');
-  const rows = vs.map((v) => `<tr><td class="vn"><button data-view="${v.n}">v${v.n}</button>${v.n === meta.latest_version ? ' <span class="meta">current</span>' : ''}</td>
-    <td class="nw">${esc(when(v.created_at))}</td><td class="nw">${esc(v.author)}</td><td>${esc(v.note)}</td><td class="num">${kb(v.size)}</td>
+  const rows = vs.map((v) => `<tr><td class="vn" data-sort="${v.n}"><button data-view="${v.n}">v${v.n}</button>${v.n === meta.latest_version ? ' <span class="meta">current</span>' : ''}</td>
+    <td class="nw" data-sort="${v.created_at}">${esc(when(v.created_at))}</td><td class="nw">${esc(v.author)}</td><td>${esc(v.note)}</td><td class="num" data-sort="${v.size}">${kb(v.size)}</td>
     <td class="acts">${v.n > 1 ? `<button data-diff="${v.n}">changes</button>` : '<span class="meta">first</span>'}</td></tr>`).join('');
   $('history').innerHTML = `<h2>History</h2>
 <p class="meta">${esc(meta.slug)} · ${vs.length} version${vs.length === 1 ? '' : 's'} · owned by ${esc(meta.owner)}</p>
 ${vs.length > 1 ? `<form class="compare">Compare <select name="from" aria-label="From version">${opts(meta.latest_version - 1)}</select>
   with <select name="to" aria-label="To version">${opts(meta.latest_version)}</select>
   <label><input type="checkbox" name="source"> HTML source</label> <button>Show changes</button></form>` : ''}
-<div class="scroll"><table class="versions"><thead><tr><th>Version</th><th>Uploaded</th><th>By</th><th>Note</th><th class="num">Size</th><th>Changes</th></tr></thead>
+<div class="scroll"><table class="versions" aria-label="Version history"><thead><tr><th>Version</th><th>Uploaded</th><th>By</th><th>Note</th><th class="num">Size</th><th>Changes</th></tr></thead>
 <tbody>${rows}</tbody></table></div>
 ${meta.moves?.length ? `<h3>Moves</h3><ul>${meta.moves.map((m) => `<li>${esc(when(m.created_at))}: ${esc(m.old_path)} → ${esc(m.new_path)}</li>`).join('')}</ul>` : ''}`;
+  sortableTables($('history'));
 }
 
 async function load(n, { diff = false } = {}) {

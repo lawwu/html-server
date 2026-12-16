@@ -544,6 +544,95 @@ test('⌘Enter, ⌘-click and a middle click on a search result open it alone in
   }
 });
 
+// Keep temporary documents and usage samples out of the shared gallery.
+async function isolatedSite(t) {
+  const store = new Store(':memory:');
+  const token = store.createUser('stats-admin', true);
+  const server = makeServer(store);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(async () => {
+    await new Promise((resolve) => server.close(resolve));
+    store.close();
+  });
+  return { store, base: `http://127.0.0.1:${server.address().port}`, token, owner: store.userForToken(token).id };
+}
+
+test('MCP tools have linked groups with independent sorting on desktop and mobile', async () => {
+  await page.goto(base + '/docs#tools');
+  const links = page.locator('#tools + ul a');
+  const contents = page.locator('.toc');
+  for (const link of await links.all()) {
+    const hash = await link.getAttribute('href');
+    const heading = page.locator('article h4' + hash);
+    assert.equal(await heading.count(), 1);
+    assert.equal(await heading.textContent(), await link.textContent());
+    assert.equal(await contents.locator(`a[href="${hash}"]`).count(), 1);
+  }
+  await links.getByText('Share pages', { exact: true }).click();
+  await page.waitForURL(base + '/docs#share-pages');
+  const sharing = page.getByRole('table', { name: 'Share pages' });
+  await sharing.getByRole('button', { name: 'Tool', exact: true }).click();
+  const names = () => sharing.locator('tbody td:first-child').allTextContents();
+  const ascending = ['create_share_link', 'get_share_link', 'list_share_links', 'list_teams', 'revoke_share_link', 'rotate_share_link', 'set_page_visibility'];
+  assert.deepEqual(await names(), ascending);
+  await contents.getByRole('link', { name: 'Review comments' }).click();
+  await page.waitForURL(base + '/docs#review-comments');
+  await page.setViewportSize({ width: 375, height: 812 });
+  const comments = page.getByRole('table', { name: 'Review comments' });
+  await comments.getByRole('button', { name: 'Title' }).press('Enter');
+  assert.equal(await comments.locator('tbody tr:first-child code').textContent(), 'add_comment');
+  await sharing.getByRole('button', { name: 'Tool', exact: true }).click();
+  assert.deepEqual(await names(), ascending.toReversed());
+  assert.equal(await comments.locator('[aria-sort]').getAttribute('aria-sort'), 'ascending');
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+});
+
+test('Docs links to endpoint groups from both indexes and sorts each table independently', async () => {
+  await page.goto(base + '/docs#endpoints');
+  const contents = page.locator('.toc');
+  const index = page.locator('#endpoints + ul');
+  const groups = await page.locator('#endpoints ~ h4').allTextContents();
+  assert.deepEqual(await index.getByRole('link').allTextContents(), groups);
+  await index.getByRole('link', { name: 'Users and tokens' }).click();
+  await page.waitForURL(base + '/docs#users-and-tokens');
+  const users = page.getByRole('table', { name: 'Users and tokens' });
+  assert.equal(await users.count(), 1);
+  await users.getByRole('columnheader', { name: 'Method' }).click();
+  assert.equal(await users.locator('tbody tr:first-child td:first-child').textContent(), 'DELETE');
+  await contents.getByRole('link', { name: 'Assets', exact: true }).click();
+  await page.waitForURL(base + '/docs#assets');
+  const assets = page.getByRole('table', { name: 'Assets', exact: true });
+  await assets.getByRole('button', { name: 'Method' }).press('Space');
+  assert.deepEqual(await assets.locator('tbody td:first-child').allTextContents(), ['DELETE', 'GET', 'GET', 'PUT']);
+  assert.equal(await users.locator('[aria-sort]').getAttribute('aria-sort'), 'ascending');
+  assert.equal(await page.locator('article table thead th:not(:has(button))').count(), 0);
+  await page.setViewportSize({ width: 375, height: 812 });
+  await assets.getByRole('button', { name: 'Method' }).click();
+  assert.deepEqual(await assets.locator('tbody td:first-child').allTextContents(), ['PUT', 'GET', 'GET', 'DELETE']);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+});
+
+test('rendered Markdown and notebook tables sort in the sandbox and keep formatting and links', async (t) => {
+  const { store, base, owner } = await isolatedSite(t);
+  const note = '# Rates\n\n| Team | **Rate** |\n| --- | --- |\n| [Team 10](/docs) | 2.5% |\n| Team 2 | 2.15% |\n| Team 1 | |';
+  const output = '<table><thead><tr><th></th><th>Rate</th></tr></thead>'
+    + '<tbody><tr><th>0</th><td>1,250</td></tr><tr><th>1</th><td>-2</td></tr></tbody></table>';
+  store.putVersion(owner, 'rates.md', Buffer.from(note));
+  store.putVersion(owner, 'rates.ipynb', Buffer.from(JSON.stringify({ nbformat: 4, cells: [
+    { cell_type: 'code', source: ['rates'], outputs: [{ output_type: 'display_data', data: { 'text/html': output } }] },
+  ] })));
+  await page.goto(base + '/pages/rates.md');
+  const table = page.getByRole('table');
+  await table.locator('th strong').click();
+  assert.deepEqual(await table.locator('tbody td:first-child').allTextContents(), ['Team 2', 'Team 10', 'Team 1']);
+  await table.getByRole('button', { name: 'Team' }).click();
+  assert.deepEqual(await table.locator('tbody td:first-child').allTextContents(), ['Team 1', 'Team 2', 'Team 10']);
+  assert.equal(await table.getByRole('link').getAttribute('href'), '/docs');
+  await page.goto(base + '/pages/rates.ipynb');
+  await table.getByRole('columnheader', { name: 'Rate' }).click();
+  assert.deepEqual(await table.locator('tbody th').allTextContents(), ['1', '0']);
+});
+
 test('the graph beside a note opens the graph of all pages in a dialog that restores focus', async () => {
   await page.goto(base + '/pages/alpha.md');
   const expand = page.locator('.graph-expand'); await expand.click();
@@ -610,7 +699,7 @@ test('the logo opens independent page windows with keyboard, pause and reduced m
   await page.clock.fastForward(20000);
   assert.equal(await current(recent), paused);
   assert.equal(await page.evaluate(() => window.history.length), history);
-  await page.getByRole('navigation', { name: 'Site' }).getByRole('link', { name: 'Pages' }).click();
+  await page.getByRole('navigation', { name: 'Site' }).getByRole('link', { name: 'Artifacts' }).click();
   await page.waitForURL(base + '/');
   assert.equal(await page.locator('#results').count(), 1);
 });
@@ -780,7 +869,7 @@ test('Upload offers the CLI before file selection and copies only the current, v
   await page.locator('#upload').click();
   const dialog = page.getByRole('dialog', { name: 'Upload' });
   const copy = dialog.getByRole('button', { name: 'Copy CLI command' });
-  const folder = dialog.getByLabel('Folder for pages');
+  const folder = dialog.getByLabel('Folder for artifacts');
   const code = dialog.locator('#upload-command');
   assert.equal(await code.textContent(), 'html-server put index.html --folder cli-demo/notes');
   const guide = dialog.getByRole('link', { name: 'Setup guide' });
@@ -1103,13 +1192,13 @@ test('upload freezes a batch, refuses repeated submission and closing, and queue
   await page.goto(base + '/');
   await drop([['batch-one.md', '# One'], ['batch-two.md', '# Two']]);
   const dialog = page.locator('.upload-dialog');
-  await dialog.getByLabel('Folder for pages').fill('batch');
+  await dialog.getByLabel('Folder for artifacts').fill('batch');
   let release;
   const held = new Promise((r) => { release = r; });
   await page.route('**/api/artifacts/batch/batch-one.md', async (route) => { await held; await route.continue(); });
   await dialog.locator('[type="submit"]').click();
   await page.waitForFunction(() => document.querySelector('.upload-dialog form').getAttribute('aria-busy') === 'true');
-  assert.equal(await dialog.getByLabel('Folder for pages').isDisabled(), true);
+  assert.equal(await dialog.getByLabel('Folder for artifacts').isDisabled(), true);
   await dialog.locator('form').evaluate((form) => form.dispatchEvent(new SubmitEvent('submit', { cancelable: true })));
   await page.keyboard.press('Escape');
   assert.equal(await dialog.isVisible(), true);
@@ -1212,6 +1301,28 @@ test('bulk actions recover from rejected credentials and hide pin controls for t
   assert.equal(await bulk.getByRole('button', { name: 'Feature', exact: true }).isVisible(), false);
   assert.equal(await bulk.getByRole('button', { name: 'Unfeature' }).isVisible(), false);
   assert.equal(await bulk.getByRole('button', { name: 'Add tag' }).isEnabled(), true);
+});
+
+test('both History tables sort actual byte sizes and keep version actions with their rows', async (t) => {
+  const { store, base, owner } = await isolatedSite(t);
+  for (const size of [900, 1130, 1110]) store.putVersion(owner, 'sort-history.md', Buffer.from('x'.repeat(size)));
+  store.run('UPDATE versions SET created_at = 1700000000 + n WHERE artifact_id = ?', store.exact('sort-history.md').id);
+  for (const view of ['history', 'review']) {
+    await page.goto(base + '/' + view + '/sort-history.md');
+    if (view === 'review') await page.getByRole('button', { name: 'History', exact: true }).click();
+    if (view === 'history') await page.setViewportSize({ width: 375, height: 812 });
+    const table = page.getByRole('table', { name: 'Version history' });
+    await table.getByRole('columnheader', { name: 'Size' }).click();
+    const versions = () => table.locator('tbody td:first-child :is(a,button)').allTextContents();
+    assert.deepEqual(await versions(), ['v1', 'v3', 'v2']); // v2 and v3 both display as 1.1 KB
+    assert.equal(await table.locator('thead button').count(), 6);
+    await table.getByRole('button', { name: 'Version' }).click();
+    assert.deepEqual(await versions(), ['v1', 'v2', 'v3']);
+    await table.getByRole('button', { name: 'Uploaded' }).dblclick();
+    assert.deepEqual(await versions(), ['v3', 'v2', 'v1']);
+    await table.getByText('v2', { exact: true }).click();
+    await page.waitForURL(base + (view === 'review' ? '/review/' : '/pages/') + 'sort-history.md?v=2');
+  }
 });
 
 test('review version reads and comments cannot replace a newer selection', async () => {
@@ -1318,20 +1429,57 @@ test('move guards pending writes, then allows correcting a failed destination', 
   await dialog.waitFor({ state: 'detached' });
 });
 
-// Earlier browser tests leave signed-in activity on the shared server. Start each report with a known history.
 async function retentionSite(t) {
-  const store = new Store(':memory:');
-  const token = store.createUser('stats-admin', true);
-  const server = makeServer(store);
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  t.after(async () => {
-    await new Promise((resolve) => server.close(resolve));
-    store.close();
-  });
+  const site = await isolatedSite(t);
   await page.setViewportSize({ width: 375, height: 812 });
-  await page.addInitScript((t) => localStorage.setItem('artifact_token', t), token);
-  return { store, base: `http://127.0.0.1:${server.address().port}`, owner: store.userForToken(token).id };
+  await page.addInitScript((t) => localStorage.setItem('artifact_token', t), site.token);
+  return site;
 }
+
+test('People sorts every column, including formatted calls and relative times, and keeps names interactive', async (t) => {
+  const { store, base, owner } = await retentionSite(t);
+  store.putVersion(owner, 'alpha.md', Buffer.from('# Alpha'));
+  store.putVersion(owner, 'beta.md', Buffer.from('# Beta'));
+  const names = ['sort-amy', 'sort-ben', 'sort-cam'];
+  const [amy, ben, cam] = names.map((name) => store.userForToken(store.createUser(name)).id);
+  const now = Date.now() / 1000;
+  const day = new Date((now - 5 * 86400) * 1000).toLocaleDateString('en-CA');
+  for (const [id, calls, errors] of [[amy, 10, 0], [ben, 1200, 10], [cam, 2, 1]]) {
+    store.run("INSERT INTO api_calls_user_daily VALUES (?, ?, 'cli', 'ls', ?, ?)", day, id, calls, errors);
+  }
+  const view = (id, slug, minutes) => store.run("INSERT INTO views (artifact_id, n, at, visitor, via, viewer_id) VALUES (?, 1, ?, 'sort-test', 'url', ?)",
+    store.exact(slug).id, now - minutes * 60, id);
+  view(amy, 'alpha.md', 5); view(amy, 'alpha.md', 6); view(amy, 'alpha.md', 7);
+  view(cam, 'beta.md', 10); view(cam, 'alpha.md', 120);
+  await page.goto(base + '/stats#usage');
+  const people = page.getByRole('table', { name: 'People' });
+  const order = () => people.getByRole('button', { name: /^sort-/ }).allTextContents();
+  for (const [label, ascending] of [
+    ['Person', names], ['API calls', ['sort-cam', 'sort-amy', 'sort-ben']],
+    ['Errors', ['sort-amy', 'sort-cam', 'sort-ben']], ['Pages viewed', ['sort-ben', 'sort-amy', 'sort-cam']],
+    ['Views', ['sort-ben', 'sort-cam', 'sort-amy']], ['Last seen', ['sort-ben', 'sort-cam', 'sort-amy']],
+  ]) {
+    const header = people.getByRole('columnheader', { name: label, exact: true });
+    await header.click();
+    assert.deepEqual(await order(), ascending, label);
+    assert.equal(await header.getAttribute('aria-sort'), 'ascending');
+    await header.getByRole('button').press('Enter');
+    assert.deepEqual(await order(), ascending.toReversed(), label);
+    assert.equal(await people.locator('[aria-sort]').getAttribute('aria-sort'), 'descending');
+  }
+  await people.getByRole('button', { name: 'sort-cam' }).click();
+  const detail = page.locator('#person-detail');
+  await detail.getByRole('heading', { name: 'sort-cam' }).waitFor();
+  await detail.getByRole('columnheader', { name: 'Last viewed' }).click();
+  assert.deepEqual(await detail.getByRole('link').allTextContents(), ['Alpha', 'Beta']);
+  assert.equal(await people.locator('[aria-sort]').textContent(), 'Last seen');
+  await detail.getByRole('button', { name: /Close/ }).click();
+  assert.equal(await page.locator(':focus').textContent(), 'sort-cam');
+  await page.getByRole('link', { name: '90 days' }).click();
+  await page.waitForURL(base + '/stats?days=90#usage');
+  await people.getByRole('button', { name: 'Person', exact: true }).click();
+  assert.deepEqual(await order(), names);
+});
 
 test('admin statistics refresh unique users and return rates with the selected period', async (t) => {
   const { store, base, owner } = await retentionSite(t);
@@ -1357,6 +1505,16 @@ test('admin statistics refresh unique users and return rates with the selected p
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   const axe = await new AxeBuilder({ page }).include('.retention').withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze();
   assert.deepEqual(axe.violations.map((v) => v.id), []);
+  // The bar shares the Return day header. Both measures after it must put unavailable days last.
+  for (const name of ['Returned', 'Rate']) {
+    const column = report.getByRole('columnheader', { name, exact: true });
+    await column.click();
+    assert.deepEqual(await rates.allTextContents(), ['50%', '—', '—']);
+    await column.click();
+    assert.deepEqual(await rates.allTextContents(), ['50%', '—', '—']);
+    await report.getByRole('columnheader', { name: 'Return day' }).click();
+    assert.deepEqual(await rates.allTextContents(), ['—', '—', '50%']);
+  }
   await page.getByRole('link', { name: '90 days' }).click();
   await page.waitForURL(base + '/stats?days=90#usage');
   assert.deepEqual(await report.locator('.hero-tile b').allTextContents(), ['2', '—']);
@@ -1402,6 +1560,20 @@ test('cohort heatmap weights eligible users, distinguishes zero from pending and
   assert.equal(await chart.locator(':focus').count(), 0);
   const axe = await new AxeBuilder({ page }).include('#cohorts').withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze();
   assert.deepEqual(axe.violations.map((v) => v.id), []);
+  const users = week.getByRole('columnheader', { name: 'Users' });
+  await users.click();
+  assert.deepEqual(await values(0), ['3', '100%', '33.3%', '50%']); // summary stays above sorted cohorts
+  assert.deepEqual(await values(1), ['1', '100%', '100%', '']);
+  const weekTwo = week.getByRole('columnheader', { name: 'Week 2' });
+  await weekTwo.click();
+  await weekTwo.click();
+  assert.deepEqual(await values(1), ['2', '100%', '0%', '50%']);
+  assert.deepEqual(await values(2), ['1', '100%', '100%', '']); // pending always comes last
+  await week.getByRole('columnheader', { name: 'Week 1' }).dblclick();
+  assert.deepEqual(await values(1), ['1', '100%', '100%', '']);
+  await rows.nth(2).locator('td:last-child').focus();
+  await page.keyboard.press('ArrowUp'); // a pending period now separates two completed cells
+  assert.equal(await rows.nth(0).locator('td:last-child:focus').count(), 1);
   await chart.locator('label', { hasText: 'Daily' }).click();
   const daily = chart.getByRole('table', { name: 'Daily retention by first activity' });
   assert.equal(await daily.isVisible(), true);
@@ -1437,6 +1609,29 @@ test('statistics ignore old person responses after selection and close, and expo
   await page.evaluate(() => testReads[3].respond('expired', 401));
   await page.locator('#usage-signin').waitFor();
   assert.equal(await page.locator('#usage-token').isEnabled(), true);
+});
+
+test('chart tables sort periods across years and remain sortable after a Popular refresh', async (t) => {
+  const { store, base, owner, token } = await isolatedSite(t);
+  store.putVersion(owner, 'beta.md', Buffer.from('# Beta'));
+  await page.goto(base + '/pages/beta.md');
+  await page.addInitScript((t) => localStorage.setItem('artifact_token', t), token);
+  await page.goto(base + '/stats?days=365#usage');
+  const series = page.locator('#usage .tview').first();
+  await series.locator('summary').click();
+  const periods = () => series.locator('tbody td:first-child').allTextContents();
+  const original = await periods();
+  assert.ok(original.length >= 52);
+  await series.getByRole('columnheader', { name: 'Period' }).dblclick();
+  assert.deepEqual(await periods(), original.toReversed());
+  await page.locator('#popular select').selectOption('4');
+  await page.waitForURL(base + '/stats?weeks=4#popular');
+  const popular = page.locator('#popular');
+  await popular.locator('summary').click();
+  const visits = popular.getByRole('columnheader', { name: 'Visits' });
+  await visits.click();
+  assert.equal(await visits.getAttribute('aria-sort'), 'ascending');
+  assert.equal(await series.locator('[aria-sort]').getAttribute('aria-sort'), 'descending');
 });
 
 test('a stale popular-period failure cannot navigate away from the latest period', async () => {
@@ -1499,7 +1694,7 @@ test('upload: choose files, sign in, publish, fix a refused name, and drop more'
     { name: 'slides.pptx', mimeType: 'application/octet-stream', buffer: Buffer.from('x') },
   ]);
   assert.deepEqual(await dialog.locator('.upload-list input').evaluateAll((els) => els.map((e) => e.value)), ['Browser-Trip.html', 'diagram.png']);
-  await dialog.getByText('slides.pptx: not a page, image or PDF').waitFor();
+  await dialog.getByText('slides.pptx: unsupported file type').waitFor();
   await dialog.getByLabel('Version note').fill('from the dialog');
   await dialog.getByRole('button', { name: 'Upload 2 files' }).click();
   await dialog.getByText('Paste your sign-in token first.').waitFor(); // nothing sent
@@ -1519,7 +1714,7 @@ test('upload: choose files, sign in, publish, fix a refused name, and drop more'
   assert.equal(await drop([['plan.md', '# Private plan']]), true);
   const row = dialog.locator('.upload-list li').last();
   await row.locator('input').fill('plan');
-  await dialog.getByLabel('Folder for pages').fill('trips');
+  await dialog.getByLabel('Folder for artifacts').fill('trips');
   await dialog.getByRole('checkbox', { name: /Private/ }).check();
   await row.getByText(/needs its file extension/).waitFor();
   assert.equal(await dialog.locator('[type=submit]').isDisabled(), true);
@@ -1686,7 +1881,7 @@ test('the account menu links to history without showing page titles and keeps th
   await signedIn('browser-owner');
   assert.equal(me.length, 3); // each pasted token is checked, then the name is asked once: not on every page
 
-  // Pins live on Pages and in the full history, outside the account menu.
+  // Pins live on Artifacts and in the full history, outside the account menu.
   await page.goto(base + '/pages/links.html?bar=1');
   await page.locator('#page-menu-btn').click();
   await page.getByRole('menuitem', { name: 'Pin for me' }).click();
@@ -1751,7 +1946,7 @@ test('the account menu links to history without showing page titles and keeps th
 
 test('the top bar: the same sections on every page, and still there with the sidebar hidden', async () => {
   const sections = () => page.getByRole('navigation', { name: 'Site' }).getByRole('link').allTextContents();
-  const want = ['Pages', 'Gallery', 'Docs', 'About'];
+  const want = ['Artifacts', 'Gallery', 'Docs', 'About'];
   for (const path of ['/', '/stats', '/docs', '/pages/alpha.md', '/pages/links.html?frame=1', '/review/alpha.md']) {
     await page.goto(base + path);
     assert.deepEqual(await sections(), want, path);
@@ -2365,7 +2560,7 @@ test('upload previews follow path, folder and sharing and require review of a co
   await page.addInitScript((t) => { if (window === window.top) localStorage.setItem('artifact_token', t); }, token);
   await page.goto(base + '/');
   await drop([[name, '<title>From mobile</title>']]);
-  const d = page.locator('.upload-dialog'), folder = d.getByLabel('Folder for pages');
+  const d = page.locator('.upload-dialog'), folder = d.getByLabel('Folder for artifacts');
   const preview = (text) => d.locator('.upload-plan', { hasText: text }).waitFor();
   const submit = d.locator('button[type=submit]');
   await preview(name + ' · Update v1 → v2 · Public');
@@ -2374,9 +2569,9 @@ test('upload previews follow path, folder and sharing and require review of a co
     return r.bottom <= innerHeight && document.elementFromPoint(r.left + 10, r.top + 10) === el;
   }), true);
   await folder.fill('briefs');
-  await preview('briefs/' + name + ' · New page · Public');
+  await preview('briefs/' + name + ' · New artifact · Public');
   await d.locator('[name=private]').check();
-  await preview('briefs/' + name + ' · New page · Private');
+  await preview('briefs/' + name + ' · New artifact · Private');
   await folder.fill('');
   await d.locator('[name=private]').uncheck();
   await preview(name + ' · Update v1 → v2 · Public');
@@ -2405,7 +2600,7 @@ test('two upload rows cannot silently publish to the same name', async () => {
   await d.getByText(/Two files have this destination/).first().waitFor();
   assert.equal(await d.locator('[type=submit]').isDisabled(), true);
   await d.getByLabel('Name for Plan-a.md').fill('Plan-b.md');
-  await d.getByText('Plan-b.md · New page · Public').waitFor();
+  await d.getByText('Plan-b.md · New artifact · Public').waitFor();
   assert.equal(await d.locator('[type=submit]').isEnabled(), true);
 });
 
@@ -2457,9 +2652,9 @@ test('a delayed upload preview cannot replace a new name and an unavailable chec
   await page.waitForFunction(() => testReads.length === 3);
   const plan = (path) => store.planUpload(store.userForToken(token).id, { path, kind: 'page' });
   await page.evaluate((r) => testReads[2].respond(JSON.stringify({ results: [r] })), plan('later.html'));
-  await d.getByText('later.html · New page · Public').waitFor();
+  await d.getByText('later.html · New artifact · Public').waitFor();
   await page.evaluate((r) => testReads[0].respond(JSON.stringify({ results: [r] })), plan('earlier.html'));
-  assert.equal(await d.locator('.upload-plan').textContent(), 'later.html · New page · Public');
+  assert.equal(await d.locator('.upload-plan').textContent(), 'later.html · New artifact · Public');
   await submit.click();
   await d.getByText('Uploaded 1.').waitFor();
   assert.equal(store.find('earlier.html'), undefined);
