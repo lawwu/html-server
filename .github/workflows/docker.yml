@@ -39,7 +39,7 @@ jobs:
     permissions:
       contents: read
       packages: write
-    uses: lawwu/actions/.github/workflows/docker-publish.yml@ea2e5a4d56158997937a314a5243f58874b1d8c6 # docker-publish/v1.0.0
+    uses: lawwu/actions/.github/workflows/docker-publish.yml@5243dc2c3274cdc69dd68012b57dfebd5352df2c # docker-publish/v1.0.1
     with:
       tag: ${{ inputs.tag || '' }}
       manifest: package.json
