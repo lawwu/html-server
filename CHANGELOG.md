@@ -8,6 +8,16 @@ couldn't be migrated would be a major version.
 
 ## Unreleased
 
+## 0.35.0 (2026-12-16)
+
+- **Sortable tables.** Click a column name to sort and click again to reverse the order.
+  Enter and Space work too. People sorts by every column, including API calls and last
+  activity. History, account tables, Docs, Markdown notes and notebooks support sorting too.
+- **Artifacts** is the new name of the library at `/`. Existing page addresses, share
+  links and API paths still work.
+- **Docs** groups MCP tools and HTTP API endpoints by task. The table of contents and
+  the indexes under Tools and Endpoints link directly to each sortable table.
+
 ## 0.34.0 (2026-12-15)
 
 - **A landing page for published work.** Click the HTML Server logo to see rotating
