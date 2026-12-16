@@ -1,12 +1,12 @@
 // Search from anywhere, like Quartz: ⌘K or Ctrl+K (or / when not typing), or click the
-// sidebar's search box. Results come from /api/search as you type; arrows move, Enter
+// top bar's search button. Results come from /api/search as you type; arrows move, Enter
 // opens. ⌘/Ctrl+Enter, ⌘/Ctrl-click or a middle click opens the result in a new tab, an HTML
 // page on its own (?bar=1) rather than in the site's frame. Where the page can't fetch (some browsers block a sandboxed note's requests), it
 // matches titles from the explorer already on the page, and Enter searches everything.
 import { trapModal } from './modal.js';
 import { latestRequest } from './async-state.js';
-let releaseFocus, restoringFocus = false;
-const box = document.querySelector('.side-search input');
+let releaseFocus;
+const trigger = document.querySelector('[data-quick-search]');
 let modal, input, list, status, items = [], at = -1, timer;
 const reading = latestRequest();
 const cache = new Map(); // query → results, for this visit: going back to an earlier query is instant
@@ -31,17 +31,19 @@ const marked = (s) => {
 
 function open() {
   if (modal && !modal.hidden) return;
-  const invoker = document.activeElement === document.body ? box : document.activeElement;
+  const invoker = document.activeElement === document.body ? trigger : document.activeElement;
   if (!modal) {
     modal = document.createElement('div');
     modal.className = 'search-modal';
     modal.innerHTML = '<div class="search-panel" role="dialog" aria-modal="true" aria-label="Search">'
-      + '<input type="search" placeholder="Search for something" aria-label="Search all pages" autocomplete="off" role="combobox" aria-controls="global-results" aria-expanded="true" aria-autocomplete="list">'
+      + '<div class="search-field"><input type="search" placeholder="Search all pages" aria-label="Search all pages" autocomplete="off" role="combobox" aria-controls="global-results" aria-expanded="false" aria-autocomplete="list">'
+      + '<button type="button" aria-label="Close search" aria-keyshortcuts="Escape">Close</button></div>'
       + '<p class="search-status" aria-live="polite"></p><ul id="global-results" class="search-results" role="listbox" aria-label="Search results"></ul></div>';
     document.body.append(modal);
     input = modal.querySelector('input');
     list = modal.querySelector('ul');
     status = modal.querySelector('.search-status');
+    modal.querySelector('button').addEventListener('click', close);
     modal.addEventListener('mousedown', (e) => { if (e.target === modal) close(); });
     // Known results show at once; otherwise wait for a pause in typing, but only a short one.
     input.addEventListener('input', () => {
@@ -67,11 +69,11 @@ function open() {
   }
   modal.hidden = false;
   document.documentElement.classList.add('searching');
-  input.value = box?.value || '';
+  input.value = '';
   releaseFocus = trapModal(modal, close, invoker);
   input.focus();
   input.select();
-  if (input.value) run(); else show([], '');
+  show([], '');
 }
 
 function close() {
@@ -79,27 +81,30 @@ function close() {
   clearTimeout(timer); reading.cancel();
   modal.hidden = true;
   document.documentElement.classList.remove('searching');
-  restoringFocus = true;
   releaseFocus?.();
   releaseFocus = null;
-  restoringFocus = false;
 }
 
 function select(i) {
   at = i;
-  [...list.children].forEach((li, k) => li.setAttribute('aria-selected', String(k === i)));
-  if (items[i]) input.setAttribute('aria-activedescendant', list.children[i].id);
-  else input.removeAttribute('aria-activedescendant');
-  list.children[i]?.scrollIntoView({ block: 'nearest' });
+  input.setAttribute('aria-expanded', String(items.length > 0));
+  const options = list.querySelectorAll('[role="option"]');
+  options.forEach((option, k) => option.setAttribute('aria-selected', String(k === i)));
+  if (options[i]) {
+    input.setAttribute('aria-activedescendant', options[i].id);
+    options[i].scrollIntoView({ block: 'nearest' });
+  } else input.removeAttribute('aria-activedescendant');
 }
 
 function show(results, message, selectFirst = true) {
   items = results;
   list.replaceChildren(...results.map((r, i) => {
     const li = document.createElement('li');
-    li.id = `global-result-${i}`;
-    li.setAttribute('role', 'option');
+    li.setAttribute('role', 'none');
     const a = document.createElement('a');
+    a.setAttribute('role', 'option');
+    a.id = `global-result-${i}`;
+    a.tabIndex = -1;
     a.href = r.url;
     a.target = '_top';
     const h = document.createElement('span');
@@ -180,8 +185,7 @@ addEventListener('keydown', (e) => {
     if (e.key === '/' && home?.getClientRects().length && modal?.hidden !== false) { home.focus(); home.select(); } else if (modal && !modal.hidden) close(); else open();
   } else if (e.key === 'Escape') close();
 });
-box?.addEventListener('focus', () => { if (!restoringFocus) open(); });
-box?.form?.addEventListener('submit', (e) => { e.preventDefault(); open(); });
+trigger?.addEventListener('click', open);
 // ⌘K inside an HTML page in the site's frame: the page runs sandboxed, so its key presses
 // never reach this window; public/in-frame.js passes that one on.
 addEventListener('message', (e) => {

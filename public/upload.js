@@ -41,30 +41,53 @@ function describe(plan) {
   return `${plan.kind === 'asset' ? '/assets/' : ''}${plan.path} · ${action} · ${audience(plan)}`;
 }
 
-let current = null; // the open dialog's add(), so files dropped while it's open join it
+let current = null; // Drops join the queue only while the dialog is open.
+
+/** The empty library and folder listings accept exactly the same uploads and drops. */
+export function bindUpload(onUploaded) {
+  const button = document.getElementById('upload');
+  if (!button) return;
+  const { folder = '', maxBytes, maxFiles } = button.dataset;
+  const reserved = new Set(button.dataset.reserved?.split(' '));
+  const open = (files = []) => openUpload({ files, folder, reserved, maxBytes: Number(maxBytes), maxFiles: Number(maxFiles), onUploaded });
+  button.addEventListener('click', () => open());
+  acceptDrops(open);
+  return open;
+}
 
 /**
  * Open the upload dialog, with `files` (a FileList or File[]) already in it if given.
  * `folder` is where pages go unless changed; `onUploaded` runs after a batch that
- * published anything (to redraw the cards behind it).
+ * published anything, with the dialog so callers can wait for it to close.
  */
-export function openUpload({ files = [], folder = '', maxBytes, maxFiles, onUploaded = () => {} } = {}) {
+export function openUpload({ files = [], folder = '', reserved = new Set(), maxBytes, maxFiles, onUploaded = () => {} } = {}) {
   const auth = browserSignIn();
-  if (current) return current(files);
+  if (current?.dialog.open) return current.add(files);
   const dialog = document.createElement('dialog');
   dialog.className = 'move-dialog upload-dialog';
   dialog.setAttribute('aria-labelledby', 'upload-title');
   dialog.innerHTML = `<form><div class="upload-fields"><h2 id="upload-title">Upload</h2>
-    <div class="drop-zone"><p>Drop files here, or <button type="button" data-choose>choose files</button> or <button type="button" data-choose-folder>publish a folder</button></p>
-      <p class="meta">HTML, Markdown, notebooks, images and PDFs</p></div>
+    <div class="drop-zone">
+      <p><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m5-7l-5-5l-5 5m14 7v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/></svg> Drop files here</p>
+      <div><button type="button" data-choose>Choose files</button><button type="button" data-choose-folder>Publish a folder</button></div>
+      <p class="meta">HTML, Markdown and notebooks become pages. Upload the same name to add a version. Notes can embed images and PDFs by file name.</p>
+    </div>
+    <div class="upload-cli">
+      <div>Or use the CLI <a href="/docs#command-line" target="_blank" rel="noopener">Setup guide <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18 18 6M6 6h12v12"/></svg></a></div>
+      <div class="cli-command"><samp aria-hidden="true">$</samp><code id="upload-command"></code>
+        <button type="button" class="copy-source" data-copy-text="upload-command" aria-label="Copy CLI command" aria-describedby="upload-command"><span aria-live="polite">Copy</span></button>
+      </div>
+    </div>
     <input type="file" multiple hidden accept=".html,.htm,.md,.markdown,.ipynb,.png,.jpg,.jpeg,.gif,.webp,.avif,.svg,.pdf">
     <input type="file" webkitdirectory multiple hidden aria-label="Static site folder">
     <ul class="upload-list" aria-label="Files to upload" aria-live="polite"></ul>
     <p class="meta" data-asset-warning hidden>Files show their current audience. Pages that embed them can give more people access.</p>
-    <label>Folder for pages <input name="folder" list="upload-folders" placeholder="leave empty for the top level" autocomplete="off"></label>
+    <div class="upload-settings">
+    <label>Folder for pages <input name="folder" list="upload-folders" placeholder="Top level" autocomplete="off"></label>
     <datalist id="upload-folders"></datalist>
-    <label>Version note <input name="note" placeholder="optional: what changed" autocomplete="off"></label>
-    <label class="upload-private"><input type="checkbox" name="private"> Private. Only you and people with the share link can read it.</label>
+    <label>Version note <input name="note" placeholder="What changed? (optional)" autocomplete="off"></label>
+    </div>
+    <label class="upload-private"><input type="checkbox" name="private"><span><strong>Private</strong> · Only you and people with the share link can read it.</span></label>
     <div class="upload-team" hidden><label>Team <select name="team"><option value="">Use page or folder default</option></select></label>
       <label><input type="checkbox" name="teamOnly" disabled> Only the team and admins can read it. Its members can add versions either way.</label></div>
     <label class="move-signin">Sign-in token <input name="token" type="password" autocomplete="off"></label>
@@ -74,6 +97,7 @@ export function openUpload({ files = [], folder = '', maxBytes, maxFiles, onUplo
     </form>`;
   const form = dialog.querySelector('form');
   const list = dialog.querySelector('.upload-list');
+  const cli = dialog.querySelector('.upload-cli');
   const picker = dialog.querySelector('input[type="file"]');
   const submit = form.querySelector('[type="submit"]');
   const status = dialog.querySelector('.upload-status');
@@ -143,6 +167,21 @@ export function openUpload({ files = [], folder = '', maxBytes, maxFiles, onUplo
 
   const say = (text, isError = false) => { status.textContent = text; status.classList.toggle('err', isError); };
   const pending = () => rows.filter((r) => r.state === 'queued' || r.state === 'failed');
+  // This is an alternative to choosing files, not a command to repeat a queued
+  // browser upload. Only interpolate shell-safe folder segments (config.js SLUG_RE).
+  function showCommand() {
+    cli.hidden = rows.length > 0;
+    if (cli.hidden) return;
+    const { folder } = options();
+    const parts = folder.split('/');
+    const valid = !folder || (folder.length + '/index.html'.length <= 500 && !reserved.has(parts[0].toLowerCase())
+      && parts.every((part) => /^[\p{L}\p{N}][\p{L}\p{N}\p{M}._-]{0,99}$/u.test(part)));
+    cli.querySelector('button').hidden = !valid;
+    cli.querySelector('samp').hidden = !valid;
+    cli.querySelector('code').textContent = valid
+      ? 'html-server put index.html' + (folder ? ' --folder ' + folder : '')
+      : 'Check the folder name to copy a command.';
+  }
   const sync = () => {
     const busy = writing.pending;
     form.setAttribute('aria-busy', String(busy));
@@ -155,6 +194,7 @@ export function openUpload({ files = [], folder = '', maxBytes, maxFiles, onUplo
     dialog.querySelector('[data-asset-warning]').hidden = !rows.some((r) => r.kind === 'asset');
     teamBox.hidden = !pages || !Number(teamBox.dataset.teams);
     access();
+    showCommand();
   };
   const writing = singleAction(sync);
   const accountChanged = () => switched || signedAs !== auth.token;
@@ -335,7 +375,13 @@ export function openUpload({ files = [], folder = '', maxBytes, maxFiles, onUplo
     if (writing.pending || !pending().length) return;
     if (accountChanged()) return changeAccount();
     const token = tokenInput.value.trim();
-    if (!token && !auth.session) { signin.hidden = false; tokenInput.focus(); return say('Paste your sign-in token first.', true); }
+    if (!token && !auth.session) {
+      signin.hidden = false;
+      say('Paste your sign-in token first.', true);
+      tokenInput.focus();
+      signin.scrollIntoView({ block: 'nearest' });
+      return;
+    }
     if (planning.pending) return;
     const opts = options();
     if (!planned || Object.keys(opts).some((k) => opts[k] !== planned[k])) return refresh();
@@ -373,7 +419,7 @@ export function openUpload({ files = [], folder = '', maxBytes, maxFiles, onUplo
     });
     if (accountChanged()) {
       changeAccount();
-      if (ok) onUploaded();
+      if (ok) onUploaded(dialog);
       return;
     }
     if (needsSignIn) signin.hidden = false;
@@ -382,7 +428,7 @@ export function openUpload({ files = [], folder = '', maxBytes, maxFiles, onUplo
       : pending().some((row) => row.changed) ? `Uploaded ${ok}. Review changed destinations before uploading again.`
         : failed ? `Uploaded ${ok} of ${ok + failed}. Fix what's marked and upload again.` : `Uploaded ${ok}.`, !!failed);
     if (pending().some((row) => !row.plan || row.changed)) refresh(0, true);
-    if (ok) onUploaded(); // also refresh after a partial batch stopped by authentication
+    if (ok) onUploaded(dialog); // also refresh after a partial batch stopped by authentication
     (needsSignIn ? tokenInput : pending().length ? submit : dialog.querySelector('[data-cancel]')).focus();
   });
 
@@ -401,12 +447,13 @@ export function openUpload({ files = [], folder = '', maxBytes, maxFiles, onUplo
   dialog.querySelector('[data-cancel]').onclick = () => { if (!writing.pending) dialog.close(); };
   dialog.addEventListener('cancel', (e) => { if (writing.pending) e.preventDefault(); });
   dialog.addEventListener('close', () => {
-    current = null;
+    // close() changes .open immediately, but its event can follow a new drop.
+    if (current?.dialog === dialog) current = null;
     clearTimeout(planTimer);
     planning.cancel(); teamsRead.cancel(); foldersRead.cancel();
     unsubscribe(); dialog.remove();
   });
-  current = add;
+  current = { dialog, add };
   document.body.append(dialog);
   dialog.showModal();
   loadTeams();
@@ -437,7 +484,7 @@ export function acceptDrops(open) {
     const folders = items.filter(isDir).length;
     open(items.length ? items.filter((i) => !isDir(i)).map((i) => i.getAsFile()).filter(Boolean) : [...e.dataTransfer.files]);
     if (folders) {
-      const status = document.querySelector('.upload-dialog .upload-status');
+      const status = document.querySelector('.upload-dialog[open] .upload-status');
       if (status) {
         status.textContent = `${folders === 1 ? 'A folder was' : `${folders} folders were`} left out: upload its files, or bring a whole folder over with html-server sync.`;
         status.classList.add('err');

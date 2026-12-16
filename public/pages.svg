@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="620" height="540" viewBox="0 0 620 540" fill="none">
+  <defs>
+    <!-- A 270 by 210 page, seen from above the front edge. -->
+    <path id="page" d="M82 159 328 36q12-6 24 0l186 93q12 6 0 12L292 264q-12 6-24 0L82 171q-12-6 0-12Z"/>
+    <path id="edge" d="m76 165 204 101 264-131v11q0 3-6 6L292 275q-12 6-24 0L82 182q-6-3-6-6Z"/>
+    <pattern id="dots" width="4" height="4" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r=".9" fill="#171913"/>
+    </pattern>
+    <pattern id="vents" width="6" height="18" patternUnits="userSpaceOnUse">
+      <rect x="1" width="2.6" height="17" rx="1.3" fill="#171913"/>
+    </pattern>
+    <pattern id="grid" width="88" height="44" patternUnits="userSpaceOnUse" x="16" y="2">
+      <path d="m0 0 88 44m0-44L0 44" stroke="#85897f" stroke-width=".75"/>
+    </pattern>
+    <radialGradient id="fade"><stop offset=".55" stop-color="white"/><stop offset="1" stop-color="white" stop-opacity="0"/></radialGradient>
+    <mask id="field"><ellipse cx="310" cy="270" rx="310" ry="270" fill="url(#fade)"/></mask>
+    <linearGradient id="top" x1="0" y1="0" x2="1" y2=".8">
+      <stop stop-color="#eeffcf"/><stop offset="1" stop-color="#c9f677"/>
+    </linearGradient>
+    <linearGradient id="metal"><stop stop-color="#ebede7"/><stop offset=".38" stop-color="#fcfdf7"/><stop offset=".44" stop-color="#bcc0b6"/><stop offset="1" stop-color="#d1d5cb"/></linearGradient>
+    <path id="plus" d="M-6 0H6M0-6V6" stroke="#898e83" stroke-width="1.5"/>
+  </defs>
+  <!-- Construction lines continue through each of the three layers. -->
+  <rect width="620" height="540" fill="url(#grid)" mask="url(#field)" opacity=".34"/>
+  <g stroke="#888e81" stroke-width="1.25">
+    <path stroke-dasharray="4 5" d="M76 94v307M544 66v320M280 226v292M340 12v415M29 189 405 1M16 330l327 163M229 487l366-183M17 138l330 165"/>
+    <use href="#plus" x="76" y="94"/><use href="#plus" x="544" y="66"/><use href="#plus" x="280" y="518"/>
+    <use href="#plus" x="580" y="312"/><use href="#plus" x="44" y="344"/><use href="#plus" x="34" y="146"/>
+  </g>
+  <use href="#page" y="250" fill="url(#dots)" opacity=".36"/>
+  <g stroke="#171913" stroke-width="2.25" stroke-linejoin="round">
+    <!-- Server chassis and status lights. -->
+    <g transform="translate(0 192)">
+      <path d="m76 165 204 101 264-131v38q0 3-6 6L292 302q-12 6-24 0L82 209q-6-3-6-6Z" fill="url(#metal)"/>
+      <path d="m280 266 264-131v38q0 3-6 6L292 302q-6 3-12 3Z" fill="#22251f"/>
+      <use href="#page" fill="#f6f8f1"/>
+      <use href="#page" transform="translate(30 15) scale(.9)" fill="url(#dots)" opacity=".64"/>
+      <g transform="matrix(1 .5 0 1 94 183)" stroke="none">
+        <rect width="90" height="18" fill="url(#vents)"/>
+        <rect x="119" y="2" width="48" height="14" rx="6" fill="#171913"/>
+        <circle cx="129" cy="9" r="3" fill="#dafa9c"/><circle cx="142" cy="9" r="3" fill="#dafa9c"/><circle cx="155" cy="9" r="3" fill="#fff"/>
+      </g>
+      <g transform="matrix(1 -.5 0 1 300 267)">
+        <rect width="222" height="20" rx="4" fill="#171913" stroke="#55594e" stroke-width="1.5"/>
+        <rect x="9" y="7" width="165" height="6" rx="2" fill="#343830" stroke="none"/>
+        <circle cx="207" cy="10" r="4" fill="#dafa9c" stroke="none"/>
+      </g>
+    </g>
+    <!-- Versioned sheets, with a margin and lines of type. -->
+    <g transform="translate(0 96)">
+      <use href="#edge" y="6" fill="#171913"/>
+      <use href="#edge" y="3" fill="white"/>
+      <use href="#edge" fill="white"/>
+      <use href="#page" fill="#fbfcf8"/>
+      <g transform="matrix(1 -.5 1 .5 70 165)">
+        <path d="M31 2v206" stroke="#999e92" stroke-width="1"/>
+        <path d="M50 50h92M50 80h190M50 100h150M50 120h190M50 140h178M50 160h190M50 180h126" stroke-width="5"/>
+        <path d="M10 48h9m-9 52h9m-9 52h9" stroke-width="3"/>
+      </g>
+    </g>
+    <!-- Browser window. -->
+    <use href="#edge" y="2" fill="#171913"/>
+    <use href="#edge" fill="#dafa9c"/>
+    <use href="#edge" fill="url(#dots)" stroke="none"/>
+    <use href="#page" fill="url(#top)"/>
+    <g transform="matrix(1 -.5 1 .5 70 165)">
+      <path d="M1 36h268"/>
+      <g fill="#171913" stroke="none">
+        <circle cx="21" cy="18" r="5"/><circle cx="39" cy="18" r="5"/><circle cx="57" cy="18" r="5"/>
+      </g>
+      <rect x="86" y="11" width="130" height="14" rx="7" fill="#f6ffe6" stroke-width="1.5"/>
+      <path d="M242 18h14M249 11v14" stroke-linecap="round"/>
+      <path d="m96 88-42 35 42 35m77-70 42 35-42 35m-23-83-30 96" stroke-width="14" stroke-linecap="square" stroke-linejoin="miter"/>
+    </g>
+    <g fill="#171913" stroke-width="1.5">
+      <circle cx="76" cy="218" r="3"/><circle cx="544" cy="281" r="3"/><circle cx="280" cy="326" r="3"/>
+    </g>
+  </g>
+</svg>

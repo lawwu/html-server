@@ -1,14 +1,14 @@
 // Server-rendered pages: your pages at /, the example gallery at /gallery, history,
 // the API docs, the review shell, and the side-by-side diff. Browser behaviour lives in public/*.js; shared styles in public/style.css.
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { CLI_FROM_GITHUB, CLAIM_LINK_MINUTES, DEFAULT_TEAM_CREATION, MAX_BODY_BYTES, POPULAR_CHOICES, RECENT_KEPT, RECENT_PAGES, RELEASE_URL, REPO_URL, RESERVED_SLUGS, SEARCH_SORT, SORTS, VERSION } from './config.js';
+import { CLI_FROM_GITHUB, CLAIM_LINK_MINUTES, DEFAULT_TEAM_CREATION, MAX_BODY_BYTES, POPULAR_CHOICES, POPULAR_WEEKS, RECENT_KEPT, RECENT_PAGES, RELEASE_URL, REPO_URL, RESERVED_SLUGS, SEARCH_SORT, SORTS, VERSION } from './config.js';
 import { MAX_BUNDLE_FILES } from './bundle.js';
 import { fileBytes, fileText } from './files.js';
 import { barList, cohortChart, columnChart, heroTile, sparkline, stackedColumnChart } from './charts.js';
 import { HIT, escapeHtml as esc, groupedOpcodes, markHits } from './text.js';
 import { renderMarkdown } from './markdown.js';
 import { isNote } from './notebook.js';
-import { SKILLS, SKILLS_REPO } from './examples.js';
+import { SKILLS, SKILLS_REPO, findExamples } from './examples.js';
 import { encodePath, pageUrl } from './paths.js';
 import { usage } from './usage.js';
 import { galleryHref, galleryParams } from '../public/gallery-links.js';
@@ -46,30 +46,27 @@ export const footer = () => `<footer class="site-foot"><a href="${RELEASE_URL}">
 // and `sidebar`). Runs in <head> so the page never flashes the other way.
 export const PREFS_HEAD = `<script>try{const r=document.documentElement,t=localStorage.getItem('theme');if(t)r.dataset.theme=t;
 if(localStorage.getItem('sidebar')==='hidden')r.dataset.sidebar='hidden'}catch{}</script>`;
-// The menu at the top right of trusted site pages, behind a person icon: who is signed in,
-// the pages they viewed last, the newest pages and their own pins (public/session.js fills
-// these from /api/recent when it opens), then Account, the theme and signing in or out.
-// Sandboxed notes leave it closed; credential selection and storage belong to signin.js.
+// Sandboxed notes share the navigation links without loading sign-in or account data.
 const USER_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.5" r="3.5"/><path d="M5 19.5c.9-3.1 3.6-4.8 7-4.8s6.1 1.7 7 4.8"/></svg>';
-const userMenu = ({ theme = true } = {}) => {
-  const list = (kind, title, more) => `<section data-recent="${kind}" hidden><h2>${title}</h2><ul></ul>${more ? `<a class="more" href="${more}" target="_top">See all</a>` : ''}</section>`;
+const readingLinks = (active) => `<li><a href="/account/recent" target="_top">History and your pages</a></li>
+<li><a href="/stats" target="_top"${active === 'stats' ? ' aria-current="page"' : ''}>Stats</a></li>`;
+const userMenu = ({ theme = true, active } = {}) => {
   return `<div class="user-menu" data-user-menu>
 <button type="button" class="icon-btn user-menu-btn" aria-haspopup="true" aria-expanded="false" aria-controls="user-menu" aria-label="Your menu" title="Your menu">${USER_ICON}</button>
 <div id="user-menu" class="user-menu-panel" hidden>
 <p class="user-menu-who"><span class="sr-only" data-session-as></span><span data-session-who>Not signed in</span></p>
-${list('viewed', 'Recently viewed', '/account/recent')}${list('added', 'Recently added', '/account/recent#added')}${list('pinned', 'Pinned by you', '/account/recent#pinned')}
 <ul class="user-menu-links">
-<li><a href="/account/recent" target="_top">History and your pages</a></li>
+${readingLinks(active)}
 <li data-session hidden><a href="/account/trash" target="_top">Trash</a></li>
 <li data-session-account hidden><a href="/account" target="_top">Account</a></li>
 ${theme ? '<li><button type="button" data-theme-toggle>Switch light or dark</button></li>' : ''}
-<li data-signed-out><a href="/api/oidc/login" data-sign-in hidden>Sign in</a>
+<li data-signed-out><a data-sign-in hidden>Sign in</a>
 <form data-token-form hidden><label>Sign in with your token<input type="password" name="token" autocomplete="off"></label><button>Sign in</button><span class="err" role="status"></span></form></li>
 <li data-session hidden><button type="button" data-sign-out>Sign out</button></li>
 </ul></div></div>`;
 };
 // The switches, and on a phone the explorer starts closed. The sidebar's button says which way it goes.
-const SIDEBAR_SCRIPT = `<script>document.querySelectorAll('[data-theme-toggle]').forEach((b)=>b.addEventListener('click',()=>{
+const SIDEBAR_SCRIPT = `<script>(()=>{document.querySelectorAll('[data-theme-toggle]').forEach((b)=>b.addEventListener('click',()=>{
 const r=document.documentElement,dark=(r.dataset.theme||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'))==='dark';
 r.dataset.theme=dark?'light':'dark';try{localStorage.setItem('theme',r.dataset.theme)}catch{}
 try{document.cookie='theme='+r.dataset.theme+'; path=/; max-age=31536000; samesite=lax'}catch{}}));
@@ -78,8 +75,31 @@ const label=()=>{const hidden=r.dataset.sidebar==='hidden';b.setAttribute('aria-
 label();b.addEventListener('click',()=>{const hide=r.dataset.sidebar!=='hidden';if(hide)r.dataset.sidebar='hidden';else delete r.dataset.sidebar;label();
 try{localStorage.setItem('sidebar',hide?'hidden':'shown')}catch{}
 try{document.cookie='sidebar='+(hide?'hidden':'shown')+'; path=/; max-age=31536000; samesite=lax'}catch{}})});
-if(matchMedia('(max-width: 800px)').matches)document.querySelectorAll('details.explorer').forEach((d)=>d.removeAttribute('open'));
-</script>`;
+const small=matchMedia('(max-width: 800px)');
+document.querySelectorAll('details.explorer').forEach((d)=>{
+  d.open=!small.matches;
+  small.addEventListener('change',()=>{d.open=!small.matches});
+});
+const reading=document.querySelector('.reading-menu');
+if(reading){
+  const outside=(e)=>{if(!reading.contains(e.target))reading.open=false};
+  document.addEventListener('click',outside);
+  document.addEventListener('focusin',outside);
+  document.addEventListener('keydown',(e)=>{if(e.key==='Escape'&&reading.open){reading.open=false;reading.querySelector('summary').focus()}});
+}
+const menu=document.querySelector('[data-menu-toggle]');
+if(menu){
+  const nav=document.querySelector('.site-nav');
+  const toggle=(open)=>{menu.setAttribute('aria-expanded',String(open));menu.setAttribute('aria-label',open?'Close menu':'Open menu')};
+  menu.hidden=false;
+  for(const width of [740,1061])matchMedia('(min-width: '+width+'px)').addEventListener('change',()=>toggle(false));
+  menu.addEventListener('click',()=>toggle(menu.getAttribute('aria-expanded')!=='true'));
+  const outside=(e)=>{if(!menu.contains(e.target)&&!nav.contains(e.target))toggle(false)};
+  document.addEventListener('click',outside);
+  document.addEventListener('focusin',outside);
+  document.addEventListener('keydown',(e)=>{if(e.key==='Escape'&&menu.getAttribute('aria-expanded')==='true'){toggle(false);menu.focus()}});
+}
+})();</script>`;
 
 // Search (⌘K) and hover previews: inlined, since a sandboxed note may not load scripts.
 // Modules, so each keeps its own scope.
@@ -157,66 +177,92 @@ const embedControl = (slug, n, title, pinned) => isStaticSite() ? '' : `<span cl
 <button type="button" class="copy-source" data-embed="/pages/${encodePath(slug)}" data-title="${esc(title)}"><span>Copy embed</span></button></span>`;
 
 /**
- * Every page the server draws itself, in Quartz's frame under a bar across the top: the
+ * Every page the server draws itself, in a shared frame under a bar across the top: the
  * top bar and the sidebar on the left (from siteNav), the page in the middle, an optional
  * sidebar on the right, the footer.
- * `frame: false` (the review page) is just the body; `search` adds ⌘K search (framed pages have it).
+ * Full-width views such as Review omit the sidebars. The welcome page has its own footer.
  */
-const shell = (title, body, { scripts = [], styles = [], bodyAttrs = '', frame = true, search = frame } = {}) => `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${esc(title)}</title>${PREFS_HEAD}${['style.css', 'note.css', ...styles].map((s) => `<link rel="stylesheet" href="/_static/${s}">`).join('')}</head>
-<body ${bodyAttrs}>${frame ? `<div class="page">${body}${footer()}</div>` : body + footer()}${SIDEBAR_SCRIPT}${search && !isStaticSite() ? inlined().search : ''}${(isStaticSite() ? scripts : ['session.js', ...scripts]).map((s) => `<script src="/_static/${s}" type="module"></script>`).join('')}</body></html>`;
+const ICON_LINK = '<link rel="icon" href="/_static/favicon.svg" type="image/svg+xml">';
+const shell = (title, body, { scripts = [], styles = [], bodyAttrs = '', frame = true, head = '', ownFooter = false } = {}) => `<!doctype html>
+<html lang="en" data-type="software" data-radius="sharp" data-buttons="solid"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${esc(title)}</title>${ICON_LINK}${PREFS_HEAD}${['style.css', 'note.css', ...styles].map((s) => `<link rel="stylesheet" href="/_static/${s}">`).join('')}${head}</head>
+<body ${bodyAttrs}>${frame ? `<div class="page">${body}${footer()}</div>` : body + (ownFooter ? '' : footer())}${SIDEBAR_SCRIPT}${!isStaticSite() ? inlined().search : ''}${(isStaticSite() ? scripts : ['session.js', ...scripts]).map((s) => `<script src="/_static/${s}" type="module"></script>`).join('')}</body></html>`;
 
 const day = (t) => new Date(t * 1000).toLocaleDateString('en-CA');
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : w.endsWith('ch') ? 'es' : 's'}`;
 
-// GitHub's mark (Octicons, MIT), linking to the release that's running.
-
+// Interface glyphs, including Lucide paths (public/NOTICE.txt).
+const glyph = (paths) => `<svg class="glyph" viewBox="0 0 24 24" aria-hidden="true">${paths}</svg>`;
 const ICONS = {
+  file: glyph('<path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8l6 6v12a2 2 0 0 1-2 2zM14 2v6h6M8 13h8M8 17h6"/>'),
+  code: glyph('<path d="m7 7-5 5 5 5M17 7l5 5-5 5M14 4l-4 16"/>'),
+  book: glyph('<path d="M2 6h4m-4 4h4m-4 4h4m-4 4h4M16 2v20"/><rect x="4" y="2" width="16" height="20" rx="2"/>'),
+  select: glyph('<path d="M21 10.656V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h12.344M9 11l3 3L22 4"/>'),
+  upload: glyph('<path d="M12 3v12m5-7l-5-5l-5 5m14 7v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>'),
   search: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
   sun: '<svg class="sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8"/></svg>',
   moon: '<svg class="moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11z"/></svg>',
   chevron: '<svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>',
   expand: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/></svg>',
   sidebar: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M9.5 4.5v15"/></svg>',
+  menu: glyph('<path d="M4 6h16M4 12h16M4 18h16"/>'),
+  close: glyph('<path d="m6 6 12 12M18 6 6 18"/>'),
+  arrow: glyph('<path d="M5 12h14m-7-7 7 7-7 7"/>'),
+  history: glyph('<path d="M3 12a9 9 0 1 0 9-9a9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5m4-1v5l4 2"/>'),
+  review: glyph('<path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z"/>'),
+  sort: glyph('<path d="m3 16 4 4 4-4m-4 4V4m4 0h10M11 8h7m-7 4h4"/>'),
+  tag: glyph('<path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"/><circle cx="7.5" cy="7.5" r=".5" fill="currentColor"/>'),
+  grid: glyph('<rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/>'),
+  list: glyph('<path d="M3 5h.01M3 12h.01M3 19h.01M8 5h13M8 12h13M8 19h13"/>'),
+  folder: glyph('<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>'),
 };
+
+function siteMenu(active) {
+  const item = (href, label, key) => `<li><a href="${href}" target="_top"${key === active ? ' class="on" aria-current="page"' : ''}>${label}</a></li>`;
+  const live = isStaticSite() ? '' : item('/', 'Pages', 'pages');
+  return `<nav class="site-nav" aria-label="Site" id="site-menu"><ul>${live}${item('/gallery', 'Gallery', 'gallery')}${item('/docs', 'Docs', 'docs')}${item('/about', 'About', 'about')}</ul></nav>`;
+}
 
 /**
  * The bar across the top of every page the server draws: the button that hides the sidebar
- * (where there is one), the site's name and version, its sections, then search, the
+ * (where there is one), the site's name, its sections, then search, the
  * light/dark switch and who's signed in. Links use target="_top" so they work from a framed
  * note too. A page without a sidebar (the review page) keeps the button's room, so the bar's
  * contents sit in the same place on every page.
  */
-export function topBar(active, { sidebar = true, menu = true } = {}) {
+export function topBar(active, { sidebar = true, menu = true, listing = false, start = false } = {}) {
   const search = !isStaticSite();
-  const item = (href, label, key) => `<li><a href="${href}" target="_top"${key === active ? ' class="on" aria-current="page"' : ''}>${label}</a></li>`;
-  const live = isStaticSite() ? '' : item('/', 'Pages', 'pages') + item('/stats', 'Stats', 'stats');
   // The menu holds the theme switch. The exported site has nobody signed in, and a note is
   // sandboxed (its scripts can't sign in), so they keep the switch in the bar, and a note
-  // links to the recent pages instead of opening the menu.
+  // has a links-only menu.
   const theme = isStaticSite() || !menu ? `<button type="button" class="icon-btn" data-theme-toggle aria-label="Switch light or dark">${ICONS.sun}${ICONS.moon}</button>` : '';
   const hide = sidebar ? `<button type="button" class="icon-btn sidebar-toggle" data-sidebar-toggle aria-controls="left-sidebar" aria-expanded="true"
   aria-label="Hide the sidebar" title="Hide the sidebar">${ICONS.sidebar}</button>` : '<span class="icon-btn sidebar-toggle toggle-slot" aria-hidden="true"></span>'; // its room, so the name stays put
-  const find = search ? `<form class="side-search" action="/" method="get" target="_top" role="search" aria-label="Search all pages">${ICONS.search}<input name="q" placeholder="Search all pages" aria-label="Search all pages (⌘K)" autocomplete="off"><kbd>⌘K</kbd></form>` : '';
-  return `<header class="topbar">${hide}<a class="brand" href="/" target="_top">HTML Server</a>
-<nav class="site-nav" aria-label="Site"><ul>${live}${item('/gallery', 'Gallery', 'gallery')}${item('/docs', 'Docs', 'docs')}${item('/about', 'About', 'about')}</ul></nav>
-<div class="top-tools">${find}${theme}${isStaticSite() ? '' : menu ? userMenu()
-    : `<a class="icon-btn user-menu-btn" href="/account/recent" target="_top" aria-label="Recent pages and your account" title="Recent pages and your account">${USER_ICON}</a>`}</div></header>`;
+  const find = !search ? '' : (listing
+    ? `<button type="button" class="icon-btn" data-quick-search aria-label="Search all pages" aria-haspopup="dialog" title="Search all pages">${ICONS.search}</button>`
+    : `<button type="button" class="side-search" data-quick-search aria-label="Search all pages ⌘K" aria-keyshortcuts="Meta+K Control+K" aria-haspopup="dialog">${ICONS.search}<span>Search all pages</span><kbd aria-hidden="true">⌘K</kbd></button>`)
+    + '<noscript><form action="/" method="get" target="_top" role="search"><input type="search" name="q" placeholder="Search all pages" aria-label="Search all pages"></form></noscript>';
+  const skip = '<a class="skip-link" href="#main-content">Skip to content</a>';
+  return `${start ? '<header class="topbar nav"><div class="wrap nav__bar">' : '<header class="topbar">'}${skip}${hide}<a class="brand" href="${isStaticSite() ? '/' : '/?home=1'}" target="_top">HTML Server</a>
+<button type="button" class="icon-btn menu-toggle" data-menu-toggle aria-expanded="false" aria-label="Open menu" aria-controls="site-menu" hidden>${ICONS.menu}${ICONS.close}</button>
+${siteMenu(active)}
+<div class="top-tools">${find}${theme}${isStaticSite() ? '' : menu ? userMenu({ active })
+    : `<details class="user-menu reading-menu"><summary class="icon-btn user-menu-btn" aria-label="Your menu" title="Your menu">${USER_ICON}</summary>
+<div class="user-menu-panel"><ul class="user-menu-links">${readingLinks(active)}</ul></div></details>`}</div>${start ? '</div>' : ''}</header>`;
 }
 
 /**
  * The top bar, then the left sidebar with your pages' explorer: the same frame on every
  * page, so moving between them shifts nothing.
  */
-export function siteNav(active, { explorer = [], current = null, menu = true } = {}) {
-  return `${topBar(active, { menu })}<aside class="sidebar left" id="left-sidebar">
+export function siteNav(active, { explorer = [], current = null, menu = true, listing = false } = {}) {
+  return `${topBar(active, { menu, listing })}<aside class="sidebar left" id="left-sidebar">
 ${explorerNav(explorer, current)}
 </aside>`;
 }
 
 /**
- * Quartz's explorer: folders (from where synced notes live, see `path`) above loose
+ * The explorer: folders (from where synced notes live, see `path`) above loose
  * pages, each sorted by title; the folder holding the current page starts open. A
  * folder's index note is the folder's own link.
  */
@@ -235,11 +281,19 @@ export function explorerNav(items, current) {
     else node.files.push(it);
   }
   const holds = (node) => node.index?.slug === current || node.files.some((f) => f.slug === current) || [...node.folders.values()].some(holds);
-  const link = (it, label) => `<a href="${esc(it.url)}" target="_top"${it.slug === current ? ' class="on" aria-current="page"' : ''}>${esc(label)}</a>`;
+  const link = (it, label, icon = '') => `<a href="${esc(it.url)}" target="_top"${it.slug && it.slug === current ? ' class="on" aria-current="page"' : ''}>${icon}${esc(label)}</a>`;
+  const fileIcon = (slug) => /\.html?$/i.test(slug) ? ICONS.code : /\.ipynb$/i.test(slug) ? ICONS.book : ICONS.file;
   const render = (node, prefix = '') => {
-    const folders = [...node.folders].sort(([a], [b]) => a.localeCompare(b)).map(([name, f]) => `<li class="folder"><details${holds(f) ? ' open' : ''}>
-<summary>${ICONS.chevron}${items.some((it) => it.slug.startsWith(`${prefix}${name}/`)) ? `<a href="/${encodePath(prefix + name)}/" target="_top">${esc(f.index?.title || name)}</a>` : f.index ? link(f.index, f.index.title || name) : `<span>${esc(name)}</span>`}</summary><ul>${render(f, prefix + name + '/')}</ul></details></li>`).join('');
-    const files = node.files.slice().sort((a, b) => a.title.localeCompare(b.title)).map((f) => `<li>${link(f, f.title)}</li>`).join('');
+    const folders = [...node.folders].sort(([a], [b]) => a.localeCompare(b)).map(([name, f]) => {
+      const path = prefix + name + '/', label = f.index?.title || name;
+      const target = items.some((it) => it.slug.startsWith(path)) ? { url: `/${encodePath(prefix + name)}/` } : f.index;
+      // The folder's link and its disclosure are separate keyboard targets.
+      const heading = target ? link(target, label, ICONS.folder) : '';
+      const summary = target ? `<summary aria-label="Contents of ${esc(label)}">${ICONS.chevron}</summary>`
+        : `<summary>${ICONS.folder}${esc(label)}${ICONS.chevron}</summary>`;
+      return `<li class="folder">${heading}<details${holds(f) ? ' open' : ''}>${summary}<ul>${render(f, path)}</ul></details></li>`;
+    }).join('');
+    const files = node.files.slice().sort((a, b) => a.title.localeCompare(b.title)).map((f) => `<li>${link(f, f.title, fileIcon(f.slug))}</li>`).join('');
     return folders + files;
   };
   return `<details class="explorer" open><summary><span>Explorer</span>${ICONS.chevron}</summary><ul class="tree">${render(root)}</ul></details>`;
@@ -270,10 +324,11 @@ function galleryCards(items, link) {
       : `<a class="tag concept-type" data-concept-type="${esc(i.concept_type)}" href="${esc(link({ concept_type: i.concept_type }))}">${esc(i.concept_type)}</a>`) : '';
     const chip = (t) => (isStaticSite() ? `<span class="tag">${esc(categoryLabel(t))}</span>`
       : `<a class="tag" data-category="${esc(t)}" href="${esc(link({ category: t }))}">${esc(categoryLabel(t))}</a>`);
-    const meta = i.example
-      ? `example page · ${esc(i.slug)}`
-      : `${esc(i.slug)} · ${esc(i.owner)} · v${i.latest_version} · ${day(i.updated_at)} · ${plural(i.views, 'view')}${i.visibility === 'private' ? ' · private' : ''}${i.team ? ` · ${i.visibility === 'team' ? 'only ' : ''}team ${esc(i.team)}` : ''}
-    · <a href="/review/${S}">review</a> · <a href="/history/${S}">history</a>`;
+    const meta = i.example ? '' : `<div class="card-details">
+    <span>${esc(i.owner)} · v${i.latest_version} · <time>${day(i.updated_at)}</time> · <span class="view-count">${plural(i.views, 'view')}</span>${i.visibility === 'private' ? ' · private' : ''}${i.team ? ` · ${i.visibility === 'team' ? 'only ' : ''}team ${esc(i.team)}` : ''}</span>
+    ${heartButton(i.slug, i.title, i.hearts)}
+    <a href="/review/${S}" title="Review" aria-label="Review ${esc(i.title)}">${ICONS.review}</a>
+    <a href="/history/${S}" title="History" aria-label="History of ${esc(i.title)}">${ICONS.history}</a></div>`;
     return `<article class="card${i.pinned ? ' pinned' : ''}" data-slug="${esc(i.slug)}">
   ${i.example ? '' : `<label class="pick"><input type="checkbox" value="${esc(i.slug)}" aria-label="Select ${esc(i.title)}"></label>`}
   <a class="thumb" href="${esc(open)}" tabindex="-1" aria-hidden="true"><iframe src="${esc(preview)}" loading="lazy"
@@ -281,8 +336,7 @@ function galleryCards(items, link) {
   <div class="head"><h2>${i.pinned ? PIN : ''}<a href="${esc(open)}">${title}</a></h2>
   ${tags.length || type ? `<span class="tags">${type}${tags.slice(0, 3).map(chip).join('')}${tags.length > 3 ? `<span class="more">+${tags.length - 3}</span>` : ''}</span>` : ''}</div>
   ${snippet ? `<p class="desc">${snippet}</p>` : ''}
-  <p class="meta">${meta}</p>
-  ${i.example ? '' : heartButton(i.slug, i.title, i.hearts)}
+  <div class="meta"><span class="filename" title="${esc(i.slug)}">${esc(i.slug)}</span>${meta}</div>
 </article>`;
   }).join('\n');
 }
@@ -303,7 +357,7 @@ export function resultsBody(items, q, { base = '/', count, pager = '', page = 1,
       return `<div class="empty first-publish"${c}><h2>Start your page library</h2>
 <p>Drop an HTML file, a Markdown note or a Jupyter notebook here. You can also publish a folder with its images and styles.</p>
 <p data-publish-signin>Sign in from your menu or enter your token when you upload.</p>
-<div><button type="button" data-first-upload>Upload your first page</button> <a href="/gallery">Browse examples</a></div></div>`;
+<div><button type="button" data-first-upload>Upload your first page</button> <a href="/gallery">Browse gallery</a></div></div>`;
     }
     return `<p class="empty"${c}>${page > 1 ? 'Nothing on this page.' : filtered ? 'No matches.' : 'Nothing here yet.'}</p>${pager}`;
   }
@@ -358,7 +412,7 @@ function sortControl({ q, category, conceptType = '', view, sort, base = '/', re
   }).join('');
   const keep = Object.entries({ q, category, concept_type: conceptType, team, recursive: recursive ? '1' : '', view: view === 'grid' ? '' : view }).filter(([, v]) => v)
     .map(([k, v]) => `<input type="hidden" name="${k}" value="${esc(v)}">`).join('');
-  return `<form class="sort" method="get" action="${esc(base)}">${keep}<label><span>Sort</span><select id="sort" name="sort">${options}</select></label>`
+  return `<form class="sort" method="get" action="${esc(base)}">${keep}<label>${ICONS.sort}<span class="sr-only">Sort</span><select id="sort" name="sort">${options}</select>${ICONS.chevron}</label>`
     + '<noscript><button>Go</button></noscript></form>';
 }
 
@@ -379,6 +433,82 @@ function folderIndex({ index, log }) {
 <p class="meta">${about.filter(Boolean).join(' · ')}</p></section>`;
 }
 
+function uploadButton(folder = '', first = false) {
+  return `<button type="button" id="upload" class="select-btn"${first ? ' data-first-upload aria-label="Upload your first page"' : ''}
+    data-max-bytes="${MAX_BODY_BYTES}" data-max-files="${MAX_BUNDLE_FILES}" data-reserved="${esc([...RESERVED_SLUGS].join(' '))}"${folder ? ` data-folder="${esc(folder)}"` : ''}>${ICONS.upload}Upload</button>`;
+}
+
+// Use the same isolated, uncounted previews as the library. Only the visible
+// windows get a frame. A new frame on each turn keeps Back out of the rotation.
+function previewStrip(kind, label, items, columns = 1) {
+  if (!items.length) return '';
+  const slides = items.map((item, index) => {
+    const href = isNote(item.slug) ? item.url : `${item.url}?${item.example ? 'raw' : 'bar'}=1`;
+    const meta = item.example ? categoryLabel(item.category) : kind === 'popular'
+      ? `${plural(item.visits, 'visit')} in ${POPULAR_WEEKS} weeks` : day(item.created_at);
+    return `<article class="window" data-url="${esc(item.url)}"${index >= columns ? ' hidden' : ''}>
+      <div class="window-bar"><a href="${esc(href)}">${esc(item.title || item.slug)}${ICONS.arrow}</a><span>${esc(meta)}</span></div>
+      <div class="window-view" aria-hidden="true" inert>${index < columns ? `<iframe src="${esc(item.url)}?preview=1" title="" loading="lazy" scrolling="no" tabindex="-1"></iframe>` : ''}</div>
+    </article>`;
+  });
+  return `<section class="preview-strip" data-strip="${kind}" aria-labelledby="${kind}-heading">
+    <div class="strip-head"><h2 id="${kind}-heading">${label}</h2>
+      <div class="strip-actions" hidden>
+        <span class="strip-count" aria-hidden="true"></span>
+        <button type="button" data-prev aria-label="Previous preview" title="Previous preview">${ICONS.arrow}</button>
+        <button type="button" data-play aria-label="Pause rotation" title="Pause rotation">
+          ${glyph('<path class="pause" d="M8 5v14M16 5v14"/><path class="play" d="M7 4v16l12-8Z"/>')}
+        </button>
+        <button type="button" data-next aria-label="Next preview" title="Next preview">${ICONS.arrow}</button>
+      </div>
+    </div>
+    <div class="windows" data-columns="${columns}">${slides.join('')}</div>
+    <span class="sr-only" role="status"></span>
+  </section>`;
+}
+
+function landingPreviews(recent, popular) {
+  const latest = previewStrip('recent', 'Recently uploaded', recent);
+  if (popular.length && recent.length > 1) return latest + previewStrip('popular', 'Popular pages', popular);
+  // No visits yet, or just one page to show. Never put an example in a ranking.
+  const examples = findExamples();
+  const picks = ['kmeans-step-through', 'ab-test-readout', 'birthday-paradox-explainer', 'precision-recall-threshold',
+    'gradient-descent-loss-surface', 'churn-model-v3-recap'].map((name) => examples.find((e) => e.slug === name + '.html')).filter(Boolean);
+  return latest + previewStrip('gallery', 'From the gallery', picks, recent.length ? 1 : 2);
+}
+
+/** Shown on the first visit to an empty library and when the visitor chooses the logo. */
+export function landingPage(recent = [], popular = []) {
+  const command = 'html-server put index.html';
+  const description = 'Publish, version and search HTML pages, Markdown notes and Jupyter notebooks on your own server.';
+  const first = recent.length === 0;
+  return shell('HTML Server', `${topBar('home', { sidebar: false, start: true })}
+<main id="main-content">
+  <section class="hero hero--split" data-enter aria-labelledby="first-page">
+    <div class="wrap"><div class="hero-text hero__grid">
+      <div class="hero__text">
+        <h1 id="first-page">${first ? 'Publish your first page' : 'Publish your next page'}</h1>
+        <p class="hero__lead">Drop an HTML file, Markdown note or Jupyter notebook here. Upload it again to save a new version at the same link.</p>
+        <div class="btn-row">${uploadButton('', first)}<a href="/gallery">Browse gallery ${ICONS.arrow}</a></div>
+        <p class="publish-hint" data-publish-signin>Sign in from your menu or enter a token when you upload.</p>
+        <button type="button" class="command copy-source" title="Copy command" aria-label="Copy command" data-copy-source="page-source"><samp aria-hidden="true">$</samp><code>${command}</code>${COPY_ICON}<span aria-live="polite"></span></button>
+        <noscript><p>Publish from the command line with <code>${command}</code>.</p></noscript>
+        ${sourceData(command)}
+      </div>
+      <div class="hero__media"><img src="/_static/pages.svg" width="620" height="540" alt="" fetchpriority="high"></div>
+    </div></div>
+  </section>
+  <div class="wrap landing-previews">${landingPreviews(recent, popular)}</div>
+</main>${footer()}`, { frame: false, ownFooter: true, bodyAttrs: 'class="start"', styles: ['library.css'], scripts: ['start.js', 'copy.js'],
+    head: `<meta name="page-type" content="software"><meta name="site-kind" content="software">
+<meta name="description" content="${description}">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0f0f0f" media="(prefers-color-scheme: dark)">
+<meta property="og:title" content="HTML Server"><meta property="og:description" content="${description}">
+<meta property="og:image" content="/_static/pages.svg"><meta name="twitter:card" content="summary">
+<script>document.documentElement.classList.add('m-enter');setTimeout(()=>document.documentElement.classList.add('m-enter-done'),700)</script>` });
+}
+
 /**
  * A browsable set of pages: your pages at / ("pages"), or the bundled examples at
  * /gallery ("gallery"). Category chips, search, sorting (your pages), grid/list and previews.
@@ -386,63 +516,72 @@ function folderIndex({ index, log }) {
 export function galleryPage(items, { q = '', category = '', categories = [], conceptType = '', conceptTypes = [], folderFiles = null, view = 'grid', section = 'pages', total = items.length,
   found = items.length, explorer = null, sort = '', base: customBase, folder = '', folders = [], recursive = false, page = 1, pages = 1, pager = '', team = '', folderTeam = null }) {
   const base = customBase || (section === 'gallery' ? '/gallery' : '/');
+  if (base === '/' && !total && !explorer?.length && !q && !category && !conceptType && !team && page === 1 && !isStaticSite()) return landingPage();
   // Links keep the other settings, so the page works fully without JS.
   const settings = { q, category, conceptType, team, view, sort, recursive };
   const link = (over) => galleryHref(base, galleryParams(settings, over));
   const chip = (value, label, count, about = '') => `<a class="chip${value === category ? ' on' : ''}" data-category="${esc(value)}"${about ? ` title="${esc(about)}"` : ''}
-    href="${esc(link({ category: value }))}">${esc(label)}${count != null ? ` <span>${count}</span>` : ''}</a>`;
+    href="${esc(link({ category: value }))}"${value === category ? ' aria-current="true"' : ''}>${esc(label)}${count != null ? ` <span>${count}</span>` : ''}</a>`;
   const typeChip = (value, label, count) => `<a class="chip${value.toLowerCase() === conceptType.toLowerCase() ? ' on' : ''}" data-concept-type="${esc(value)}"
-    href="${esc(link({ concept_type: value }))}">${esc(label)}${count != null ? ` <span>${count}</span>` : ''}</a>`;
+    href="${esc(link({ concept_type: value }))}"${value.toLowerCase() === conceptType.toLowerCase() ? ' aria-current="true"' : ''}>${esc(label)}${count != null ? ` <span>${count}</span>` : ''}</a>`;
   // What a note's frontmatter calls itself (`type`, as in the Open Knowledge Format), when any page here does.
   const types = conceptTypes.length || conceptType
-    ? `<nav class="chips type-chips" aria-label="Types"><span class="chips-label">Type</span>${typeChip('', 'All')}${conceptTypes.map((t) => typeChip(t.type, t.type, t.count)).join('')}${conceptType && !conceptTypes.some((t) => t.type.toLowerCase() === conceptType.toLowerCase()) ? typeChip(conceptType, conceptType) : ''}</nav>` : '';
+    ? `<details class="filters types">
+    <summary>${ICONS.file}<span>${esc(conceptType) || 'All types'}</span>${ICONS.chevron}</summary>
+    <nav class="chips type-chips" aria-label="Types">${typeChip('', 'All')}${conceptTypes.map((t) => typeChip(t.type, t.type, t.count)).join('')}${conceptType && !conceptTypes.some((t) => t.type.toLowerCase() === conceptType.toLowerCase()) ? typeChip(conceptType, conceptType) : ''}</nav>
+  </details>` : '';
   const toggle = (v, label, icon) => `<a class="vt${v === view ? ' on' : ''}" data-view="${v}" href="${esc(link({ view: v, page: page > 1 ? page : '' }))}"
     aria-label="${label}" aria-current="${v === view}" title="${label}">${icon}</a>`;
-  const grid = '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1" y="1" width="6" height="6" rx="1.5"/><rect x="9" y="1" width="6" height="6" rx="1.5"/><rect x="1" y="9" width="6" height="6" rx="1.5"/><rect x="9" y="9" width="6" height="6" rx="1.5"/></svg>';
-  const list = '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1" y="2" width="14" height="2.5" rx="1.2"/><rect x="1" y="6.75" width="14" height="2.5" rx="1.2"/><rect x="1" y="11.5" width="14" height="2.5" rx="1.2"/></svg>';
-  const intro = section === 'gallery'
-    ? `<p class="intro">Example pages that ship with HTML Server: what single-file HTML can do, from explainers and diagrams to small tools. Many were made with the <a href="${SKILLS_REPO}" target="_blank" rel="noopener">effective-html</a> skills, and those name their skill at the top. Open one, or use it as a starting point for your own. <a href="/about">Why HTML?</a></p>`
+  const isGallery = section === 'gallery';
+  const heading = folder ? esc(folder.split('/').at(-1)) : isGallery ? 'Gallery' : 'Pages';
+  const intro = isGallery
+    ? `<p class="intro">Single-file HTML examples, many made with the <a href="${SKILLS_REPO}" target="_blank" rel="noopener">effective-html</a> skills. <a href="/about">Why HTML?</a></p>`
     : '';
+  const count = countLabel(items, { q, total, found, section, page, pages });
+  const actions = isGallery || isStaticSite() ? '' : `<div class="library-actions">
+    <button type="button" id="select" class="select-btn" aria-pressed="false">${ICONS.select}<span>Select</span></button>${uploadButton(folder)}</div>`;
   // The pages you pinned for yourself (public/recent.js fills it): the plain home page only.
   const recent = !isStaticSite() && section === 'pages' && base === '/' && !q && !category && !conceptType && !team && page === 1;
   // Search, filters, sorting and layouts ask the server for the cards again.
   const scope = folder ? 'Filter this folder' : section === 'gallery' ? 'Filter examples' : 'Filter this view';
   const filters = [team && `Team ${team}`, category && `Tag ${categoryLabel(category)}`, conceptType && `Type ${conceptType}`].filter(Boolean).join(' · ');
-  const controls = isStaticSite() ? '' : `<form id="search" role="search" aria-label="${scope}" data-base="${base}"><input id="q" name="q" value="${esc(q)}" placeholder="${scope}" aria-label="${scope}" autocomplete="off"${items.length || filters || q ? ' autofocus' : ''}>
+  const tags = categories.length || category ? `<details class="filters">
+    <summary>${ICONS.tag}<span>${category ? esc(categoryLabel(category)) : 'All tags'}</span>${ICONS.chevron}</summary>
+    <nav class="chips" aria-label="Categories">${chip('', 'All')}${categories.filter((c) => c.count).map((c) => chip(c.category, categoryLabel(c.category), c.count, c.description)).join('')}</nav>
+  </details>` : '';
+  const controls = isStaticSite() ? '' : `<div class="library-tools">
+  <form id="search" role="search" aria-label="${scope}" data-base="${esc(base)}">${ICONS.search}<input id="q" type="search" name="q" value="${esc(q)}" placeholder="${scope}" aria-label="${scope}" autocomplete="off"><kbd>/</kbd>
 ${recursive ? '<input type="hidden" name="recursive" value="1">' : ''}
 ${category ? `<input type="hidden" name="category" value="${esc(category)}">` : ''}
 ${conceptType ? `<input type="hidden" name="concept_type" value="${esc(conceptType)}">` : ''}
 ${team ? `<input type="hidden" name="team" value="${esc(team)}">` : ''}
 ${view !== 'grid' ? `<input type="hidden" name="view" value="${esc(view)}">` : ''}
 ${sort ? `<input type="hidden" name="sort" value="${esc(sort)}">` : ''}</form>
-<div class="bar2"><nav class="chips" aria-label="Categories">${chip('', 'All')}${categories.filter((c) => c.count).map((c) => chip(c.category, categoryLabel(c.category), c.count, c.description)).join('')}</nav>
-<div class="tools">${section === 'pages' ? sortControl({ q, category, conceptType, view, sort, base, recursive, team })
-  + `<button type="button" id="upload" class="select-btn" data-max-bytes="${MAX_BODY_BYTES}" data-max-files="${MAX_BUNDLE_FILES}"${folder ? ` data-folder="${esc(folder)}"` : ''}>Upload</button>`
-  + '<button type="button" id="select" class="select-btn">Select</button>' : ''}
-<div class="views" role="group" aria-label="Layout">${toggle('grid', 'Grid view', grid)}${toggle('list', 'List view', list)}</div></div></div>${types}
+  ${tags}${types}${isGallery ? '' : sortControl({ q, category, conceptType, view, sort, base, recursive, team })}
+  <div class="views" role="group" aria-label="Layout">${toggle('grid', 'Grid view', ICONS.grid)}${toggle('list', 'List view', ICONS.list)}</div>
+</div>
 <p id="filters" class="meta"${filters || q ? '' : ' hidden'}><span>${esc(filters)}</span> <a href="${esc(link({ q: '', team: '', category: '', concept_type: '', sort: sort === 'relevance' ? '' : sort }))}">Clear filters</a></p>`;
-  return shell(folder ? `${folder} · HTML Server` : section === 'gallery' ? 'Gallery · HTML Server' : 'HTML Server', `${siteNav(section, { explorer })}<main class="wrap">
-${folder ? `<nav class="breadcrumbs" aria-label="Breadcrumbs">${crumbs(folder + '/_', folder.split('/').at(-1), explorer || [], true)}</nav><h1>${esc(folder.split('/').at(-1))}</h1>
-${folderTeam ? `<p class="meta folder-team">The <a href="/?team=${encodeURIComponent(folderTeam.team)}">${esc(folderTeam.team)}</a> team's folder${folderTeam.folder.split('/').length < folder.split('/').length ? ` (with <a href="/${encodePath(folderTeam.folder)}/">${esc(folderTeam.folder)}</a>)` : ''}: its members add pages here${folderTeam.team_only ? ', and a new page is theirs alone to read unless set otherwise' : ''}.</p>` : ''}
-${folders.length ? `<nav class="folder-list" aria-label="Subfolders">${folders.map((f) => `<a href="/${encodePath(f.path)}/">▸ ${esc(f.name)}</a>`).join('')}</nav>` : ''}
+  return shell(folder ? `${folder} · HTML Server` : isGallery ? 'Gallery · HTML Server' : 'HTML Server', `${siteNav(section, { explorer, listing: true })}<main id="main-content" class="wrap library">
+${folder ? `<nav class="breadcrumbs" aria-label="Breadcrumbs">${crumbs(folder + '/_', folder.split('/').at(-1), explorer || [], true)}</nav>` : ''}
+<header class="library-head"><div><h1>${heading}</h1><div role="status"><p id="count" class="meta">${esc(count)}</p></div></div>${actions}</header>
+${folder ? `${folderTeam ? `<p class="meta folder-team">The <a href="/?team=${encodeURIComponent(folderTeam.team)}">${esc(folderTeam.team)}</a> team's folder${folderTeam.folder.split('/').length < folder.split('/').length ? ` (with <a href="/${encodePath(folderTeam.folder)}/">${esc(folderTeam.folder)}</a>)` : ''}: its members add pages here${folderTeam.team_only ? ', and a new page is theirs alone to read unless set otherwise' : ''}.</p>` : ''}
+${folders.length ? `<nav class="folder-list" aria-label="Subfolders">${folders.map((f) => `<a href="/${encodePath(f.path)}/">${ICONS.folder}${esc(f.name)}</a>`).join('')}</nav>` : ''}
 ${folderFiles ? folderIndex(folderFiles) : ''}
-<p><a data-folder-depth href="${esc(link({ recursive: recursive ? '' : '1' }))}"${q ? ' hidden' : ''}>${recursive ? 'Show direct contents' : 'Include subfolders'}</a><span data-folder-search${q ? '' : ' hidden'}>Search includes subfolders</span></p>` : ''}
-${folder ? '' : `<h1 class="sr-only">${section === 'gallery' ? 'Example gallery' : 'Pages'}</h1>`}
+<p class="folder-scope"><a data-folder-depth href="${esc(link({ recursive: recursive ? '' : '1' }))}"${q ? ' hidden' : ''}>${recursive ? 'Show direct contents' : 'Include subfolders'}</a><span data-folder-search${q ? '' : ' hidden'}>Search includes subfolders</span></p>` : ''}
 ${intro}${controls}
 ${recent ? '<section class="recent-lists" data-recent-full="pinned" data-hide-empty data-hide-searching hidden><h2 class="section-title">Pinned by you</h2><ul></ul></section>' : ''}
-<div role="status"><p id="count" class="meta">${esc(countLabel(items, { q, total, found, section, page, pages }))}</p></div>
-<section id="results" class="${view}">${resultsBody(items, q, { base, page, pager, ...settings, count: countLabel(items, { q, total, found, section, page, pages }) })}</section>
+<section id="results" class="${view}">${resultsBody(items, q, { base, page, pager, ...settings, count })}</section>
 ${section === 'pages' ? `<div id="bulk" class="bulk" hidden role="region" aria-label="Selected pages">
-  <span id="bulk-count">0 selected</span>
+  <span id="bulk-count" aria-live="polite">0 selected</span>
   <input id="bulk-tag" placeholder="tag, e.g. trips" autocomplete="off" aria-label="Tag">
   <button type="button" data-act="add">Add tag</button><button type="button" data-act="remove">Remove tag</button>
   <button type="button" data-act="pin" hidden>Feature</button><button type="button" data-act="unpin" hidden>Unfeature</button>
   <button type="button" data-act="move">Move…</button>
   <button type="button" data-act="done" class="ghost">Done</button>
-  <form id="bulk-signin" class="bulk-msg" hidden>Sign in to change pages:
-    <input type="password" autocomplete="off" placeholder="paste your token" aria-label="Token" required> <button>Save</button></form>
-  <p id="bulk-msg" class="bulk-msg"></p>
-</div>` : ''}</main>`, { scripts: isStaticSite() ? [] : ['gallery.js', 'heart.js', ...(recent ? ['recent.js'] : [])] });
+  <form id="bulk-signin" class="bulk-msg" hidden><label for="bulk-token">Sign in to change pages<span class="sr-only"> with your token</span></label>
+    <input id="bulk-token" type="password" autocomplete="off" placeholder="Paste your token" required> <button>Save</button></form>
+  <p id="bulk-msg" class="bulk-msg" role="status"></p>
+</div>` : ''}</main>`, { styles: ['library.css'], scripts: isStaticSite() ? [] : ['gallery.js', 'heart.js', ...(recent ? ['recent.js'] : [])] });
 }
 
 /** /stats: headline numbers, then views and uploads over time, top pages, tags, recent changes; for admins, API usage. */
@@ -462,7 +601,7 @@ export function statsPage(s, { explorer } = {}) {
   <a href="${esc(r.url)}">${esc(r.title)}</a><span class="meta">v${r.n} · ${esc(r.author)}${r.note ? ` · ${esc(r.note)}` : ''}</span></li>`).join('')}</ol>`
     : '<p class="empty">Nothing yet.</p>';
   const minor = [[t.tags, 'tags'], [t.comments, 'comments'], [t.authors, t.authors === 1 ? 'author' : 'authors'], [kb(t.bytes), 'of pages']];
-  return shell('Stats · HTML Server', `${siteNav('stats', { explorer })}<main class="wrap stats">
+  return shell('Stats · HTML Server', `${siteNav('stats', { explorer })}<main id="main-content" class="wrap stats">
 <header class="stats-head"><h1>Stats</h1>
 <p class="lede">Across the ${plural(t.pages, 'page')} you can see${t.featured ? `, ${t.featured} featured` : ''}. Views leave out previews, bots and command-line tools.</p></header>
 <section class="hero" aria-label="Headline numbers">
@@ -470,7 +609,7 @@ ${heroTile(t.views_recent, 'Views, last 30 days', { delta: change(t.views_recent
     spark: sparkline(s.views_by_day.map((d) => d.views), { label: 'Views per day, last 30 days' }) })}
 ${heroTile(t.pages, 'Pages', { sub: t.featured ? `${t.featured} featured` : 'none featured yet' })}
 ${heroTile(t.versions, 'Versions', { sub: `${(t.versions / Math.max(t.pages, 1)).toFixed(1)} per page` })}
-${heroTile(t.visitor_days_recent, 'Visitor-days, 30 days', { sub: `${fmtNum(t.views)} views all time` })}
+${heroTile(t.visitor_days_recent, 'Visitor-days, 30 days', { sub: `${fmtNum(t.views)} ${t.views === 1 ? 'view' : 'views'} all time` })}
 </section>
 <ul class="minor" aria-label="More counts">${minor.map(([v, l]) => `<li><b>${typeof v === 'number' ? fmtNum(v) : esc(v)}</b> ${esc(l)}</li>`).join('')}</ul>
 
@@ -686,14 +825,14 @@ ${barList(p.tools.map((r) => ({ label: `${label[r.client] ?? r.client} · ${r.na
 
 // Notes are served sandboxed (like every page), and a sandboxed page may not be allowed
 // to load stylesheets or fonts, so the site's styles are inlined into each note, with the
-// main typefaces as data: URIs (the rarer italic and mono bold keep their URLs). Read once;
+// main typefaces as data: URIs (the rarer italic keeps its URL). Read once;
 // responses are gzipped, which takes back most of the base64.
 //
 // A card's preview is the exception (`fonts: false`): a page of cards would carry the
 // typefaces once per note, about 100 KB each, for a picture too small to tell them by.
 // Its styles name no typefaces, so it draws in the reader's own. (Leaving them as URLs
 // is no better: a sandboxed frame shares no cache, and fetches them again on every visit.)
-const INLINE_FONTS = new Set(['schibsted-grotesk.woff2', 'source-sans-3.woff2', 'ibm-plex-mono-400.woff2']);
+const INLINE_FONTS = new Set(['funnel-display.woff2', 'funnel-sans.woff2', 'dm-mono.woff2']);
 const NOTE_CSS = {};
 const noteCss = (fonts = true) => (NOTE_CSS[fonts] ??= ['style.css', 'note.css']
   .map((f) => fileText(`public/${f}`)).join('\n')
@@ -711,19 +850,20 @@ const noteCss = (fonts = true) => (NOTE_CSS[fonts] ??= ['style.css', 'note.css']
  * that leave the note use target="_top", so they work inside the review page's frame too.
  */
 export function notePage({ slug, title, tags = [], html, backlinks = [], okf = null, updated, version, latest, description, chrome = true, canEmbed = false, embedPinned = false, editable = false,
-  explorer = [], path = '', graph = null, theme = null, sidebar = null, previews = {}, source = null, copyLabel, extra = '', fonts = true, remix = '', hearts = 0 }) {
+  explorer = [], path = '', graph = null, theme = null, sidebar = null, previews = {}, source = null, copyLabel, extra = '', inFrame = false, fonts = true, remix = '', hearts = 0 }) {
   const S = encodePath(slug);
   const day = updated ? new Date(updated * 1000).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' }) : '';
   const words = html.replace(/<[^>]+>/g, ' ').split(/\s+/).filter(Boolean).length;
   const top = (s) => s.replace(/<a (?![^>]*target=)/g, '<a target="_top" '); // site links break out of any frame
   const old = version < latest;
-  const versions = isStaticSite() ? '' : `
+  const versions = isStaticSite() || inFrame ? '' : `
   · v${version}${old ? ` of ${latest}` : ''} · <a href="/history/${S}" target="_top">history</a> · <a href="/review/${S}?v=${version}" target="_top">comments</a>`;
   const tag = (t) => (isStaticSite() ? `<span class="tag-link">${esc(t)}</span>` : `<a class="tag-link" href="/?category=${encodeURIComponent(t)}" target="_top">${esc(t)}</a>`);
-  const head = `<nav class="breadcrumbs" aria-label="Breadcrumbs">${crumbs(path, title, explorer)}</nav>
+  const actions = source != null ? `<p class="page-actions">${copyButton(copyLabel)} ${isStaticSite() ? '' : `<a class="heart" href="/history/${S}" target="_top" title="Give this page a heart, on its History">${HEART_ICON}<span class="sr-only">Hearts</span><span class="heart-count">${hearts || ''}</span></a>`} ${remixButton(remix)} ${canEmbed ? embedControl(slug, version, title, embedPinned) : ''} ${isStaticSite() || inFrame ? '' : `${editable ? `<a href="/review/${S}?edit=1" target="_top">Edit</a> ` : ''}<a href="/review/${S}?move=1" target="_top">Move…</a>`}</p>` : '';
+  const head = `${inFrame ? '' : `<nav class="breadcrumbs" aria-label="Breadcrumbs">${crumbs(path, title, explorer)}</nav>`}
 <h1 class="article-title">${esc(title)}</h1>
 <p class="content-meta">${day ? `${esc(day)}, ` : ''}${Math.max(1, Math.round(words / 200))} min read${extra ? ` · ${esc(extra)}` : ''}${versions}</p>
-${source != null ? `<p class="page-actions">${copyButton(copyLabel)} ${isStaticSite() ? '' : `<a class="heart" href="/history/${S}" target="_top" title="Give this page a heart, on its History">${HEART_ICON}<span class="sr-only">Hearts</span><span class="heart-count">${hearts || ''}</span></a>`} ${remixButton(remix)} ${canEmbed ? embedControl(slug, version, title, embedPinned) : ''} ${isStaticSite() ? '' : `${editable ? `<a href="/review/${S}?edit=1" target="_top">Edit</a> ` : ''}<a href="/review/${S}?move=1" target="_top">Move…</a>`}</p>` : ''}
+${inFrame ? '' : actions}
 ${tags.length ? `<ul class="note-tags">${tags.map((t) => `<li>${tag(t)}</li>`).join('')}</ul>` : ''}${okf ? conceptHead(okf, { description, previews }) : ''}`;
   const toc = [...html.matchAll(/<h([23]) id="([^"]+)">([\s\S]*?)<\/h\1>/g)]
     .map(([, d, id, inner]) => `<li class="d${d}"><a href="#${esc(id)}">${inner.replace(/<[^>]+>/g, '')}</a></li>`);
@@ -732,12 +872,17 @@ ${graph ? localGraph(graph, slug) : ''}
 ${toc.length > 1 ? `<details class="toc" open><summary><h2>Table of Contents</h2>${ICONS.chevron}</summary><ul>${toc.join('')}</ul></details>` : ''}
 ${backlinksSection(backlinks)}
 </aside>`;
-  const main = `<main class="center note">${chrome ? head : `<h1 class="article-title">${esc(title)}</h1>`}<article class="content">${html}</article></main>`;
+  const main = `<main id="main-content" class="center note">${chrome ? head : `<h1 class="article-title">${esc(title)}</h1>`}<article class="content">${html}</article>${chrome && inFrame ? actions : ''}</main>`;
+  // Review already has a top bar. Keep the site's links below the note, inside
+  // its sandbox, so the reader can concentrate on the version being discussed.
+  const layout = !chrome ? main : inFrame
+    ? `<div class="page embedded-note">${main}${right}${siteMenu(null)}</div>`
+    : `<div class="page">${siteNav('pages', { explorer, current: slug, menu: false })}${main}${right}${top(footer())}</div>${SIDEBAR_SCRIPT}`;
   return `<!doctype html><html lang="en"${theme === 'dark' || theme === 'light' ? ` data-theme="${theme}"` : ''}${sidebar === 'hidden' ? ' data-sidebar="hidden"' : ''}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(title)} · HTML Server</title>${description ? `<meta name="description" content="${esc(description)}">` : ''}
-${PREFS_HEAD}<style>${noteCss(fonts)}</style></head>
-<body class="note-body">${chrome ? `<div class="page">${siteNav('pages', { explorer, current: slug, menu: false })}${main}${right}${top(footer())}</div>${SIDEBAR_SCRIPT}
-${previewData(previews)}${source != null ? sourceData(source) + inlined().copy : ''}${isStaticSite() ? '' : inlined().search}${inlined().popover}` : main}</body></html>`;
+${ICON_LINK}${PREFS_HEAD}<style>${noteCss(fonts)}</style></head>
+<body class="note-body">${layout}${chrome ? `
+${previewData(previews)}${source != null ? sourceData(source) + inlined().copy : ''}${isStaticSite() ? '' : inlined().search}${inlined().popover}` : ''}</body></html>`;
 }
 
 const TRUST = { 'human-reviewed': 'Human-reviewed', 'machine-confirmed': 'Machine-confirmed', unverified: 'Unverified' };
@@ -798,7 +943,7 @@ export function htmlFramePage({ page, n, pinned = false, query, canEmbed = false
   const S = encodePath(page.slug);
   const old = n !== page.latest_version;
   const day = new Date(page.updated_at * 1000).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
-  return shell(`${page.title} · HTML Server`, `${siteNav('pages', { explorer, current: page.slug })}<main class="center framed">
+  return shell(`${page.title} · HTML Server`, `${siteNav('pages', { explorer, current: page.slug })}<main id="main-content" class="center framed">
 <header class="frame-head"><div class="frame-title">
 <nav class="breadcrumbs" aria-label="Breadcrumbs">${crumbs(page.slug, page.title, explorer)}</nav>
 <h1 class="article-title">${esc(page.title)}</h1>
@@ -851,7 +996,7 @@ export function barPage({ page, n, query = new URLSearchParams(), data = false, 
   const item = (attrs, label) => `<li role="none"><${attrs.startsWith('href') ? 'a' : 'button type="button"'} role="menuitem" ${attrs}>${label}</${attrs.startsWith('href') ? 'a' : 'button'}></li>`;
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${esc(page.title)}</title>${PREFS_HEAD}<link rel="stylesheet" href="/_static/style.css"></head>
+<title>${esc(page.title)}</title>${ICON_LINK}${PREFS_HEAD}<link rel="stylesheet" href="/_static/style.css"><link rel="stylesheet" href="/_static/page-bar.css"></head>
 <body class="bar-page" data-slug="${esc(page.slug)}" data-version="${n}" data-latest="${page.latest_version}"${made?.prompt ? ' data-made' : ''}>
 <header class="page-bar">
 <a class="page-bar-home" href="/" title="All pages" aria-label="All pages">${BAR_ICONS.home}</a>
@@ -884,7 +1029,7 @@ ${made ? `<button type="button" id="page-about-btn" aria-expanded="false" aria-c
 <button type="button" id="page-share-btn" data-act="share">${BAR_ICONS.link}<span>Share</span></button>
 ${userMenu({ theme: false })}
 </header>
-<main class="page-bar-body"><h1 class="sr-only">${esc(page.title)}</h1>${pageIframe(page, n, query, 'bar', data, room)}
+<main id="main-content" class="page-bar-body"><h1 class="sr-only">${esc(page.title)}</h1>${pageIframe(page, n, query, 'bar', data, room)}
 ${made ? `<aside id="page-about" aria-labelledby="atitle" hidden>
 <p class="meta">by ${esc(page.owner)} · edited ${new Date(page.updated_at * 1000).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}</p>
 <h2 id="atitle">${esc(page.title)}</h2>
@@ -922,7 +1067,7 @@ function skillLine(slug) {
 }
 
 export function exampleFramePage(e, { explorer } = {}) {
-  return shell(`${e.title} · HTML Server`, `${siteNav('gallery', { explorer })}<main class="center framed">
+  return shell(`${e.title} · HTML Server`, `${siteNav('gallery', { explorer })}<main id="main-content" class="center framed">
 <header class="frame-head"><div class="frame-title">
 <nav class="breadcrumbs" aria-label="Breadcrumbs"><a href="/gallery" target="_top">Gallery</a><span class="sep" aria-hidden="true">❯</span><span aria-current="page">${esc(e.title)}</span></nav>
 <h1 class="article-title">${esc(e.title)}</h1>
@@ -1017,7 +1162,7 @@ export function historyPage(a, { explorer, remix = '' } = {}) {
     · <a href="/review/${S}?v=${v.n}">review</a></td></tr>`).join('');
   const opts = (sel) => a.versions.slice().reverse()
     .map((v) => `<option value="${v.n}"${v.n === sel ? ' selected' : ''}>v${v.n}</option>`).join('');
-  return shell(`History: ${a.title} · HTML Server`, `${siteNav(null, { explorer })}<main class="wrap history">
+  return shell(`History: ${a.title} · HTML Server`, `${siteNav(null, { explorer })}<main id="main-content" class="wrap history">
 <p class="meta"><a href="/pages/${S}">${esc(a.title)}</a></p>
 <h1>History</h1>
 <p class="meta">${esc(a.slug)} · ${a.versions.length} version${a.versions.length === 1 ? '' : 's'} · owned by ${esc(a.owner)}</p>
@@ -1034,13 +1179,13 @@ ${a.versions.length > 1 ? `<form class="compare" action="/review/${S}/changes" m
 }
 
 export function reviewPage(slug) {
-  return shell('Review', `${topBar(null, { sidebar: false })}<main><div class="bar"><h1><span id="title"></span></h1>
+  return shell('Review', `${topBar(null, { sidebar: false })}<main id="main-content"><div class="bar"><h1><span id="title"></span></h1>
 <select id="ver" aria-label="Version"></select>
 <button id="move-page" hidden>Move…</button>
 <button id="share-links" hidden>Limited links…</button>
 <button id="changes">Show changes</button><button id="restore" hidden>Make this version current</button>
 <a id="open" target="_blank" rel="noopener">Open page</a> <button id="hist" aria-expanded="false" aria-controls="history">History</button> <a id="jump" href="#comments">Comments</a></div>
-<div class="review"><div id="frame-slot"><iframe id="frame" title="Page"></iframe></div><section id="history" hidden></section><aside id="comments">
+<div class="review"><div id="frame-slot"><iframe id="frame" title="Page"></iframe></div><section id="history" hidden></section><aside id="comments" aria-labelledby="ctitle">
 <h2 id="ctitle">Comments</h2><p id="who" class="meta"></p>
 <details id="signin"><summary>Sign in to comment</summary>
 <p class="meta">Paste your token (ask the admin for one). It is saved in this browser only.</p>
@@ -1053,7 +1198,7 @@ export function reviewPage(slug) {
 <textarea readonly id="feedback-text" aria-label="Feedback preview" hidden></textarea>
 <button type="button" id="copy-feedback" hidden>Copy text</button> <button type="button" id="hide-feedback">Close</button>
 <p id="feedback-status" role="status"></p></section>
-<div id="list"></div></aside></div></main>`, { scripts: ['review.js'], bodyAttrs: `data-slug="${esc(slug)}"`, frame: false, search: true });
+<div id="list"></div></aside></div></main>`, { scripts: ['review.js'], bodyAttrs: `class="review-body" data-slug="${esc(slug)}"`, frame: false });
 }
 
 /**
@@ -1062,7 +1207,7 @@ export function reviewPage(slug) {
  * shown sandboxed without scripts (public/edit.js).
  */
 export function editPage(slug) {
-  return shell('Edit', `${topBar(null, { sidebar: false })}<main class="edit-main"><div class="bar"><h1>Edit <span id="title"></span></h1>
+  return shell('Edit', `${topBar(null, { sidebar: false })}<main id="main-content" class="edit-main"><div class="bar"><h1>Edit <span id="title"></span></h1>
 <span id="status" class="meta" role="status"></span><span id="who" class="who-list" aria-label="Also editing" hidden></span>
 <input id="note" placeholder="What changed (optional)" aria-label="What changed" maxlength="200">
 <button id="save" disabled>Save as new version</button> <a id="cancel" href="/pages/${encodePath(slug)}">Cancel</a></div>
@@ -1075,7 +1220,7 @@ export function editPage(slug) {
 <input id="tok" type="password" autocomplete="off" aria-label="Token"> <button type="button" id="save-token">Save</button></details>
 <div class="edit"><div class="edit-source"><textarea id="source" spellcheck="true" aria-label="Markdown source" disabled></textarea><div id="carets" aria-hidden="true"></div></div>
 <div class="edit-preview"><iframe id="preview" title="Preview" sandbox=""></iframe></div></div></main>`,
-  { scripts: ['edit.js'], bodyAttrs: `data-slug="${esc(slug)}" class="edit-body"`, frame: false, search: true });
+  { scripts: ['edit.js'], bodyAttrs: `data-slug="${esc(slug)}" class="edit-body"`, frame: false });
 }
 
 /** Side-by-side changes. Served sandboxed (it shows page content), so styles are inline. */
@@ -1105,13 +1250,18 @@ export function diffPage(fromN, toN, a, b, { back } = {}) {
     : `<p class="same">${tooMany ? `${esc(tooMany[0].toUpperCase() + tooMany.slice(1))}.` : `No differences between v${fromN} and v${toN}.`}</p>`;
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>v${fromN} → v${toN}</title><style>
-:root{--bg:#fff;--fg:#1d1d1f;--mute:#8a8a8e;--line:#e4e4e7;--del:#fde8e8;--ins:#e3f6e8;--deltx:#9b1c1c;--instx:#14532d}
-@media(prefers-color-scheme:dark){:root{--bg:#141416;--fg:#e8e8ea;--mute:#7c7c82;--line:#2c2c30;--del:#3a1d1f;--ins:#16301f;--deltx:#fca5a5;--instx:#86efac}}
-body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 ui-sans-serif,system-ui,sans-serif}
+:root{color-scheme:light dark;--bg:#fff;--fg:#161814;--mute:#60635b;--line:#dedfd9;--del:#fcecec;--ins:#ecf6dc;--deltx:#902720;--instx:#305111}
+@media(prefers-color-scheme:dark){:root{--bg:#0f0f0f;--fg:#dedfdb;--mute:#a5a7a0;--line:#30312e;--del:#3a1d1f;--ins:#2b3521;--deltx:#ffb6af;--instx:#dafa9c}}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.55 system-ui,sans-serif}
 table{width:100%;border-collapse:collapse;table-layout:fixed}th{position:sticky;top:0;background:var(--bg);text-align:left;
-padding:.5rem .75rem;border-bottom:1px solid var(--line);font-weight:600}td{vertical-align:top;padding:.2rem .5rem;
-white-space:pre-wrap;overflow-wrap:anywhere}col.cn{width:2.75rem}td.n{color:var(--mute);text-align:right;font:12px ui-monospace,monospace;user-select:none}
-td.del{background:var(--del);color:var(--deltx)}td.ins{background:var(--ins);color:var(--instx)}
+padding:.7rem .85rem;border-bottom:1px solid var(--line);font-weight:600}
+td{vertical-align:top;padding:.25rem .5rem;white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.6 ui-monospace,monospace}
+th+th,td:nth-child(3){border-left:1px solid var(--line)}
+col.cn{width:clamp(2.4rem,8vw,4rem)}td.n{color:var(--mute);text-align:right;font-size:12px;user-select:none;padding-inline:.2rem}
+td.n::after{display:inline-block;width:1.25em;text-align:center;content:""}
+td.n:has(+.del)::after{content:"−";color:var(--deltx)}td.n:has(+.ins)::after{content:"+";color:var(--instx)}
+td.del,td.n:has(+.del){background:var(--del)}td.del{color:var(--deltx)}
+td.ins,td.n:has(+.ins){background:var(--ins)}td.ins{color:var(--instx)}
 .gap td{text-align:center;color:var(--mute);padding:.4rem}
 .back{display:block;padding:.6rem .75rem;border-bottom:1px solid var(--line);color:inherit;font-size:13px}.same{padding:1.5rem;color:var(--mute)}
 </style></head><body>${back ? `<a class="back" href="${esc(back)}" target="_top">← History</a>` : ''}${body}</body></html>`;
@@ -1138,7 +1288,7 @@ ${plural(mins, 'minute')}. If you already have a token, the new one replaces it.
     : `<h1>This link has been used or has expired</h1>
 <p>A claim link shows its token once and works for ${CLAIM_LINK_MINUTES} minutes. Run the workflow again, or ask an admin, for a new one.</p>
 <p>If you didn't open it yourself, someone else may have. Opening a new link replaces the token they saw.</p>`;
-  return shell('Your token · HTML Server', `${topBar(null, { sidebar: false })}<main class="wrap claim">${body}</main>`, { frame: false });
+  return shell('Your token · HTML Server', `${topBar(null, { sidebar: false })}<main id="main-content" class="wrap claim">${body}</main>`, { frame: false });
 }
 
 /**
@@ -1156,7 +1306,7 @@ export const cliInstall = (server, cli) => (cli ? `npm install -g ${server}/api/
 export function recentPage() {
   const part = (kind, id, title, note, extra = '') => `<section class="recent-lists" data-recent-full="${kind}" aria-labelledby="${id}">
 <h2 id="${id}">${title}${extra}</h2><p class="meta">${note}</p><ul></ul><p class="empty" hidden>Nothing here yet.</p></section>`;
-  return shell('Recent pages · HTML Server', `${topBar(null, { sidebar: false })}<main class="wrap recent-page"><h1>Recent pages</h1>
+  return shell('Recent pages · HTML Server', `${topBar(null, { sidebar: false })}<main id="main-content" class="wrap recent-page"><h1>Recent pages</h1>
 ${part('viewed', 'viewed', 'Recently viewed', `The last ${RECENT_KEPT} pages you opened, kept with your account when you're signed in and seen by you alone. Not signed in, it's the last ${RECENT_PAGES} in this browser.`,
     ' <button type="button" class="link-btn" data-clear-recent>Clear</button>')}
 ${part('pinned', 'pinned', 'Pinned by you', 'Pages you pinned for yourself, from a page\'s menu. Only you see them.')}
@@ -1167,7 +1317,7 @@ ${part('added', 'added', 'Recently added', 'The newest pages you may read, whoev
 
 /** Page data is fetched in the trusted UI, which also works for a saved token. */
 export function trashPage() {
-  return shell('Trash · HTML Server', `${topBar(null, { sidebar: false })}<main class="wrap trash-page">
+  return shell('Trash · HTML Server', `${topBar(null, { sidebar: false })}<main id="main-content" class="wrap trash-page">
 <h1>Trash</h1>
 <p>Restore a page to its original path with its versions, comments and sharing settings.</p>
 <div id="trash-notice" role="status"></div>
@@ -1182,7 +1332,7 @@ export function trashPage() {
 export function accountPage({ user = null, sso = null, server = '', cli = false, users = null, teams = [], teamCreation = DEFAULT_TEAM_CREATION, trackPeople = false, trackSearches = false }) {
   const bar = topBar(null, { sidebar: false });
   if (!sso) {
-    return shell('Account · HTML Server', `${bar}<main class="wrap claim"><h1>Your account</h1>
+    return shell('Account · HTML Server', `${bar}<main id="main-content" class="wrap claim"><h1>Your account</h1>
 <p>Single sign-on isn't set up on this server, so there's no account page. Your token is your sign-in:
 replace it with <code>POST /api/me/token</code>, or ask an admin to (<code>html-server reset-token NAME</code>).</p></main>`, { frame: false });
   }
@@ -1194,7 +1344,7 @@ replace it with <code>POST /api/me/token</code>, or ask an admin to (<code>html-
   const teamHelp = user.is_admin ? 'Teams you create with the CLI start empty. You can manage any team.'
     : teamCreation === 'anyone' ? 'You can create a team and become its first maintainer.'
       : 'Ask an admin to create a team on this server.';
-  return shell('Account · HTML Server', `${bar}<main class="wrap claim account">
+  return shell('Account · HTML Server', `${bar}<main id="main-content" class="wrap claim account">
 <h1>Your account</h1>
 <dl class="account-facts"><dt>Username</dt><dd>${esc(user.name)}</dd>
 ${user.email ? `<dt>Email</dt><dd>${esc(user.email)}</dd>` : ''}
@@ -1247,19 +1397,19 @@ ${users ? `<h2>Users</h2><table class="users"><thead><tr><th>Name</th><th>Role</
 
 /** Something stopped a claim (the wrong GitHub account, a sign-in from another browser): what, and what to do. */
 export function claimProblemPage(title, text) {
-  return shell('Your token · HTML Server', `${topBar(null, { sidebar: false })}<main class="wrap claim"><h1>${esc(title)}</h1><p>${esc(text)}</p></main>`, { frame: false });
+  return shell('Your token · HTML Server', `${topBar(null, { sidebar: false })}<main id="main-content" class="wrap claim"><h1>${esc(title)}</h1><p>${esc(text)}</p></main>`, { frame: false });
 }
 
 /** What a limited link (/v/<token>) shows in place of its page: that it ran out, or a form for its password. */
 export function sharedLinkPage({ title, text, password = false, error = '' }) {
-  return shell(`${title} · HTML Server`, `${topBar(null, { sidebar: false })}<main class="wrap claim"><h1>${esc(title)}</h1><p>${esc(text)}</p>
+  return shell(`${title} · HTML Server`, `${topBar(null, { sidebar: false })}<main id="main-content" class="wrap claim"><h1>${esc(title)}</h1><p>${esc(text)}</p>
 ${password ? `<form method="post" class="link-password"><label for="link-password">Password</label> <input id="link-password" name="password" type="password" required autofocus autocomplete="off">
 <button type="submit" class="primary">Open the page</button>${error ? ` <span class="err" role="alert">${esc(error)}</span>` : ''}</form>` : ''}</main>`, { frame: false });
 }
 
 /** The token, shown this once (POST /api/claim/CODE), with how to use it. */
 export function claimedPage({ name, token, server, cli = false, created = false, renamed_from: renamed = null }) {
-  return shell('Your token · HTML Server', `${topBar(null, { sidebar: false })}<main class="wrap claim">
+  return shell('Your token · HTML Server', `${topBar(null, { sidebar: false })}<main id="main-content" class="wrap claim">
 <h1>Your token, ${esc(name)}</h1>
 ${renamed ? `<p>Your account was <strong>${esc(renamed)}</strong>; it's now <strong>${esc(name)}</strong>, your email on GitHub. Your pages came with it.</p>` : ''}
 ${created ? '<p>Your account is new.</p>' : ''}
@@ -1495,7 +1645,7 @@ export function markdownPage({ title, md, active, sourceUrl, explorer }) {
   const html = renderMarkdown(md, { title });
   const toc = [...html.matchAll(/<h([23]) id="([^"]+)">([\s\S]*?)<\/h\1>/g)]
     .map(([, d, id, inner]) => `<li class="d${d}"><a href="#${esc(id)}">${inner.replace(/<[^>]+>/g, '')}</a></li>`);
-  return shell(`${title} · HTML Server`, `${siteNav(active, { explorer })}<main class="center note doc">
+  return shell(`${title} · HTML Server`, `${siteNav(active, { explorer })}<main id="main-content" class="center note doc">
 <h1 class="article-title">${esc(title)}</h1>
 <p class="content-meta">HTML Server v${esc(VERSION)} · <a href="${esc(sourceUrl)}">Markdown</a></p>
 <p class="page-actions">${copyButton()}</p>

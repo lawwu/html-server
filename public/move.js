@@ -6,13 +6,15 @@ export async function openMove(pages, onMoved) {
   if (document.querySelector('dialog.move-dialog')) return;
   const dialog = document.createElement('dialog');
   dialog.className = 'move-dialog';
-  dialog.innerHTML = `<form><h2>Move ${pages.length === 1 ? 'page' : 'pages'}</h2>
-    <label>Folder <input name="folder" list="move-folders" placeholder="research/experiments (leave empty for root)"></label>
+  dialog.setAttribute('aria-labelledby', 'move-title');
+  dialog.innerHTML = `<form><div class="dialog-fields"><h2 id="move-title">Move ${pages.length === 1 ? 'page' : 'pages'}</h2>
+    <label>Folder <input name="folder" list="move-folders" placeholder="Leave empty for the top level"></label>
     <datalist id="move-folders"></datalist>
     ${pages.length === 1 ? '<label>File name <input name="filename" required></label>' : ''}
     <label class="move-signin">Sign-in token <input name="token" type="password" autocomplete="off"></label>
     <p class="meta">History and share links stay intact. Old addresses will redirect.</p>
     <ul class="move-preview"></ul><p class="move-error" role="status"></p>
+    </div>
     <div class="move-buttons"><button type="button" data-cancel>Cancel</button><button type="submit">Move</button></div>
     </form>`;
   const form = dialog.querySelector('form');

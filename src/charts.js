@@ -1,6 +1,6 @@
 // Small server-rendered charts for /stats: plain SVG and HTML, no libraries.
 // Marks follow one spec: series colours from the validated reference palette, in fixed
-// order (--series-1…4, public/style.css), thin bars with 4px rounded data ends anchored
+// order (--series-1…4, public/stats.css), thin bars with 4px rounded data ends anchored
 // to the baseline, a 2px surface gap between bars and between stacked segments,
 // recessive gridlines, text in text colours (never a series colour). Every mark carries
 // a data-tip for the hover tooltip (public/stats.js), every chart has a table view, and

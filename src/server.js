@@ -16,7 +16,7 @@ import { ACTIVE, TRASHED } from './lifecycle.js';
 import { cliPackage } from './package.js';
 import { SESSION_COOKIE, clearLoginCookie, clearSessionCookie, finishLogin, logoutUrl, sessionCookie, startLogin } from './sso.js';
 import { logSignInFailure } from './sso-log.js';
-import { VIEWS, aboutMarkdown, accountPage, claimPage, claimProblemPage, claimedPage, sharedLinkPage, countLabel, docsMarkdown, editPage, galleryPage, markdownPage, pagerNav, personSection, recentPage, resultsBody, reviewPage, statsPage, trashPage, usageSection } from './pages.js';
+import { VIEWS, aboutMarkdown, accountPage, claimPage, claimProblemPage, claimedPage, sharedLinkPage, countLabel, docsMarkdown, editPage, galleryPage, landingPage, markdownPage, pagerNav, personSection, recentPage, resultsBody, reviewPage, statsPage, trashPage, usageSection } from './pages.js';
 import { exampleCategories, findExamples } from './examples.js';
 import { encodePath, pageUrl, parentPath, validatePath } from './paths.js';
 import { Store } from './store.js';
@@ -144,7 +144,7 @@ export const ROUTES = [
   ['GET', '/api/artifacts/?', 'list', 'anyone*',
     'List pages, featured first, then recently updated. `?sort=updated|created|views|title`, `?q=` search, `?category=`, `?concept_type=` (the `type` in a note\'s frontmatter), `?owner=`, `?team=`, `?limit=` (up to 500) and `?offset=` for the next ones, `?state=trashed` (your own trash, token required)'],
   ['GET', '/api/recent', 'recent', 'anyone*',
-    'What the menu at the top right shows: `viewed`, the pages you opened last (signed in, your own history, which this browser\'s `recent` cookie is saved into; otherwise that cookie), `added`, the newest pages you may read, whoever made them,'
+    'History and your pages includes `viewed`, the pages you opened last (signed in, your own history, which this browser\'s `recent` cookie is saved into; otherwise that cookie), `added`, the newest pages you may read, whoever made them,'
     + ' `added_by_you`, your own newest, and `pinned`, the pages you pinned for yourself. Newest first; `?limit=` (default 5, up to 200)'],
   ['DELETE', '/api/recent', 'clearRecent', 'anyone*', 'Forget what you viewed: this browser\'s list and, signed in, your history'],
   ['GET', '/api/search', 'search', 'anyone*',
@@ -706,6 +706,12 @@ function countSearches(store, settled) {
 const handlers = {
   // --- reads, open to everyone subject to visibility ---
   gallery(c) {
+    // The logo opens the welcome screen even after the library has pages.
+    // The overview is public regardless of who is browsing.
+    if (c.query.get('home') === '1' && !c.query.get('fragment')) {
+      const recent = c.store.recentlyAdded(null, { limit: 6 });
+      return c.html(landingPage(recent, recent.length ? c.store.popularPages(null) : []));
+    }
     const q = (c.query.get('q') || '').trim();
     const category = c.query.get('category') || '';
     const conceptType = c.query.get('concept_type') || '';

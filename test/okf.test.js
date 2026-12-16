@@ -249,7 +249,7 @@ test('a folder page shows its index.md as the listing, links its log.md, and lis
   // A folder without an index.md lists itself, as every folder does.
   assert.doesNotMatch(await page('/catalog/metrics/'), /folder-index/);
   // The explorer names a folder by its index and doesn't list the index again.
-  assert.match(tables, /<a href="\/catalog\/" target="_top">Acme retail analytics<\/a>/);
+  assert.match(tables, /<a href="\/catalog\/" target="_top"><svg[^]*?<\/svg>Acme retail analytics<\/a>/);
   assert.doesNotMatch(tables, /<li><a href="\/catalog\/tables\/index\.md"/);
 });
 

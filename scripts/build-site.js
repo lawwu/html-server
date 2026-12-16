@@ -190,6 +190,8 @@ export async function buildSite(out) {
     const body = readFileSync(join(ROOT, 'public', file));
     write(out, `_static/${file}`, file.endsWith('.css') ? linker(`_static/${file}`, site, used).markup(body.toString('utf8')) : body);
   }
+  // Icon and design notices accompany the generated markup and styles.
+  write(out, '_static/NOTICE.txt', readFileSync(join(ROOT, 'public/NOTICE.txt')));
   // The fonts' licences go with them (SIL Open Font License).
   if ([...used].some((f) => f.startsWith('fonts/'))) {
     for (const f of readdirSync(join(ROOT, 'public/fonts')).filter((x) => x.endsWith('.txt'))) {

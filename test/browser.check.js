@@ -566,7 +566,7 @@ test('an empty library offers upload and examples, while a filtered miss offers 
     await page.getByRole('button', { name: 'Upload your first page' }).click();
     await page.locator('.upload-dialog').waitFor();
     await page.keyboard.press('Escape');
-    await page.getByRole('link', { name: 'Browse examples' }).click();
+    await page.getByRole('link', { name: 'Browse gallery' }).click();
     await page.locator('.card').first().waitFor();
     await page.goto(site + '/?concept_type=Metric');
     await page.getByText('No matches.', { exact: true }).waitFor();
@@ -578,6 +578,172 @@ test('an empty library offers upload and examples, while a filtered miss offers 
     await new Promise((r) => app.close(r));
     fresh.close();
   }
+});
+
+test('the logo opens independent page windows with keyboard, pause and reduced motion controls', async () => {
+  for (const [i, slug] of ['alpha.md', 'beta.md'].entries()) store.countView(store.find(slug), 1, [`192.0.2.${i + 1}`, 'Browser'], 'url');
+  await page.clock.install();
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto(base + '/');
+  await page.locator('a.brand').click();
+  await page.waitForURL(base + '/?home=1');
+  const recent = page.getByRole('region', { name: 'Recently uploaded' });
+  const popular = page.getByRole('region', { name: 'Popular pages' });
+  const current = (group) => group.getByRole('link').getAttribute('href');
+  const first = await current(recent), other = await current(popular);
+  const history = await page.evaluate(() => window.history.length);
+  await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
+  assert.equal(await page.locator('.windows iframe').count(), 2);
+  assert.equal(await page.getByRole('button', { name: 'Play rotation' }).count(), 2);
+  await page.clock.fastForward(20000);
+  assert.equal(await current(recent), first);
+  await recent.getByRole('button', { name: 'Next preview' }).click();
+  assert.notEqual(await current(recent), first);
+  assert.equal(await current(popular), other);
+  await page.keyboard.press('ArrowLeft');
+  assert.equal(await current(recent), first);
+  await recent.getByRole('button', { name: 'Play rotation' }).click();
+  await page.clock.fastForward(8500);
+  assert.notEqual(await current(recent), first);
+  await recent.getByRole('button', { name: 'Pause rotation' }).click();
+  const paused = await current(recent);
+  await page.clock.fastForward(20000);
+  assert.equal(await current(recent), paused);
+  assert.equal(await page.evaluate(() => window.history.length), history);
+  await page.getByRole('navigation', { name: 'Site' }).getByRole('link', { name: 'Pages' }).click();
+  await page.waitForURL(base + '/');
+  assert.equal(await page.locator('#results').count(), 1);
+});
+
+test('first publish copies the CLI command and waits for the upload results to be dismissed', async (t) => {
+  const library = new Store(':memory:');
+  const key = library.createUser('publisher', true);
+  const app = makeServer(library);
+  await new Promise((r) => app.listen(0, '127.0.0.1', r));
+  t.after(async () => { await new Promise((r) => app.close(r)); library.close(); });
+  const origin = `http://127.0.0.1:${app.address().port}`;
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'dark' });
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
+  await page.goto(origin);
+  const heading = page.getByRole('heading', { name: 'Publish your first page' });
+  await heading.waitFor();
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  assert.equal(await page.locator('.hero__media img').evaluate((img) => img.naturalWidth > 0), true);
+  assert.equal(await page.locator('.hero').evaluate((el) => el.getAnimations({ subtree: true }).length), 0);
+  await page.keyboard.press('Tab');
+  assert.equal(await page.locator('.skip-link').evaluate((el) => el === document.activeElement), true);
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Tab');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'upload');
+  const scan = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze();
+  assert.deepEqual(scan.violations.map((v) => v.id), []);
+  await page.getByRole('button', { name: 'Copy command' }).click();
+  await page.locator('.command[data-feedback]').waitFor();
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), 'html-server put index.html');
+
+  await page.locator('#upload').click();
+  const dialog = page.locator('dialog.upload-dialog[open]');
+  await dialog.getByRole('button', { name: 'Copy CLI command' }).click();
+  await dialog.getByText('Copied', { exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), 'html-server put index.html');
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  assert.equal(await heading.isVisible(), true);
+  assert.equal(await drop([['private.md', '# Only me']]), true);
+  await dialog.getByLabel('Sign-in token').fill(key);
+  await dialog.getByRole('checkbox', { name: /Private/ }).check();
+  await dialog.getByRole('button', { name: 'Upload', exact: true }).click();
+  const share = dialog.getByRole('link', { name: 'Open private.md' });
+  await share.waitFor();
+  assert.match(await share.getAttribute('href'), /^\/v\/[^/]+\?v=1$/);
+  assert.equal(await heading.isVisible(), true);
+  assert.equal(await page.locator('[data-publish-signin]').isHidden(), true);
+  await drop([['public.md', '# Released']]);
+  await dialog.getByRole('checkbox', { name: /Private/ }).uncheck();
+  await dialog.getByRole('button', { name: 'Upload', exact: true }).click();
+  await dialog.getByRole('link', { name: 'Open public.md' }).waitFor();
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  await page.locator('.card[data-slug="public.md"]').waitFor();
+  assert.equal(await heading.count(), 0);
+  assert.equal(await page.locator('.card[data-slug="private.md"]').count(), 0);
+});
+
+test('mobile navigation, search and filters return focus and preserve the chosen layout', async () => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(base + '/');
+  const menu = page.locator('[data-menu-toggle]');
+  await menu.click();
+  const link = page.locator('.site-nav').getByText('Gallery');
+  await link.focus();
+  await page.keyboard.press('Escape');
+  assert.equal(await link.isVisible(), false);
+  assert.equal(await menu.evaluate((el) => el === document.activeElement), true);
+  await menu.click();
+  await link.click();
+  await page.waitForURL(base + '/gallery');
+  const tags = page.locator('.filters summary');
+  await tags.click();
+  const tag = page.locator('.chip[data-category="machine-learning"]');
+  await tag.focus();
+  await page.keyboard.press('Escape');
+  assert.equal(await tags.evaluate((el) => el === document.activeElement), true);
+  assert.equal(await tag.isVisible(), false);
+  await page.getByRole('link', { name: 'List view' }).click();
+  await tags.click();
+  await tag.click();
+  await page.waitForURL(/category=machine-learning/);
+  assert.equal(await page.locator('#results').getAttribute('class'), 'list');
+  assert.equal(await tags.textContent(), 'Machine learning');
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  const search = page.locator('[data-quick-search]');
+  await search.click();
+  await page.locator('.search-modal input').fill('Beta');
+  await page.locator('.search-results a[role=option][aria-selected=true]').first().waitFor();
+  const scan = await new AxeBuilder({ page }).include('.search-modal').analyze();
+  assert.deepEqual(scan.violations.map((v) => v.id), []);
+  await page.getByRole('button', { name: 'Close search' }).click();
+  assert.equal(await search.evaluate((el) => el === document.activeElement), true);
+});
+
+test('the tag filter and note menu fit a narrow phone with a scrollbar', async () => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto(base + '/gallery');
+  await page.locator('.filters summary').click();
+  assert.equal(await page.locator('.library-tools').evaluate((tools) => {
+    const panel = tools.querySelector('.chips').getBoundingClientRect();
+    const row = tools.getBoundingClientRect();
+    return panel.left >= row.left - 1 && panel.right <= row.right + 1;
+  }), true);
+
+  await page.goto(base + '/pages/alpha.md');
+  await page.evaluate(() => document.fonts.ready);
+  const brand = await page.locator('.brand').boundingBox();
+  const toggle = await page.locator('[data-menu-toggle]').boundingBox();
+  assert.ok(toggle.y < brand.y + brand.height, 'navigation stays beside the logo');
+  await page.locator('.reading-menu summary').click();
+  const menu = await page.locator('.user-menu-panel').boundingBox();
+  assert.ok(menu.x > 0 && menu.x + menu.width < 320, 'the account menu has space on both sides');
+});
+
+test('the explorer and tag filter work as links and disclosures without JavaScript', async (t) => {
+  store.putVersion(store.userForToken(token).id, 'manual/check.md', Buffer.from('# Manual check'));
+  const noJS = await browser.newPage({ javaScriptEnabled: false, viewport: { width: 375, height: 812 } });
+  t.after(() => noJS.close());
+  await noJS.goto(base + '/');
+  const folder = noJS.locator('.tree a[href="/manual/"]');
+  await folder.focus();
+  await noJS.keyboard.press('Tab');
+  await noJS.keyboard.press('Enter');
+  await noJS.locator('.tree a[href="/manual/check.md"]').waitFor();
+  await folder.click();
+  await noJS.waitForURL(base + '/manual/');
+  await noJS.goto(base + '/gallery?q=example&view=list');
+  await noJS.locator('.filters summary').click();
+  await noJS.locator('.chip[data-category="machine-learning"]').click();
+  const params = new URL(noJS.url()).searchParams;
+  assert.equal(params.get('category'), 'machine-learning');
+  assert.equal(params.get('view'), 'list');
+  assert.equal(params.get('q'), 'example');
 });
 
 test('fallback search leaves Enter for all pages until a title is selected', async () => {
@@ -604,6 +770,46 @@ test('a search starting with no results reports its newly inserted card', async 
   await page.locator('#q').fill('Alpha');
   await page.waitForFunction(() => document.getElementById('count').textContent === '1 match');
   assert.equal(await page.locator('.card:visible').count(), 1);
+});
+
+test('Upload offers the CLI before file selection and copies only the current, valid folder', async () => {
+  store.putVersion(store.userForToken(token).id, 'cli-demo/notes/title.md', Buffer.from('# Title'));
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: base });
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto(base + '/cli-demo/notes/');
+  await page.locator('#upload').click();
+  const dialog = page.getByRole('dialog', { name: 'Upload' });
+  const copy = dialog.getByRole('button', { name: 'Copy CLI command' });
+  const folder = dialog.getByLabel('Folder for pages');
+  const code = dialog.locator('#upload-command');
+  assert.equal(await code.textContent(), 'html-server put index.html --folder cli-demo/notes');
+  const guide = dialog.getByRole('link', { name: 'Setup guide' });
+  assert.equal(await guide.getAttribute('href'), '/docs#command-line');
+  const [docs] = await Promise.all([page.waitForEvent('popup'), guide.click()]);
+  await docs.locator('#command-line').waitFor();
+  await docs.close();
+  await dialog.getByLabel('Sign-in token').fill('never-copy-this');
+  await dialog.getByLabel('Version note').fill('keep this in the form');
+  await folder.fill('/projects/発表/');
+  assert.equal(await dialog.evaluate((d) => d.scrollWidth <= d.clientWidth), true);
+  await copy.click();
+  await dialog.getByText('Copied', { exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), 'html-server put index.html --folder projects/発表');
+  for (const invalid of ['team reports', 'api/notes', 'a/../b', '--private', 'x;echo', 'X'.repeat(101)]) {
+    await folder.fill(invalid);
+    assert.equal(await copy.isVisible(), false, invalid);
+    assert.doesNotMatch(await code.textContent(), /html-server/);
+  }
+  await folder.fill('');
+  assert.equal(await code.textContent(), 'html-server put index.html');
+  await dialog.getByLabel('Sign-in token').fill('');
+  await drop([['upload.md', '# A page']]);
+  assert.equal(await copy.isVisible(), false);
+  await dialog.getByRole('button', { name: 'Remove upload.md' }).click();
+  assert.equal(await copy.isVisible(), true);
+  assert.equal(await dialog.getByLabel('Version note').inputValue(), 'keep this in the form');
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'hidden' });
 });
 
 test('uploads distinguish the folder default from explicitly choosing no team', async () => {
@@ -659,8 +865,8 @@ test('uploading a new version refreshes its gallery preview and preserves unchan
   await card.getByRole('heading', { name: 'Preview revised' }).waitFor();
   await preview.getByText('Second preview', { exact: true }).waitFor();
   assert.equal(await alpha.getAttribute('data-loaded'), 'yes');
-  await page.evaluate(() => history.back());
-  await page.waitForURL(base + '/docs');
+  await page.goBack();
+  assert.equal(page.url(), base + '/docs');
 });
 
 for (const [change, replace] of [['a new version', false], ['a replacement page at the same address', true]]) {
@@ -758,29 +964,26 @@ test('typing invalidates the pending preview before the next debounced request',
   await page.frameLocator('#preview').getByText('Changed').waitFor();
 });
 
-test('late sign-in and guest menu responses cannot replace the latest account or its pins', async () => {
+test('late sign-in cannot replace the latest account, and the menu never requests recent pages', async () => {
   const second = store.createUser('latest-sign-in');
-  store.pinFor(store.userForToken(second).id, 'links.html', true);
-  await deferReads(['/api/me', '/api/recent?limit=5']);
+  await deferReads(['/api/me', '/api/recent']);
   await page.goto(base + '/docs');
   await page.locator('.user-menu-btn').click();
   const input = page.getByLabel('Sign in with your token');
   await input.fill(token);
   await input.press('Enter');
-  await page.waitForFunction(() => testReads.length === 2);
+  await page.waitForFunction(() => testReads.length === 1);
   await input.fill(second);
   await input.press('Enter');
+  await page.waitForFunction(() => testReads.length === 2);
+  await page.evaluate(() => testReads[1].respond('{}'));
   await page.waitForFunction(() => testReads.length === 3);
-  await page.evaluate(() => testReads[2].respond('{}'));
-  await page.waitForFunction(() => testReads.length === 5);
+  assert.deepEqual(await page.evaluate(() => testReads.map((r) => r.path)), ['/api/me', '/api/me', '/api/me']);
   await page.evaluate(() => {
-    for (const r of testReads.slice(3)) r.respond(JSON.stringify(r.path === '/api/me' ? { name: 'latest-sign-in' }
-      : { pinned: [{ title: 'Links', slug: 'links.html', url: '/pages/links.html', visibility: 'public' }] }));
-    testReads[1].respond('{}');
-    testReads[0].respond('{"pinned":[]}');
+    testReads[2].respond(JSON.stringify({ name: 'latest-sign-in' }));
+    testReads[0].respond('{}');
   });
   await page.locator('[data-session-who]', { hasText: 'latest-sign-in' }).waitFor();
-  await page.locator('[data-recent=pinned] a', { hasText: 'Links' }).waitFor();
   assert.equal(await page.evaluate((t) => localStorage.getItem('artifact_token') === t, second), true);
 });
 
@@ -1289,7 +1492,7 @@ test('upload: choose files, sign in, publish, fix a refused name, and drop more'
   await page.goto(base + '/');
   await page.locator('#upload').click();
   const dialog = page.locator('.upload-dialog');
-  assert.equal(await page.evaluate(() => document.activeElement.textContent), 'choose files');
+  assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Choose files');
   await dialog.locator('input[type="file"]:not([webkitdirectory])').setInputFiles([
     { name: 'Browser Trip.html', mimeType: 'text/html', buffer: Buffer.from('<title>Browser trip</title><p>From the browser</p>') },
     { name: 'diagram.png', mimeType: 'image/png', buffer: PNG },
@@ -1440,7 +1643,7 @@ test('hearts: a card, the page bar and History each give and take back the reade
   assert.deepEqual(await state(), ['true', '2']);
 });
 
-test('the menu at the top right: who is signed in, recent pages, your pins, the theme, and signing in and out', async () => {
+test('the account menu links to history without showing page titles and keeps theme and sign-in controls', async () => {
   const signedIn = (name) => page.locator(`.user-menu.signed-in .user-menu-btn[title="Signed in as ${name}"]`).waitFor();
   const menu = page.locator('#user-menu');
   const openMenu = async () => { await page.locator('.user-menu-btn').click(); await menu.waitFor(); };
@@ -1452,9 +1655,8 @@ test('the menu at the top right: who is signed in, recent pages, your pins, the 
   assert.equal(await page.locator('.site-nav a[href="/graph"]').count(), 0);
   await openMenu();
   assert.equal(await menu.locator('[data-session-who]').textContent(), 'Not signed in');
-  await menu.locator('[data-recent="viewed"] a', { hasText: 'Links' }).waitFor();
-  assert.equal(await menu.locator('[data-recent="added"]').isVisible(), true);
-  assert.equal(await menu.locator('[data-recent="pinned"]').isHidden(), true);
+  assert.equal(await menu.locator('[data-recent], section').count(), 0);
+  assert.deepEqual(await menu.getByRole('link').allTextContents(), ['History and your pages', 'Stats']);
   assert.equal(await menu.getByRole('button', { name: 'Sign out' }).isHidden(), true);
   const scan = async () => (await new AxeBuilder({ page }).include('.user-menu').withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations.map((v) => v.id);
   assert.deepEqual(await scan(), []);
@@ -1484,7 +1686,7 @@ test('the menu at the top right: who is signed in, recent pages, your pins, the 
   await signedIn('browser-owner');
   assert.equal(me.length, 3); // each pasted token is checked, then the name is asked once: not on every page
 
-  // Pin a page for yourself from its menu: it's in the menu, on the home page and on the full list.
+  // Pins live on Pages and in the full history, outside the account menu.
   await page.goto(base + '/pages/links.html?bar=1');
   await page.locator('#page-menu-btn').click();
   await page.getByRole('menuitem', { name: 'Pin for me' }).click();
@@ -1493,7 +1695,9 @@ test('the menu at the top right: who is signed in, recent pages, your pins, the 
   await page.getByRole('menuitem', { name: 'Unpin for me' }).waitFor();
   await page.keyboard.press('Escape');
   await openMenu(); // the page bar has the menu too
-  await menu.locator('[data-recent="pinned"] a', { hasText: 'Links' }).waitFor();
+  assert.equal(await menu.getByRole('link', { name: 'Links' }).count(), 0);
+  await menu.getByRole('link', { name: 'History and your pages' }).click();
+  await page.locator('[data-recent-full="pinned"] a', { hasText: 'Links' }).waitFor();
   await page.goto(base + '/');
   await page.locator('[data-recent-full="pinned"] a', { hasText: 'Links' }).waitFor();
   await page.locator('#q').fill('alpha'); // a search hides it
@@ -1513,7 +1717,11 @@ test('the menu at the top right: who is signed in, recent pages, your pins, the 
 
   await page.goto(base + '/pages/alpha.md'); // sandboxed: can't read the token, so it links to the lists instead
   assert.equal(await page.locator('[data-user-menu]').count(), 0);
-  assert.equal(await page.locator('a.user-menu-btn').getAttribute('href'), '/account/recent');
+  await page.locator('.reading-menu summary').click();
+  assert.equal(await page.getByRole('link', { name: 'History and your pages' }).getAttribute('href'), '/account/recent');
+  assert.equal(await page.getByRole('link', { name: 'Stats', exact: true }).getAttribute('href'), '/stats');
+  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('.reading-menu[open]').count(), 0);
 
   await page.goto(base + '/');
   await signedIn('browser-owner');
@@ -1543,10 +1751,14 @@ test('the menu at the top right: who is signed in, recent pages, your pins, the 
 
 test('the top bar: the same sections on every page, and still there with the sidebar hidden', async () => {
   const sections = () => page.getByRole('navigation', { name: 'Site' }).getByRole('link').allTextContents();
-  const want = ['Pages', 'Stats', 'Gallery', 'Docs', 'About'];
+  const want = ['Pages', 'Gallery', 'Docs', 'About'];
   for (const path of ['/', '/stats', '/docs', '/pages/alpha.md', '/pages/links.html?frame=1', '/review/alpha.md']) {
     await page.goto(base + path);
     assert.deepEqual(await sections(), want, path);
+    await page.locator('.topbar .user-menu-btn').click();
+    const stats = page.locator('.user-menu-links a[href="/stats"]');
+    assert.ok(await stats.isVisible(), path);
+    assert.equal(await stats.getAttribute('aria-current'), path === '/stats' ? 'page' : null);
   }
   await page.goto(base + '/');
   await page.getByRole('button', { name: 'Hide the sidebar' }).click();
@@ -1938,6 +2150,7 @@ test('gallery types, tags and layout survive search, sorting, pagination and rel
   const metric = page.locator('.chip[data-concept-type="Metric"]');
   const url = new URL(await metric.getAttribute('href'), base);
   assert.deepEqual(Object.fromEntries(url.searchParams), { category: 'analytics', q: 'Datalog', view: 'list', concept_type: 'Metric' });
+  await page.locator('.types summary').click();
   await metric.click();
   await page.waitForURL(url.href);
   await page.locator('#sort').selectOption('title');

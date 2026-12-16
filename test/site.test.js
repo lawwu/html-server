@@ -44,12 +44,12 @@ after(() => rmSync(dir, { recursive: true, force: true }));
 test('the README is the home page, as a note: explorer, graph, previews, backlinks', () => {
   const home = read('index.html');
   assert.match(home, /<h1 class="article-title">HTML Server<\/h1>/);
-  assert.doesNotMatch(home, /class="session"/); // nobody signs in to the docs site
+  assert.doesNotMatch(home, /data-user-menu/); // nobody signs in to the docs site
   // The explorer: the guide's folder (its link goes home, where the README lists it), then the loose notes.
-  const folder = home.match(/<ul class="tree"><li class="folder"><details>\s*<summary>.*?<a href="index\.html" target="_top">guide<\/a><\/summary><ul>(.*?)<\/ul><\/details>/s);
+  const folder = home.match(/<ul class="tree"><li class="folder"><a href="index\.html" target="_top"><svg.*?<\/svg>guide<\/a><details><summary aria-label="Contents of guide">.*?<\/summary><ul>(.*?)<\/ul><\/details>/s);
   assert.ok(folder, 'the explorer links the guide folder to the index');
   assert.deepEqual([...folder[1].matchAll(/href="guide\/([^"]+)\.html"/g)].map((m) => m[1]).sort(), GUIDE);
-  assert.match(home, /<li><a href="changelog\.html" target="_top">Changelog<\/a><\/li><li><a href="index\.html" target="_top" class="on"/);
+  assert.match(home, /<li><a href="changelog\.html" target="_top"><svg.*?<\/svg>Changelog<\/a><\/li><li><a href="index\.html" target="_top" class="on"/);
   assert.match(home, /<a href="changelog\.html">Changelog<\/a>/); // the README's own link to the file
   assert.match(home, /<a href="https:\/\/github\.com\/lawwu\/html-server\/blob\/main\/LICENSE">/); // a repo file: GitHub shows it
   assert.equal(data(home, 'page-source'), readFileSync(join(ROOT, 'README.md'), 'utf8')); // Copy markdown copies the file
@@ -110,8 +110,11 @@ test('the Docs page is the server\'s, from the code: CLI usage, MCP tools, every
   assert.match(docs, /HTML Server v[\d.]+ · <a href="docs\.md">Markdown<\/a>/);
   assert.match(docs, /This page is Markdown: <a href="docs\.md">/);
   assert.match(docs, /<code>publish_page<\/code>/);
-  assert.match(read('_static/style.css'), /url\(fonts\/schibsted-grotesk\.woff2\)/); // fonts beside the stylesheet
-  for (const f of ['schibsted-grotesk.woff2', 'source-sans-3-italic.woff2', 'OFL-schibstedgrotesk.txt']) assert.ok(existsSync(join(site, '_static/fonts', f)), f);
+  assert.match(read('_static/style.css'), /url\(fonts\/funnel-display\.woff2\)/); // fonts beside the stylesheet
+  for (const f of ['funnel-display.woff2', 'funnel-sans.woff2', 'funnel-sans-italic.woff2', 'dm-mono.woff2', 'OFL-funnel.txt', 'OFL-dm-mono.txt']) {
+    assert.ok(existsSync(join(site, '_static/fonts', f)), f);
+  }
+  for (const f of ['favicon.svg', 'library.css', 'NOTICE.txt']) assert.ok(existsSync(join(site, '_static', f)), f);
 });
 
 test('the gallery: every example, its card, and the copy the card previews', () => {
