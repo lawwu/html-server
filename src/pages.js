@@ -162,9 +162,9 @@ const embedControl = (slug, n, title, pinned) => isStaticSite() ? '' : `<span cl
  * sidebar on the right, the footer.
  * `frame: false` (the review page) is just the body; `search` adds ⌘K search (framed pages have it).
  */
-const shell = (title, body, { scripts = [], bodyAttrs = '', frame = true, search = frame } = {}) => `<!doctype html>
+const shell = (title, body, { scripts = [], styles = [], bodyAttrs = '', frame = true, search = frame } = {}) => `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${esc(title)}</title>${PREFS_HEAD}<link rel="stylesheet" href="/_static/style.css"><link rel="stylesheet" href="/_static/note.css"></head>
+<title>${esc(title)}</title>${PREFS_HEAD}${['style.css', 'note.css', ...styles].map((s) => `<link rel="stylesheet" href="/_static/${s}">`).join('')}</head>
 <body ${bodyAttrs}>${frame ? `<div class="page">${body}${footer()}</div>` : body + footer()}${SIDEBAR_SCRIPT}${search && !isStaticSite() ? inlined().search : ''}${(isStaticSite() ? scripts : ['session.js', ...scripts]).map((s) => `<script src="/_static/${s}" type="module"></script>`).join('')}</body></html>`;
 
 const day = (t) => new Date(t * 1000).toLocaleDateString('en-CA');
@@ -500,7 +500,7 @@ ${barList(s.tags.slice(0, 10).map((x) => ({ label: categoryLabel(x.tag), value: 
 
 <p class="meta foot-note">Data as JSON: <a href="/api/stats">/api/stats</a> · API usage, for admins: <a href="/api/stats/usage">/api/stats/usage</a>.</p>
 <div id="tip" class="tip" role="tooltip" hidden></div>
-</main>`, { scripts: ['stats.js'] });
+</main>`, { scripts: ['stats.js'], styles: ['stats.css'] });
 }
 
 /**

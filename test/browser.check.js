@@ -1115,13 +1115,24 @@ test('move guards pending writes, then allows correcting a failed destination', 
   await dialog.waitFor({ state: 'detached' });
 });
 
-test('admin statistics refresh unique users and return rates with the selected period', async (t) => {
-  const owner = store.userForToken(token).id;
-  const other = store.userForToken(store.createUser('earlier-user')).id;
-  t.after(() => {
-    store.run("DELETE FROM api_calls WHERE route = '/api/retention-test'");
-    store.deleteUser('earlier-user');
+// Earlier browser tests leave signed-in activity on the shared server. Start each report with a known history.
+async function retentionSite(t) {
+  const store = new Store(':memory:');
+  const token = store.createUser('stats-admin', true);
+  const server = makeServer(store);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(async () => {
+    await new Promise((resolve) => server.close(resolve));
+    store.close();
   });
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.addInitScript((t) => localStorage.setItem('artifact_token', t), token);
+  return { store, base: `http://127.0.0.1:${server.address().port}`, owner: store.userForToken(token).id };
+}
+
+test('admin statistics refresh unique users and return rates with the selected period', async (t) => {
+  const { store, base, owner } = await retentionSite(t);
+  const other = store.userForToken(store.createUser('earlier-user')).id;
   const call = (id, ago) => {
     const d = new Date();
     d.setDate(d.getDate() - ago);
@@ -1129,8 +1140,6 @@ test('admin statistics refresh unique users and return rates with the selected p
       d.getTime() / 1000, id);
   };
   call(owner, 45); call(other, 45); call(owner, 15);
-  await page.setViewportSize({ width: 375, height: 812 });
-  await page.addInitScript((t) => localStorage.setItem('artifact_token', t), token);
   await page.goto(base + '/stats#usage');
   const report = page.getByRole('region', { name: 'User retention' });
   await report.waitFor();
@@ -1152,12 +1161,8 @@ test('admin statistics refresh unique users and return rates with the selected p
 });
 
 test('cohort heatmap weights eligible users, distinguishes zero from pending and supports keyboard navigation', async (t) => {
-  const names = ['cohort-a', 'cohort-b', 'cohort-c'];
-  const [a, b, c] = names.map((name) => store.userForToken(store.createUser(name)).id);
-  t.after(() => {
-    store.run("DELETE FROM api_calls WHERE route = '/api/cohort-test'");
-    for (const name of names) store.deleteUser(name);
-  });
+  const { store, base } = await retentionSite(t);
+  const [a, b, c] = ['cohort-a', 'cohort-b', 'cohort-c'].map((name) => store.userForToken(store.createUser(name)).id);
   const monday = new Date();
   monday.setHours(12, 0, 0, 0);
   monday.setDate(monday.getDate() - (monday.getDay() + 6) % 7);
@@ -1168,8 +1173,6 @@ test('cohort heatmap weights eligible users, distinguishes zero from pending and
       d.getTime() / 1000, id);
   };
   call(a, 3); call(b, 3); call(b, 1); call(c, 2); call(c, 1);
-  await page.setViewportSize({ width: 375, height: 812 });
-  await page.addInitScript((t) => localStorage.setItem('artifact_token', t), token);
   await page.goto(base + '/stats#usage');
   const chart = page.locator('#cohorts');
   const week = chart.getByRole('table', { name: 'Weekly retention by first activity' });
@@ -1178,6 +1181,8 @@ test('cohort heatmap weights eligible users, distinguishes zero from pending and
   const values = (i) => rows.nth(i).locator('td').allTextContents();
   assert.deepEqual(await values(0), ['3', '100%', '33.3%', '50%']); // 1/3 then 1/2
   assert.deepEqual(await values(1), ['2', '100%', '0%', '50%']);
+  const colors = await rows.nth(1).locator('td.mark').evaluateAll((cells) => cells.map((cell) => getComputedStyle(cell).backgroundColor));
+  assert.notEqual(colors[0], colors[1]); // the heatmap's stylesheet loaded
   assert.deepEqual(await values(2), ['1', '100%', '100%', '']);
   await week.locator('[tabindex="0"]').focus();
   await page.keyboard.press('ArrowRight');
