@@ -42,7 +42,7 @@ export const ROUTES = [
   ['GET', '/(?<folder>[\\p{L}\\p{N}][\\p{L}\\p{N}\\p{M}_./-]*)/', 'folder', 'anyone*', 'Folder contents, subfolders, and scoped search. `?recursive=1` includes descendants'],
   ['POST', '/api/upload-plan', 'uploadPlan', 'token', 'Preview up to 100 destinations with the upload sharing options and JSON `{"files":[{"kind":"page","path":"report.html"}]}`. Use kind page, bundle or asset. Send each returned check as `X-Upload-Plan` on its PUT to reject a changed destination, version or audience'],
   ['PUT', `/api/publish/${SLUG}`, 'publish', 'token', 'Publish with attribution and category in one transaction. First line JSON {kind: "page", "bundle" or "content", made?, category?}, then LF and the ordinary upload body'],
-  ['POST', `/api/publish/${SLUG}`, 'publish', 'token', 'Same as PUT /api/publish, requiring a new name'],
+  ['POST', `/api/publish/${SLUG}`, 'publish', 'token', 'Publish at a new name with the same options as `PUT /api/publish/<slug>`'],
   ['PUT', `/api/bundles/${SLUG}`, 'putBundle', 'token', 'Publish a static folder as one version. Send JSON with a files array of relative path and base64 pairs, including index.html. Accepts the same options as a page upload'],
   ['GET', '/_bundle/(?<id>[0-9]+)/(?<n>[0-9]+)/(?<key>[a-f0-9]{64})/(?<file>.*)', 'bundleFile', 'version file link', null],
   ['POST', `/api/artifacts/${SLUG}/preview`, 'preview', 'whoever may edit it',
@@ -69,7 +69,7 @@ export const ROUTES = [
     + ' The template is one HTML page holding `<script type="application/json" id="page-content">{{content}}</script>` and `<meta name="html-server-type" content="{{type}}">`.'
     + ' The page shows the example, and whoever can read it can make pages from it. Accepts `?note=`, `?visibility=`, `?team=` and `?base=n` as a page upload does'],
   ['GET', `/api/artifacts/${SLUG}/content`, 'content', 'anyone*', 'The content of a page made from a type, as JSON: `{type, version, content}`. `?v=n` for an old version'],
-  ['POST', `/api/artifacts/${SLUG}/content`, 'putContent', 'token', 'Create a typed page at a new name. Accepts the same content as PUT and returns 409 if the name is taken'],
+  ['POST', `/api/artifacts/${SLUG}/content`, 'putContent', 'token', 'Create a typed page at a new name. Accepts the same content as `PUT /api/artifacts/<slug>/content` and returns 409 if the name is taken'],
   ['PUT', `/api/artifacts/${SLUG}/content`, 'putContent', 'token',
     'Make a page from a type, or give it new content as its next version: body `{"type": "slides", "content": {...}}` (`type` only for a new page; a type page\'s path for a type of your server\'s).'
     + ' The server writes the page from the type\'s template. A page made from a type page keeps the version of the type it was made with; `"type_version": "latest"` moves it to the newest.'
@@ -83,10 +83,10 @@ export const ROUTES = [
     + ' To claim a folder, a maintainer must own every page in its subtree. Where anyone can create teams, at least one page must be active. An admin can assign any folder.'],
   ['POST', '/api/folders/adopt', 'adoptFolder', 'member of the folder\'s team',
     'Give the folder\'s team your pages in it that have no team yet: `?folder=handbook`. Who reads each page stays as it was'],
-  ['GET', '/', 'gallery', 'anyone', 'Your pages: browse, filter by `?category=` or `?team=` (a team\'s pages, as you may read them), search (`?q=`, titles rank first, whatever the sort); `?sort=updated|created|views|title` (featured pages stay on top); `?view=list` for the list layout'],
+  ['GET', '/', 'gallery', 'anyone', 'Browse Artifacts. Filter by `?category=` or `?team=`, search with `?q=`, sort with `?sort=updated|created|views|title` or switch to `?view=list`. Featured items stay on top. Title matches come first in search results'],
   ['GET', '/stats', 'stats', 'anyone*',
     `Totals, views and uploads over time, the most popular pages (most visits over the last ${POPULAR_WEEKS} weeks; \`?weeks=\` 1-${POPULAR_MAX_WEEKS} or \`all\`), the most edited, tags, recent uploads`],
-  ['GET', '/api/stats', 'statsData', 'anyone*', 'The same numbers as JSON (the same `?weeks=`)'],
+  ['GET', '/api/stats', 'statsData', 'anyone*', 'Get the data from `/stats` as JSON. Use `?weeks=` to set the Popular period'],
   ['GET', '/random', 'random', 'anyone*',
     'Go to a random page you can see (a redirect). `?folder=` or `?category=` picks one in a folder or with a tag; `?not=<name>` skips that page'],
   ['GET', '/api/stats/usage', 'usageData', 'admin',
@@ -98,16 +98,16 @@ export const ROUTES = [
     + 'With `config track-searches on`, `searches` has what was searched for (`top`) and what found nothing (`empty`), per day and without who searched, kept 90 days'],
   ['GET', '/stats/usage', 'usage', 'admin', null], // the same, as the section /stats shows admins
   ['GET', '/api/stats/usage/people/(?<name>[^/]+)', 'personData', 'admin',
-    'One user\'s activity over the same `?days=`: API calls by kind of client, errors, the MCP tools and CLI commands they used most,'
+    'One user\'s activity for the last 30 days or a chosen `?days=` period. Includes API calls by kind of client, errors, the MCP tools and CLI commands they used most,'
     + ' and the pages they viewed while signed in, most recent first (viewers are recorded only with `html-server config track-people on`)'],
   ['GET', '/stats/usage/people/(?<name>[^/]+)', 'person', 'admin', null], // the same, as /stats shows it
   ['GET', '/api/graph', 'graphData', 'anyone*',
-    'The graph as JSON: `nodes` (pages, with links in and out) and `edges` (`source` → `target` page ids); same `?page=` and `?depth=`'],
-  ['GET', '/gallery/?', 'examples', 'anyone', 'The example pages that ship with HTML Server, with the same filters and search'],
+    'Get the graph as JSON with `nodes` (pages with incoming and outgoing links) and `edges` (source and target page IDs). Filter by `?page=` and `?depth=`'],
+  ['GET', '/gallery/?', 'examples', 'anyone', 'Browse the bundled example pages, filter by `?category=` or search with `?q=`'],
   ['GET', '/gallery/(?<file>[A-Za-z0-9][\\w.-]*\\.html)', 'example', 'anyone',
     'One example page, as a page is: on its own, or in the site\'s frame when opened from the site or with `?frame=1`'],
   ['GET', '/docs/?', 'docs', 'anyone', 'This page: using HTML Server from the command line, MCP and HTTP'],
-  ['GET', '/api/?', 'docs', 'anyone', 'The same page'],
+  ['GET', '/api/?', 'docs', 'anyone', 'Alias for `/docs`'],
   ['GET', '/docs\\.md', 'docsSource', 'anyone', 'This page as Markdown'],
   ['GET', '/about', 'about', 'anyone', 'About HTML Server: why HTML, why a server for it, and the effective-html skills the gallery\'s examples were made with'],
   ['GET', '/about\\.md', 'aboutSource', 'anyone', null],
@@ -189,7 +189,7 @@ export const ROUTES = [
     + ' new name that another page already answers to (`report` while `report.html` exists) is refused, naming that page.'
     + ' `?rename_from=` your page whose name differs only in case renames it (what `sync` does when a file is renamed so)'],
   ['PUT', '/api/artifacts/?', 'putNoName', 'token', null],
-  ['POST', `/api/artifacts/${SLUG}`, 'put', 'token', 'Same as PUT'],
+  ['POST', `/api/artifacts/${SLUG}`, 'put', 'token', 'Upload a page or add a version with the same options as `PUT /api/artifacts/<slug>`'],
   ['GET', `/api/artifacts/${SLUG}`, 'describe', 'anyone*', 'Metadata and version history. Use ?summary=1 for metadata without versions, moves or attribution'],
   ['GET', `/api/artifacts/${SLUG}/versions/(?<n>\\d+)`, 'raw', 'anyone*', 'The source of version n as text: HTML, or a note\'s Markdown. `?download=1` saves it as a file under the page\'s name'],
   ['POST', `/api/artifacts/${SLUG}/duplicate`, 'duplicate', 'token',

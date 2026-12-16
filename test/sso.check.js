@@ -32,7 +32,8 @@ const HOSTILE = `<title>Hostile</title><p id="out">running</p>
 
 before(async () => {
   idp = await fakeProvider();
-  setSso({ OIDC_ISSUER: idp.issuer, OIDC_CLIENT_ID: 'html-server', OIDC_CLIENT_SECRET: 'shh', OIDC_ALLOW_INSECURE_HTTP: 'true' });
+  setSso({ OIDC_ISSUER: idp.issuer, OIDC_CLIENT_ID: 'html-server', OIDC_CLIENT_SECRET: 'shh', OIDC_ALLOW_INSECURE_HTTP: 'true',
+    OIDC_ADMIN_EMAILS: 'manager@example.com' });
   store = new Store(join(home, 'test.db'));
   author = store.createUser('author', true);
   server = makeServer(store);
@@ -51,6 +52,27 @@ after(async () => {
   store?.close();
   await idp?.close();
   rmSync(home, { recursive: true, force: true });
+});
+
+test('an admin can sort Teams and Users with missing sign-in dates last in either direction', async (t) => {
+  const context = await browser.newContext({ viewport: { width: 375, height: 812 } });
+  t.after(() => context.close());
+  const page = await context.newPage();
+  page.setDefaultTimeout(8000);
+  idp.st.next = { sub: 'manager', email: 'manager@example.com', email_verified: true };
+  for (const name of ['team-10', 'team-2']) store.createTeam(store.userForToken(author), name);
+  await page.goto(base + '/account');
+  const teams = page.getByRole('table', { name: 'Teams' });
+  await teams.getByRole('button', { name: 'Team', exact: true }).click();
+  assert.deepEqual(await teams.getByRole('link').allTextContents(), ['team-2', 'team-10']);
+  const table = page.getByRole('table', { name: 'Users' });
+  const last = table.getByRole('columnheader', { name: 'Last sign-in' });
+  for (const direction of ['ascending', 'descending']) {
+    await last.click();
+    assert.equal(await last.getAttribute('aria-sort'), direction);
+    assert.equal(await table.locator('tbody tr:last-child td:first-child').textContent(), 'author');
+  }
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
 });
 
 test('SSO in Chromium: two tabs can return from the provider in reverse order', async (t) => {

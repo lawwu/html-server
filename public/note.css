@@ -107,6 +107,7 @@ a.tag-link:hover { text-decoration: underline; }
 .toc ul, .backlinks ul { list-style: none; margin: 0; padding: 0; }
 .toc li { margin: .5rem 0; font-size: .92rem; line-height: 1.4; }
 .toc li.d3 { padding-left: 1rem; }
+.toc li.d4 { padding-left: 2rem; }
 .toc a { color: var(--text); font-weight: 400; }
 .toc a:hover { color: var(--accent-hover); text-decoration: underline; }
 .backlinks li { margin: .35rem 0; font-size: .95rem; }
@@ -153,10 +154,36 @@ a.tag-link:hover { text-decoration: underline; }
 .frame-foot { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); gap: 1.5rem; margin-top: 1.6rem; }
 .frame-foot .graph-view { max-width: 26rem; }
 
-.doc td { min-width: 6rem; }
-.doc td:last-child { min-width: 16rem; }
-.doc tr:has(> :nth-child(4)) td:nth-child(2) { min-width: 14rem; }
-.doc tr:not(:has(> :nth-child(4))) td:first-child { min-width: 10rem; }
+.doc .content { container-type: inline-size; }
+.doc :is(#tools, #endpoints) + ul { columns: 13rem; padding-left: 1.25rem; }
+.doc :is(#tools, #endpoints) + ul li { break-inside: avoid; padding-block: .15rem; }
+.doc .content table { width: 100%; font-size: .94rem; line-height: 1.5; }
+.doc .content th { color: var(--mute); font: 550 .86rem/1.5 var(--body-font); }
+.doc .content th, .doc .content td { padding: .55rem .5rem; vertical-align: top; }
+.doc .content td code { display: inline-block; max-width: 100%; overflow-wrap: anywhere; padding-block: 0; }
+.doc .content td:first-child code { white-space: nowrap; }
+.doc #endpoints ~ table td:first-child { font-weight: 600; color: var(--accent); }
+.doc #endpoints ~ table td:nth-child(3) { color: var(--mute); font-size: .88rem; }
+@container (width > 42rem) {
+  .doc :is(#tools, #endpoints) ~ table { display: table; table-layout: fixed; }
+  .doc #tools ~ table th:first-child { width: 12rem; }
+  .doc #tools ~ table th:nth-child(2) { width: 23%; }
+  .doc #endpoints ~ table th:first-child { width: 5rem; }
+  .doc #endpoints ~ table th:nth-child(2) { width: 32%; }
+  .doc #endpoints ~ table th:nth-child(3) { width: 7rem; }
+}
+/* Keep the description on its own line when the article is narrow. */
+@container (width <= 42rem) {
+  .doc .content :is(thead, tbody) { display: block; }
+  .doc .content thead tr { display: flex; flex-wrap: wrap; gap: 0 1rem; border-bottom: 2px solid var(--line); }
+  .doc .content tbody tr { display: grid; grid-template-columns: auto 1fr; gap: .35rem .6rem;
+    padding: .8rem 0; border-bottom: 1px solid var(--line); }
+  .doc .content th { padding: .5rem 0; border: 0; background: none; }
+  .doc .content td { padding: 0; border: 0; }
+  .doc .content td:last-child { grid-column: 1 / -1; }
+  .doc #endpoints ~ table tbody tr { grid-template-columns: auto 1fr fit-content(25%); }
+  .doc #endpoints ~ table td:nth-child(3) { text-align: right; }
+}
 .page-actions { margin: 1rem 0 0; display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; font-size: .875rem; }
 .page-actions > a { padding: .4rem .55rem; }
 .embed-control { display: inline-flex; align-items: stretch; max-width: 100%; }

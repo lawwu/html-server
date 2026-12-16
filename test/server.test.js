@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { ACTIVE, PURGED, TRASHED } from '../src/lifecycle.js';
+import { TOOLS } from '../src/mcp.js';
 import { accountPage } from '../src/pages.js';
 import { MAX_BODY_BYTES, MAX_PUBLISH_LINE_BYTES, SEARCH_RATE, setUploadLimits } from '../src/config.js';
 import { ROUTES, makeServer, searchLimiter, searchLog, webhooksFor } from '../src/server.js';
@@ -234,6 +235,8 @@ test('gallery: description, category, filtering and live-search fragments', asyn
     [{ category: 'data-science', count: 1 }, { category: 'machine-learning', count: 1 }]);
 
   const [, page] = await req('GET', '/');
+  assert.match(page, /<title>Artifacts · HTML Server<\/title>/);
+  assert.match(page, /<h1>Artifacts<\/h1>/);
   assert.match(page, /Machine learning <span>1<\/span>/);
   assert.match(page, /Watch clusters settle\./);
   const [, filtered] = await req('GET', '/?category=machine-learning');
@@ -248,6 +251,22 @@ test('gallery: description, category, filtering and live-search fragments', asyn
   const [, frag] = await req('GET', '/?q=clustrs&fragment=1'); // typo, fragment only
   assert.match(frag, /K-means/);
   assert.doesNotMatch(frag, /<html/);
+});
+
+test('MCP tool groups list every registered tool once, with a title and a description', async () => {
+  const markdown = await (await fetch(`${base}/docs.md`)).text();
+  const tools = markdown.split('### Tools\n')[1]?.split('## HTTP API\n')[0];
+  assert.ok(tools, 'MCP has a Tools index');
+  assert.doesNotMatch(tools, /#### Other tools/);
+  const groups = tools.split(/^#### /m).slice(1);
+  assert.ok(groups.length > 1);
+  for (const group of groups) assert.match(group, /^[^\n]+\n\n\| Tool \| Title \| What it does \|\n[^\n]+\n\| `/);
+  const listed = [...tools.matchAll(/^\| `(\w+)` \| \S.*? \| \S.*? \|$/gm)].map(([, name]) => name);
+  assert.deepEqual(listed.sort(), TOOLS.map((t) => t.name).sort());
+  const groupOf = (name) => groups.find((g) => g.includes('`' + name + '`')).split('\n')[0];
+  assert.equal(groupOf('publish_page'), groupOf('restore_version'));
+  assert.equal(groupOf('restore_page'), groupOf('trash_page'));
+  assert.notEqual(groupOf('restore_page'), groupOf('restore_version'));
 });
 
 test('one docs page for the CLI, MCP and API, from Markdown; static files', async () => {
@@ -266,8 +285,15 @@ test('one docs page for the CLI, MCP and API, from Markdown; static files', asyn
   const text = await md.text();
   assert.match(text, /^# Docs\n/);
   assert.match(text, /\| PUT \| `\/api\/artifacts\/<slug>` \| token \|/);
-  const endpoints = text.slice(text.indexOf('### Endpoints')).split('\n').filter((l) => /^\| (GET|PUT|POST|DELETE) /.test(l));
-  assert.equal(endpoints.length, ROUTES.filter((r) => r.doc).length); // every documented route
+  const endpoints = text.slice(text.indexOf('### Endpoints'));
+  const groups = endpoints.split(/^#### /m).slice(1);
+  assert.doesNotMatch(endpoints, /#### Other endpoints/);
+  assert.ok(groups.length > 1);
+  for (const group of groups) assert.match(group, /^[^\n]+\n\n\| Method \| Path \| Who \| What \|\n[^\n]+\n\| (GET|PUT|POST|DELETE) /);
+  assert.match(groups.find((g) => g.startsWith('Stats and usage\n')), /\| GET \| `\/api\/stats\/usage\/people\/<name>`/);
+  assert.match(groups.find((g) => g.startsWith('Reviews and comments\n')), /\| POST \| `\/api\/comments\/<cid>\/resolve`/);
+  const documented = [...endpoints.matchAll(/^\| (\w+) \| `([^`]+)` \|/gm)].map(([, method, path]) => `${method} ${path}`);
+  assert.deepEqual(documented.sort(), ROUTES.filter((r) => r.doc).map((r) => `${r.method} ${r.label}`).sort());
   assert.equal(JSON.parse(page.match(/<script id="page-source" type="application\/json">([^<]*)<\/script>/)[1]), text); // what copy copies
   assert.equal(h.get('content-security-policy'), null); // our page, not a sandboxed artifact
   assert.equal((await req('GET', '/_static/review.js'))[0], 200);
@@ -717,7 +743,7 @@ test('site header, title and search box', async () => {
   assert.match(page, /<title>HTML Server<\/title>/);
   assert.match(page, /<header class="topbar nav">[^]*<a class="brand" href="\/\?home=1" target="_top">HTML Server<\/a>/);
   assert.match(page, /<a href="\/gallery" target="_top">Gallery<\/a>/);
-  assert.match(page, /data-quick-search aria-label="Search all pages ⌘K"/);
+  assert.match(page, /data-quick-search aria-label="Search all artifacts ⌘K"/);
   assert.match(page, /<h1 id="first-page">Publish your first page<\/h1>/);
   assert.match(page, /href="\/gallery">Browse gallery /);
   assert.match(page, /From the gallery/);
@@ -782,7 +808,7 @@ test('/gallery: the bundled example pages, filterable and searchable', async () 
   assert.match(h.get('content-security-policy'), /sandbox/);
   assert.equal((await req('GET', '/gallery/nope.html'))[0], 404);
   assert.equal((await req('GET', '/gallery/..%2Fpackage.json'))[0], 404);
-  // The welcome screen can preview examples. The Pages library only searches uploads.
+  // The welcome screen can preview examples. The Artifacts library only searches uploads.
   const [, uploads] = await req('GET', '/?q=kmeans&fragment=1');
   assert.match(uploads, /data-count="0 matches"/);
   assert.doesNotMatch(uploads, /kmeans-step-through/);
@@ -928,7 +954,7 @@ test('featured pages: only admins can pin and unpin, including pages owned by ot
 
   const [, page] = await req('GET', '/');
   // One grid, its section titles inside it, so live search can reorder cards without moving them.
-  assert.match(page, /<div class="cards"[^>]*><h2 class="section-title" data-section="featured">.*Featured<\/h2>.*bobs\.html.*one\.html.*<h2 class="section-title" data-section="all">All pages<\/h2>.*three\.html/s);
+  assert.match(page, /<div class="cards"[^>]*><h2 class="section-title" data-section="featured">.*Featured<\/h2>.*bobs\.html.*one\.html.*<h2 class="section-title" data-section="all">All artifacts<\/h2>.*three\.html/s);
   assert.match(page, /<article class="card pinned" data-slug="one.html">/);
   assert.doesNotMatch((await req('GET', '/?q=three&fragment=1'))[1], /Featured/); // searching: one ranked list
 
@@ -1248,8 +1274,8 @@ test('home shows the page count; header links to GitHub with the version', async
   await put('p2.html', '<title>Two</title>');
   await req('POST', '/api/artifacts/p1.html/pin', { token: admin });
   const [, page] = await req('GET', '/');
-  assert.match(page, /<p id="count" class="meta">2 pages · 1 featured<\/p>/);
-  assert.match(page, /<div class="cards" data-count="2 pages · 1 featured">/); // what live search shows when the box is cleared
+  assert.match(page, /<p id="count" class="meta">2 artifacts · 1 featured<\/p>/);
+  assert.match(page, /<div class="cards" data-count="2 artifacts · 1 featured">/); // what live search shows when the box is cleared
   assert.match((await req('GET', '/?q=one'))[1], /<p id="count"[^>]*>1 match<\/p>/);
   assert.doesNotMatch(page, /class="gh"|github\.com\/lawwu\/html-server"/); // no repository link in the top bar (the footer names the release)
   assert.match((await req('GET', '/gallery'))[1], /<p id="count" class="meta">39 example pages<\/p>/);
@@ -1483,7 +1509,7 @@ test('an HTML page opened from the site or with ?frame=1 gets the frame; other t
   // ⌘K inside the page opens search, and links it follows open in the tab: the page tells the frame, which checks the viewer clicked.
   assert.match(embedded, /<script data-html-server-in-frame>[^]*tell\('search'\)[^]*tell\('go', \{ href: url.href \}\)/);
   assert.match(frame, /if\(d.htmlServer==='go'\)[^<]*navigator.userActivation\?.isActive===true\)location.assign\(u.href\)/);
-  assert.match(frame, /<nav class="site-nav" aria-label="Site" id="site-menu"><ul><li><a href="\/" target="_top" class="on" aria-current="page">Pages<\/a><\/li><li><a href="\/gallery"/);
+  assert.match(frame, /<nav class="site-nav" aria-label="Site" id="site-menu"><ul><li><a href="\/" target="_top" class="on" aria-current="page">Artifacts<\/a><\/li><li><a href="\/gallery"/);
   assert.doesNotMatch(embedded, /data-artifact-toc-script|data-artifact-version-badge/);
   await put('app.html', '<html><head><meta name="html-server-frame" content="window"></head><body>app</body></html>');
   const [app] = await get('/pages/app?embed=1', 'iframe'); // a page can ask to stay at window height
@@ -2701,11 +2727,11 @@ test('the home page and folders show 24 cards at a time, with Previous and Next 
   const pager = (html) => html.match(/<nav class="pager"[^]*?<\/nav>/)?.[0] ?? '';
 
   let [, html] = await req('GET', '/reports/');
-  assert.deepEqual([line(html), cards(html)], ['502 pages · page 1 of 21', 24]);
+  assert.deepEqual([line(html), cards(html)], ['502 artifacts · page 1 of 21', 24]);
   assert.match(pager(html), /<span class="off" aria-hidden="true">← Previous<\/span><span class="where" aria-current="page">Page 1 of 21<\/span><a href="\/reports\/\?page=2" rel="next">Next →<\/a>/);
   const first = slugsOn(html);
   [, html] = await req('GET', '/reports/?page=2');
-  assert.equal(line(html), '502 pages · page 2 of 21');
+  assert.equal(line(html), '502 artifacts · page 2 of 21');
   assert.match(pager(html), /<a href="\/reports\/" rel="prev">← Previous<\/a>[^]*href="\/reports\/\?page=3"/); // page 1 has no ?page=
   assert.equal(slugsOn(html).filter((x) => first.includes(x)).length, 0); // the next 24, none repeated
   [, html] = await req('GET', '/reports/?page=21');
@@ -2720,7 +2746,7 @@ test('the home page and folders show 24 cards at a time, with Previous and Next 
   assert.equal(line(html), '502 matches · page 2 of 21');
   assert.match(pager(html), /href="\/reports\/\?q=quarterly&amp;sort=title" rel="prev"[^]*href="\/reports\/\?q=quarterly&amp;sort=title&amp;page=3" rel="next"/);
   assert.equal(line((await req('GET', '/?q=quarterly'))[1]), '503 matches · page 1 of 21');
-  assert.equal(line((await req('GET', '/'))[1]), '503 pages · page 1 of 21');
+  assert.equal(line((await req('GET', '/'))[1]), '503 artifacts · page 1 of 21');
   html = (await req('GET', '/?q=Other'))[1];
   assert.deepEqual([line(html), pager(html)], ['1 match', '']); // one page: no pager
   // Live search swaps in the cards with their line and pager, from the folder it was typed in.
@@ -2729,7 +2755,7 @@ test('the home page and folders show 24 cards at a time, with Previous and Next 
   assert.match(pager(html), /href="\/reports\/\?q=quarterly&amp;page=2"/); // never ?fragment=
   assert.match((await req('GET', '/reports/?q=Report+7&fragment=1'))[1], /data-count="\d+ match(es)?/);
   assert.match((await req('GET', '/?q=zebra&fragment=1'))[1], /^<p class="empty" data-count="0 matches">No matches.<\/p>$/);
-  assert.equal(line((await req('GET', '/reports/', { token: admin }))[1]), '503 pages · page 1 of 21'); // your private page too
+  assert.equal(line((await req('GET', '/reports/', { token: admin }))[1]), '503 artifacts · page 1 of 21'); // your private page too
 });
 
 test('the review page shows history in place, and fetches changes with the saved token, to show them sandboxed', async () => {

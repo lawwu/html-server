@@ -37,7 +37,7 @@ function audience(plan) {
 
 function describe(plan) {
   const action = plan.kind === 'asset' ? (plan.replace ? 'Replace file' : 'New file')
-    : plan.base ? `Update v${plan.base} → v${plan.next_version}` : 'New page';
+    : plan.base ? `Update v${plan.base} → v${plan.next_version}` : 'New artifact';
   return `${plan.kind === 'asset' ? '/assets/' : ''}${plan.path} · ${action} · ${audience(plan)}`;
 }
 
@@ -70,7 +70,7 @@ export function openUpload({ files = [], folder = '', reserved = new Set(), maxB
     <div class="drop-zone">
       <p><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m5-7l-5-5l-5 5m14 7v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/></svg> Drop files here</p>
       <div><button type="button" data-choose>Choose files</button><button type="button" data-choose-folder>Publish a folder</button></div>
-      <p class="meta">HTML, Markdown and notebooks become pages. Upload the same name to add a version. Notes can embed images and PDFs by file name.</p>
+      <p class="meta">Upload HTML, Markdown or a notebook. Upload the same name to add a version. Notes can embed images and PDFs by file name.</p>
     </div>
     <div class="upload-cli">
       <div>Or use the CLI <a href="/docs#command-line" target="_blank" rel="noopener">Setup guide <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18 18 6M6 6h12v12"/></svg></a></div>
@@ -83,7 +83,7 @@ export function openUpload({ files = [], folder = '', reserved = new Set(), maxB
     <ul class="upload-list" aria-label="Files to upload" aria-live="polite"></ul>
     <p class="meta" data-asset-warning hidden>Files show their current audience. Pages that embed them can give more people access.</p>
     <div class="upload-settings">
-    <label>Folder for pages <input name="folder" list="upload-folders" placeholder="Top level" autocomplete="off"></label>
+    <label>Folder for artifacts <input name="folder" list="upload-folders" placeholder="Top level" autocomplete="off"></label>
     <datalist id="upload-folders"></datalist>
     <label>Version note <input name="note" placeholder="What changed? (optional)" autocomplete="off"></label>
     </div>
@@ -294,7 +294,7 @@ export function openUpload({ files = [], folder = '', reserved = new Set(), maxB
       const row = { file, kind, li, state: kind ? 'queued' : 'skip' };
       const what = document.createElement('span');
       what.className = 'meta';
-      what.textContent = kind === 'bundle' ? `static site · ${file.members.length} files · ${size(file.size)}` : kind ? `${kind === 'page' ? 'page' : 'image or PDF'} · ${size(file.size)}` : `${file.name}: not a page, image or PDF`;
+      what.textContent = kind === 'bundle' ? `static site · ${file.members.length} files · ${size(file.size)}` : kind ? `${kind === 'page' ? 'artifact' : 'image or PDF'} · ${size(file.size)}` : `${file.name}: unsupported file type`;
       if (kind) {
         row.name = Object.assign(document.createElement('input'), { value: cleanName(file.name), autocomplete: 'off', spellcheck: false });
         row.name.setAttribute('aria-label', `Name for ${file.name}`);

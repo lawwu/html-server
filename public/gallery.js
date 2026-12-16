@@ -338,7 +338,7 @@ if (selectBtn && bulk) {
     const act = e.target.dataset?.act;
     if (!act || writing.pending) return;
     if (act === 'done') return setSelecting(false);
-    if (!picked.size) return say('Tick some pages first.', true);
+    if (!picked.size) return say('Select some artifacts first.', true);
     if (act === 'move') return openMove([...picked], () => location.reload());
     if (!signIn.hidden) return tokenInput.focus();
     if (!auth.signedIn) return askToken();

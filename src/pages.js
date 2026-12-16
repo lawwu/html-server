@@ -6,7 +6,7 @@ import { MAX_BUNDLE_FILES } from './bundle.js';
 import { fileBytes, fileText } from './files.js';
 import { barList, cohortChart, columnChart, heroTile, sparkline, stackedColumnChart } from './charts.js';
 import { HIT, escapeHtml as esc, groupedOpcodes, markHits } from './text.js';
-import { renderMarkdown } from './markdown.js';
+import { headingId, renderMarkdown } from './markdown.js';
 import { isNote } from './notebook.js';
 import { SKILLS, SKILLS_REPO, findExamples } from './examples.js';
 import { encodePath, pageUrl } from './paths.js';
@@ -30,7 +30,7 @@ export const categoryLabel = (c) => CATEGORY_LABELS[c] || c.replace(/-/g, ' ').r
 
 // The docs site on GitHub Pages (scripts/build-site.js) is drawn by these same templates,
 // with no server behind it. withStaticSite leaves out what needs one: search, page
-// versions, history and comments, the Pages and Stats sections, and the gallery's
+// versions, history and comments, the Artifacts and Stats sections, and the gallery's
 // search, filters and layouts. The build makes the remaining links relative.
 const staticRendering = new AsyncLocalStorage();
 export const withStaticSite = (render) => staticRendering.run(true, render);
@@ -115,7 +115,8 @@ const inlineScript = (f) => {
 };
 let SCRIPTS = null;
 const inlined = () => (SCRIPTS ??= { search: inlineScript('search.js'), popover: inlineScript('popover.js'), graph: inlineScript('minigraph.js'),
-  copy: inlineScript('copy.js') });
+  copy: inlineScript('copy.js'), tables: inlineScript('tables.js') });
+const tableScript = (html) => /<table\b/i.test(html) ? inlined().tables : '';
 
 /** A page's source, carried in the page for its "copy source" button (public/copy.js). JSON, so any text survives. */
 const sourceData = (text) => `<script id="page-source" type="application/json">${JSON.stringify(text).replace(/</g, '\\u003c')}</script>`;
@@ -219,7 +220,7 @@ const ICONS = {
 
 function siteMenu(active) {
   const item = (href, label, key) => `<li><a href="${href}" target="_top"${key === active ? ' class="on" aria-current="page"' : ''}>${label}</a></li>`;
-  const live = isStaticSite() ? '' : item('/', 'Pages', 'pages');
+  const live = isStaticSite() ? '' : item('/', 'Artifacts', 'pages');
   return `<nav class="site-nav" aria-label="Site" id="site-menu"><ul>${live}${item('/gallery', 'Gallery', 'gallery')}${item('/docs', 'Docs', 'docs')}${item('/about', 'About', 'about')}</ul></nav>`;
 }
 
@@ -239,9 +240,9 @@ export function topBar(active, { sidebar = true, menu = true, listing = false, s
   const hide = sidebar ? `<button type="button" class="icon-btn sidebar-toggle" data-sidebar-toggle aria-controls="left-sidebar" aria-expanded="true"
   aria-label="Hide the sidebar" title="Hide the sidebar">${ICONS.sidebar}</button>` : '<span class="icon-btn sidebar-toggle toggle-slot" aria-hidden="true"></span>'; // its room, so the name stays put
   const find = !search ? '' : (listing
-    ? `<button type="button" class="icon-btn" data-quick-search aria-label="Search all pages" aria-haspopup="dialog" title="Search all pages">${ICONS.search}</button>`
-    : `<button type="button" class="side-search" data-quick-search aria-label="Search all pages ⌘K" aria-keyshortcuts="Meta+K Control+K" aria-haspopup="dialog">${ICONS.search}<span>Search all pages</span><kbd aria-hidden="true">⌘K</kbd></button>`)
-    + '<noscript><form action="/" method="get" target="_top" role="search"><input type="search" name="q" placeholder="Search all pages" aria-label="Search all pages"></form></noscript>';
+    ? `<button type="button" class="icon-btn" data-quick-search aria-label="Search all artifacts" aria-haspopup="dialog" title="Search all artifacts">${ICONS.search}</button>`
+    : `<button type="button" class="side-search" data-quick-search aria-label="Search all artifacts ⌘K" aria-keyshortcuts="Meta+K Control+K" aria-haspopup="dialog">${ICONS.search}<span>Search all artifacts</span><kbd aria-hidden="true">⌘K</kbd></button>`)
+    + '<noscript><form action="/" method="get" target="_top" role="search"><input type="search" name="q" placeholder="Search all artifacts" aria-label="Search all artifacts"></form></noscript>';
   const skip = '<a class="skip-link" href="#main-content">Skip to content</a>';
   return `${start ? '<header class="topbar nav"><div class="wrap nav__bar">' : '<header class="topbar">'}${skip}${hide}<a class="brand" href="${isStaticSite() ? '/' : '/?home=1'}" target="_top">HTML Server</a>
 <button type="button" class="icon-btn menu-toggle" data-menu-toggle aria-expanded="false" aria-label="Open menu" aria-controls="site-menu" hidden>${ICONS.menu}${ICONS.close}</button>
@@ -343,7 +344,7 @@ function galleryCards(items, link) {
 
 /**
  * The results area: on your pages with no search, a "Featured" section of pinned
- * pages above "All pages"; otherwise one list. Also what live search swaps in. One
+ * pages above "All artifacts"; otherwise one list. Also what live search swaps in. One
  * grid either way, its section titles spanning it, so live search can show, hide and
  * reorder the cards without moving them (a preview moved in the document reloads).
  * `count`, the line above the cards (countLabel), travels with them for live search.
@@ -364,7 +365,7 @@ export function resultsBody(items, q, { base = '/', count, pager = '', page = 1,
   const pinned = !q && base === '/' ? items.filter((i) => i.pinned) : [];
   if (!pinned.length) return `<div class="cards"${c}>${galleryCards(items, link)}</div>${pager}`;
   return `<div class="cards"${c}><h2 class="section-title" data-section="featured">${PIN}Featured</h2>${galleryCards(pinned, link)}
-<h2 class="section-title" data-section="all">All pages</h2>${galleryCards(items.filter((i) => !i.pinned), link)}</div>${pager}`;
+<h2 class="section-title" data-section="all">All artifacts</h2>${galleryCards(items.filter((i) => !i.pinned), link)}</div>${pager}`;
 }
 
 /**
@@ -375,21 +376,21 @@ export function pagerNav(page, pages, href) {
   if (pages <= 1) return '';
   const step = (n, label, rel) => (n >= 1 && n <= pages
     ? `<a href="${esc(href(n))}" rel="${rel}">${label}</a>` : `<span class="off" aria-hidden="true">${label}</span>`);
-  return `<nav class="pager" aria-label="Pages">${step(page - 1, '← Previous', 'prev')}`
+  return `<nav class="pager" aria-label="Pagination">${step(page - 1, '← Previous', 'prev')}`
     + `<span class="where" aria-current="page">Page ${page} of ${pages}</span>${step(page + 1, 'Next →', 'next')}</nav>`;
 }
 
 export const VIEWS = ['grid', 'list'];
 
-/** "18 pages · 2 featured", or "13 example pages": the line above the cards. */
+/** "18 artifacts · 2 featured", or "13 example pages": the line above the cards. */
 function totalLabel(total, items, section) {
   if (section === 'gallery') return plural(total, 'example page');
   const featured = items.filter((i) => i.pinned).length;
-  return `${plural(total, 'page')}${featured ? ` · ${featured} featured` : ''}`;
+  return `${plural(total, 'artifact')}${featured ? ` · ${featured} featured` : ''}`;
 }
 
 /**
- * The line above the cards: "18 pages · 2 featured", or searching, "3 matches". `total` and
+ * The line above the cards: "18 artifacts · 2 featured", or searching, "3 matches". `total` and
  * `found` are counted (all the pages, all the matches); past one page of cards (PAGE_SIZE),
  * it says which page this is.
  */
@@ -533,7 +534,7 @@ export function galleryPage(items, { q = '', category = '', categories = [], con
   const toggle = (v, label, icon) => `<a class="vt${v === view ? ' on' : ''}" data-view="${v}" href="${esc(link({ view: v, page: page > 1 ? page : '' }))}"
     aria-label="${label}" aria-current="${v === view}" title="${label}">${icon}</a>`;
   const isGallery = section === 'gallery';
-  const heading = folder ? esc(folder.split('/').at(-1)) : isGallery ? 'Gallery' : 'Pages';
+  const heading = folder ? esc(folder.split('/').at(-1)) : isGallery ? 'Gallery' : 'Artifacts';
   const intro = isGallery
     ? `<p class="intro">Single-file HTML examples, many made with the <a href="${SKILLS_REPO}" target="_blank" rel="noopener">effective-html</a> skills. <a href="/about">Why HTML?</a></p>`
     : '';
@@ -561,7 +562,7 @@ ${sort ? `<input type="hidden" name="sort" value="${esc(sort)}">` : ''}</form>
   <div class="views" role="group" aria-label="Layout">${toggle('grid', 'Grid view', ICONS.grid)}${toggle('list', 'List view', ICONS.list)}</div>
 </div>
 <p id="filters" class="meta"${filters || q ? '' : ' hidden'}><span>${esc(filters)}</span> <a href="${esc(link({ q: '', team: '', category: '', concept_type: '', sort: sort === 'relevance' ? '' : sort }))}">Clear filters</a></p>`;
-  return shell(folder ? `${folder} · HTML Server` : isGallery ? 'Gallery · HTML Server' : 'HTML Server', `${siteNav(section, { explorer, listing: true })}<main id="main-content" class="wrap library">
+  return shell(folder ? `${folder} · HTML Server` : isGallery ? 'Gallery · HTML Server' : 'Artifacts · HTML Server', `${siteNav(section, { explorer, listing: true })}<main id="main-content" class="wrap library">
 ${folder ? `<nav class="breadcrumbs" aria-label="Breadcrumbs">${crumbs(folder + '/_', folder.split('/').at(-1), explorer || [], true)}</nav>` : ''}
 <header class="library-head"><div><h1>${heading}</h1><div role="status"><p id="count" class="meta">${esc(count)}</p></div></div>${actions}</header>
 ${folder ? `${folderTeam ? `<p class="meta folder-team">The <a href="/?team=${encodeURIComponent(folderTeam.team)}">${esc(folderTeam.team)}</a> team's folder${folderTeam.folder.split('/').length < folder.split('/').length ? ` (with <a href="/${encodePath(folderTeam.folder)}/">${esc(folderTeam.folder)}</a>)` : ''}: its members add pages here${folderTeam.team_only ? ', and a new page is theirs alone to read unless set otherwise' : ''}.</p>` : ''}
@@ -571,14 +572,14 @@ ${folderFiles ? folderIndex(folderFiles) : ''}
 ${intro}${controls}
 ${recent ? '<section class="recent-lists" data-recent-full="pinned" data-hide-empty data-hide-searching hidden><h2 class="section-title">Pinned by you</h2><ul></ul></section>' : ''}
 <section id="results" class="${view}">${resultsBody(items, q, { base, page, pager, ...settings, count })}</section>
-${section === 'pages' ? `<div id="bulk" class="bulk" hidden role="region" aria-label="Selected pages">
+${section === 'pages' ? `<div id="bulk" class="bulk" hidden role="region" aria-label="Selected artifacts">
   <span id="bulk-count" aria-live="polite">0 selected</span>
   <input id="bulk-tag" placeholder="tag, e.g. trips" autocomplete="off" aria-label="Tag">
   <button type="button" data-act="add">Add tag</button><button type="button" data-act="remove">Remove tag</button>
   <button type="button" data-act="pin" hidden>Feature</button><button type="button" data-act="unpin" hidden>Unfeature</button>
   <button type="button" data-act="move">Move…</button>
   <button type="button" data-act="done" class="ghost">Done</button>
-  <form id="bulk-signin" class="bulk-msg" hidden><label for="bulk-token">Sign in to change pages<span class="sr-only"> with your token</span></label>
+  <form id="bulk-signin" class="bulk-msg" hidden><label for="bulk-token">Sign in to change artifacts<span class="sr-only"> with your token</span></label>
     <input id="bulk-token" type="password" autocomplete="off" placeholder="Paste your token" required> <button>Save</button></form>
   <p id="bulk-msg" class="bulk-msg" role="status"></p>
 </div>` : ''}</main>`, { styles: ['library.css'], scripts: isStaticSite() ? [] : ['gallery.js', 'heart.js', ...(recent ? ['recent.js'] : [])] });
@@ -678,7 +679,7 @@ export function usageSection(u) {
     const on = (u.days ?? 'all') === v;
     return `<a href="?days=${v}#usage" data-days="${v}"${on ? ' class="on" aria-current="true"' : ''}>${label}</a>`;
   }).join('')}</nav>`;
-  const routes = u.routes.length ? `<div class="scroll"><table class="routes-table"><thead><tr><th>Route</th><th class="num">Calls</th><th class="num">Errors</th></tr></thead>
+  const routes = u.routes.length ? `<div class="scroll"><table class="routes-table" aria-label="Busiest routes"><thead><tr><th>Route</th><th class="num">Calls</th><th class="num">Errors</th></tr></thead>
 <tbody>${u.routes.map((r) => `<tr><td><code>${esc(r.method)} ${esc(r.route)}</code></td><td class="num">${fmtNum(r.calls)}</td>`
     + `<td class="num">${r.errors ? `<span class="err-count">${fmtNum(r.errors)}</span>` : '0'}</td></tr>`).join('')}</tbody></table></div>`
     : '<p class="empty">No API calls yet.</p>';
@@ -693,7 +694,7 @@ ${heroTile(t.cli, 'CLI calls', { sub: share(t.cli) })}
 ${heroTile(t.calls ? `${((t.errors / t.calls) * 100).toFixed(1)}%` : '0%', 'Errors (4xx/5xx)', { sub: `${fmtNum(t.errors)} calls${t.server_errors ? `, ${fmtNum(t.server_errors)} server errors` : ''}` })}
 </section>
 <div class="charts">
-${stackedColumnChart(u.series.map((d) => ({ label: periodName(d.period), short: md(d.period), values: d })), USAGE_SERIES,
+${stackedColumnChart(u.series.map((d) => ({ date: d.period, label: periodName(d.period), short: md(d.period), values: d })), USAGE_SERIES,
     { title: `API calls per ${u.unit}, by client`, unit: 'calls', headline: `${fmtNum(t.calls)} in ${range}`, caption: `API calls per ${u.unit}, ${range}, by client` })}
 </div>
 <div class="charts">
@@ -720,10 +721,10 @@ function retentionFigures(u) {
   const rows = by_day.map(({ day, first_seen_start, first_seen_end, eligible_users, retained_users, rate }) => {
     const tip = esc(firstSeen(first_seen_start, first_seen_end));
     return `<tr class="mark" tabindex="0" data-tip="${tip}">
-<th scope="row">Day ${day}<span class="sr-only"> · ${tip}</span></th>
+<th scope="row" data-sort="${day}">Day ${day}<span class="sr-only"> · ${tip}</span></th>
 <td class="return-bar">${rate == null ? '' : `<span class="bl-track"><span class="bl-bar" style="width:${(rate * 100).toFixed(1)}%"></span></span>`}</td>
-<td class="num">${eligible_users ? `${fmtNum(retained_users)} of ${fmtNum(eligible_users)}` : 'None eligible'}</td>
-<td class="num"><b>${percent(rate)}</b></td></tr>`;
+<td class="num" data-sort="${eligible_users ? retained_users : ''}">${eligible_users ? `${fmtNum(retained_users)} of ${fmtNum(eligible_users)}` : 'None eligible'}</td>
+<td class="num" data-sort="${rate ?? ''}"><b>${percent(rate)}</b></td></tr>`;
   }).join('');
   return `<section class="charts retention" aria-label="User retention">
 <figure class="chart"><figcaption><span>Signed-in activity</span><b>${range}</b></figcaption>
@@ -778,16 +779,16 @@ function peopleFigure(u, range) {
   const people = u.people;
   const max = Math.max(1, ...people.map((p) => p.calls));
   const rows = people.map((p) => `<tr>
-<th scope="row"><button type="button" class="person-link" data-person="${esc(p.name)}" aria-controls="person-detail">${esc(p.name)}</button>${p.admin ? ' <span class="badge">admin</span>' : ''}</th>
+<th scope="row" data-sort="${esc(p.name)}"><button type="button" class="person-link" data-person="${esc(p.name)}" aria-controls="person-detail">${esc(p.name)}</button>${p.admin ? ' <span class="badge">admin</span>' : ''}</th>
 <td><span class="mark mix" tabindex="0" data-tip="${esc(`${p.name}: ${fmtNum(p.calls)} API calls (${clientMix(p)})`)}">`
     + `<span class="mix-track"><span class="mix-bar" style="width:${p.calls ? Math.max((p.calls / max) * 100, 2).toFixed(1) : 0}%">`
     + USAGE_SERIES.filter((s) => p[s.key]).map((s) => `<i class="sw s${USAGE_SERIES.indexOf(s) + 1}" style="flex:${p[s.key]}"></i>`).join('')
     + `</span></span><span class="mix-n">${fmtNum(p.calls)}</span></span></td>
 <td class="num">${p.errors ? `<span class="err-count">${fmtNum(p.errors)}</span>` : '0'}</td>
 <td class="num">${fmtNum(p.pages)}</td><td class="num">${fmtNum(p.views)}</td>
-<td class="when">${esc(whenAgo(p.last_seen))}</td></tr>`).join('');
+<td class="when" data-sort="${p.last_seen ?? ''}">${esc(whenAgo(p.last_seen))}</td></tr>`).join('');
   const table = people.length ? `<ul class="legend-row">${USAGE_SERIES.map((s, i) => `<li><i class="sw s${i + 1}"></i>${s.label}</li>`).join('')}</ul>
-<div class="scroll"><table class="people-table"><thead><tr><th scope="col">Person</th><th scope="col">API calls</th><th scope="col" class="num">Errors</th>
+<div class="scroll"><table class="people-table" aria-label="People"><thead><tr><th scope="col">Person</th><th scope="col">API calls</th><th scope="col" class="num">Errors</th>
 <th scope="col" class="num">Pages viewed</th><th scope="col" class="num">Views</th><th scope="col">Last seen</th></tr></thead>
 <tbody>${rows}</tbody></table></div>`
     : `<p class="empty">No signed-in activity in ${esc(range)}.</p>`;
@@ -807,8 +808,8 @@ export function personSection(p) {
   const minor = [[t.calls, 'API calls'], ...USAGE_SERIES.map((s) => [t[s.key], s.label]), [t.errors, t.errors === 1 ? 'error' : 'errors'],
     [t.pages, t.pages === 1 ? 'page viewed' : 'pages viewed'], [t.views, t.views === 1 ? 'view' : 'views']];
   const label = { mcp: 'MCP', cli: 'CLI', browser: 'Browser', http: 'HTTP' };
-  const pages = p.pages.length ? `<div class="scroll"><table class="routes-table"><thead><tr><th>Page</th><th class="num">Views</th><th>Last viewed</th></tr></thead>
-<tbody>${p.pages.map((r) => `<tr><td><a href="${esc(r.url)}">${esc(r.title)}</a></td><td class="num">${fmtNum(r.views)}</td><td>${esc(whenAgo(r.last))}</td></tr>`).join('')}</tbody></table></div>`
+  const pages = p.pages.length ? `<div class="scroll"><table class="routes-table" aria-label="Pages viewed"><thead><tr><th>Page</th><th class="num">Views</th><th>Last viewed</th></tr></thead>
+<tbody>${p.pages.map((r) => `<tr><td><a href="${esc(r.url)}">${esc(r.title)}</a></td><td class="num">${fmtNum(r.views)}</td><td data-sort="${r.last ?? ''}">${esc(whenAgo(r.last))}</td></tr>`).join('')}</tbody></table></div>`
     : `<p class="empty">${p.track_people ? `No pages viewed while signed in, in ${esc(range)}.` : 'Views aren\'t recorded by person: <code>html-server config track-people on</code> starts it.'}</p>`;
   const more = [p.more_pages ? `${plural(p.more_pages, 'more page')} not listed` : '',
     p.hidden.pages ? `${plural(p.hidden.views, 'view')} of ${plural(p.hidden.pages, 'page')} you can't see (someone else's private pages, or the trash), not named` : '']
@@ -818,7 +819,7 @@ export function personSection(p) {
 <button type="button" class="person-close" aria-label="Close ${esc(p.name)}'s activity">Close</button></div>
 <ul class="minor" aria-label="${esc(p.name)}'s totals">${minor.map(([v, l]) => `<li><b>${fmtNum(v)}</b> ${esc(l)}</li>`).join('')}</ul>
 <div class="charts two-one">
-<figure class="chart"><figcaption><span>Pages viewed</span><b>most recent first</b></figcaption>${pages}${more.length ? `<p class="meta">${esc(more.join('; '))}.</p>` : ''}</figure>
+<figure class="chart"><figcaption><span>Pages viewed</span></figcaption>${pages}${more.length ? `<p class="meta">${esc(more.join('; '))}.</p>` : ''}</figure>
 ${barList(p.tools.map((r) => ({ label: `${label[r.client] ?? r.client} · ${r.name}`, value: r.calls })), { title: 'MCP tools and CLI commands', unit: 'calls', empty: 'None used.' })}
 </div>`;
 }
@@ -882,7 +883,8 @@ ${backlinksSection(backlinks)}
 <title>${esc(title)} · HTML Server</title>${description ? `<meta name="description" content="${esc(description)}">` : ''}
 ${ICON_LINK}${PREFS_HEAD}<style>${noteCss(fonts)}</style></head>
 <body class="note-body">${layout}${chrome ? `
-${previewData(previews)}${source != null ? sourceData(source) + inlined().copy : ''}${isStaticSite() ? '' : inlined().search}${inlined().popover}` : ''}</body></html>`;
+${previewData(previews)}${source != null ? sourceData(source) + inlined().copy : ''}${isStaticSite() ? '' : inlined().search}${inlined().popover}
+${tableScript(html)}` : ''}</body></html>`;
 }
 
 const TRUST = { 'human-reviewed': 'Human-reviewed', 'machine-confirmed': 'Machine-confirmed', unverified: 'Unverified' };
@@ -999,7 +1001,7 @@ export function barPage({ page, n, query = new URLSearchParams(), data = false, 
 <title>${esc(page.title)}</title>${ICON_LINK}${PREFS_HEAD}<link rel="stylesheet" href="/_static/style.css"><link rel="stylesheet" href="/_static/page-bar.css"></head>
 <body class="bar-page" data-slug="${esc(page.slug)}" data-version="${n}" data-latest="${page.latest_version}"${made?.prompt ? ' data-made' : ''}>
 <header class="page-bar">
-<a class="page-bar-home" href="/" title="All pages" aria-label="All pages">${BAR_ICONS.home}</a>
+<a class="page-bar-home" href="/" title="All artifacts" aria-label="All artifacts">${BAR_ICONS.home}</a>
 <div class="page-bar-menu"><button type="button" id="page-menu-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="page-menu"><span class="page-bar-title">${esc(page.title)}</span>${ICONS.chevron}</button>
 <ul id="page-menu" role="menu" hidden>
 <li role="none" class="meta">Edited ${esc(whenAgo(page.updated_at))} · v${n}${old ? ` of ${page.latest_version}` : ''}</li>
@@ -1156,8 +1158,8 @@ export function historyPage(a, { explorer, remix = '' } = {}) {
   };
   const kb = (n) => (n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} KB`);
   const rows = a.versions.slice().reverse().map((v) => `<tr>
-  <td class="vn"><a href="/pages/${S}?v=${v.n}">v${v.n}</a>${v.n === a.latest_version ? ' <span class="cur">current</span>' : ''}</td>
-  <td class="nw">${esc(when(v.created_at))}</td><td class="nw">${esc(v.author)}</td><td>${esc(v.note)}${v.made?.model || v.made?.tool ? `${v.note ? ' ' : ''}<span class="meta made-with">${esc([v.made.model, v.made.tool].filter(Boolean).join(' · '))}</span>` : ''}</td><td class="num">${kb(v.size)}</td>
+  <td class="vn" data-sort="${v.n}"><a href="/pages/${S}?v=${v.n}">v${v.n}</a>${v.n === a.latest_version ? ' <span class="cur">current</span>' : ''}</td>
+  <td class="nw" data-sort="${v.created_at}">${esc(when(v.created_at))}</td><td class="nw">${esc(v.author)}</td><td>${esc(v.note)}${v.made?.model || v.made?.tool ? `${v.note ? ' ' : ''}<span class="meta made-with">${esc([v.made.model, v.made.tool].filter(Boolean).join(' · '))}</span>` : ''}</td><td class="num" data-sort="${v.size}">${kb(v.size)}</td>
   <td class="acts">${v.n > 1 ? `<a href="/review/${S}/changes?from=${v.n - 1}&amp;to=${v.n}&amp;back=1">changes</a>` : '<span class="meta">first</span>'}
     · <a href="/review/${S}?v=${v.n}">review</a></td></tr>`).join('');
   const opts = (sel) => a.versions.slice().reverse()
@@ -1174,8 +1176,8 @@ ${a.versions.length > 1 ? `<form class="compare" action="/review/${S}/changes" m
   with <select name="to" aria-label="To version">${opts(a.latest_version)}</select>
   <label><input type="checkbox" name="of" value="source"> HTML source</label> <input type="hidden" name="back" value="1">
   <button>Show changes</button></form>` : ''}
-<div class="scroll"><table class="versions"><thead><tr><th>Version</th><th>Uploaded</th><th>By</th><th>Note</th><th class="num">Size</th><th>Changes</th></tr></thead>
-<tbody>${rows}</tbody></table></div>${a.moves?.length ? `<h2>Moves</h2><ul>${a.moves.map((m) => `<li>${esc(when(m.created_at))}: ${esc(m.old_path)} → ${esc(m.new_path)}</li>`).join('')}</ul>` : ''}</main>${inlined().copy}`, { scripts: isStaticSite() ? [] : ['heart.js'] });
+<div class="scroll"><table class="versions" aria-label="Version history"><thead><tr><th>Version</th><th>Uploaded</th><th>By</th><th>Note</th><th class="num">Size</th><th>Changes</th></tr></thead>
+<tbody>${rows}</tbody></table></div>${a.moves?.length ? `<h2>Moves</h2><ul>${a.moves.map((m) => `<li>${esc(when(m.created_at))}: ${esc(m.old_path)} → ${esc(m.new_path)}</li>`).join('')}</ul>` : ''}</main>${inlined().copy}`, { scripts: isStaticSite() ? [] : ['heart.js', 'tables.js'] });
 }
 
 export function reviewPage(slug) {
@@ -1311,7 +1313,7 @@ ${part('viewed', 'viewed', 'Recently viewed', `The last ${RECENT_KEPT} pages you
     ' <button type="button" class="link-btn" data-clear-recent>Clear</button>')}
 ${part('pinned', 'pinned', 'Pinned by you', 'Pages you pinned for yourself, from a page\'s menu. Only you see them.')}
 ${part('added_by_you', 'yours', 'Recently added by you', 'Your own newest pages.')}
-${part('added', 'added', 'Recently added', 'The newest pages you may read, whoever made them. <a href="/?sort=created">All pages, newest first</a>.')}
+${part('added', 'added', 'Recently added', 'The newest pages you may read, whoever made them. <a href="/?sort=created">All artifacts, newest first</a>.')}
 </main>`, { scripts: ['recent.js'], bodyAttrs: `data-recent-limit="${RECENT_KEPT}"`, frame: false });
 }
 
@@ -1340,7 +1342,7 @@ replace it with <code>POST /api/me/token</code>, or ask an admin to (<code>html-
   const idle = sso.tokenIdleDays && user.oidc_sub != null
     ? ` It stops working if you don't sign in here for ${plural(sso.tokenIdleDays, 'day')}, and works again when you do.` : '';
   const rows = (users || []).map((u) => `<tr><td>${esc(u.name)}</td><td>${u.is_admin ? 'admin' : u.claims_only ? 'claims-only' : 'user'}</td>
-<td>${u.sso ? 'yes' : 'no'}</td><td>${esc(when(u.last_sso_at))}</td></tr>`).join('');
+<td>${u.sso ? 'yes' : 'no'}</td><td data-sort="${u.last_sso_at ?? ''}">${esc(when(u.last_sso_at))}</td></tr>`).join('');
   const teamHelp = user.is_admin ? 'Teams you create with the CLI start empty. You can manage any team.'
     : teamCreation === 'anyone' ? 'You can create a team and become its first maintainer.'
       : 'Ask an admin to create a team on this server.';
@@ -1365,12 +1367,12 @@ which stops working.${idle}</p>
 <p class="claim-token"><input id="claim-token" readonly aria-label="Your new token" spellcheck="false"> <button type="button" data-copy="claim-token">Copy</button></p>
 <p>Then run <code>html-server login</code>, give it <code>${esc(server)}</code>, and paste the token.</p></div>
 <h2>Teams</h2>
-${teams.length ? `<table class="users"><thead><tr><th>Team</th><th>Your role</th><th>Members</th><th>Pages</th></tr></thead><tbody>${
-    teams.map((t) => `<tr><td><a href="/?team=${encodeURIComponent(t.name)}">${esc(t.name)}</a></td><td>${esc(t.role ?? 'not a member')}</td><td>${t.members}</td><td>${t.pages}</td></tr>`).join('')}</tbody></table>`
+${teams.length ? `<div class="scroll"><table class="users" aria-label="Teams"><thead><tr><th>Team</th><th>Your role</th><th>Members</th><th>Pages</th></tr></thead><tbody>${
+    teams.map((t) => `<tr><td><a href="/?team=${encodeURIComponent(t.name)}">${esc(t.name)}</a></td><td>${esc(t.role ?? 'not a member')}</td><td>${t.members}</td><td>${t.pages}</td></tr>`).join('')}</tbody></table></div>`
     : '<p>You aren\'t in a team.</p>'}
 <p class="meta">A page given to a team can be edited by its members, and read only by them and admins if it's set so.
 ${teamHelp} Maintainers manage their team with <code>html-server team</code> or <code>/api/teams</code>.</p>
-${users ? `<h2>Users</h2><table class="users"><thead><tr><th>Name</th><th>Role</th><th>SSO</th><th>Last sign-in</th></tr></thead><tbody>${rows}</tbody></table>
+${users ? `<h2>Users</h2><div class="scroll"><table class="users" aria-label="Users"><thead><tr><th>Name</th><th>Role</th><th>SSO</th><th>Last sign-in</th></tr></thead><tbody>${rows}</tbody></table></div>
 <p class="meta">Change roles or delete users with the API (<code>DELETE /api/users/NAME</code>) or <code>html-server</code> on the server.</p>` : ''}
 <form method="post" action="/api/oidc/logout"><button type="submit">Sign out</button></form>
 <script>(() => {
@@ -1392,7 +1394,7 @@ ${users ? `<h2>Users</h2><table class="users"><thead><tr><th>Name</th><th>Role</
       try { await navigator.clipboard.writeText(field.value); b.textContent = 'Copied'; } catch { document.execCommand('copy'); }
     };
   }
-})();</script></main>`, { frame: false });
+})();</script></main>`, { frame: false, scripts: ['tables.js'] });
 }
 
 /** Something stopped a claim (the wrong GitHub account, a sign-in from another browser): what, and what to do. */
@@ -1493,6 +1495,59 @@ ${skills}
 `;
 }
 
+const TOOL_SECTIONS = [
+  ['Find pages and server info', ['list_pages', 'search_pages', 'get_page', 'server_info']],
+  ['Publish and manage versions', ['publish_page', 'publish_trace', 'duplicate_page', 'page_history', 'diff_versions', 'restore_version']],
+  ['Organize pages', ['move_pages', 'list_categories', 'set_page_category', 'tag_pages', 'feature_page']],
+  ['Share pages', ['list_teams', 'set_page_visibility', 'get_share_link', 'rotate_share_link', 'list_share_links', 'create_share_link', 'revoke_share_link']],
+  ['Manage assets', ['list_assets', 'upload_asset', 'delete_asset']],
+  ['Review comments', ['list_comments', 'list_open_comments', 'add_comment', 'resolve_comment', 'reopen_comment']],
+  ['Work with page types', ['list_page_types', 'get_page_type', 'publish_page_type', 'create_from_type', 'get_page_content', 'update_page_content']],
+  ['Read and write page data', ['get_page_data', 'set_page_data', 'delete_page_data']],
+  ['Trash and restore pages', ['trash_page', 'list_trash', 'restore_page']],
+];
+
+// Reading order is independent of route matching priority. Aliases and verbs sharing
+// a handler stay together.
+const ENDPOINT_SECTIONS = [
+  ['Browsing and search', ['gallery', 'list', 'search', 'random', 'graphData']],
+  ['Publishing and versions', ['uploadPlan', 'put', 'publish', 'putBundle', 'describe', 'duplicate', 'setMade', 'history', 'raw', 'diff', 'restoreVersion']],
+  ['Viewing and sharing', ['render', 'preview', 'renderShare', 'visibility', 'rotateShare', 'shareLinks', 'createShareLink', 'revokeShareLink']],
+  ['Folders, tags and pins', ['folder', 'folders', 'movePages', 'tags', 'tagPages', 'categories', 'setCategories', 'setCategory', 'pin', 'unpin']],
+  ['Reading history and favorites', ['recentPage', 'recent', 'clearRecent', 'pinMine', 'unpinMine', 'hearts', 'heart', 'unheart']],
+  ['Trash and recovery', ['trashPage', 'delete', 'restore']],
+  ['Page types and content', ['types', 'type', 'putType', 'content', 'putContent']],
+  ['Page data and live rooms', ['data', 'setData', 'deleteData', 'roomTicket']],
+  ['Assets', ['assets', 'putAsset', 'assetFile', 'deleteAsset']],
+  ['Reviews and comments', ['review', 'reviewChanges', 'comments', 'openComments', 'addComment', 'resolveComment', 'deleteComment']],
+  ['Stats and usage', ['stats', 'statsData', 'views', 'usageData', 'personData']],
+  ['Webhooks', ['webhooks', 'addWebhook', 'testWebhook', 'deleteWebhook']],
+  ['Teams and access', ['listTeams', 'createTeam', 'team', 'setTeamMember', 'removeTeamMember', 'deleteTeam', 'pageTeam', 'folderTeam', 'adoptFolder']],
+  ['Users and tokens', ['account', 'me', 'rotateOwnToken', 'listUsers', 'createUser', 'resetToken', 'deleteUser']],
+  ['Sign-in and claim links', ['oidcLogin', 'oidcCallback', 'oidcLogout', 'claimLink', 'claimPage', 'claim', 'claimCallback']],
+  ['Server and CLI', ['health', 'cliInfo', 'cliLatest']],
+  ['Docs and examples', ['docs', 'docsSource', 'llmsTxt', 'about', 'examples', 'example']],
+];
+
+// The index and its tables always agree. New tools and routes stay visible until grouped.
+function referenceTables(items, { sections, key, fallback, columns, cells }) {
+  const pending = Map.groupBy(items, key);
+  const groups = sections.map(([title, names]) => {
+    const rows = names.flatMap((name) => pending.get(name) ?? []);
+    for (const name of names) pending.delete(name);
+    return [title, rows];
+  }).filter(([, rows]) => rows.length);
+  if (pending.size) groups.push([fallback, [...pending.values()].flat()]);
+  const line = (values) => `| ${values.map((v) => v.replace(/\|/g, '\\|').replace(/\n/g, ' ')).join(' | ')} |`;
+  const header = `${line(columns)}\n${line(columns.map(() => '---'))}`;
+  const links = groups.map(([title]) => `- [${title}](#${headingId(title)})`).join('\n');
+  const tables = groups.map(([title, rows]) => `#### ${title}
+
+${header}
+${rows.map((row) => line(cells(row))).join('\n')}`).join('\n\n');
+  return `${links}\n\n${tables}`;
+}
+
 /**
  * The docs, as Markdown: how to use HTML Server from the command line, from AI apps over
  * MCP, and over HTTP. Built from the same sources the code uses (the CLI's usage text,
@@ -1500,11 +1555,20 @@ ${skills}
  * agents, and for anyone who wants the source) and rendered at /docs (and /api).
  */
 export function docsMarkdown(base, routes, { tools = [], cliHere = false } = {}) {
-  const display = (pattern) => pattern.replace(/\(\?<(\w+)>[^)]*\)/g, '<$1>').replace(/\/\?/g, '/').replace(/\(\?:|\)\?/g, '').replace(/\\(.)/g, '$1') || '/';
-  const cell = (t) => t.replace(/\|/g, '\\|').replace(/\n/g, ' ');
-  const rows = routes.filter((r) => r.doc).map((r) => `| ${r.method} | \`${display(r.path)}\` | ${cell(r.who)} | ${cell(r.doc)} |`).join('\n');
   const cli = usage({ backupDir: '~/.html-server/backups', homeDir: '~/.html-server' }).split('\n').slice(2).join('\n');
-  const toolRows = tools.map((t) => `| \`${t.name}\` | ${cell(t.title || '')} | ${cell(t.description.split(/(?<=\.)\s/)[0])} |`).join('\n');
+  const toolTables = referenceTables(tools, {
+    sections: TOOL_SECTIONS, key: (t) => t.name, fallback: 'Other tools',
+    columns: ['Tool', 'Title', 'What it does'],
+    cells: ({ name, title, description }) => {
+      const label = title || name[0].toUpperCase() + name.slice(1).replaceAll('_', ' ');
+      return [`\`${name}\``, label, description.split(/(?<=\.)\s/)[0]];
+    },
+  });
+  const endpointTables = referenceTables(routes.filter((r) => r.doc), {
+    sections: ENDPOINT_SECTIONS, key: (r) => r.handler, fallback: 'Other endpoints',
+    columns: ['Method', 'Path', 'Who', 'What'],
+    cells: (r) => [r.method, `\`${r.label}\``, r.who, r.doc],
+  });
   return `# Docs
 
 [HTML Server v${VERSION}](${RELEASE_URL}) hosts, versions, searches and links HTML pages and Markdown notes.
@@ -1513,9 +1577,10 @@ changelog and every release: [${REPO_URL.replace('https://', '')}](${REPO_URL}).
 
 ## Browser
 
-Press **Upload** on your server's home page, or drop files on it. HTML, Markdown and notebooks become pages (a file you
-already have gets a new version); images and PDFs become assets that notes embed by name. Paste your token the first
-time; the browser keeps it for this site. It sends the same requests as \`html-server put\` and \`PUT /api/assets/<name>\`.
+On **Artifacts**, press **Upload** or drop files onto the page. Upload HTML, Markdown or a notebook to publish an
+artifact. Upload the same file again to add a version. Images and PDFs become assets that notes embed by name.
+Paste your token the first time. The browser keeps it for this site and sends the same requests as
+\`html-server put\` and \`PUT /api/assets/<name>\`.
 
 Choose **Publish a folder** inside Upload for a static site with a root index.html. Each publish keeps a complete version of the site and its files. On a public page, **Copy embed** copies an iframe that follows the latest version or stays fixed at the version you choose.
 
@@ -1554,9 +1619,9 @@ Other apps take the same command in their MCP settings:
 team defaults to team visibility. Other new pages are private. With no named team, \`public: false\`
 keeps a new page owner-private in a team folder.
 
-| Tool | Name | What it does |
-| --- | --- | --- |
-${toolRows}
+### Tools
+
+${toolTables}
 
 ## HTTP API
 
@@ -1616,7 +1681,7 @@ curl -X DELETE -H "$H" "$A/api/artifacts/trip-plan.html?purge=1"
   pages made from it keep the version they were made with until sent with \`"type_version": "latest"\`.
 - **Duplicate** a page you can read into a private page of your own (\`POST /api/artifacts/<name>/duplicate\`, \`html-server cp\`,
   \`duplicate_page\`): v1 is its latest version; history, comments and views stay with the original.
-- **Gallery:** a page's \`<meta name="description">\` and \`<meta name="category">\` become its card text and
+- **Artifacts** uses a page's \`<meta name="description">\` and \`<meta name="category">\` for its card text and
   category on [the home page](/).
 - **Editing:** by default only a page's owner adds versions. On a server with open editing
   (\`html-server config editing open\`), anyone signed in can add or restore versions of public pages; a page given
@@ -1631,9 +1696,7 @@ curl -X DELETE -H "$H" "$A/api/artifacts/trip-plan.html?purge=1"
 
 ### Endpoints
 
-| Method | Path | Who | What |
-| --- | --- | --- | --- |
-${rows}
+${endpointTables}
 `;
 }
 
@@ -1643,7 +1706,7 @@ ${rows}
  */
 export function markdownPage({ title, md, active, sourceUrl, explorer }) {
   const html = renderMarkdown(md, { title });
-  const toc = [...html.matchAll(/<h([23]) id="([^"]+)">([\s\S]*?)<\/h\1>/g)]
+  const toc = [...html.matchAll(/<h([234]) id="([^"]+)">([\s\S]*?)<\/h\1>/g)]
     .map(([, d, id, inner]) => `<li class="d${d}"><a href="#${esc(id)}">${inner.replace(/<[^>]+>/g, '')}</a></li>`);
   return shell(`${title} · HTML Server`, `${siteNav(active, { explorer })}<main id="main-content" class="center note doc">
 <h1 class="article-title">${esc(title)}</h1>
@@ -1651,5 +1714,5 @@ export function markdownPage({ title, md, active, sourceUrl, explorer }) {
 <p class="page-actions">${copyButton()}</p>
 <article class="content">${html}</article></main>
 <aside class="sidebar right" aria-label="On this page">${toc.length > 1 ? `<details class="toc" open><summary><h2>Table of Contents</h2>${ICONS.chevron}</summary><ul>${toc.join('')}</ul></details>` : ''}</aside>
-${sourceData(md)}${inlined().copy}`);
+${sourceData(md)}${inlined().copy}${tableScript(html)}`);
 }
