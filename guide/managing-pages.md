@@ -42,6 +42,30 @@ and discussions. `upload_asset` takes a file name and standard base64 bytes, so 
 MCP server does not need access to the client's filesystem. MCP results are already
 structured; no JSON flag is needed.
 
+## Limited links
+
+A page's share link (`/v/<id>`) works until it is rotated. A **limited link** is a separate
+link that ends by itself. Make one from the page menu (**Limited links…**) or the review
+page, from the terminal, or over MCP (`create_share_link`):
+
+```sh
+html-server share trip-plan.html --expires 7d --views 20 --password "boarding" --for "Sam"
+html-server share trip-plan.html --links          # what's out, with views used
+html-server share --revoke 12
+```
+
+Give at least one limit: `--expires` (`30m`, `12h`, `7d`, at most 365 days), `--views`
+(opens in a browser; crawlers and previews don't count), or `--password` (asked on a small
+page; ten tries a minute). `--pin VERSION` keeps the link on one version. `--for` is a note
+for you. Only the page's owner makes and revokes them, up to 50 a page. An expired, used-up
+or revoked link answers **410 Gone**. Rotating the page's share link, or making the page
+private, ends its limited links too. Over HTTP: `POST /api/artifacts/<name>/links`
+(`{"expires_in": "7d", "max_views": 20, "password": "...", "version": 3, "note": "..."}`),
+`GET` the same to list, `DELETE /api/links/<id>` to revoke.
+
+A published folder's files are addressed by the page's own share link, so a browser that
+already loaded them can keep loading those exact files after its limited link ends.
+
 ## Change page visibility
 
 Make an existing private page public without uploading it again:

@@ -64,6 +64,11 @@ Use a running server:
                                         download exact source; output files must not already exist
   trash ls | trash restore NAME        list your trash or recover a page without adding a version
   share NAME [--rotate]                 retrieve a share link; --rotate revokes the old one (owner only)
+  share NAME --expires 7d [--views N] [--password TEXT] [--pin VERSION] [--for WHOM]
+                                        make a limited link: one that stops working after a time (30m, 12h, 7d) or so many views,
+                                        asks a password, or shows one version only
+  share NAME --links | share --revoke ID
+                                        list a page's limited links, or end one
   assets ls | assets put FILE [--name NAME] | assets rm NAME
                                         manage uploaded images and PDFs (rm deletes permanently)
   comments open [NAME] | comments ls NAME | comments resolve ID | comments reopen ID
@@ -93,6 +98,9 @@ Use a running server:
   categories [add NAME [DESCRIPTION] | rm NAME | set PAGE [CATEGORY]]
                                         the site's own categories: list them, change the list (admin), or put a page in one
                                         (put takes --category NAME)
+  webhooks [ls] | webhooks add URL [--events LIST] [--all-pages] [--format json|slack|discord|text] [--secret TEXT]
+  webhooks test ID | webhooks rm ID     tell Slack, Discord, ntfy or any address when a page is published, commented on,
+                                        or opened by a limited link (admin). Public pages only, unless --all-pages
   import DIR [--private | --team NAME [--team-only]]
                                         upload every .html file in DIR (re-runnable: unchanged files are skipped;
                                         --private and --team apply to the pages it creates)

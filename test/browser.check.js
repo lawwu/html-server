@@ -159,13 +159,13 @@ test('the page bar: a guest reads, an admin owner features, comments, duplicates
   await page.locator('#save').click();
   await page.locator('#who', { hasText: 'Signed in as browser-owner' }).waitFor();
   await page.locator('#body').fill('Tighten the intro');
-  await page.locator('#new button').click();
+  await page.locator('#new button:not([type])').click();
   await page.locator('#list .c', { hasText: 'Tighten the intro' }).waitFor();
   assert.equal(await page.locator('#page-comments-btn span').textContent(), 'Comments (1)');
   assert.equal(store.comments('barred.html', null, 2).length, 1);
   await button.click();
   await menu.getByRole('menuitem', { name: 'Feature' }).waitFor();
-  assert.deepEqual(await items(), ['Copy link', 'Download', 'Open in site', 'Page alone', 'History', 'How it was made', 'Make it my own', 'Pin for me', 'Feature', 'Rename or move…', 'Duplicate…', 'Move to trash']);
+  assert.deepEqual(await items(), ['Copy link', 'Limited links…', 'Download', 'Open in site', 'Page alone', 'History', 'How it was made', 'Make it my own', 'Pin for me', 'Feature', 'Rename or move…', 'Duplicate…', 'Move to trash']);
   if (process.env.BAR_SHOTS) await page.screenshot({ path: join(process.env.BAR_SHOTS, 'bar-owner.png') });
   await new AxeBuilder({ page }).include('header.page-bar').include('#page-comments').analyze().then((r) => assert.deepEqual(r.violations.map((v) => v.id), []));
   await menu.getByRole('menuitem', { name: 'Feature' }).click();
@@ -1082,7 +1082,7 @@ test('review submits a comment once and restores editing after it finishes', asy
   const held = new Promise((r) => { release = r; });
   await page.route('**/api/artifacts/versions.md/comments', async (route) => { await held; await route.continue(); });
   await page.locator('#body').fill('Only once');
-  await page.locator('#new button').click();
+  await page.locator('#new button:not([type])').click();
   assert.equal(await page.locator('#body').isDisabled(), true);
   await page.locator('#new').evaluate((form) => form.dispatchEvent(new SubmitEvent('submit', { cancelable: true })));
   release();
@@ -2173,4 +2173,152 @@ test('a heart count agrees with its pressed state when a cached card comes back'
   await card.locator('button.heart').click();
   await card.locator('button[aria-pressed=false]').waitFor();
   assert.equal(store.describe(name).hearts, 0);
+});
+
+test('comments on particular words: a selection is quoted, the page marks it, and each leads to the other', async () => {
+  const owner = store.userForToken(token).id;
+  store.putVersion(owner, 'quoted.html', Buffer.from('<title>Quoted</title><h1>Plan</h1><p id="a">We leave on Friday morning.</p><p id="b">We leave on <b>Saturday</b> night instead.</p>'));
+  // One from an agent, by its words alone, with what follows them to tell the second "We leave on" from the first.
+  store.addComment(owner, 'quoted.html', 'Which Saturday?', undefined, undefined, { quote: 'We leave on', suffix: ' Saturday' });
+  await page.goto(base + '/docs');
+  await page.evaluate((t) => localStorage.setItem('artifact_token', t), token);
+  await page.goto(base + '/pages/quoted.html?bar=1');
+  const frame = page.frameLocator('.page-frame');
+  await frame.locator('#a').waitFor();
+  const inner = () => page.frames().find((f) => f.url().includes('embed=bar'));
+  const marked = () => inner().evaluate(() => [...(CSS.highlights.get('html-server-quote') ?? [])].map((r) => [r.toString(), r.startContainer.parentElement.id]));
+  await assert.doesNotReject(page.waitForFunction(() => document.querySelector('#page-comments-btn span').textContent === 'Comments (1)'));
+  await inner().waitForFunction(() => CSS.highlights.get('html-server-quote')?.size === 1);
+  assert.deepEqual(await marked(), [['We leave on', 'b']]); // the second one, by its suffix
+
+  // Select words in the page: the form quotes them, and the comment keeps them.
+  await page.click('#page-comments-btn');
+  await inner().evaluate(() => {
+    const text = document.querySelector('#a').firstChild, range = document.createRange();
+    range.setStart(text, text.nodeValue.indexOf('Friday')); range.setEnd(text, text.nodeValue.indexOf('Friday') + 'Friday morning'.length);
+    getSelection().removeAllRanges(); getSelection().addRange(range);
+  });
+  await page.locator('#quoting:not([hidden]) q', { hasText: 'Friday morning' }).waitFor();
+  for (const scheme of ['light', 'dark']) {
+    await page.emulateMedia({ colorScheme: scheme });
+    const axe = await new AxeBuilder({ page }).include('#page-comments').analyze();
+    assert.deepEqual(axe.violations.map((v) => `${scheme}: ${v.id} ${v.nodes.map((n) => n.html.slice(0, 120)).join(' | ')}`), []);
+  }
+  await page.fill('#body', 'Too early');
+  await page.click('#new button:not([type])');
+  const card = page.locator('#list .c', { hasText: 'Too early' });
+  await card.locator('.quote q', { hasText: 'Friday morning' }).waitFor();
+  assert.equal(await page.locator('#quoting').isHidden(), true);
+  const saved = store.comments('quoted.html', owner).find((c) => c.body === 'Too early');
+  assert.deepEqual(saved.anchor, { quote: 'Friday morning', prefix: 'PlanWe leave on ', suffix: '.We leave on Saturday night inst' });
+  await inner().waitForFunction(() => CSS.highlights.get('html-server-quote')?.size === 2);
+
+  // The card shows its words on the page; the words on the page lead back to the card.
+  await card.locator('.quote').click();
+  await inner().waitForFunction(() => [...(CSS.highlights.get('html-server-quote-shown') ?? [])][0]?.toString() === 'Friday morning');
+  await page.click('#page-comments-btn'); // closed
+  assert.equal(await page.locator('#page-comments').isHidden(), true);
+  await frame.locator('#b').click({ position: { x: 20, y: 8 } }); // on "We leave on"
+  await page.locator('#page-comments:not([hidden])').waitFor();
+  assert.match(await page.evaluate(() => document.activeElement.textContent), /Which Saturday\?/);
+
+  // A reply quotes nothing, a resolved comment is no longer marked, and words a later version dropped are said to be gone.
+  await page.locator('#list .c', { hasText: 'Which Saturday?' }).locator('[data-resolve]').click();
+  await inner().waitForFunction(() => CSS.highlights.get('html-server-quote')?.size === 1);
+  store.putVersion(owner, 'quoted.html', Buffer.from('<title>Quoted</title><p>We leave on Sunday.</p>'));
+  store.addComment(owner, 'quoted.html', 'Still Friday?', undefined, undefined, 'Friday morning');
+  await page.goto(base + '/pages/quoted.html?bar=1#comments');
+  await page.reload(); // the address differs only by its fragment
+  await page.locator('#list .quote.gone', { hasText: 'Friday morning' }).waitFor();
+});
+
+test('limited links: the owner makes one on the review page or in the page bar, copies it, and revokes it; it asks its password', async () => {
+  const owner = store.userForToken(token).id;
+  store.putVersion(owner, 'handout.html', Buffer.from('<title>Handout</title><p>For Sam only</p>'), { visibility: 'private' });
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.goto(base + '/docs');
+  await page.evaluate((t) => localStorage.setItem('artifact_token', t), token);
+  // A private page has no bar in a tab that sends no token: its owner reviews it, signed in by this browser's saved token.
+  await page.goto(base + '/review/handout.html');
+  await page.locator('#share-links:not([hidden])').click();
+  const dialog = page.locator('dialog.link-dialog[open]');
+  await dialog.locator('.link-list', { hasText: 'None yet.' }).waitFor();
+  for (const scheme of ['light', 'dark']) {
+    await page.emulateMedia({ colorScheme: scheme });
+    const axe = await new AxeBuilder({ page }).include('dialog.link-dialog').analyze();
+    assert.deepEqual(axe.violations.map((v) => `${scheme}: ${v.id} ${v.nodes.map((n) => n.html.slice(0, 100)).join(' | ')}`), []);
+  }
+  // No limit at all is the page's own share link, not one of these.
+  await dialog.locator('select[name="expires"]').selectOption('');
+  await dialog.locator('button[type="submit"]').click();
+  await dialog.locator('.move-error', { hasText: 'Choose a limit' }).waitFor();
+  await dialog.locator('select[name="expires"]').selectOption('1d');
+  await dialog.locator('input[name="password"]').fill('for sam');
+  await dialog.locator('input[name="views"]').fill('3');
+  await dialog.locator('button[type="submit"]').click();
+  await dialog.locator('.link-made:not([hidden])').waitFor();
+  const url = await dialog.locator('input[name="made"]').inputValue();
+  assert.match(url, new RegExp(`^${base}/v/[\\w-]{24}$`));
+  await dialog.locator('.link-list li', { hasText: '0 of 3 views · password' }).waitFor();
+  await dialog.locator('[data-copy]').click();
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), url);
+
+  // Someone with the link, signed in nowhere: the password first, then the page.
+  const guest = await browser.newContext();
+  const tab = await guest.newPage();
+  const first = await tab.goto(url);
+  assert.equal(first.status(), 401);
+  await tab.locator('#link-password').fill('wrong');
+  await tab.locator('button[type="submit"]').click();
+  await tab.locator('.err', { hasText: 'That password is not right.' }).waitFor();
+  const axe = await new AxeBuilder({ page: tab }).analyze();
+  assert.deepEqual(axe.violations.map((v) => `${v.id} ${v.nodes.map((n) => n.html.slice(0, 100)).join(' | ')}`), []);
+  await tab.locator('#link-password').fill('for sam');
+  await tab.locator('button[type="submit"]').click();
+  await tab.locator('p', { hasText: 'For Sam only' }).waitFor();
+
+  // Revoked, it's gone from the list and opens nothing.
+  await dialog.locator('[data-revoke]').click();
+  await dialog.locator('.link-list', { hasText: 'None yet.' }).waitFor();
+  assert.equal((await tab.goto(url)).status(), 404);
+  await guest.close();
+  await dialog.locator('[data-cancel]').click();
+  await page.locator('dialog.link-dialog').waitFor({ state: 'detached' });
+
+  // A public page's bar has it in the menu, for its owner.
+  store.putVersion(owner, 'open-handout.html', Buffer.from('<title>Open handout</title><p>For all</p>'));
+  await page.goto(base + '/pages/open-handout.html?bar=1');
+  await page.locator('#page-menu-btn').click();
+  await page.locator('#page-menu [data-act="links"]:not([hidden])').click();
+  await page.locator('dialog.link-dialog[open] .link-list', { hasText: 'None yet.' }).waitFor();
+});
+
+test('who is reading: a page that asks only that learns the reader, and whether the page is theirs; it keeps no data', async () => {
+  const owner = store.userForToken(token).id;
+  const reader = store.createUser('reader-two');
+  store.putVersion(owner, 'whoami.html', Buffer.from(`<!doctype html><title>Who am I</title><meta name="html-server-viewer">
+<p id="who">asking</p><p id="data"></p>
+<script>
+document.getElementById('data').textContent = String(window.htmlServer.data.available);
+window.htmlServer.viewer().then((v) => { document.getElementById('who').textContent = JSON.stringify(v); });
+</script>`));
+  const who = page.frameLocator('.page-frame').locator('#who');
+  const answer = async () => { await who.filter({ hasNotText: 'asking' }).waitFor(); return JSON.parse(await who.textContent()); };
+  await page.goto(base + '/pages/whoami.html');
+  await page.evaluate(() => localStorage.removeItem('artifact_token'));
+  await page.reload();
+  assert.equal(await answer(), null);
+  assert.equal(await page.frameLocator('.page-frame').locator('#data').textContent(), 'false');
+  await page.evaluate((t) => localStorage.setItem('artifact_token', t), reader);
+  await page.reload();
+  assert.deepEqual(await answer(), { name: 'reader-two', owner: false, editor: false });
+  await page.evaluate((t) => localStorage.setItem('artifact_token', t), token);
+  await page.reload();
+  assert.deepEqual(await answer(), { name: 'browser-owner', owner: true, editor: true });
+  // The page can't keep data by asking only who reads it.
+  const frame = page.frames().find((f) => f.url().includes('whoami.html') && f.url().includes('embed='));
+  await assert.rejects(frame.evaluate(() => window.htmlServer.data.set('x', 1)), /keeps no data/);
+  // Alone there is nobody to ask.
+  await page.goto(base + '/pages/whoami.html?raw=1');
+  await page.locator('#who', { hasText: 'null' }).waitFor();
 });

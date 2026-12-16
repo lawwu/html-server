@@ -131,7 +131,7 @@ export const DEFAULT_EDITING = 'owner';
 // gallery never publishes anyone's address. Signed-in users see them in full.
 export const MASK_EMAILS_FOR_ANONYMOUS = true;
 // Top-level paths the server itself uses, so no page may take these names.
-export const RESERVED_SLUGS = new Set(['api', 'v', 'review', 'pages', 'history', 'gallery', 'graph', 'stats', 'random', 'assets', 'docs', 'about', 'account', 'healthz', 'favicon.ico', 'robots.txt']);
+export const RESERVED_SLUGS = new Set(['api', 'v', 'review', 'pages', 'history', 'gallery', 'graph', 'stats', 'random', 'assets', 'docs', 'about', 'account', 'healthz', 'favicon.ico', 'robots.txt', 'llms.txt']);
 
 // How lists of pages can be sorted (?sort=, ls --sort), with their labels on the home
 // page. Featured pages stay on top whichever is chosen. Searches sort by relevance
@@ -336,6 +336,12 @@ export function setUploadLimits({ body, asset }) {
 export const MAX_INLINE_BYTES = 3 * 1024 * 1024;
 
 export const MAX_COMMENT_CHARS = 10_000;
+/** A comment may quote this much of the page, with this much of the text on either side to place it. */
+export const COMMENT_QUOTE_MAX = 1000;
+/** A limited link (/v/<token> that expires, counts its views or asks a password) lasts at most this long; a page has at most this many. */
+export const SHARE_LINK_MAX_DAYS = 365;
+export const SHARE_LINKS_PER_PAGE = 50;
+export const COMMENT_ANCHOR_CONTEXT = 64;
 // Page data (what a page keeps of what its readers do): a value at most this big as JSON,
 // this many keys of everyone's and of each reader's, and this much in all, per page.
 export const MAX_DATA_VALUE_BYTES = 64 * 1024;

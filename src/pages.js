@@ -820,6 +820,7 @@ export function barPage({ page, n, query = new URLSearchParams(), data = false, 
 <ul id="page-menu" role="menu" hidden>
 <li role="none" class="meta">Edited ${esc(whenAgo(page.updated_at))} · v${n}${old ? ` of ${page.latest_version}` : ''}</li>
 ${item('data-act="share"', 'Copy link')}
+${item('data-act="links" hidden', 'Limited links…')}
 ${item(`href="/api/artifacts/${S}/versions/${n}?download=1" download`, 'Download')}
 ${item(`href="/pages/${S}?${v}frame=1"`, 'Open in site')}
 ${item(`href="/pages/${S}?${v}raw=1"`, 'Page alone')}
@@ -858,7 +859,7 @@ ${madeFacts(made)}
 <details id="signin"><summary>Sign in to comment</summary>
 <p class="meta">Paste your token (ask the admin for one). It is saved in this browser only.</p>
 <input id="tok" type="password" autocomplete="off" aria-label="Token"> <p><button type="button" id="save">Save</button></p></details>
-<form id="new"><textarea id="body" placeholder="Comment on this version" aria-label="Comment"></textarea>
+<form id="new"><p id="quoting" class="quoting" hidden><span>About</span> <q id="quote-text"></q> <button type="button" id="quote-clear" aria-label="Don't quote the page">×</button></p><textarea id="body" placeholder="Comment on this version, or select words on the page first" aria-label="Comment"></textarea>
 <p><button>Post</button> <span id="err" class="err" role="status"></span></p></form>
 <div id="list"></div></aside></main>
 ${BAR_SCRIPT}${inlined().search}${inlined().copy}<script src="/_static/session.js" type="module"></script><script src="/_static/page-bar.js" type="module"></script><script src="/_static/heart.js" type="module"></script>${data ? '<script src="/_static/data-bridge.js" type="module"></script>' : ''}</body></html>`;
@@ -997,6 +998,7 @@ export function reviewPage(slug) {
   return shell('Review', `${topBar(null, { sidebar: false })}<main><div class="bar"><h1><span id="title"></span></h1>
 <select id="ver" aria-label="Version"></select>
 <button id="move-page" hidden>Move…</button>
+<button id="share-links" hidden>Limited links…</button>
 <button id="changes">Show changes</button><button id="restore" hidden>Make this version current</button>
 <a id="open" target="_blank" rel="noopener">Open page</a> <button id="hist" aria-expanded="false" aria-controls="history">History</button> <a id="jump" href="#comments">Comments</a></div>
 <div class="review"><div id="frame-slot"><iframe id="frame" title="Page"></iframe></div><section id="history" hidden></section><aside id="comments">
@@ -1004,7 +1006,7 @@ export function reviewPage(slug) {
 <details id="signin"><summary>Sign in to comment</summary>
 <p class="meta">Paste your token (ask the admin for one). It is saved in this browser only.</p>
 <input id="tok" type="password" autocomplete="off" aria-label="Sign-in token"> <p><button id="save">Save</button></p></details>
-<form id="new"><textarea id="body" placeholder="Comment on this version" aria-label="Comment"></textarea>
+<form id="new"><p id="quoting" class="quoting" hidden><span>About</span> <q id="quote-text"></q> <button type="button" id="quote-clear" aria-label="Don't quote the page">×</button></p><textarea id="body" placeholder="Comment on this version, or select words on the page first" aria-label="Comment"></textarea>
 <p><button>Post</button> <span id="err" class="err" role="status"></span></p></form>
 <button id="show-feedback" aria-controls="feedback" aria-expanded="false" disabled>Copy open feedback</button>
 <section id="feedback" aria-label="Open feedback" hidden>
@@ -1207,6 +1209,13 @@ ${users ? `<h2>Users</h2><table class="users"><thead><tr><th>Name</th><th>Role</
 /** Something stopped a claim (the wrong GitHub account, a sign-in from another browser): what, and what to do. */
 export function claimProblemPage(title, text) {
   return shell('Your token · HTML Server', `${topBar(null, { sidebar: false })}<main class="wrap claim"><h1>${esc(title)}</h1><p>${esc(text)}</p></main>`, { frame: false });
+}
+
+/** What a limited link (/v/<token>) shows in place of its page: that it ran out, or a form for its password. */
+export function sharedLinkPage({ title, text, password = false, error = '' }) {
+  return shell(`${title} · HTML Server`, `${topBar(null, { sidebar: false })}<main class="wrap claim"><h1>${esc(title)}</h1><p>${esc(text)}</p>
+${password ? `<form method="post" class="link-password"><label for="link-password">Password</label> <input id="link-password" name="password" type="password" required autofocus autocomplete="off">
+<button type="submit" class="primary">Open the page</button>${error ? ` <span class="err" role="alert">${esc(error)}</span>` : ''}</form>` : ''}</main>`, { frame: false });
 }
 
 /** The token, shown this once (POST /api/claim/CODE), with how to use it. */

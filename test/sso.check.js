@@ -161,7 +161,7 @@ test('SSO in Chromium: stale tokens never interfere with commenting, even withou
   assert.equal(await page.evaluate(() => localStorage.getItem('artifact_token')), null); // forgotten: the session is the sign-in
   // Commenting, replying and resolving with no token at all.
   await page.locator('#body').fill('Looks good to me');
-  await page.locator('#new button').click(); // was "Sign in to comment."
+  await page.locator('#new button:not([type])').click(); // was "Sign in to comment."
   const comment = page.locator('#list .c', { hasText: 'Looks good to me' });
   await comment.waitFor();
   assert.equal(await comment.getByRole('button', { name: 'Reply' }).isVisible(), true);

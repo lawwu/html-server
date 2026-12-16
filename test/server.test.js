@@ -8,7 +8,9 @@ import { afterEach, beforeEach, test } from 'node:test';
 import { ACTIVE, PURGED, TRASHED } from '../src/lifecycle.js';
 import { accountPage } from '../src/pages.js';
 import { MAX_BODY_BYTES, MAX_PUBLISH_LINE_BYTES, SEARCH_RATE, setUploadLimits } from '../src/config.js';
-import { ROUTES, makeServer, searchLimiter, searchLog } from '../src/server.js';
+import { ROUTES, makeServer, searchLimiter, searchLog, webhooksFor } from '../src/server.js';
+import { createServer as createHttpServer } from 'node:http';
+import { createHmac } from 'node:crypto';
 import { SKILLS, SKILLS_REPO, examples } from '../src/examples.js';
 import { normalizeTag } from '../src/store.js';
 import { onPostgres, sqliteOnly, testDatabase } from './fixture.js';
@@ -2042,7 +2044,8 @@ test('responses: nosniff on text, Vary always, the site icon at favicon.ico, rob
   for (const path of ['/api/tags', '/pages/page.html', '/docs.md', '/_static/style.css']) {
     const [, , h] = await req('GET', path);
     assert.equal(h.get('x-content-type-options'), 'nosniff', path);
-    assert.equal(h.get('vary'), 'Accept-Encoding', path); // also when this response wasn't gzipped
+    // Also when this response wasn't gzipped; a page also comes as Markdown when asked (Accept).
+    assert.equal(h.get('vary'), path === '/pages/page.html' ? 'Accept-Encoding, Accept' : 'Accept-Encoding', path);
   }
   const [s, body, h] = await req('GET', '/robots.txt');
   assert.deepEqual([s, body, h.get('cache-control')], [404, { error: 'not found' }, 'public, max-age=86400']);
@@ -3445,4 +3448,239 @@ test('access logs include status and duration while actual server failures reach
   assert.match(access[2], /^GET \/v\/… 404 \d+ms$/);
   assert.match(access[3], /^GET \/api\/artifacts\/status\.html 500 \d+ms$/);
   assert.doesNotMatch(access.join('\n'), /hidden-link|hidden-query/);
+});
+
+test('comments on particular words: a quote is kept with the comment, shown to readers and to the page\'s owner', async () => {
+  const reader = store.createUser('quote-reader');
+  await put('quoted.html', '<title>Quoted</title><p>We leave on Friday morning.</p>');
+  const post = (body, token = reader) => req('POST', '/api/artifacts/quoted.html/comments', { token, body: JSON.stringify(body) });
+
+  let [s, c] = await post({ body: 'Too early', quote: 'Friday morning' });
+  assert.deepEqual([s, c.anchor], [201, { quote: 'Friday morning', prefix: '', suffix: '' }]);
+  [s, c] = await post({ body: 'Which one?', anchor: { quote: 'We leave', prefix: '', suffix: ' on Friday' } });
+  assert.deepEqual([s, c.anchor], [201, { quote: 'We leave', prefix: '', suffix: ' on Friday' }]);
+  const whole = (await post({ body: 'Nice page' }))[1];
+  assert.equal('anchor' in whole, false);
+
+  // What isn't a quote is refused; a reply has none of its own.
+  for (const bad of [{ quote: '   ' }, { quote: 'x'.repeat(1001) }, { quote: 7 }, { anchor: { quote: 'ok', prefix: 'p'.repeat(65) } }, { anchor: { quote: 'ok', suffix: 3 } }]) {
+    assert.equal((await post({ body: 'no', ...bad }))[0], 400, JSON.stringify(bad).slice(0, 60));
+  }
+  assert.deepEqual((await post({ body: 'reply', parent: c.id, quote: 'We' })).slice(0, 2), [400, { error: 'a reply has no quote of its own: it answers the comment it is under' }]);
+
+  const [, all] = await req('GET', '/api/artifacts/quoted.html/comments');
+  assert.deepEqual(all.map((x) => [x.body, x.anchor?.quote]), [['Too early', 'Friday morning'], ['Which one?', 'We leave'], ['Nice page', undefined]]);
+  const [, waiting] = await req('GET', '/api/comments', { token: admin });
+  assert.deepEqual(waiting.comments.map((x) => [x.body, x.quote]), [['Nice page', undefined], ['Which one?', 'We leave'], ['Too early', 'Friday morning']]);
+
+  // The page in the bar's frame carries the script that reports selections and marks quotes; alone, it doesn't.
+  assert.match((await req('GET', '/pages/quoted.html?embed=bar'))[1], /html-server-quote/);
+  assert.doesNotMatch((await req('GET', '/pages/quoted.html?raw=1'))[1], /html-server-quote/);
+  const bar = await (await fetch(`${base}/pages/quoted.html?bar=1`, { headers: { 'sec-fetch-dest': 'document', 'user-agent': BROWSER } })).text();
+  assert.match(bar, /<p id="quoting" class="quoting" hidden>/);
+});
+
+test('limited links: they expire, count their views, ask a password, stay on a version, and are revoked', async () => {
+  const other = store.createUser('link-other');
+  await req('PUT', '/api/artifacts/secret.html?visibility=private', { token: admin, body: '<title>Secret</title><p>first draft</p>' });
+  await req('PUT', '/api/artifacts/secret.html?visibility=private', { token: admin, body: '<title>Secret</title><p>second draft</p>' });
+  const make = (body, token = admin) => req('POST', '/api/artifacts/secret.html/links', { token, body: JSON.stringify(body) });
+  const open = (link, opts = {}) => fetch(link.url + (opts.query ?? ''), { headers: { 'user-agent': opts.ua ?? BROWSER, accept: opts.accept ?? 'text/html' }, ...(opts.password != null ? { method: 'POST', body: new URLSearchParams({ password: opts.password }) } : {}) });
+
+  // Only the owner makes them, and each needs a limit.
+  assert.equal((await make({ expires_in: '1d' }, other))[0], 404);
+  assert.equal((await make({ expires_in: '1d' }, null))[0], 401);
+  assert.deepEqual((await make({}))[0], 400);
+  for (const bad of [{ expires_in: 5 }, { expires_in: '400d' }, { expires_in: 'soon' }, { max_views: 0 }, { max_views: 1.5 }, { password: 'abc' }, { version: 9 }]) {
+    assert.ok([400, 404].includes((await make(bad))[0]), JSON.stringify(bad));
+  }
+
+  // Views are counted, and the link stops at its limit. A link preview is refused and uses none.
+  let [s, twice] = await make({ max_views: 2, note: 'for Sam' });
+  assert.deepEqual([s, twice.max_views, twice.views, twice.has_password, twice.active, twice.note], [201, 2, 0, false, true, 'for Sam']);
+  assert.match(twice.url, new RegExp(`^${base}/v/[\\w-]{24}$`));
+  assert.equal((await open(twice, { ua: 'Slackbot-LinkExpanding 1.0 (+https://api.slack.com/robots)' })).status, 403);
+  assert.equal((await fetch(twice.url, { method: 'HEAD', headers: { 'user-agent': BROWSER } })).status, 200); // not a view
+  for (const want of ['second draft', 'second draft']) assert.match(await (await open(twice)).text(), new RegExp(want));
+  const gone = await open(twice);
+  assert.equal(gone.status, 410);
+  assert.match(await gone.text(), /<h1>This link no longer works<\/h1><p>This link has been opened as many times as it allows\./);
+  assert.deepEqual((await req('GET', twice.url.slice(base.length)))[1], { error: 'this link has been opened as many times as it allows' }); // not a browser: JSON
+
+  // A password is asked first, in a form; a wrong one says so; tries are limited.
+  const [, locked] = await make({ password: 'open sesame', version: 1 });
+  assert.deepEqual([locked.has_password, locked.version, 'password' in locked], [true, 1, false]);
+  let r = await open(locked);
+  assert.equal(r.status, 401);
+  assert.match(await r.text(), /<form method="post" class="link-password">/);
+  r = await open(locked, { password: 'guess' });
+  assert.deepEqual([r.status, /That password is not right\./.test(await r.text())], [401, true]);
+  r = await open(locked, { password: 'open sesame' });
+  assert.equal(r.status, 200);
+  assert.match(await r.text(), /first draft/); // its version, whatever ?v= says
+  assert.match(await (await open(locked, { password: 'open sesame', query: '?v=2' })).text(), /first draft/);
+  for (let i = 0; i < 8; i++) await open(locked, { password: 'guess' });
+  assert.equal((await open(locked, { password: 'open sesame' })).status, 429);
+
+  // Expiry.
+  const [, brief] = await make({ expires_in: 60 });
+  assert.equal((await open(brief)).status, 200);
+  store.run('UPDATE share_links SET expires_at = ? WHERE id = ?', Date.now() / 1000 - 1, brief.id);
+  assert.equal((await open(brief)).status, 410);
+
+  // The owner's list says what ran out; nobody else reads it. Revoking ends a link; rotating the share link ends them all.
+  const [, list] = await req('GET', '/api/artifacts/secret.html/links', { token: admin });
+  assert.deepEqual(list.map((l) => [l.id, l.active, l.views]), [[brief.id, false, 1], [locked.id, true, 2], [twice.id, false, 2]]);
+  assert.equal((await req('GET', '/api/artifacts/secret.html/links', { token: other }))[0], 404);
+  assert.equal((await req('DELETE', `/api/links/${locked.id}`, { token: other }))[0], 404);
+  assert.deepEqual((await req('DELETE', `/api/links/${locked.id}`, { token: admin }))[1], { revoked: locked.id, page: 'secret.html' });
+  assert.equal((await open(locked)).status, 404);
+  const [, kept] = await make({ expires_in: '7d' });
+  await req('POST', '/api/artifacts/secret.html/share', { token: admin });
+  assert.equal((await open(kept)).status, 404);
+  assert.deepEqual((await req('GET', '/api/artifacts/secret.html/links', { token: admin }))[1], []);
+});
+
+test('limited links: a private page\'s files load by the link that opened it, never by the page\'s own share link', async () => {
+  await req('PUT', '/api/assets/chart.png', { token: admin, body: PNG });
+  const [, page] = await req('PUT', '/api/artifacts/with-file.html?visibility=private', { token: admin, body: '<title>With a file</title><img src="/assets/chart.png">' });
+  const [, link] = await req('POST', '/api/artifacts/with-file.html/links', { token: admin, body: JSON.stringify({ expires_in: '1h', password: 'pass word' }) });
+  const html = await (await fetch(link.url, { method: 'POST', body: new URLSearchParams({ password: 'pass word' }), headers: { 'user-agent': BROWSER } })).text();
+  const src = /<img src="(\/assets\/chart\.png\?from=[^"]+)">/.exec(html)?.[1];
+  assert.ok(src, html);
+  assert.equal(src.includes(page.share_url.split('/').pop()), false);
+  assert.equal((await req('GET', src, { raw: true }))[0], 200);
+  // The link alone, without the proof the page carried, opens no file; nor does the key once the link has expired.
+  assert.equal((await req('GET', `/assets/chart.png?from=${link.url.split('/').pop()}`, { raw: true }))[0], 404);
+  assert.equal((await req('GET', `${src}x`, { raw: true }))[0], 404);
+  store.run('UPDATE share_links SET expires_at = ? WHERE id = ?', Date.now() / 1000 - 1, link.id);
+  assert.equal((await req('GET', src, { raw: true }))[0], 404);
+});
+
+test('webhooks: an admin\'s addresses are told of publishing, comments and limited links, of public pages unless asked for all', async () => {
+  const writer = store.createUser('hook-writer');
+  const got = [];
+  const receiver = createHttpServer(async (q, r) => {
+    let body = '';
+    for await (const chunk of q) body += chunk;
+    got.push({ path: q.url, type: q.headers['content-type'], event: q.headers['x-html-server-event'], sig: q.headers['x-html-server-signature'], body });
+    r.writeHead(q.url === '/down' ? 500 : 200).end('ok');
+  });
+  await new Promise((r) => receiver.listen(0, '127.0.0.1', r));
+  const to = `http://127.0.0.1:${receiver.address().port}`;
+  const hooks = webhooksFor(store);
+  const add = (body, token = admin) => req('POST', '/api/webhooks', { token, body: JSON.stringify(body) });
+  const sent = async () => { await new Promise((r) => setTimeout(r, 5)); await hooks.settled(); return got.splice(0); };
+  try {
+    // Only an admin; only what is a webhook.
+    assert.equal((await add({ url: `${to}/x` }, writer))[0], 403);
+    assert.equal((await req('GET', '/api/webhooks', { token: writer }))[0], 403);
+    assert.equal((await req('GET', '/api/webhooks'))[0], 401);
+    for (const bad of [{}, { url: 'ftp://example.com/x' }, { url: 'https://user:pw@example.com/' }, { url: `${to}/x`, events: ['page.deleted'] }, { url: `${to}/x`, events: [] }, { url: `${to}/x`, scope: 'mine' }, { url: `${to}/x`, format: 'xml' }]) {
+      assert.equal((await add(bad))[0], 400, JSON.stringify(bad));
+    }
+    // The format follows the address for the services that take one line of text.
+    assert.equal((await add({ url: 'https://hooks.slack.com/services/T0/B0/x' }))[1].format, 'slack');
+    assert.equal((await add({ url: 'https://discord.com/api/webhooks/1/x' }))[1].format, 'discord');
+    assert.equal((await add({ url: 'https://ntfy.sh/my-topic' }))[1].format, 'text');
+    for (const h of (await req('GET', '/api/webhooks', { token: admin }))[1]) await req('DELETE', `/api/webhooks/${h.id}`, { token: admin });
+
+    let [s, pub] = await add({ url: `${to}/public`, secret: 'shh' });
+    assert.deepEqual([s, pub.events, pub.scope, pub.format, pub.signed, 'secret' in pub], [201, ['page.published', 'comment.added', 'link.opened'], 'public', 'json', true, false]);
+    const [, all] = await add({ url: `${to}/all`, scope: 'all', format: 'slack', events: ['page.published', 'link.opened'] });
+    const [, text] = await add({ url: `${to}/text`, format: 'text', events: ['comment.added'] });
+
+    // A public page published: both that hear of publishing are told, each in its format; the signature is of the body.
+    await put('hooked.html', '<title>Hooked</title><p>one two three</p>', writer, '?note=first+cut');
+    let seen = await sent();
+    assert.deepEqual(seen.map((m) => m.path).sort(), ['/all', '/public']);
+    const first = seen.find((m) => m.path === '/public'), event = JSON.parse(first.body);
+    assert.deepEqual([first.event, first.type, first.sig], ['page.published', 'application/json', `sha256=${createHmac('sha256', 'shh').update(first.body).digest('hex')}`]);
+    assert.deepEqual([event.event, event.page.name, event.page.title, event.page.url, event.page.visibility, event.version, event.by, event.created, event.note, event.url],
+      ['page.published', 'hooked.html', 'Hooked', `${base}/pages/hooked.html`, 'public', 1, 'hook-writer', true, 'first cut', `${base}/pages/hooked.html`]);
+    assert.equal(event.text, 'hook-writer published “Hooked”: first cut');
+    assert.deepEqual(JSON.parse(seen.find((m) => m.path === '/all').body), { text: `hook-writer published “Hooked”: first cut\n${base}/pages/hooked.html` });
+    await put('hooked.html', '<title>Hooked</title><p>one two three four</p>', writer);
+    assert.equal(JSON.parse((await sent()).find((m) => m.path === '/public').body).text, 'hook-writer published v2 of “Hooked”');
+
+    // A comment, with the words it is about, links to the thread.
+    const [, c] = await req('POST', '/api/artifacts/hooked.html/comments', { token: admin, body: JSON.stringify({ body: 'Why  three?', quote: 'two three' }) });
+    seen = await sent();
+    assert.deepEqual(seen.map((m) => [m.path, m.type]).sort(), [['/public', 'application/json'], ['/text', 'text/plain; charset=utf-8']]);
+    assert.equal(seen.find((m) => m.path === '/text').body, `admin commented on “Hooked” (“two three”): Why three?\n${base}/review/hooked.html?v=2#comment-${c.id}`);
+    assert.deepEqual(JSON.parse(seen.find((m) => m.path === '/public').body).comment, { id: c.id, body: 'Why  three?', reply_to: null, quote: 'two three' });
+
+    // A private page: only the webhook added for every page hears of it, and of its limited link being opened.
+    await req('PUT', '/api/artifacts/hidden-hook.html?visibility=private', { token: writer, body: '<title>Hidden</title>' });
+    assert.deepEqual((await sent()).map((m) => m.path), ['/all']);
+    await req('POST', '/api/artifacts/hidden-hook.html/comments', { token: writer, body: JSON.stringify({ body: 'note to self' }) });
+    assert.deepEqual(await sent(), []);
+    const [, link] = await req('POST', '/api/artifacts/hidden-hook.html/links', { token: writer, body: JSON.stringify({ max_views: 2, note: 'for Sam' }) });
+    await fetch(link.url, { headers: { 'user-agent': BROWSER } });
+    seen = await sent();
+    assert.deepEqual(seen.map((m) => [m.path, JSON.parse(m.body).text.split('\n')[0]]), [['/all', 'A limited link to “Hidden” (for Sam) was opened: 1 of 2 views']]);
+
+    // A publish that fails tells nobody; a webhook that is down fails nothing, and says so in the list and when tested.
+    assert.ok((await put('hooked.html', '<title>Hooked</title>', store.createUser('hook-stranger')))[0] >= 400);
+    assert.deepEqual(await sent(), []);
+    const [, down] = await add({ url: `${to}/down` });
+    assert.deepEqual((await req('POST', `/api/webhooks/${down.id}/test`, { token: admin }))[1].error, 'answered 500');
+    const [, ok] = await req('POST', `/api/webhooks/${pub.id}/test`, { token: admin });
+    assert.deepEqual([ok.status, ok.event, ok.error], [200, 'test', undefined]);
+    seen = await sent();
+    assert.match(JSON.parse(seen.find((m) => m.path === '/public').body).text, /^A test from HTML Server at http/);
+    assert.equal((await put('after-down.html', '<p>x</p>'))[0], 201);
+    await sent();
+    const [, list] = await req('GET', '/api/webhooks', { token: admin });
+    assert.deepEqual(list.map((h) => [new URL(h.url).pathname, h.last?.status, h.last?.error]), [['/public', 200, undefined], ['/all', 200, undefined], ['/text', 200, undefined], ['/down', 500, 'answered 500']]);
+
+    // Removed, it hears nothing more.
+    for (const h of [pub, all, text, down]) assert.equal((await req('DELETE', `/api/webhooks/${h.id}`, { token: admin }))[0], 200);
+    assert.equal((await req('DELETE', `/api/webhooks/${pub.id}`, { token: admin }))[0], 404);
+    await put('quiet.html', '<p>x</p>');
+    assert.deepEqual(await sent(), []);
+  } finally { await hooks.settled(); await new Promise((r) => receiver.close(r)); }
+});
+
+test('markdown form: a page as Markdown when asked, by format or Accept, for those who may read it; /llms.txt lists them', async () => {
+  const md = (path, headers = {}) => fetch(base + path, { headers: { 'user-agent': BROWSER, ...headers }, redirect: 'manual' });
+  await put('md-form.html', '<!doctype html><title>Trip &amp; plan</title><style>p{}</style><h1>Trip plan</h1><p>Go <b>north</b> on <a href="md-day.html">day 1</a>.<ul><li>tent<li>stove</ul><table><tr><th>Day<th>Where<tr><td>1<td>Oslo</table><script>var no = 1</script>', admin, '?note=x');
+  await put('md-note.md', '# A note\n\nWith [[md-form]] in it.\n');
+
+  // Asked for: the page's text, its links whole, with headers that say what it is.
+  let r = await md('/pages/md-form.html?format=md');
+  const page = await r.text();
+  assert.equal(r.status, 200);
+  assert.equal(r.headers.get('content-type'), 'text/markdown; charset=utf-8');
+  assert.equal(r.headers.get('x-html-server-version'), '1');
+  assert.equal(page, `# Trip plan\n\nGo **north** on [day 1](${base}/pages/md-day.html).\n\n- tent\n- stove\n\n| Day | Where |\n| --- | --- |\n| 1 | Oslo |\n`);
+  assert.equal(await (await md('/md-form.html', { accept: 'text/markdown, text/html;q=0.9' })).text(), page);
+  // A browser asking for HTML gets the page, and is told where its Markdown is.
+  r = await md('/pages/md-form.html?raw=1', { accept: 'text/html,application/xhtml+xml,*/*;q=0.8' });
+  assert.match(r.headers.get('content-type'), /^text\/html/);
+  assert.equal(r.headers.get('vary'), 'Accept-Encoding, Accept');
+  assert.equal(r.headers.get('link'), '</pages/md-form.html?format=md>; rel="alternate"; type="text/markdown"');
+  // A note is its own source; an old version is asked for as ever.
+  assert.equal(await (await md('/pages/md-note.md?format=md')).text(), '# A note\n\nWith [[md-form]] in it.\n');
+  await put('md-form.html', '<title>Trip plan</title><p>Second.');
+  assert.equal(await (await md('/pages/md-form.html?format=md')).text(), '# Trip plan\n\nSecond.\n');
+  assert.match(await (await md('/pages/md-form.html?format=md&v=1')).text(), /north/);
+
+  // Who may not read the page may not read its Markdown; its share link may.
+  const owner = store.createUser('md-owner');
+  const [, secret] = await req('PUT', '/api/artifacts/md-secret.html?visibility=private', { token: owner, body: '<title>Secret</title><p>shh</p>' });
+  assert.equal((await md('/pages/md-secret.html?format=md')).status, 404);
+  r = await md(`${secret.share_url}?format=md`);
+  assert.deepEqual([r.status, await r.text()], [200, '# Secret\n\nshh\n']);
+
+  // /llms.txt: what this reader may read, each as Markdown.
+  r = await md('/llms.txt');
+  const index = await r.text();
+  assert.equal(r.headers.get('content-type'), 'text/markdown; charset=utf-8');
+  assert.match(index, /^# HTML Server\n\n> /);
+  assert.ok(index.includes(`- [Trip plan](${base}/pages/md-form.html?format=md)`), index);
+  assert.ok(index.includes(`(${base}/docs.md)`));
+  assert.ok(!index.includes('md-secret'));
+  const [, mine] = await req('GET', '/llms.txt', { token: owner, raw: true });
+  assert.ok(String(mine).includes('md-secret.html?format=md'));
 });

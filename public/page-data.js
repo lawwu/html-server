@@ -12,12 +12,15 @@
 //   htmlServer.room.on('data', ({ scope, items }) => ...)     // page data as anyone writes it
 //   htmlServer.room.on('peers', (peers) => ...)               // who is here: [{ id, name, editor }]
 //   htmlServer.room.send({ x, y })                            // to everyone else here; relayed, never stored
+// htmlServer.viewer() (any of the three metas, or <meta name="html-server-viewer"> alone): who is reading, as { name, owner, editor }, or null.
 // htmlServer.data.available / room.available are false where there is nobody to ask (?raw=1,
 // a share link, an embed on another site): every call then rejects, and the page should say so.
 (() => {
   const script = document.currentScript;
   const available = script?.dataset.htmlServerData === '1' && parent !== window;
   const roomAvailable = available && script?.dataset.htmlServerRoom === '1';
+  // A page that asks only who is reading it (<meta name="html-server-viewer">) keeps no data.
+  const dataAvailable = available && script?.dataset.htmlServerOnly !== 'viewer';
   const waiting = new Map();
   // Ids are this load's own, so the bridge can tell a question asked twice from a new one.
   const load = Math.random().toString(36).slice(2);
@@ -63,6 +66,7 @@
     if (d.ok) resolve(d.result); else reject(Object.assign(new Error(d.error), { status: d.status }));
   }
   const ask = (op, args = {}) => new Promise((resolve, reject) => {
+    if (op !== 'viewer' && !dataAvailable) return reject(Object.assign(new Error('this page keeps no data: give it <meta name="html-server-data" content="">'), { status: 0 }));
     if (!available) return reject(Object.assign(new Error('page data is not available here: open the page on its server'), { status: 0 }));
     const id = `${load}:${next++}`, message = { htmlServer: 'data', id, op, ...args };
     const timer = setTimeout(() => { waiting.delete(id); reject(Object.assign(new Error('page data did not answer'), { status: 0 })); }, 15000);
@@ -77,7 +81,7 @@
   connectBridge();
   window.htmlServer = Object.freeze({
     data: Object.freeze({
-      available,
+      available: dataAvailable,
       get: (key, { scope } = {}) => ask('get', { key, scope }),
       list: ({ scope } = {}) => ask('list', { scope }),
       sharedSnapshot: () => ask('snapshot', { scope: 'shared' }),
@@ -106,7 +110,11 @@
       /** { id, name, editor } of this viewer in the room, once it has opened. */
       me: () => me,
     }),
-    /** { name } of the signed-in reader, or null. */
+    /**
+     * Who is reading the page: { name, owner, editor } of the signed-in reader (owner: it is
+     * theirs; editor: they may publish its next version), or null: not signed in, or nobody
+     * to ask (?raw=1, a share link, an embed on another site).
+     */
     viewer: () => (available ? ask('viewer') : Promise.resolve(null)),
   });
 })();

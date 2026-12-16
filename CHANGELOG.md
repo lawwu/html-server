@@ -8,6 +8,26 @@ couldn't be migrated would be a major version.
 
 ## Unreleased
 
+- **Comments on particular words.** Select words on a page under the page bar or on the
+  review page, and the comment is about them. The page marks the words of each open comment,
+  and each leads to the other. `quote` over HTTP and MCP. See
+  [History and review](guide/versions.md#history-and-review).
+- **Limited links.** A page's owner can hand out a link that ends: after a time, a number of
+  views, or behind a password, optionally kept on one version, and revoked at any time. From
+  the page menu, the review page, `html-server share NAME --expires 7d`, the API and MCP. See
+  [Limited links](guide/managing-pages.md#limited-links).
+- **Webhooks.** An admin can have the server tell Slack, Discord, ntfy or any address when a
+  page is published, commented on or opened by a limited link. Public pages only unless asked
+  for all; signed with a secret if given. `html-server webhooks add URL`. See
+  [Webhooks](guide/operations.md#webhooks).
+- **Pages as Markdown, and `/llms.txt`.** Any page answers `Accept: text/markdown` or
+  `?format=md` with its text as Markdown, for agents. `/llms.txt` lists the pages you may
+  read, each as Markdown. MCP `get_page` takes `markdown: true`. See
+  [Pages as Markdown for agents](guide/api.md#pages-as-markdown-for-agents).
+- **Who is reading.** `htmlServer.viewer()` now says whether the reader owns the page and may
+  edit it, and a page that wants only that asks with `<meta name="html-server-viewer">`. See
+  [Who is reading](guide/page-data.md#who-is-reading).
+
 ## 0.31.0 (2026-12-15)
 
 - **Only admins can feature or unfeature pages.** This includes pages you own.
