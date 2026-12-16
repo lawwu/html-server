@@ -8,6 +8,21 @@ couldn't be migrated would be a major version.
 
 ## Unreleased
 
+## 0.34.0 (2026-12-15)
+
+- **A landing page for published work.** Click the HTML Server logo to see rotating
+  previews of recent public uploads and the most visited public pages from the past
+  two weeks. You can pause each window or step through it. Previews leave visit
+  counts unchanged. New servers start with examples from the gallery.
+- **Upload from the browser or CLI.** Open **Upload** to choose files or copy
+  `html-server put index.html`. The command includes the destination folder when
+  you choose one. See [Browse and organize pages](guide/site.md#browse-and-organize-pages).
+- **A redesigned library and reader.** Filter, sort and switch between grid and list
+  views in one toolbar. On wide screens, review comments sit beside the selected
+  version. The new logo, typography and controls adapt to light and dark themes.
+- **A shorter account menu.** Open the person icon for **Stats** and **History and
+  your pages**. Individual page titles stay in the library and history.
+
 ## 0.33.0 (2026-12-15)
 
 - **Unique users and retention for admins.** `/stats` and `/api/stats/usage` count each
