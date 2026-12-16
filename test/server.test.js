@@ -859,16 +859,26 @@ test('search highlights matched words in titles and snippets, typos included', a
   assert.equal((await req('GET', '/api/artifacts'))[1][0].title_highlight, undefined); // not searching: no highlight fields
 });
 
-test('featured pages: pinned to the top by their owner or an admin, in pin order', async () => {
+test('featured pages: only admins can pin and unpin, including pages owned by others', async () => {
   const bob = (await req('POST', '/api/users', { body: '{"name":"bob"}', token: admin }))[1].token;
   await put('one.html', '<title>One</title>');
   await put('two.html', '<title>Two</title>');
   await put('bobs.html', '<title>Bob page</title>', bob);
   await put('three.html', '<title>Three</title>');
 
-  assert.equal((await req('POST', '/api/artifacts/one.html/pin', { token: bob }))[0], 403); // not his page
-  assert.equal((await req('POST', '/api/artifacts/bobs.html/pin', { token: bob }))[1].pinned, true); // his own
+  const pin = '/api/artifacts/bobs.html/pin';
+  for (const [token, canFeature, canMove] of [[undefined, false, false], [bob, false, true], [admin, true, false]]) {
+    const [, page] = await req('GET', '/api/artifacts/bobs.html?summary=1', { token });
+    assert.deepEqual([page.can_feature, page.can_move], [canFeature, canMove]);
+  }
+  assert.equal((await req('POST', pin))[0], 401);
+  assert.equal((await req('POST', pin, { token: bob }))[0], 403); // even the owner
+  assert.equal((await req('POST', '/api/artifacts/one.html/pin', { token: bob }))[0], 403);
+  assert.equal((await req('GET', '/api/artifacts/bobs.html'))[1].pinned, false);
+  assert.equal((await req('POST', pin, { token: admin }))[1].pinned, true);
   await req('POST', '/api/artifacts/one.html/pin', { token: admin }); // pinned second
+  assert.equal((await req('DELETE', pin))[0], 401);
+  assert.equal((await req('DELETE', pin, { token: bob }))[0], 403);
   const list = (await req('GET', '/api/artifacts'))[1];
   assert.deepEqual(slugs(list).slice(0, 2), ['bobs.html', 'one.html']); // pinned first, in pin order
   assert.deepEqual(list.slice(0, 3).map((a) => a.pinned), [true, true, false]);
@@ -879,8 +889,15 @@ test('featured pages: pinned to the top by their owner or an admin, in pin order
   assert.match(page, /<article class="card pinned" data-slug="one.html">/);
   assert.doesNotMatch((await req('GET', '/?q=three&fragment=1'))[1], /Featured/); // searching: one ranked list
 
-  await req('DELETE', '/api/artifacts/bobs.html/pin', { token: admin }); // admins can unpin anyone's
-  assert.deepEqual(slugs((await req('GET', '/api/artifacts'))[1])[0], 'one.html');
+  assert.equal((await req('DELETE', pin, { token: admin }))[1].pinned, false);
+  const after = (await req('GET', '/api/artifacts'))[1];
+  assert.deepEqual(slugs(after.filter((a) => a.pinned)), ['one.html']);
+  assert.deepEqual(after.find((a) => a.slug === 'bobs.html'), { ...list[0], pinned: false });
+
+  await put('private.html', '<title>Private</title>', bob, '?visibility=private');
+  for (const method of ['POST', 'DELETE']) {
+    assert.equal((await req(method, '/api/artifacts/private.html/pin', { token: admin }))[0], 404);
+  }
 });
 
 test('tags: categories become tags; tag many pages at once; filter by tag', async () => {

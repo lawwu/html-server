@@ -20,3 +20,4 @@ new_sqlite_classes = ["HtmlServer"]
 
 [observability]
 enabled = true
+redact_query_string = true # Keep OIDC codes and state out of the platform's request logs and traces.

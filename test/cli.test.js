@@ -416,12 +416,15 @@ test('backup: a checked, private snapshot, safe while the server is serving', { 
 
 test('pin, unpin, tag add/rm and tags from the CLI', async () => {
   const env = { HTML_SERVER_TOKEN: store.createUser('tagger') };
+  const admin = { HTML_SERVER_TOKEN: store.createUser('curator', true) };
   const page = join(dir, 'tagme.html');
   writeFileSync(page, '<title>Tag me</title>');
   await cli(['put', page], env);
   await cli(['put', page, 'x', '--name', 'tagme2.html'], env);
-  assert.match((await cli(['pin', 'tagme.html'], env)).out, /tagme\.html is featured/);
-  assert.match((await cli(['unpin', 'tagme.html'], env)).out, /no longer featured/);
+  assert.match((await cli(['pin', 'tagme.html'], env)).err, /admin only/);
+  assert.match((await cli(['pin', 'tagme.html'], admin)).out, /tagme\.html is featured/);
+  assert.match((await cli(['unpin', 'tagme.html'], env)).err, /admin only/);
+  assert.match((await cli(['unpin', 'tagme.html'], admin)).out, /no longer featured/);
   let r = await cli(['tag', 'add', 'Road Trips', 'tagme.html', 'tagme2.html', 'missing.html', 'tagme2'], env);
   assert.match(r.out, /tagme\.html +road-trips/);
   assert.match(r.out, /tagme2\.html +road-trips/);

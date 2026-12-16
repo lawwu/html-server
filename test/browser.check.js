@@ -132,7 +132,7 @@ test('a publish between wrapper and frame requests cannot change the revision be
   }
 });
 
-test('the page bar: a guest reads, the owner features, comments, duplicates and trashes; the page reaches none of it', async () => {
+test('the page bar: a guest reads, an admin owner features, comments, duplicates and trashes; the page reaches none of it', async () => {
   const put = (name, body) => store.putVersion(store.userForToken(token).id, name, Buffer.from(body));
   put('barred.html', '<title>Barred</title><h1>Barred</h1><p style="height:200vh">tall</p>');
   put('barred.html', '<title>Barred</title><h1>Barred two</h1><p style="height:200vh">tall</p>');
@@ -938,15 +938,77 @@ test('upload refreshes partial successes after sign-in fails and retries only un
   assert.equal(store.describe('partial-two.md').latest_version, 1);
 });
 
-test('bulk actions recover from rejected credentials', async () => {
-  await page.addInitScript(() => { if (window === window.top) localStorage.setItem('artifact_token', 'expired'); });
+test('the page bar keeps personal pins for owners and lets an admin feature and unfeature their page', async () => {
+  const owner = store.createUser('page-author');
+  store.putVersion(store.userForToken(owner).id, 'by-author.html', Buffer.from('<title>By author</title>'));
+  const menu = page.locator('#page-menu');
+  const open = async (as) => {
+    await page.evaluate((t) => localStorage.setItem('artifact_token', t), as);
+    await page.goto(base + '/pages/by-author.html');
+    await page.locator('#page-menu-btn').click();
+    await menu.getByRole('menuitem', { name: 'Duplicate…' }).waitFor();
+  };
+  await page.goto(base + '/healthz');
+  await open(owner);
+  assert.equal(await menu.getByRole('menuitem', { name: 'Feature' }).isVisible(), false);
+  await menu.getByRole('menuitem', { name: 'Pin for me' }).click();
+  await page.locator('.page-bar-status', { hasText: 'Pinned for you' }).waitFor();
+
+  await open(token);
+  assert.equal(await menu.getByRole('menuitem', { name: 'Move to trash' }).isVisible(), false);
+  await menu.getByRole('menuitem', { name: 'Feature' }).click();
+  await page.locator('.page-bar-status', { hasText: 'Featured on the home page' }).waitFor();
+  await open(owner);
+  assert.equal(await menu.getByRole('menuitem', { name: 'Stop featuring' }).isVisible(), false);
+  assert.equal(await menu.getByRole('menuitem', { name: 'Unpin for me' }).isVisible(), true);
+
+  await open(token);
+  await menu.getByRole('menuitem', { name: 'Stop featuring' }).click();
+  await page.locator('.page-bar-status', { hasText: 'No longer featured' }).waitFor();
+  await open(owner);
+  assert.equal(await menu.getByRole('menuitem', { name: 'Unpin for me' }).isVisible(), true);
+});
+
+test('an admin can sign in from Select, feature a page and unfeature it on a later visit', async () => {
+  store.putVersion(store.userForToken(token).id, 'spotlight.md', Buffer.from('# Spotlight'));
+  await page.goto(base + '/');
+  await page.locator('#select').click();
+  const bulk = page.locator('#bulk');
+  const feature = bulk.getByRole('button', { name: 'Feature', exact: true });
+  const unfeature = bulk.getByRole('button', { name: 'Unfeature' });
+  assert.equal(await feature.isVisible(), false);
+  assert.equal(await unfeature.isVisible(), false);
+
+  await bulk.getByLabel('Token').fill(token);
+  await bulk.getByRole('button', { name: 'Save' }).click();
+  await page.locator('.card[data-slug="spotlight.md"] .pick input').check();
+  await feature.click();
+  await page.locator('.card.pinned[data-slug="spotlight.md"]').waitFor();
+
+  await page.reload(); // the top bar now has a cached name, but Select still needs the role
+  await page.locator('#select').click();
+  await page.locator('.card.pinned[data-slug="spotlight.md"] .pick input').check();
+  await unfeature.click();
+  await page.locator('.card[data-slug="spotlight.md"]:not(.pinned)').waitFor();
+});
+
+test('bulk actions recover from rejected credentials and hide pin controls for the next non-admin', async () => {
+  const expiring = store.createUser('temporary-admin', true);
+  await page.addInitScript((t) => { if (window === window.top) localStorage.setItem('artifact_token', t); }, expiring);
   await page.goto(base + '/?q=Alpha'); // the home page shows 24 cards, and this one isn't among the newest
   await page.locator('#select').click();
+  const bulk = page.locator('#bulk');
+  await bulk.getByRole('button', { name: 'Unfeature' }).waitFor();
+  store.resetToken('temporary-admin');
   await page.locator('.card[data-slug="alpha.md"] .pick input').check();
   await page.locator('#bulk-tag').fill('test');
   await page.locator('#bulk [data-act="add"]').click();
-  await page.getByText('Sign in to change pages:', { exact: false }).waitFor();
-  assert.equal(await page.locator('#bulk button').first().isEnabled(), true);
+  await bulk.getByLabel('Token').fill(store.createUser('regular-user'));
+  await bulk.getByRole('button', { name: 'Save' }).click();
+  await page.getByTitle('Signed in as regular-user').waitFor();
+  assert.equal(await bulk.getByRole('button', { name: 'Feature', exact: true }).isVisible(), false);
+  assert.equal(await bulk.getByRole('button', { name: 'Unfeature' }).isVisible(), false);
+  assert.equal(await bulk.getByRole('button', { name: 'Add tag' }).isEnabled(), true);
 });
 
 test('review version reads and comments cannot replace a newer selection', async () => {

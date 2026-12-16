@@ -51,7 +51,7 @@ async function describe() {
   discussion.context(meta, N);
   syncControls();
   const owner = !!meta?.can_move;
-  show('pin', owner);
+  show('pin', meta?.can_feature);
   show('mypin', auth.signedIn && !!meta);
   show('move', owner);
   show('links', !!meta?.share_url && !!meta?.can_move);
@@ -194,6 +194,7 @@ $('save').onclick = () => { auth.save($('tok').value); $('tok').value = ''; };
 // An earlier account's content and controls must disappear before another read.
 auth.subscribe(() => {
   meta = null;
+  show('pin', false);
   discussion.context(null);
   comments.cancel();
   $('list').replaceChildren();

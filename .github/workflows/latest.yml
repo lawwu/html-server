@@ -10,29 +10,12 @@ on:
   release:
     types: [published]
   workflow_dispatch:
-permissions:
-  contents: write
-# One move at a time: pushing a tag and publishing its release both start a run.
+permissions: {}
 concurrency:
   group: latest-tag
   cancel-in-progress: false
 jobs:
   latest:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7.0.1
-        with:
-          fetch-depth: 0 # every tag
-          persist-credentials: true # zizmor: ignore[artipacked] the step below pushes the tag with them
-      - name: Point latest at the newest release
-        run: |
-          newest=$(git tag -l 'v*' --sort=-v:refname | grep -m1 -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true)
-          if [ -z "$newest" ]; then echo "No release tags yet."; exit 0; fi
-          if [ "$(git rev-parse -q --verify 'refs/tags/latest^{commit}')" = "$(git rev-parse "$newest^{commit}")" ]; then
-            echo "latest is already $newest."; exit 0
-          fi
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git tag -fa latest -m "Moving tag: the newest release (currently $newest)" "$newest^{commit}"
-          git push -f origin refs/tags/latest
-          echo "latest is now $newest."
+    permissions:
+      contents: write
+    uses: lawwu/actions/.github/workflows/latest-tag.yml@d017345209985784e6c64838ce996177c9c5a7ed # latest-tag/v1.0.0

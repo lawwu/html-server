@@ -15,6 +15,7 @@ import { bundleMime, decodeBundle, typedFiles } from './bundle.js';
 import { ACTIVE, TRASHED } from './lifecycle.js';
 import { cliPackage } from './package.js';
 import { SESSION_COOKIE, clearLoginCookie, clearSessionCookie, finishLogin, logoutUrl, sessionCookie, startLogin } from './sso.js';
+import { logSignInFailure } from './sso-log.js';
 import { VIEWS, aboutMarkdown, accountPage, claimPage, claimProblemPage, claimedPage, sharedLinkPage, countLabel, docsMarkdown, editPage, galleryPage, markdownPage, pagerNav, personSection, recentPage, resultsBody, reviewPage, statsPage, trashPage, usageSection } from './pages.js';
 import { exampleCategories, findExamples } from './examples.js';
 import { encodePath, pageUrl, parentPath, validatePath } from './paths.js';
@@ -168,8 +169,8 @@ export const ROUTES = [
   ['POST', '/api/tags', 'tagPages', 'token',
     'Tag many pages at once: body `{"pages": ["a.html", "b"], "add": ["trips"], "remove": ["draft"]}`.'
     + ' Each page needs edit rights; the result reports each page\'s tags or its error'],
-  ['POST', `/api/artifacts/${SLUG}/pin`, 'pin', 'owner or admin', 'Feature a page: pin it to the top of the home page'],
-  ['DELETE', `/api/artifacts/${SLUG}/pin`, 'unpin', 'owner or admin', 'Unpin a featured page'],
+  ['POST', `/api/artifacts/${SLUG}/pin`, 'pin', 'admin', 'Pin a page to the Featured section of the home page'],
+  ['DELETE', `/api/artifacts/${SLUG}/pin`, 'unpin', 'admin', 'Unpin a featured page'],
   ['POST', `/api/artifacts/${SLUG}/my-pin`, 'pinMine', 'token', 'Pin a page you may read for yourself: only you see your pins (`pinned` in `/api/recent`, `pinned_by_you` on a page)'],
   ['DELETE', `/api/artifacts/${SLUG}/my-pin`, 'unpinMine', 'token', 'Remove your own pin'],
   ['POST', `/api/artifacts/${SLUG}/heart`, 'heart', 'token', 'Give a page you may read a heart, one each: answers `{slug, hearts, hearted_by_you}`. A page says how many it has (`hearts`), never who gave them'],
@@ -362,6 +363,7 @@ class Ctx {
       headers = { ...headers, 'Content-Encoding': 'gzip' };
     }
     this.status = status; // for the usage stats
+    if (this.requestId) headers['X-Request-ID'] = this.requestId;
     this.res.writeHead(status, { 'Content-Type': type, 'Content-Length': buf.length, ...headers });
     this.res.end(this.head ? undefined : buf); // HEAD: the same status and headers, no body
   }
@@ -1022,8 +1024,8 @@ const handlers = {
     };
     c.json(200, { results: c.store.tagPages(u.id, list(pages ?? [], 'pages'), { add: list(add, 'add'), remove: list(remove, 'remove') }) });
   },
-  pin(c, { slug }) { c.json(200, c.store.pin(c.user(), slug, true)); },
-  unpin(c, { slug }) { c.json(200, c.store.pin(c.user(), slug, false)); },
+  pin(c, { slug }) { c.json(200, c.store.pin(c.user({ admin: true }), slug, true)); },
+  unpin(c, { slug }) { c.json(200, c.store.pin(c.user({ admin: true }), slug, false)); },
   describe(c, { slug }) { c.json(200, c.store.describe(slug, c.viewerId(), { summary: c.query.get('summary') === '1' })); },
   raw(c, { slug, n }) {
     const body = c.store.versionHtml(slug, Number(n), c.viewerId());
@@ -1116,29 +1118,38 @@ const handlers = {
   // --- single sign-on ---
   async oidcLogin(c) {
     if (!sso()) throw new ApiError(404, "single sign-on isn't set up on this server");
-    const { url, cookie } = await startLogin(c.origin(), c.query.get('next'));
+    c.signInStage = 'authorization_request';
+    const { url, cookie } = await startLogin(c.origin(), c.query.get('next'), c.req.headers.cookie);
     c.send(302, 'text/plain; charset=utf-8', '', { Location: url, 'Set-Cookie': cookie, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
   },
   async oidcCallback(c) {
     const s = sso();
     if (!s) throw new ApiError(404, "single sign-on isn't set up on this server");
     const secure = c.origin().startsWith('https:');
-    const headers = { 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'Set-Cookie': clearLoginCookie(secure) };
-    const problem = (status, title, text) => c.send(status, 'text/html; charset=utf-8', claimProblemPage(title, text), headers);
-    if (c.query.get('error')) return problem(403, "Signing in didn't finish", `The sign-in service said: ${c.query.get('error_description') || c.query.get('error')}.`);
+    const clear = clearLoginCookie(secure, c.query.get('state'));
+    const headers = { 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'Set-Cookie': clear };
+    const problem = (status, title, text, error) => {
+      c.requestId = logSignInFailure(c.signInStage, status, error);
+      c.send(status, 'text/html; charset=utf-8', claimProblemPage(title, text), headers);
+    };
+    c.signInStage = 'authorization_response';
+    const refusal = c.query.get('error');
+    if (refusal) return problem(403, "Signing in didn't finish", `The sign-in service said: ${c.query.get('error_description') || refusal}.`, refusal);
+    c.signInStage = 'grant';
     let who;
-    try { who = await finishLogin(c.origin(), `${c.origin()}${c.url.pathname}${c.url.search}`, c.req.headers.cookie); } catch (e) {
-      if (e.status === 400) return problem(400, "This sign-in didn't start in this browser", 'Open the page you wanted again, and sign in from there.');
-      console.error('sign-in:', e.message);
-      return problem(502, "Couldn't finish signing in", 'Try again. If it keeps happening, tell an admin.');
+    try { who = await finishLogin(c.origin(), c.url, c.req.headers.cookie); } catch (e) {
+      if (e.status === 400) return problem(400, "This sign-in didn't start in this browser", 'Open the page you wanted again, and sign in from there.', e);
+      return problem(502, "Couldn't finish signing in", 'Try again. If it keeps happening, tell an admin.', e);
     }
+    c.signInStage = 'account';
     let u;
     try { u = c.store.ssoSignIn(who); } catch (e) {
-      if ([400, 403, 409].includes(e.status)) return problem(e.status, "You can't sign in yet", `${e.message}.`);
+      if ([400, 403, 409].includes(e.status)) return problem(e.status, "You can't sign in yet", `${e.message}.`, e);
       throw e;
     }
+    c.signInStage = 'session';
     const id = c.store.createSession(u.id, s.sessionHours);
-    c.send(302, 'text/plain; charset=utf-8', '', { ...headers, Location: asciiLocation(who.next), 'Set-Cookie': [sessionCookie(id, s.sessionHours, secure), clearLoginCookie(secure)] });
+    c.send(302, 'text/plain; charset=utf-8', '', { ...headers, Location: asciiLocation(who.next), 'Set-Cookie': [sessionCookie(id, s.sessionHours, secure), clear] });
   },
   async oidcLogout(c) {
     const secure = c.origin().startsWith('https:');
@@ -1431,13 +1442,15 @@ export async function handleRequest(store, req, res, { csp = RENDER_CSP, accessL
       }
       throw new ApiError(404, 'no route');
     } catch (e) {
-      if (!e.status) console.error(e);
+      // The OIDC library and the account store can attach sensitive data to errors.
+      if (c.signInStage) c.requestId = logSignInFailure(c.signInStage, e.status || 500, e);
+      else if (!e.status) console.error(e);
       if (!res.headersSent) c.json(e.status || 500, { error: e.status ? e.message : 'internal error' });
     } finally {
       // Health checks come every few seconds: neither logged nor counted as API use.
       if (c.route?.handler !== 'health') {
         const line = `${req.method} ${logPath(c, url)} ${c.status ?? 500} ${Date.now() - started}ms`;
-        accessLog(line);
+        accessLog(c.requestId ? `${line} requestId=${c.requestId}` : line);
       }
       if (url.pathname.startsWith('/api/') && !['docsSource', 'health'].includes(c.route?.handler)) recordApiCall(store, req, c);
     }

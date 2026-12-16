@@ -21,7 +21,7 @@ server:
 | `OIDC_ADMIN_CLAIM`, `OIDC_ADMIN_CLAIM_VALUES` | Optional: the same from a role or group the provider sends, e.g. `roles` and `HtmlServer.Admin` |
 | `OIDC_REDIRECT_URI` | Optional: the callback, if the server can't tell its own address behind a proxy |
 | `OIDC_POST_LOGOUT_REDIRECT_URI` | Optional: where signing out ends up (default: the server's `/`) |
-| `OIDC_SCOPES` | Optional: default `openid profile email` |
+| `OIDC_SCOPES` | Defaults to `openid profile email`. Custom lists always include the [required `openid` scope](https://openid.net/specs/openid-connect-core-1_0.html#AuthRequest) |
 | `OIDC_SESSION_HOURS` | Optional: how long a browser stays signed in, default 12 |
 | `OIDC_TOKEN_IDLE_DAYS` | Optional: an SSO user's API token stops working after this many days without signing in, default 30 (`0`: never) |
 
@@ -97,3 +97,42 @@ connects to the server, so it can stay private.
 - **Signed in, the browser needs no token:** a token saved in it from before (the claim
   page's **Sign in here**) is forgotten, so it can't stand in for the session once it's been
   replaced.
+
+## Troubleshooting failed sign-ins
+
+**Start with the first failure.** The callback clears its temporary sign-in cookie
+when it returns the 502 page. Reloading it can give you a 400 with `cookie_missing`.
+Open the original page to start a fresh sign-in. Each failed request has its own ID.
+
+Search the server's stderr or [Cloudflare Workers Logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/)
+for `oidc_sign_in_failed`. In Docker, run
+`docker logs --since 15m html-server 2>&1 | grep oidc_sign_in_failed`.
+In the browser's Network panel, find the failed login or callback and copy only the
+**X-Request-ID** response header. It matches `requestId` in the JSON event and on the
+server's access line. The timestamp is UTC.
+
+```json
+{"event":"oidc_sign_in_failed","timestamp":"2026-12-15T14:03:20.123Z","requestId":"8e21ef83-bb48-422f-b6b6-f30e682ab12a","status":502,"stage":"authorization_response","category":"state_mismatch","oidcError":"ClientError","oidcCode":"OAUTH_INVALID_RESPONSE"}
+```
+
+`status` is the response HTML Server sent. When available, `providerStatus` is the
+upstream HTTP status, `providerError` is a recognized OAuth error, and `oidcError` and
+`oidcCode` identify the library failure. Read `stage` and `category` together.
+
+| Stage | What to check |
+| --- | --- |
+| `discovery`, `authorization_request` | Verify the issuer, HTTPS connectivity and the provider metadata field named by `attribute`. A `networkCode` can point to DNS, TLS or a refused connection. |
+| `cookie` | `cookie_missing` means no matching cookie arrived. It may have expired, been cleared, been blocked, or been set on another host. `cookie_invalid` means malformed data. `cookie_expired` means a cookie arrived past its recorded ten-minute deadline. |
+| `authorization_response` | `state_mismatch` suggests a stale or mixed-up callback. `state_missing` or `code_missing` can mean a proxy dropped query parameters. `access_denied` can mean cancellation or provider policy. |
+| `grant` | The library couldn't narrow the failure to a particular step of the code exchange. Check the library code or network error and the provider's logs around the same time. |
+| `token_exchange` | For `invalid_client`, check the app ID, secret expiry and authentication method. For [`invalid_grant`](https://www.rfc-editor.org/rfc/rfc6749.html#section-5.2), start fresh and check the exact registered callback URL and [proxy settings](operations.md#behind-a-reverse-proxy). A provider 400 can reach this stage even with a valid cookie. `id_token_missing` means the provider didn't supply an ID token. |
+| `id_token` | `claim` names the check that failed. Check issuer (`iss`), client ID (`aud`), the server clock (`exp`, `nbf`), or whether the provider returned the sign-in's `nonce`. |
+| `account`, `session` | Check local username and verified-email rules, account conflicts, or database availability. |
+
+If a second tab starts signing in while the first cookie is present, the server uses
+a second cookie. It keeps at most two pending sign-ins. It uses
+`client_secret_post` when both methods are offered, and `client_secret_basic` for
+Basic-only providers or when the method list is [omitted from discovery](https://openid.net/specs/openid-connect-discovery-1_0.html#ProviderMetadata).
+The failure events omit credentials, cookie contents, callback URLs, raw error messages
+and claim values. Keep query strings out of proxy logs too. The supplied Worker config
+enables [query-string redaction](https://developers.cloudflare.com/api/workers/methods/update/) for request logs and traces.

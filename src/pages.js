@@ -436,9 +436,11 @@ ${section === 'pages' ? `<div id="bulk" class="bulk" hidden role="region" aria-l
   <span id="bulk-count">0 selected</span>
   <input id="bulk-tag" placeholder="tag, e.g. trips" autocomplete="off" aria-label="Tag">
   <button type="button" data-act="add">Add tag</button><button type="button" data-act="remove">Remove tag</button>
-  <button type="button" data-act="pin">Feature</button><button type="button" data-act="unpin">Unfeature</button>
+  <button type="button" data-act="pin" hidden>Feature</button><button type="button" data-act="unpin" hidden>Unfeature</button>
   <button type="button" data-act="move">Move…</button>
   <button type="button" data-act="done" class="ghost">Done</button>
+  <form id="bulk-signin" class="bulk-msg" hidden>Sign in to change pages:
+    <input type="password" autocomplete="off" placeholder="paste your token" aria-label="Token" required> <button>Save</button></form>
   <p id="bulk-msg" class="bulk-msg"></p>
 </div>` : ''}</main>`, { scripts: isStaticSite() ? [] : ['gallery.js', 'heart.js', ...(recent ? ['recent.js'] : [])] });
 }

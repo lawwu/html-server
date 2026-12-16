@@ -397,6 +397,8 @@ details[open] > summary > .chev { rotate: 90deg; }
   background: var(--card); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 10px 40px rgba(0,0,0,.18); }
 .bulk #bulk-count { font-weight: 600; margin-right: .3rem; }
 .bulk #bulk-tag { flex: 1; min-width: 8rem; }
+#bulk-signin { display: flex; align-items: center; gap: .45rem; }
+#bulk-signin input { flex: 1; min-width: 0; }
 .bulk button { font-size: 13px; }
 .bulk .ghost { margin-left: auto; border-color: transparent; color: var(--mute); }
 .bulk-msg { flex-basis: 100%; margin: 0; font-size: 13px; color: var(--mute); }

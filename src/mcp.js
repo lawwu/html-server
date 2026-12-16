@@ -622,7 +622,7 @@ export const TOOLS = [
   {
     name: 'feature_page',
     title: 'Feature or unfeature a page',
-    description: 'Pin a page to the Featured section at the top of the home page, or unpin it. Needs the page\'s owner or an admin.',
+    description: 'Only admins can pin a page to the Featured section of the home page or unpin it.',
     inputSchema: { type: 'object', properties: { name: exactPageArg, featured: { type: 'boolean' } }, required: ['name', 'featured'] },
     async run({ name, featured }) {
       const a = await api(featured ? 'POST' : 'DELETE', `/api/artifacts/${enc(name)}/pin`, { auth: 'required' });

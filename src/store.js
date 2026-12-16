@@ -1082,9 +1082,11 @@ export class Store {
    * admin (asked each time: an account can become one between requests). Reading only:
    * adding versions takes being in the team (canEdit).
    */
-  readsTeams(viewerId) {
-    if (viewerId == null) return NO_TEAMS;
-    return this.one('SELECT is_admin FROM users WHERE id = ?', viewerId)?.is_admin ? ALL_TEAMS : this.teamIds(viewerId);
+  readsTeams(viewerId) { return this.#viewerAccess(viewerId).teams; }
+
+  #viewerAccess(viewerId) {
+    const admin = viewerId != null && !!this.one('SELECT is_admin FROM users WHERE id = ?', viewerId)?.is_admin;
+    return { admin, teams: admin ? ALL_TEAMS : this.teamIds(viewerId) };
   }
 
   /**
@@ -2211,20 +2213,22 @@ export class Store {
   }
 
   // --- reads -----------------------------------------------------------------------
-  describe(slug, viewerId, { summary = false } = {}) {
+  describe(slug, viewerId, { summary: summaryOnly = false } = {}) {
     const a = this.readable(slug, viewerId);
+    const { admin, teams } = this.#viewerAccess(viewerId);
     const details = {
-      ...this.summarize(a, viewerId),
+      ...summary(a, viewerId, teams),
       // Browser drafts follow a move, and stay separate for each viewer and page.
       ...(viewerId == null ? {} : { draft_key: createHmac('sha256', this.visitorSecret)
         .update(`draft/${viewerId}/${a.id}/${a.created_at}`).digest('base64url') }),
       can_move: a.owner_id === viewerId && a.state === ACTIVE,
+      can_feature: admin,
       pinned_by_you: this.hasPin(viewerId, a), // the viewer's own pin; `pinned` is featured, for everyone
       ...this.#hearts(a, viewerId),
       can_edit: this.canEdit(a, viewerId), // for the viewer: may they add or restore versions?
       synced: !!a.source, // kept in step with a folder by `sync`: an edit made here is replaced by the next one
     };
-    if (summary) return details;
+    if (summaryOnly) return details;
     const versions = this.all('SELECT v.n, v.sha256, v.size, v.note, v.created_at, u.name AS author'
       + ' FROM versions v LEFT JOIN users u ON u.id = v.author_id WHERE v.artifact_id = ? ORDER BY v.n', a.id);
     const made = this.#made(a.id, viewerId);
@@ -2910,10 +2914,10 @@ export class Store {
     this.changed();
   }
 
-  /** Pin to (or unpin from) the home page's Featured section: the page's owner, or an admin. */
+  /** Only admins can change the home page's Featured section, and only for pages they can see. */
   pin(user, slug, on) {
+    if (!user?.is_admin) throw new ApiError(403, 'admin only');
     const a = this.exact(slug, user.id);
-    if (a.owner_id !== user.id && !user.is_admin) throw new ApiError(403, `only ${a.owner} or an admin can feature '${a.slug}'`);
     if (on && a.pinned_at == null) this.run('UPDATE artifacts SET pinned_at = ? WHERE id = ?', now(), a.id);
     if (!on) this.run('UPDATE artifacts SET pinned_at = NULL WHERE id = ?', a.id);
     this.changed();
