@@ -196,7 +196,7 @@ neighbourhood). The separate Graph page was removed in 0.28.0.
 ## Usage and activity
 
 **Stats** (`/stats`): views over the last 30 days (with a trend line and the change from the
-30 days before), pages, versions and visitors; views per day and uploads per week; the
+30 days before), pages, versions and visitor-days; views per day and uploads per week; the
 popular and most edited pages, pages per tag, and recent uploads, all counted over the pages
 you can see. Hover any bar for its value, or open "Show as table". **Popular** ranks pages by
 visits over the last 2 weeks, or the period picked beside it (1 week to a year, or all time;
@@ -212,10 +212,49 @@ browser saved (or asks for one). The CLI and MCP label their requests with an
 machine and calls the API like any client. Pick 30 days, 90 days, 1 year or all time; longer
 periods show weekly or monthly bars. Each `/api` request is kept for 90 days as its route's
 pattern, client, status and user (never its query string, body or token), then folded into
-daily totals per client, tool or command and route, which are kept for good: the long-run
-numbers stay, only who made each call goes. MCP calls
+daily totals per client, tool or command and route, which are kept indefinitely.
+With `track-people` on, the server also keeps daily totals by user. MCP calls
 that fail on your machine before reaching the server (not signed in, server down) aren't
 counted.
+
+**Unique users and retention** appear under **Usage & retention** on `/stats` for admins. Activity includes
+signed-in API calls and page views recorded with an account. Anonymous visitor IDs change
+daily and never count toward these metrics. All dates use the server's time zone.
+
+- **Unique users** counts each account once in the selected period, including today,
+  across all clients and pages. In `/api/stats/usage`, this is `totals.unique_users`.
+  The existing `totals.users` counts API callers in the detailed records only.
+- **Period retention** is the share of users active in the previous equal-length period
+  who were active again in the selected period. If 6 of the 10 users from the previous
+  30 days returned in the last 30 days, retention is 60%, regardless of how many new
+  users arrived. `retention.period` includes both date ranges, the counts and the rate.
+  All time has no previous period, so `retention.period` is `null`.
+- **Day 1, 7 and 30** measure returns on those exact days after each account's first
+  recorded activity (day 0). Each row includes users whose return date fell in the last
+  selected number of **complete** days, ending yesterday. For example, with 30 days
+  selected, Day 30 covers users first seen 31 to 60 days ago. All time includes every
+  completed return date. Hover or focus a row to see when those users were first active.
+  `retention.by_day` includes those dates, the eligible and returning user counts and
+  the rate for each day.
+- **Retention by cohort** groups users by the day, week or month of their first
+  recorded activity. Read across a row to see what share of that group returned
+  in each later period. For example, Week 2 counts users active two calendar weeks
+  after their first week, even if they skipped Week 1. Weeks start on Monday.
+  The grid shows up to the last 31 complete periods within the selected range.
+  A blank cell means the period hasn't ended. A measured zero displays as 0%.
+  **All cohorts** pools the users eligible for each column, so larger groups
+  carry more weight. Hover a cell or use the arrow keys to see dates and counts.
+
+The JSON under `retention.cohorts` has `day`, `week` and `month` arrays, oldest first.
+Each row has a `start`, `end`, `users` and `retained` counts by period. For example,
+`retained[2] / users` gives the rate in the third column (period 2). Counts stop
+at the last complete period. A period without new users has an empty `retained`
+array and no row in the chart.
+
+Rates in JSON are fractions from 0 to 1. A dash (`null`) means no eligible users.
+Results reflect the history still available. By default only recent API calls identify
+users. Turn on `track-people` to include signed-in page views and keep per-user API
+history beyond 90 days. Earlier anonymous records cannot be linked to accounts.
 
 **People**, in the same section: each signed-in user's API calls (split by kind of client),
 errors, the pages they viewed, and when they were last seen, busiest first, over the period

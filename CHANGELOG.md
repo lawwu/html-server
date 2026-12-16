@@ -8,6 +8,12 @@ couldn't be migrated would be a major version.
 
 ## Unreleased
 
+- **Unique users and retention for admins.** `/stats` and `/api/stats/usage` count signed-in
+  accounts across API calls and recorded page views. Compare the share who returned from
+  the previous period and see day 1, 7 and 30 return rates after first recorded activity.
+  The cohort heatmap shows how many users returned each day, week or month.
+  The report uses existing records and respects the `track-people` setting.
+
 ## 0.32.0 (2026-12-15)
 
 - **Comments on particular words.** Select words on a page under the page bar or on the

@@ -1115,6 +1115,103 @@ test('move guards pending writes, then allows correcting a failed destination', 
   await dialog.waitFor({ state: 'detached' });
 });
 
+// Earlier browser tests leave signed-in activity on the shared server. Start each report with a known history.
+async function retentionSite(t) {
+  const store = new Store(':memory:');
+  const token = store.createUser('stats-admin', true);
+  const server = makeServer(store);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(async () => {
+    await new Promise((resolve) => server.close(resolve));
+    store.close();
+  });
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.addInitScript((t) => localStorage.setItem('artifact_token', t), token);
+  return { store, base: `http://127.0.0.1:${server.address().port}`, owner: store.userForToken(token).id };
+}
+
+test('admin statistics refresh unique users and return rates with the selected period', async (t) => {
+  const { store, base, owner } = await retentionSite(t);
+  const other = store.userForToken(store.createUser('earlier-user')).id;
+  const call = (id, ago) => {
+    const d = new Date();
+    d.setDate(d.getDate() - ago);
+    store.run("INSERT INTO api_calls (at, client, method, route, status, user_id) VALUES (?, 'http', 'GET', '/api/retention-test', 200, ?)",
+      d.getTime() / 1000, id);
+  };
+  call(owner, 45); call(other, 45); call(owner, 15);
+  await page.goto(base + '/stats#usage');
+  const report = page.getByRole('region', { name: 'User retention' });
+  await report.waitFor();
+  assert.deepEqual(await report.locator('.hero-tile b').allTextContents(), ['1', '50%']);
+  const rates = report.locator('tbody b');
+  assert.deepEqual(await rates.allTextContents(), ['—', '—', '50%']);
+  await report.getByRole('row', { name: /Day 30/ }).focus();
+  const tip = page.getByRole('tooltip');
+  assert.match(await tip.textContent(), /^First active .*\d{4}$/);
+  await page.keyboard.press('Tab');
+  assert.equal(await tip.isVisible(), false);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  const axe = await new AxeBuilder({ page }).include('.retention').withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze();
+  assert.deepEqual(axe.violations.map((v) => v.id), []);
+  await page.getByRole('link', { name: '90 days' }).click();
+  await page.waitForURL(base + '/stats?days=90#usage');
+  assert.deepEqual(await report.locator('.hero-tile b').allTextContents(), ['2', '—']);
+  assert.deepEqual(await rates.allTextContents(), ['0%', '0%', '50%']);
+});
+
+test('cohort heatmap weights eligible users, distinguishes zero from pending and supports keyboard navigation', async (t) => {
+  const { store, base } = await retentionSite(t);
+  const [a, b, c] = ['cohort-a', 'cohort-b', 'cohort-c'].map((name) => store.userForToken(store.createUser(name)).id);
+  const monday = new Date();
+  monday.setHours(12, 0, 0, 0);
+  monday.setDate(monday.getDate() - (monday.getDay() + 6) % 7);
+  const call = (id, weeks) => {
+    const d = new Date(monday);
+    d.setDate(d.getDate() - 7 * weeks);
+    store.run("INSERT INTO api_calls (at, client, method, route, status, user_id) VALUES (?, 'cli', 'GET', '/api/cohort-test', 200, ?)",
+      d.getTime() / 1000, id);
+  };
+  call(a, 3); call(b, 3); call(b, 1); call(c, 2); call(c, 1);
+  await page.goto(base + '/stats#usage');
+  const chart = page.locator('#cohorts');
+  const week = chart.getByRole('table', { name: 'Weekly retention by first activity' });
+  await week.waitFor();
+  const rows = week.locator('tbody tr');
+  const values = (i) => rows.nth(i).locator('td').allTextContents();
+  assert.deepEqual(await values(0), ['3', '100%', '33.3%', '50%']); // 1/3 then 1/2
+  assert.deepEqual(await values(1), ['2', '100%', '0%', '50%']);
+  const colors = await rows.nth(1).locator('td.mark').evaluateAll((cells) => cells.map((cell) => getComputedStyle(cell).backgroundColor));
+  assert.notEqual(colors[0], colors[1]); // the heatmap's stylesheet loaded
+  assert.deepEqual(await values(2), ['1', '100%', '100%', '']);
+  await week.locator('[tabindex="0"]').focus();
+  await page.keyboard.press('ArrowRight');
+  assert.match(await page.getByRole('tooltip').textContent(), /1 of 3 active/);
+  await page.keyboard.press('Escape');
+  assert.equal(await page.getByRole('tooltip').isVisible(), false);
+  await page.keyboard.press('ArrowDown');
+  assert.equal(await page.locator(':focus').textContent(), '0%');
+  assert.match(await page.getByRole('tooltip').textContent(), /Week 1 .*0 of 2 active/);
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowDown'); // unfinished cell below stays unfocusable
+  assert.equal(await page.locator(':focus').textContent(), '50%');
+  await page.keyboard.press('Tab');
+  assert.equal(await chart.locator(':focus').count(), 0);
+  const axe = await new AxeBuilder({ page }).include('#cohorts').withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze();
+  assert.deepEqual(axe.violations.map((v) => v.id), []);
+  await chart.locator('label', { hasText: 'Daily' }).click();
+  const daily = chart.getByRole('table', { name: 'Daily retention by first activity' });
+  assert.equal(await daily.isVisible(), true);
+  assert.equal(await week.isVisible(), false);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await page.getByRole('link', { name: '90 days' }).click();
+  await page.waitForURL(base + '/stats?days=90#usage');
+  assert.equal(await daily.isVisible(), true); // explicit interval survives a new range
+  await chart.locator('label', { hasText: 'Monthly' }).click();
+  assert.equal(await daily.isVisible(), false);
+  assert.equal(await chart.locator('[data-interval="month"]').isVisible(), true);
+});
+
 test('statistics ignore old person responses after selection and close, and expose failed refresh recovery', async () => {
   await page.addInitScript((t) => { if (window === window.top) localStorage.setItem('artifact_token', t); }, token);
   await deferReads(['/stats/usage']);

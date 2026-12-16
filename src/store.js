@@ -491,11 +491,61 @@ const now = () => Date.now() / 1000;
 const sha256 = (s) => createHash('sha256').update(s).digest('hex');
 export const hashToken = sha256;
 const localDay = (t) => new Date(t * 1000).toLocaleDateString('en-CA'); // YYYY-MM-DD, server's timezone
+// Shift a local calendar label, using date-only UTC arithmetic so DST cannot change the result.
+const shiftDay = (day, offset) => {
+  const d = new Date(day);
+  d.setUTCDate(d.getUTCDate() + offset);
+  return d.toISOString().slice(0, 10);
+};
+
+/** One cohort per complete calendar period, oldest first. Bound both dimensions
+ * even for all time, while keeping enough columns to see day 30 from day zero. */
+function cohortGrid(unit, since, today) {
+  const startOf = (day) => {
+    if (unit === 'month') return day.slice(0, 8) + '01';
+    if (unit === 'week') return shiftDay(day, -((new Date(day).getUTCDay() + 6) % 7)); // Monday
+    return day;
+  };
+  const rows = [];
+  let next = startOf(today);
+  while (rows.length < 31 && next > since) {
+    const end = shiftDay(next, -1);
+    const start = startOf(end);
+    if (start < since) break;
+    rows.unshift({ start, end, users: 0, retained: [] });
+    next = start;
+  }
+  const index = new Map();
+  rows.forEach(({ start, end }, i) => {
+    for (let day = start; day <= end; day = shiftDay(day, 1)) index.set(day, i);
+  });
+  return {
+    add(first, active) {
+      const i = index.get(first);
+      if (i == null) return; // established users never re-enter as new users
+      const row = rows[i];
+      if (!row.users) row.retained = Array(rows.length - i).fill(0);
+      row.users++;
+      // Count this account once in each period, even across several days and clients.
+      const seen = new Set();
+      for (const day of active) {
+        const j = index.get(day);
+        if (j != null) seen.add(j);
+      }
+      for (const j of seen) row.retained[j - i]++;
+    },
+    // Keep quiet periods between cohorts so offsets still refer to calendar time.
+    result() {
+      const first = rows.findIndex((r) => r.users);
+      return first < 0 ? [] : rows.slice(first);
+    },
+  };
+}
+
 /** The usage stats' window: the last `days` local days from midnight on the first (`since`, and `sinceDay` for daily totals), or everything. */
-const usageWindow = (days) => {
+const usageWindow = (days, today = new Date()) => {
   if (days == null) return { since: 0, sinceDay: '' };
-  const d = new Date(); d.setDate(d.getDate() - (days - 1));
-  const sinceDay = d.toLocaleDateString('en-CA');
+  const sinceDay = shiftDay(today.toLocaleDateString('en-CA'), 1 - days);
   return { sinceDay, since: new Date(`${sinceDay}T00:00`).getTime() / 1000 };
 };
 /** Local midnight `back` days before today. Counted on the calendar (setDate), so a DST change can't skip a day or repeat one. */
@@ -3062,13 +3112,14 @@ export class Store {
    * (a request is only ever in one of the two). Totals by kind of client, calls over time
    * split by kind (per day up to 120 days, per week up to two years, else per month; every
    * period present), the most used MCP tools and CLI commands, the busiest routes, errors.
-   * Signed-in users are counted from the detailed records, so over the last 90 days at most.
+   * `users` counts API callers in the detailed records. `unique_users` counts everyone
+   * in People, including recorded views and per-user daily totals.
    */
   usage({ days = 30, top = 10 } = {}) {
     const today = new Date();
     const dayStr = (d) => d.toLocaleDateString('en-CA');
     const ago = (n) => { const d = new Date(today); d.setDate(d.getDate() - n); return d; };
-    const { since, sinceDay } = usageWindow(days);
+    const { since, sinceDay } = usageWindow(days, today);
     const ALL = "(SELECT date(at, 'unixepoch', 'localtime') AS day, client, name, method, route, 1 AS calls,"
       + ' CASE WHEN status >= 400 THEN 1 ELSE 0 END AS errors, CASE WHEN status >= 500 THEN 1 ELSE 0 END AS server_errors FROM api_calls WHERE at >= ?'
       + ' UNION ALL SELECT day, client, name, method, route, calls, errors, server_errors FROM api_calls_daily WHERE day >= ?) AS calls_all';
@@ -3101,11 +3152,13 @@ export class Store {
     }
     const named = (client) => q('SELECT name, SUM(calls) AS calls, SUM(errors) AS errors FROM $ALL'
       + " WHERE client = ? AND name != '' GROUP BY name ORDER BY calls DESC, name LIMIT ?", client, top);
+    const people = this.peopleActivity(since, sinceDay);
     return {
       days,
       unit,
       retention_days: API_CALL_RETENTION_DAYS,
-      totals: { calls: t.calls || 0, ...kinds, errors: t.errors || 0, server_errors: t.server_errors || 0, users },
+      totals: { calls: t.calls || 0, ...kinds, errors: t.errors || 0, server_errors: t.server_errors || 0, users, unique_users: people.length },
+      retention: this.userRetention(days, sinceDay, dayStr(today)),
       series: [...series].map(([period, counts]) => ({ period, ...counts })),
       mcp_tools: named('mcp'),
       cli_commands: named('cli'),
@@ -3113,9 +3166,59 @@ export class Store {
         + ' GROUP BY method, route ORDER BY calls DESC, route LIMIT ?', top),
       track_people: this.trackPeople,
       searches: this.searchStats({ days }),
-      people: this.peopleActivity(since, sinceDay),
+      people,
       users_total: this.one('SELECT COUNT(*) AS n FROM users').n,
     };
+  }
+
+  /**
+   * Retention across the same signed-in activity as People. Compare the selected period
+   * through today with the equally long period immediately before it. Exact-day returns
+   * use the last `days` complete local dates so nobody is marked absent partway through a day.
+   */
+  userRetention(days, sinceDay, today) {
+    const returnStart = days == null ? '' : shiftDay(today, -days);
+    const period = days == null ? null : {
+      previous_start: shiftDay(sinceDay, -days), previous_end: shiftDay(sinceDay, -1),
+      current_start: sinceDay, current_end: today, previous_users: 0, retained_users: 0,
+    };
+    const byDay = [1, 7, 30].map((day) => ({
+      day, first_seen_start: days == null ? null : shiftDay(returnStart, -day),
+      first_seen_end: shiftDay(today, -day - 1), eligible_users: 0, retained_users: 0,
+    }));
+    const grids = ['day', 'week', 'month'].map((unit) => [unit, cohortGrid(unit, returnStart, today)]);
+    // Before the earliest window we only need to know that this isn't a new user.
+    // Collapse that history to one empty marker per account. UNION deduplicates days
+    // across sources, then the aggregate returns one row per account.
+    const oldest = period ? [period.previous_start, ...byDay.map((r) => r.first_seen_start)].sort()[0] : '';
+    const cutoff = oldest ? new Date(`${oldest}T00:00`).getTime() / 1000 : 0;
+    const activity = this.all(`
+      SELECT MIN(day) AS first_day, MAX(day) AS last_day, MAX(day) FILTER (WHERE day < ?) AS previous_day,
+             group_concat(day, ',') FILTER (WHERE day >= ? AND day < ?) AS return_days
+      FROM (
+        SELECT user_id, CASE WHEN at < ? THEN '' ELSE date(at, 'unixepoch', 'localtime') END AS day
+          FROM api_calls WHERE user_id IS NOT NULL
+        UNION SELECT user_id, CASE WHEN day < ? THEN '' ELSE day END FROM api_calls_user_daily
+        UNION SELECT viewer_id, CASE WHEN at < ? THEN '' ELSE date(at, 'unixepoch', 'localtime') END
+          FROM views WHERE viewer_id IS NOT NULL
+      ) AS active_days GROUP BY user_id`, sinceDay, returnStart, today, cutoff, oldest, cutoff);
+    for (const user of activity) {
+      if (period && user.previous_day && user.previous_day >= period.previous_start) {
+        period.previous_users++;
+        if (user.last_day >= sinceDay) period.retained_users++;
+      }
+      if (!user.first_day) continue;
+      const active = new Set(user.return_days?.split(','));
+      for (const [, grid] of grids) grid.add(user.first_day, active);
+      for (const row of byDay) {
+        if (user.first_day > row.first_seen_end || (row.first_seen_start && user.first_day < row.first_seen_start)) continue;
+        row.eligible_users++;
+        if (active.has(shiftDay(user.first_day, row.day))) row.retained_users++;
+      }
+    }
+    if (period) period.rate = period.previous_users ? period.retained_users / period.previous_users : null;
+    for (const row of byDay) row.rate = row.eligible_users ? row.retained_users / row.eligible_users : null;
+    return { period, by_day: byDay, cohorts: Object.fromEntries(grids.map(([unit, grid]) => [unit, grid.result()])) };
   }
 
   /**

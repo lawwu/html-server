@@ -69,6 +69,64 @@ const chartHead = (title, headline, control = '') => `<figcaption><span>${esc(ti
 /** The colour key for charts with more than one series. */
 const legend = (series) => `<ul class="legend-row">${series.map((s, i) => `<li><i class="sw s${i + 1}"></i>${esc(s.label)}</li>`).join('')}</ul>`;
 
+/** A retention heatmap is itself a table. Keep the three views together so a
+ * change of interval uses the same snapshot and doesn't reload the usage report. */
+export function cohortChart(cohorts) {
+  const units = { day: 'Daily', week: 'Weekly', month: 'Monthly' };
+  // Prefer a readable overview for longer ranges and a daily grid for new deployments.
+  const selected = cohorts.month.length >= 4 ? 'month' : cohorts.week.length >= 2 ? 'week'
+    : Object.keys(units).find((unit) => cohorts[unit].length) ?? 'day';
+  const controls = `<div class="cohort-picker" role="radiogroup" aria-label="Cohort interval">${Object.entries(units).map(([unit, label]) =>
+    `<label><input type="radio" class="sr-only" name="cohort" value="${unit}"${unit === selected ? ' checked' : ''}>${label}</label>`).join('')}</div>`;
+  const views = Object.entries(units).map(([unit, label]) => `<div data-interval="${unit}"${unit === selected ? '' : ' hidden'}>
+${cohortTable(cohorts[unit], unit, label)}</div>`).join('');
+  return `<figure id="cohorts" class="chart cohorts">${chartHead('Retention by cohort', '', controls)}${views}</figure>`;
+}
+
+function cohortTable(rows, unit, label) {
+  if (!rows.length) return `<p class="empty">No ${label.toLowerCase()} cohorts to show. Users appear once their first active ${unit} ends. Try another interval or a longer range.</p>`;
+  const name = unit[0].toUpperCase() + unit.slice(1);
+  const dates = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', month: 'short', day: unit === 'month' ? undefined : 'numeric', year: 'numeric' });
+  const labels = rows.map((r) => dates.format(new Date(r.start)));
+  const periods = rows.map((r, i) => unit === 'week' ? dates.formatRange(new Date(r.start), new Date(r.end)) : labels[i]);
+  const percent = new Intl.NumberFormat('en-US', { style: 'percent', maximumFractionDigits: 1 });
+  const cell = (count, size, offset, period = '') => {
+    if (count == null) return '<td class="pending" aria-label="Period not yet complete"></td>';
+    const rate = count / size, value = percent.format(rate);
+    const heat = count === 0 ? 0 : Math.ceil(rate * 5);
+    const tip = `${name} ${offset} · ${period || 'All eligible cohorts'} · ${fmt(count)} of ${fmt(size)} active (${value})`;
+    return `<td class="mark heat-${heat}" tabindex="-1" data-tip="${esc(tip)}" aria-label="${fmt(count)} of ${fmt(size)} active, ${value}">${value}</td>`;
+  };
+  // Only cohorts old enough to have completed a column contribute to its total.
+  const totals = rows.map(() => ({ users: 0, retained: 0 }));
+  const body = [];
+  rows.forEach((row, i) => {
+    if (!row.users) return;
+    const cells = rows.map((_, offset) => {
+      const n = row.retained[offset];
+      if (n != null) {
+        totals[offset].users += row.users;
+        totals[offset].retained += n;
+      }
+      return cell(n, row.users, offset, periods[i + offset]);
+    });
+    body.push(`<tr><th scope="row">${esc(labels[i])}</th><td>${fmt(row.users)}</td>${cells.join('')}</tr>`);
+  });
+  if (body.length > 1) {
+    const cells = totals.map((t, i) => cell(t.retained, t.users, i));
+    body.unshift(`<tr class="combined"><th scope="row">All cohorts</th><td>${fmt(totals[0].users)}</td>${cells.join('')}</tr>`);
+  }
+  const scale = [0, 1, 2, 3, 4, 5].map((i) => `<i class="heat-${i}"></i>`).join('');
+  const span = rows.length === 1 ? `Last full ${unit}` : `Last ${rows.length} full ${unit}s`;
+  return `<p class="meta">${name} 0 is each user’s first active ${unit}. Read across to see the share who returned each ${unit}.</p>
+<div class="cohort-key"><span>${span} · ${esc(dates.formatRange(new Date(rows[0].start), new Date(rows.at(-1).end)))}</span>
+<span class="cohort-scale" aria-hidden="true">0%${scale}100%</span></div>
+<div class="scroll cohort-scroll"><table aria-label="${label} retention by first activity">
+<thead><tr><th scope="col">${unit === 'week' ? 'Week of' : 'First active'}</th><th scope="col">Users</th>${rows.map((_, i) => `<th scope="col">${name} ${i}</th>`).join('')}</tr></thead>
+<tbody>${body.join('')}</tbody></table></div>
+<p class="meta">${unit === 'week' ? 'Weeks start on Monday. ' : ''}A blank means that ${unit} hasn’t ended.${body.length > 1 ? ' The “All cohorts” row includes only users who reached each column.' : ''}</p>`;
+}
+
 /**
  * Stacked columns over time: points = [{ label, short, values: { key: n } }], series =
  * [{ key, label }] bottom to top, coloured --series-1… in that fixed order. Each column's

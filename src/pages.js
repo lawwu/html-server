@@ -4,7 +4,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { CLI_FROM_GITHUB, CLAIM_LINK_MINUTES, DEFAULT_TEAM_CREATION, MAX_BODY_BYTES, POPULAR_CHOICES, RECENT_KEPT, RECENT_PAGES, RELEASE_URL, REPO_URL, RESERVED_SLUGS, SEARCH_SORT, SORTS, VERSION } from './config.js';
 import { MAX_BUNDLE_FILES } from './bundle.js';
 import { fileBytes, fileText } from './files.js';
-import { barList, columnChart, heroTile, sparkline, stackedColumnChart } from './charts.js';
+import { barList, cohortChart, columnChart, heroTile, sparkline, stackedColumnChart } from './charts.js';
 import { HIT, escapeHtml as esc, groupedOpcodes, markHits } from './text.js';
 import { renderMarkdown } from './markdown.js';
 import { isNote } from './notebook.js';
@@ -162,9 +162,9 @@ const embedControl = (slug, n, title, pinned) => isStaticSite() ? '' : `<span cl
  * sidebar on the right, the footer.
  * `frame: false` (the review page) is just the body; `search` adds ⌘K search (framed pages have it).
  */
-const shell = (title, body, { scripts = [], bodyAttrs = '', frame = true, search = frame } = {}) => `<!doctype html>
+const shell = (title, body, { scripts = [], styles = [], bodyAttrs = '', frame = true, search = frame } = {}) => `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${esc(title)}</title>${PREFS_HEAD}<link rel="stylesheet" href="/_static/style.css"><link rel="stylesheet" href="/_static/note.css"></head>
+<title>${esc(title)}</title>${PREFS_HEAD}${['style.css', 'note.css', ...styles].map((s) => `<link rel="stylesheet" href="/_static/${s}">`).join('')}</head>
 <body ${bodyAttrs}>${frame ? `<div class="page">${body}${footer()}</div>` : body + footer()}${SIDEBAR_SCRIPT}${search && !isStaticSite() ? inlined().search : ''}${(isStaticSite() ? scripts : ['session.js', ...scripts]).map((s) => `<script src="/_static/${s}" type="module"></script>`).join('')}</body></html>`;
 
 const day = (t) => new Date(t * 1000).toLocaleDateString('en-CA');
@@ -492,15 +492,15 @@ ${barList(s.tags.slice(0, 10).map((x) => ({ label: categoryLabel(x.tag), value: 
 <figure class="chart recent"><figcaption><span>Recent uploads</span></figcaption>${recent}</figure>
 
 <section id="usage" class="usage-slot" aria-labelledby="usage-title">
-<h2 class="section-label" id="usage-title">API &amp; MCP usage <span class="badge">Admins</span></h2>
-<div id="usage-body"><p class="meta">Who's calling the API: MCP tools, the CLI, browsers and scripts. Only admins see this.</p>
+<h2 class="section-label" id="usage-title">Usage &amp; retention <span class="badge">Admins</span></h2>
+<div id="usage-body"><p class="meta">Admins can see how many signed-in users return and how they use the API through MCP tools, the CLI, browsers and scripts.</p>
 <form id="usage-signin" class="usage-signin" hidden><label>Admin token <input id="usage-token" type="password" autocomplete="off" placeholder="ak_…"></label>
 <button>Show usage</button> <span id="usage-msg" class="meta"></span></form></div>
 </section>
 
 <p class="meta foot-note">Data as JSON: <a href="/api/stats">/api/stats</a> · API usage, for admins: <a href="/api/stats/usage">/api/stats/usage</a>.</p>
 <div id="tip" class="tip" role="tooltip" hidden></div>
-</main>`, { scripts: ['stats.js'] });
+</main>`, { scripts: ['stats.js'], styles: ['stats.css'] });
 }
 
 /**
@@ -543,9 +543,11 @@ export function usageSection(u) {
 <tbody>${u.routes.map((r) => `<tr><td><code>${esc(r.method)} ${esc(r.route)}</code></td><td class="num">${fmtNum(r.calls)}</td>`
     + `<td class="num">${r.errors ? `<span class="err-count">${fmtNum(r.errors)}</span>` : '0'}</td></tr>`).join('')}</tbody></table></div>`
     : '<p class="empty">No API calls yet.</p>';
-  return `${picker}<section class="hero" aria-label="API usage numbers">
+  return `${picker}${retentionFigures(u)}
+${cohortChart(u.retention.cohorts)}
+<section class="hero" aria-label="API usage numbers">
 ${heroTile(t.calls, u.days == null ? 'API calls, all time' : `API calls, ${USAGE_RANGES.find(([v]) => v === u.days)?.[1] ?? `${u.days} days`}`,
-    { sub: `${plural(t.users, 'signed-in user')}${u.days == null || u.days > u.retention_days ? ` in the last ${u.retention_days} days` : ''}`,
+    { sub: `${plural(t.users, 'signed-in API caller')}${u.days == null || u.days > u.retention_days ? ` in the last ${u.retention_days} days` : ''}`,
       spark: sparkline(totals, { label: `API calls per ${u.unit}` }) })}
 ${heroTile(t.mcp, 'MCP tool calls', { sub: share(t.mcp) })}
 ${heroTile(t.cli, 'CLI calls', { sub: share(t.cli) })}
@@ -563,6 +565,43 @@ ${barList(u.cli_commands.map((r) => ({ label: r.name, value: r.calls })), { titl
 ${searchFigures(u.searches, range)}
 ${peopleFigure(u, range)}
 <p class="meta">Every <code>/api</code> request: who called (the MCP tool or CLI command; browsers and other HTTP clients by kind), the route's pattern and the status, never query strings, request bodies or tokens. Each request's details are kept ${u.retention_days} days, then folded into daily totals that are kept for good. MCP calls that fail on your machine before reaching the server aren't counted.</p>`;
+}
+
+/** The admin's selected period includes today. Exact-day returns wait for the day to finish. */
+function retentionFigures(u) {
+  const { period, by_day } = u.retention;
+  const percent = (rate) => rate == null ? '—' : rate.toLocaleString('en-US', { style: 'percent', maximumFractionDigits: 1 });
+  const dates = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+  const firstSeen = (from, to) => from ? `First active ${dates.formatRange(new Date(from), new Date(to))}` : `First active by ${dates.format(new Date(to))}`;
+  const range = u.days == null ? 'All time' : u.days === 1 ? 'Today' : `Last ${plural(u.days, 'day')}`;
+  const previous = u.days === 1 ? 'yesterday' : `the previous ${plural(u.days, 'day')}`;
+  const comparison = !period ? 'Choose a shorter range to compare periods.'
+    : !period.previous_users ? 'No users recorded in the previous period.'
+      : `${fmtNum(period.retained_users)} of ${fmtNum(period.previous_users)} from ${previous} returned`;
+  const rows = by_day.map(({ day, first_seen_start, first_seen_end, eligible_users, retained_users, rate }) => {
+    const tip = esc(firstSeen(first_seen_start, first_seen_end));
+    return `<tr class="mark" tabindex="0" data-tip="${tip}">
+<th scope="row">Day ${day}<span class="sr-only"> · ${tip}</span></th>
+<td class="return-bar">${rate == null ? '' : `<span class="bl-track"><span class="bl-bar" style="width:${(rate * 100).toFixed(1)}%"></span></span>`}</td>
+<td class="num">${eligible_users ? `${fmtNum(retained_users)} of ${fmtNum(eligible_users)}` : 'None eligible'}</td>
+<td class="num"><b>${percent(rate)}</b></td></tr>`;
+  }).join('');
+  return `<section class="charts retention" aria-label="User retention">
+<figure class="chart"><figcaption><span>Signed-in activity</span><b>${range}</b></figcaption>
+<div class="hero">
+${heroTile(u.totals.unique_users, 'Unique users', { sub: `of ${plural(u.users_total, 'account')}` })}
+${heroTile(percent(period?.rate), 'Period retention', { sub: comparison })}
+</div>
+<p class="meta">Each account counts once across API calls and recorded page views. ${u.track_people
+    ? 'Activity from before tracking began may be missing.'
+    : `Tracking is off. New views are anonymous and API calls keep user IDs for ${u.retention_days} days.`}</p>
+</figure>
+<figure class="chart"><figcaption><span>Returns after first recorded activity</span></figcaption>
+<table class="people-table" aria-label="Return rates by day">
+<thead><tr><th scope="col" colspan="2">Return day</th><th scope="col" class="num">Returned</th><th scope="col" class="num">Rate</th></tr></thead>
+<tbody>${rows}</tbody></table>
+<p class="meta">Each row counts users whose exact return day fell ${u.days == null ? 'before today' : u.days === 1 ? 'yesterday' : `in the last ${plural(u.days, 'complete day')}`}.</p>
+</figure></section>`;
 }
 
 /**
@@ -615,7 +654,7 @@ function peopleFigure(u, range) {
     : `<p class="empty">No signed-in activity in ${esc(range)}.</p>`;
   const note = u.track_people
     ? 'Pages viewed counts views made while signed in, since <code>track-people</code> was turned on; they\'re kept as long as views are, for good. API calls show who made them: details for 90 days, then each person\'s daily totals.'
-    : 'Who viewed which pages isn\'t being recorded, so Pages viewed stays at 0: turn it on with <code>html-server config track-people on</code>. API calls show who made them for the last 90 days.';
+    : 'Run <code>html-server config track-people on</code> to record signed-in page views and keep daily API totals per user beyond 90 days. Previously recorded activity stays visible.';
   return `<figure class="chart people" id="people"><figcaption><span>People</span><b>${fmtNum(people.length)} of ${plural(u.users_total, 'user')} active in ${esc(range)}</b></figcaption>
 ${table}
 <div id="person-detail" class="person-detail" hidden></div>
