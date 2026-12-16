@@ -8,6 +8,8 @@ couldn't be migrated would be a major version.
 
 ## Unreleased
 
+## 0.32.0 (2026-12-15)
+
 - **Comments on particular words.** Select words on a page under the page bar or on the
   review page, and the comment is about them. The page marks the words of each open comment,
   and each leads to the other. `quote` over HTTP and MCP. See
