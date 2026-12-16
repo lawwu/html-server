@@ -865,8 +865,8 @@ test('uploading a new version refreshes its gallery preview and preserves unchan
   await card.getByRole('heading', { name: 'Preview revised' }).waitFor();
   await preview.getByText('Second preview', { exact: true }).waitFor();
   assert.equal(await alpha.getAttribute('data-loaded'), 'yes');
-  await page.evaluate(() => history.back());
-  await page.waitForURL(base + '/docs');
+  await page.goBack();
+  assert.equal(page.url(), base + '/docs');
 });
 
 for (const [change, replace] of [['a new version', false], ['a replacement page at the same address', true]]) {
