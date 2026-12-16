@@ -157,7 +157,7 @@ html:has(body.start) { scrollbar-gutter: auto; }
 #upload .glyph { color: light-dark(var(--lime), var(--soot)); }
 .start #upload { font-size: 1rem; height: 3rem; padding: 0 1.5rem; }
 #select[aria-pressed=true] { color: var(--accent); background: var(--accent-soft); border-color: var(--accent); }
-.library-tools { display: flex; align-items: center; flex-wrap: wrap; gap: .75rem; margin: 1.65rem 0 1.5rem; }
+.library-tools { display: flex; align-items: center; flex-wrap: wrap; gap: .75rem; margin: 1.65rem 0 1.5rem; container-type: inline-size; }
 .library .intro + .library-tools { margin-top: 1.5rem; }
 #search { flex: 1 1 12rem; }
 #q { background: var(--card); border-color: var(--edge); height: 2.625rem; }
@@ -170,7 +170,7 @@ html:has(body.start) { scrollbar-gutter: auto; }
 .filters:is([open], :has(.chip.on:not(:first-child))) summary { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
 .filters summary:hover { border-color: var(--mute); }
 .chips { position: absolute; z-index: 4; top: calc(100% + .5rem); right: 0; display: grid; background: var(--card); padding: .35rem;
-  width: min(18rem, 100vw - 2 * var(--gut)); max-height: min(25rem, 55dvh); overflow-y: auto;
+  width: min(18rem, 100cqi); max-height: min(25rem, 55dvh); overflow-y: auto;
   border-radius: var(--r-lg); border: 1px solid var(--line); box-shadow: 0 10px 32px rgb(0 0 0 / .12); }
 .chip { color: var(--text); display: flex; align-items: center; justify-content: space-between; gap: 1rem;
   overflow-wrap: anywhere; font: 400 .94rem var(--body-font); padding: .65rem .75rem; border-radius: var(--r-sm); }

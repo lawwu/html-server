@@ -235,6 +235,10 @@ details[open] > summary > .chev, .sort .chev { rotate: 90deg; }
   .brand { font-size: 1.075rem; gap: .375rem; }
   .topbar .icon-btn, .topbar .side-search { width: 2.45rem; }
 }
+@media (max-width: 360px) {
+  /* Sandboxed notes have a fourth control for the theme. */
+  .topbar:has(.reading-menu) :is(.icon-btn, .side-search) { width: 2.25rem; }
+}
 
 /* lists of pages with small print beside each: Pinned by you on the home page, and /account/recent */
 .recent-lists { margin: .4rem 0 1rem; }
@@ -283,7 +287,7 @@ details[open] > summary > .chev, .sort .chev { rotate: 90deg; }
 .user-menu-panel [data-token-form] button:hover { border-color: var(--action); }
 @media (max-width: 740px) {
   .topbar .user-menu { position: static; }
-  .topbar .user-menu-panel { right: .75rem; top: 100%; max-height: calc(100dvh - var(--nav) - 1rem); }
+  .topbar .user-menu-panel { right: .75rem; top: 100%; max-width: calc(100% - 1.5rem); max-height: calc(100dvh - var(--nav) - 1rem); }
   .user-menu-links a, .user-menu-links button { min-height: 2.75rem; }
 }
 

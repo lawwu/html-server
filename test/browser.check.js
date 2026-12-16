@@ -705,6 +705,26 @@ test('mobile navigation, search and filters return focus and preserve the chosen
   assert.equal(await search.evaluate((el) => el === document.activeElement), true);
 });
 
+test('the tag filter and note menu fit a narrow phone with a scrollbar', async () => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto(base + '/gallery');
+  await page.locator('.filters summary').click();
+  assert.equal(await page.locator('.library-tools').evaluate((tools) => {
+    const panel = tools.querySelector('.chips').getBoundingClientRect();
+    const row = tools.getBoundingClientRect();
+    return panel.left >= row.left - 1 && panel.right <= row.right + 1;
+  }), true);
+
+  await page.goto(base + '/pages/alpha.md');
+  await page.evaluate(() => document.fonts.ready);
+  const brand = await page.locator('.brand').boundingBox();
+  const toggle = await page.locator('[data-menu-toggle]').boundingBox();
+  assert.ok(toggle.y < brand.y + brand.height, 'navigation stays beside the logo');
+  await page.locator('.reading-menu summary').click();
+  const menu = await page.locator('.user-menu-panel').boundingBox();
+  assert.ok(menu.x > 0 && menu.x + menu.width < 320, 'the account menu has space on both sides');
+});
+
 test('the explorer and tag filter work as links and disclosures without JavaScript', async (t) => {
   store.putVersion(store.userForToken(token).id, 'manual/check.md', Buffer.from('# Manual check'));
   const noJS = await browser.newPage({ javaScriptEnabled: false, viewport: { width: 375, height: 812 } });
