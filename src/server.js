@@ -90,7 +90,12 @@ export const ROUTES = [
   ['GET', '/random', 'random', 'anyone*',
     'Go to a random page you can see (a redirect). `?folder=` or `?category=` picks one in a folder or with a tag; `?not=<name>` skips that page'],
   ['GET', '/api/stats/usage', 'usageData', 'admin',
-    'API usage, last 30 days (`?days=365`, or `?days=all`): calls by kind of client (MCP, CLI, browser, other HTTP), over time, the most used MCP tools and CLI commands, the busiest routes, errors. Details are kept 90 days, daily totals for good. With `config track-searches on`, `searches` has what was searched for (`top`) and what found nothing (`empty`), per day and without who searched, kept 90 days'],
+    'API usage over the last 30 days (`?days=365` or `?days=all`), with calls by client, tools, commands, routes and errors. '
+    + '`totals.unique_users` counts signed-in accounts across API calls and recorded views. `retention.period` compares with the previous equal period. '
+    + '`retention.by_day` measures exact day 1, 7 and 30 returns after first recorded activity, for return dates through yesterday. Rates are fractions or `null` when unavailable. '
+    + '`retention.cohorts` groups first activity by day, week and month for up to 31 complete periods. Each row gives the group size (`users`) and active counts (`retained`) from period 0 onward. '
+    + 'API details are kept 90 days. Enable `track-people` for signed-in views and per-user daily totals beyond 90 days. '
+    + 'With `config track-searches on`, `searches` has what was searched for (`top`) and what found nothing (`empty`), per day and without who searched, kept 90 days'],
   ['GET', '/stats/usage', 'usage', 'admin', null], // the same, as the section /stats shows admins
   ['GET', '/api/stats/usage/people/(?<name>[^/]+)', 'personData', 'admin',
     'One user\'s activity over the same `?days=`: API calls by kind of client, errors, the MCP tools and CLI commands they used most,'

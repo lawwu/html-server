@@ -7,7 +7,7 @@ const show = (mark, x, y) => {
   tip.textContent = mark.dataset.tip;
   tip.hidden = false;
   const r = tip.getBoundingClientRect();
-  tip.style.left = `${Math.min(x + 12, innerWidth - r.width - 8)}px`;
+  tip.style.left = `${Math.max(8, Math.min(x + 12, innerWidth - r.width - 8))}px`;
   tip.style.top = `${Math.max(y - r.height - 10, 8)}px`;
 };
 let current = null;
@@ -26,6 +26,9 @@ document.addEventListener('focusin', (e) => {
   show(mark, r.left + r.width / 2, r.top);
 });
 document.addEventListener('focusout', () => { tip.hidden = true; });
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') tip.hidden = true;
+});
 
 // API & MCP usage, for admins: fetched with the token this browser saved (the review
 // page's "Sign in to comment" and the home page's Select both save it), or one pasted
@@ -36,6 +39,7 @@ const msg = document.getElementById('usage-msg');
 const auth = browserSignIn();
 const saved = () => auth.token;
 const usageRead = latestRequest(), personRead = latestRequest(), popularRead = latestRequest();
+let cohortInterval = null;
 function usageProblem(message) {
   if (!form.isConnected) usageBody.prepend(form);
   form.hidden = false;
@@ -68,6 +72,8 @@ async function loadUsage(token, { fromForm = false, days = new URLSearchParams(l
     if (r.ok) {
       if (fromForm && token) auth.save(token);
       usageBody.innerHTML = html;
+      for (const table of usageBody.querySelectorAll('#cohorts table')) table.querySelector('td.mark').tabIndex = 0;
+      if (cohortInterval) showCohorts(cohortInterval);
       if (days) history.replaceState(null, '', `?days=${encodeURIComponent(days)}#usage`);
       return;
     }
@@ -81,6 +87,38 @@ form?.addEventListener('submit', (e) => {
   loadUsage(document.getElementById('usage-token').value.trim(), { fromForm: true });
 });
 if (usageBody) loadUsage(saved());
+
+// Keep an explicit interval across range changes. Until then use the server's default.
+function showCohorts(unit) {
+  tip.hidden = true;
+  for (const radio of usageBody.querySelectorAll('#cohorts input')) radio.checked = radio.value === unit;
+  for (const view of usageBody.querySelectorAll('#cohorts [data-interval]')) view.hidden = view.dataset.interval !== unit;
+}
+usageBody?.addEventListener('change', (e) => {
+  if (!e.target.matches('#cohorts input[name="cohort"]')) return;
+  cohortInterval = e.target.value;
+  showCohorts(cohortInterval);
+});
+
+// One Tab stop per grid. Arrow keys explore the observed cells, skipping future periods.
+usageBody?.addEventListener('focusin', (e) => {
+  const cell = e.target.closest('#cohorts td.mark');
+  if (!cell || cell.tabIndex === 0) return;
+  cell.closest('table').querySelector('[tabindex="0"]').tabIndex = -1;
+  cell.tabIndex = 0;
+});
+usageBody?.addEventListener('keydown', (e) => {
+  const cell = e.target.closest('#cohorts td.mark');
+  if (!cell) return;
+  const step = { ArrowLeft: [0, -1], ArrowRight: [0, 1], ArrowUp: [-1, 0], ArrowDown: [1, 0] }[e.key];
+  if (!step) return;
+  e.preventDefault();
+  const row = cell.parentElement;
+  const next = row.parentElement.rows[row.sectionRowIndex + step[0]]?.cells[cell.cellIndex + step[1]];
+  if (!next?.classList.contains('mark')) return;
+  next.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  next.focus({ preventScroll: true });
+});
 
 // The usage section's period (30 days, 90 days, 1 year, all time): reload just that section.
 usageBody?.addEventListener('click', (e) => {

@@ -502,6 +502,56 @@ details[open] > summary > .chev { rotate: 90deg; }
 .usage-signin { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-top: .6rem; font-size: 13px; }
 .usage-signin label { display: flex; align-items: center; gap: .4rem; color: var(--mute); }
 .usage-signin input { width: 18rem; max-width: 100%; }
+#usage-body > .hero { margin-bottom: .8rem; }
+#usage-body .chart figcaption { flex-wrap: wrap; }
+#usage-body .chart figcaption b { white-space: normal; }
+.retention .hero { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.retention .hero-tile { border: 0; padding: 0; min-height: 0; }
+.retention .meta { margin: .75rem 0 0; }
+.retention .return-bar { width: 100%; }
+.retention .bl-track, .retention .bl-bar { display: block; }
+.retention .mark:is(.hover, :focus) .bl-bar { background: var(--series-1-hover); }
+.retention .num:last-child { min-width: 6ch; }
+
+/* Cohort retention. The same blue scale runs from the card to the theme's strong blue. */
+.cohorts { margin-bottom: .8rem; }
+.cohorts figcaption { align-items: center; margin-bottom: .3rem; }
+.cohort-picker { display: flex; border-radius: 9px; background: var(--bg); padding: 3px; gap: 2px; }
+.cohort-picker label { font-size: 13px; font-weight: 600; cursor: pointer; padding: .2rem .7rem; border-radius: 7px; color: var(--mute); }
+.cohort-picker label:has(:checked) { background: var(--card); color: var(--fg); box-shadow: 0 1px 3px #0002, 0 0 0 1px var(--line); }
+.cohort-picker label:has(:focus-visible) { outline: 2px solid var(--accent); }
+.cohort-key, .cohort-scale { display: flex; align-items: center; color: var(--mute); font-size: 12px; }
+.cohort-key { justify-content: space-between; flex-wrap: wrap; gap: .4rem; margin: .9rem 0 .3rem; }
+.cohort-scale { gap: 2px; }
+.cohort-scale i { width: 1rem; height: .65rem; border-radius: 2px; }
+.cohort-scale i:first-child { margin-left: .3rem; }
+.cohort-scale i:last-child { margin-right: .3rem; }
+.cohorts .heat-0 { background: color-mix(in srgb, var(--fg) 6%, var(--card)); }
+.cohorts .heat-1 { background: color-mix(in srgb, var(--series-1-hover) 14%, var(--card)); }
+.cohorts .heat-2 { background: color-mix(in srgb, var(--series-1-hover) 30%, var(--card)); }
+.cohorts .heat-3 { background: color-mix(in srgb, var(--series-1-hover) 50%, var(--card)); }
+.cohorts .heat-4 { background: color-mix(in srgb, var(--series-1-hover) 88%, var(--card)); color: var(--card); }
+.cohorts .heat-5 { background: var(--series-1-hover); color: var(--card); }
+.cohort-scroll { --dates: 6.2rem; --users: 3.1rem; max-height: 36rem; overflow: auto; margin-bottom: .7rem;
+  scroll-padding: 2.5rem 0 0 calc(var(--dates) + var(--users)); }
+.cohort-scroll table { width: 100%; border-spacing: 0; font: 600 12.5px/1.3 var(--body-font); color: var(--fg); font-variant-numeric: tabular-nums; }
+.cohort-scroll th, .cohort-scroll td { padding: .5rem .35rem; text-align: center; white-space: nowrap; }
+.cohort-scroll th { font-weight: 600; }
+.cohort-scroll thead th { position: sticky; top: 0; background: var(--card); color: var(--mute); z-index: 2; }
+.cohort-scroll tr > :first-child { position: sticky; left: 0; background: var(--card); text-align: left; min-width: var(--dates); width: var(--dates); padding-left: 0; z-index: 1; }
+.cohort-scroll tr > :nth-child(2) { position: sticky; left: var(--dates); background: var(--card); width: var(--users); min-width: var(--users); color: var(--mute); z-index: 1; }
+.cohort-scroll thead tr > :nth-child(-n+2) { z-index: 3; }
+.cohort-scroll tr > :nth-child(n+3) { min-width: 3.5rem; }
+.cohort-scroll .mark { border: 2px solid var(--card); border-radius: 6px; cursor: help; }
+.cohort-scroll .mark:is(.hover, :focus-visible) { outline: 2px solid var(--fg); outline-offset: -2px; }
+.cohort-scroll .combined > * { border-bottom: 7px solid var(--card); }
+.cohort-scroll .combined th { font-weight: 700; }
+@media (max-width: 600px) {
+  .cohorts { padding-inline: .75rem; }
+  .cohort-scroll { --dates: 5.5rem; --users: 2.6rem; }
+  .cohort-scroll th, .cohort-scroll td { padding-inline: .2rem; }
+  .cohort-scroll tr > :nth-child(n+3) { min-width: 3.25rem; }
+}
 .routes-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
 .routes-table th { text-align: left; font-weight: 600; color: var(--mute); font-size: 11.5px; padding: 0 .4rem .35rem; border-bottom: 1px solid var(--line); }
 .routes-table td { padding: .35rem .4rem; border-bottom: 1px solid var(--line); }
@@ -538,7 +588,7 @@ details[open] > summary > .chev { rotate: 90deg; }
 :root[data-theme="dark"] .err-count { color: #ef7d62; }
 .foot-note { margin-top: 2rem; }
 
-.tip { position: fixed; z-index: 10; pointer-events: none; max-width: 20rem; padding: .4rem .6rem; border-radius: 8px; font-size: 12px; line-height: 1.4;
+.tip { position: fixed; z-index: 10; pointer-events: none; max-width: min(20rem, 100vw - 16px); padding: .4rem .6rem; border-radius: 8px; font-size: 12px; line-height: 1.4;
   color: var(--bg); background: var(--fg); box-shadow: 0 6px 20px rgba(0,0,0,.2); }
 @media (max-width: 800px) { .site-foot { margin-inline: 0; } }
 

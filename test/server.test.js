@@ -1132,6 +1132,61 @@ test('People: who made API calls and, with track-people on, who viewed which pag
   assert.equal(store.one('SELECT COUNT(*) AS n FROM api_calls_user_daily').n, 0);
 });
 
+test('usage: unique users count each active account once across calls and recorded views, for admins only', async () => {
+  const author = store.userForToken(admin).id;
+  const reader = store.createUser('reader');
+  const both = store.createUser('both');
+  const idle = store.createUser('idle');
+  store.putVersion(author, 'story.md', Buffer.from('# Story'));
+  await req('GET', '/story.md', { token: idle }); // tracking off
+  await req('GET', '/api/tags');
+  await req('GET', '/story.md');
+  assert.equal(store.usage().totals.unique_users, 0);
+  store.setTrackPeople('on');
+  await req('GET', '/story.md', { token: reader });
+  await req('GET', '/story.md', { token: both });
+  await req('GET', '/api/tags', { token: both });
+  await req('GET', '/api/tags', { token: both });
+  await req('GET', '/api/tags', { token: admin });
+  const [, u] = await req('GET', '/api/stats/usage', { token: admin });
+  assert.equal(u.totals.users, 2); // existing API-only count
+  assert.equal(u.totals.unique_users, 3);
+  assert.equal(u.totals.unique_users, u.people.length);
+  assert.equal(u.users_total, 4);
+  assert.equal(u.retention.period.rate, null);
+  assert.ok(u.retention.by_day.every((r) => r.eligible_users === 0 && r.rate === null));
+  assert.deepEqual(u.retention.cohorts, { day: [], week: [], month: [] }); // today is still open
+  const [, fragment] = await req('GET', '/stats/usage', { token: admin });
+  assert.match(fragment, /Unique users<\/span><b>3<\/b>/);
+  assert.match(fragment, /Period retention<\/span><b>—<\/b>/);
+  assert.match(fragment, /No daily cohorts to show/);
+  const [, stats] = await req('GET', '/api/stats');
+  assert.ok(!('unique_users' in stats.totals) && !('retention' in stats));
+  assert.doesNotMatch((await req('GET', '/stats'))[1], /Unique users|User retention|Retention by cohort/);
+  assert.equal((await req('GET', '/stats/usage', { token: reader }))[0], 403);
+  await req('DELETE', '/api/users/reader', { token: admin });
+  assert.equal(store.usage().totals.unique_users, 2);
+});
+
+test('retention: earlier activity survives rollup and keeps an established account out of new cohorts', async (t) => {
+  const today = '2026-12-15';
+  t.mock.timers.enable({ apis: ['Date'], now: new Date(`${today}T12:00`) });
+  const id = store.userForToken(admin).id;
+  const call = (ago) => store.run("INSERT INTO api_calls (at, client, method, route, status, user_id) VALUES (?, 'http', 'GET', '/api/tags', 200, ?)",
+    at(`${addDays(today, -ago)}T12:00`), id);
+  store.setTrackPeople('on');
+  call(179); call(178); call(8); call(1);
+  store.rollUpApiCalls(at(`${addDays(today, -90)}T12:00`));
+  store.setTrackPeople('off'); // previously recorded totals are still available
+  const [, u] = await req('GET', '/api/stats/usage?days=90', { token: admin });
+  assert.equal(u.retention.period.previous_users, 1);
+  assert.equal(u.retention.period.rate, 1);
+  assert.ok(u.retention.by_day.every((r) => r.eligible_users === 0)); // eight days ago wasn't the first visit
+  const [, all] = await req('GET', '/api/stats/usage?days=all', { token: admin });
+  assert.equal(all.totals.unique_users, 1);
+  assert.deepEqual(all.retention.by_day.map((r) => r.rate), [1, 0, 0]);
+});
+
 test('older databases gain the People columns and table on startup', async () => {
   await put('seen.html', '<p>x</p>');
   await req('GET', '/seen.html');
@@ -2187,6 +2242,104 @@ zoneTest('usage: calls count on their local day, kept in detail or folded into d
     { period: back, mcp: 0, cli: 0, browser: 1, http: 0 },
     { period: today, mcp: 1, cli: 1, browser: 0, http: 0 }]);
   assert.deepEqual(store.usage({ days: 120 }).series.find((p) => p.period === old), { period: old, mcp: 0, cli: 0, browser: 0, http: 2 });
+});
+
+zoneTest('retention: compare adjacent periods and exact return days across calls and views', async (t, { back }) => {
+  const today = addDays(back, 1);
+  t.mock.timers.enable({ apis: ['Date'], now: new Date(`${today}T09:00`) });
+  store.setTrackPeople('on');
+  const [a, b, c, d] = ['ann', 'bob', 'cal', 'dee'].map((name) => store.userForToken(store.createUser(name)).id);
+  store.putVersion(a, 'seen.md', Buffer.from('# Seen'));
+  const page = store.find('seen.md').id;
+  const call = (id, ago) => store.run("INSERT INTO api_calls (at, client, method, route, status, user_id) VALUES (?, 'cli', 'GET', '/api/tags', 200, ?)",
+    at(`${addDays(today, -ago)}T00:05`), id);
+  const view = (id, ago) => store.run("INSERT INTO views (artifact_id, n, at, visitor, via, viewer_id) VALUES (?, 1, ?, 'same', 'url', ?)",
+    page, at(`${addDays(today, -ago)}T23:55`), id);
+
+  call(a, 31); view(a, 30); view(a, 24); call(a, 1); view(a, 1); // all three, twice on day 30
+  view(b, 60); call(b, 30); // day 30 just inside the last 30 complete days, no activity this period
+  view(c, 8); call(c, 7); view(c, 2); // returned on day 1 and day 6, not day 7
+  call(d, 7); call(d, 0); // day 7 is still in progress
+  call(null, 40); view(null, 1);
+
+  const u = store.usage({ days: 30 });
+  assert.equal(u.totals.unique_users, 3);
+  assert.deepEqual(u.retention.period, {
+    previous_start: addDays(today, -59), previous_end: addDays(today, -30),
+    current_start: addDays(today, -29), current_end: today,
+    previous_users: 2, retained_users: 1, rate: 0.5,
+  });
+  assert.deepEqual(u.retention.by_day.map((r) => [r.day, r.first_seen_start, r.first_seen_end, r.eligible_users, r.retained_users, r.rate]), [
+    [1, addDays(today, -31), addDays(today, -2), 3, 2, 2 / 3],
+    [7, addDays(today, -37), addDays(today, -8), 2, 1, 0.5],
+    [30, addDays(today, -60), addDays(today, -31), 2, 2, 1],
+  ]);
+  const one = store.usage({ days: 1 });
+  assert.equal(one.retention.period.rate, 0); // yesterday's user didn't come back today
+  assert.equal(one.retention.by_day[0].rate, null); // no day 1 fell yesterday
+  assert.equal(one.retention.by_day[1].rate, 0);
+  const all = store.usage({ days: null });
+  assert.equal(all.retention.period, null);
+  assert.equal(all.retention.by_day[0].first_seen_start, null);
+  assert.equal(all.retention.by_day[0].eligible_users, 4);
+  assert.equal(all.totals.unique_users, 4);
+  // Folding away API calls must not change anyone's first day or double-count their activity.
+  store.rollUpApiCalls(at(`${today}T00:00`));
+  assert.deepEqual(store.usage().retention, u.retention);
+  assert.equal(store.usage().totals.unique_users, 3);
+});
+
+zoneTest('retention grid: first activity sets the cohort, returns count once per complete local period', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-03-16T09:00') }); // Monday
+  store.setTrackPeople('on');
+  const [a, b, c, d, old] = ['ann', 'bob', 'cal', 'dee', 'earlier'].map((name) => store.userForToken(store.createUser(name)).id);
+  store.putVersion(a, 'grid.md', Buffer.from('# Grid'));
+  const page = store.find('grid.md').id;
+  const call = (id, day) => store.run("INSERT INTO api_calls (at, client, method, route, status, user_id) VALUES (?, 'cli', 'GET', '/api/tags', 200, ?)",
+    at(`2026-${day}T00:05`), id);
+  const view = (id, day) => store.run("INSERT INTO views (artifact_id, n, at, visitor, via, viewer_id) VALUES (?, 1, ?, 'same', 'url', ?)",
+    page, at(`2026-${day}T23:55`), id);
+  call(a, '02-16'); call(a, '02-17'); view(a, '02-23'); call(a, '02-23'); view(a, '02-28');
+  view(b, '02-16'); call(b, '03-15'); // returns after two weeks away
+  view(c, '02-23'); view(c, '03-08'); call(c, '03-09'); // consecutive weeks across DST
+  call(d, '03-09'); call(d, '03-16'); // current week must not become a 0% or 100% return
+  call(old, '01-01'); call(old, '02-17'); view(null, '02-16'); call(null, '03-01');
+  const { cohorts } = store.usage().retention;
+  assert.deepEqual(cohorts.week, [
+    { start: '2026-02-16', end: '2026-02-22', users: 2, retained: [2, 1, 0, 1] },
+    { start: '2026-02-23', end: '2026-03-01', users: 1, retained: [1, 1, 1] },
+    { start: '2026-03-02', end: '2026-03-08', users: 0, retained: [] },
+    { start: '2026-03-09', end: '2026-03-15', users: 1, retained: [1] },
+  ]);
+  assert.deepEqual(cohorts.day[0].retained.slice(0, 8), [2, 1, 0, 0, 0, 0, 0, 1]);
+  assert.equal(cohorts.day[0].retained.length, 28);
+  assert.deepEqual(cohorts.month, []); // February started before the 30-day window
+  const all = store.usage({ days: null }).retention.cohorts;
+  assert.deepEqual(all.month, [
+    { start: '2026-01-01', end: '2026-01-31', users: 1, retained: [1, 1] },
+    { start: '2026-02-01', end: '2026-02-28', users: 3, retained: [3] },
+  ]);
+  store.rollUpApiCalls(at('2026-03-01T00:00'));
+  assert.deepEqual(store.usage().retention.cohorts, cohorts);
+});
+
+test('retention grid uses full calendar months and keeps day 30 without admitting earlier accounts', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2024-04-01T00:01') });
+  const [early, leap, march] = ['early', 'leap', 'march'].map((name) => store.userForToken(store.createUser(name)).id);
+  const call = (id, day) => store.run("INSERT INTO api_calls (at, client, method, route, status, user_id) VALUES (?, 'http', 'GET', '/api/tags', 200, ?)",
+    at(`${day}T23:59`), id);
+  call(early, '2023-12-31'); call(early, '2024-02-29');
+  call(leap, '2024-02-29'); call(leap, '2024-03-01');
+  call(march, '2024-03-01'); call(march, '2024-03-31');
+  const [, { retention: { cohorts } }] = await req('GET', '/api/stats/usage?days=all', { token: admin });
+  assert.deepEqual(cohorts.month.map((r) => [r.end, r.users, r.retained]), [
+    ['2023-12-31', 1, [1, 0, 1, 0]], ['2024-01-31', 0, []], ['2024-02-29', 1, [1, 1]], ['2024-03-31', 1, [1]],
+  ]);
+  assert.equal(cohorts.day.length, 31);
+  assert.equal(cohorts.day[0].start, '2024-03-01');
+  assert.equal(cohorts.day[0].users, 1); // leap's return on March 1 is not a new user
+  assert.equal(cohorts.day[0].retained[30], 1);
+  assert.deepEqual(store.usage({ days: 30 }).retention.cohorts.day, []); // only the return is in range
 });
 
 zoneTest("visits: a visitor counts once a local day, in the visitor hash, the stats and the page's report", async (t, { back }) => {
