@@ -772,7 +772,7 @@ const clientMix = (p) => USAGE_SERIES.map((s) => `${fmtNum(p[s.key])} ${s.label}
 
 /**
  * The People table in the usage section: each signed-in user's API calls (split by kind of
- * client), errors, the pages they viewed, and when they were last seen. A name opens their
+ * client), errors, pages uploaded and viewed, and when they were last seen. A name opens their
  * activity below the table (public/stats.js loads /stats/usage/people/NAME).
  */
 function peopleFigure(u, range) {
@@ -785,11 +785,11 @@ function peopleFigure(u, range) {
     + USAGE_SERIES.filter((s) => p[s.key]).map((s) => `<i class="sw s${USAGE_SERIES.indexOf(s) + 1}" style="flex:${p[s.key]}"></i>`).join('')
     + `</span></span><span class="mix-n">${fmtNum(p.calls)}</span></span></td>
 <td class="num">${p.errors ? `<span class="err-count">${fmtNum(p.errors)}</span>` : '0'}</td>
-<td class="num">${fmtNum(p.pages)}</td><td class="num">${fmtNum(p.views)}</td>
+<td class="num">${fmtNum(p.pages_uploaded)}</td><td class="num">${fmtNum(p.pages)}</td><td class="num">${fmtNum(p.views)}</td>
 <td class="when" data-sort="${p.last_seen ?? ''}">${esc(whenAgo(p.last_seen))}</td></tr>`).join('');
   const table = people.length ? `<ul class="legend-row">${USAGE_SERIES.map((s, i) => `<li><i class="sw s${i + 1}"></i>${s.label}</li>`).join('')}</ul>
 <div class="scroll"><table class="people-table" aria-label="People"><thead><tr><th scope="col">Person</th><th scope="col">API calls</th><th scope="col" class="num">Errors</th>
-<th scope="col" class="num">Pages viewed</th><th scope="col" class="num">Views</th><th scope="col">Last seen</th></tr></thead>
+<th scope="col" class="num">Pages uploaded</th><th scope="col" class="num">Pages viewed</th><th scope="col" class="num">Views</th><th scope="col">Last seen</th></tr></thead>
 <tbody>${rows}</tbody></table></div>`
     : `<p class="empty">No signed-in activity in ${esc(range)}.</p>`;
   const note = u.track_people
@@ -798,7 +798,7 @@ function peopleFigure(u, range) {
   return `<figure class="chart people" id="people"><figcaption><span>People</span><b>${fmtNum(people.length)} of ${plural(u.users_total, 'user')} active in ${esc(range)}</b></figcaption>
 ${table}
 <div id="person-detail" class="person-detail" hidden></div>
-<p class="meta">${note}</p></figure>`;
+<p class="meta"><strong>Pages uploaded</strong> counts each page once per person in this period, even across multiple versions. ${note}</p></figure>`;
 }
 
 /** One person's activity, shown under the People table: their totals, tools and commands, and the pages they viewed. */
@@ -806,6 +806,7 @@ export function personSection(p) {
   const t = p.totals;
   const range = p.days == null ? 'all time' : p.days === 365 ? 'the last year' : `the last ${p.days} days`;
   const minor = [[t.calls, 'API calls'], ...USAGE_SERIES.map((s) => [t[s.key], s.label]), [t.errors, t.errors === 1 ? 'error' : 'errors'],
+    [t.pages_uploaded, t.pages_uploaded === 1 ? 'page uploaded' : 'pages uploaded'],
     [t.pages, t.pages === 1 ? 'page viewed' : 'pages viewed'], [t.views, t.views === 1 ? 'view' : 'views']];
   const label = { mcp: 'MCP', cli: 'CLI', browser: 'Browser', http: 'HTTP' };
   const pages = p.pages.length ? `<div class="scroll"><table class="routes-table" aria-label="Pages viewed"><thead><tr><th>Page</th><th class="num">Views</th><th>Last viewed</th></tr></thead>

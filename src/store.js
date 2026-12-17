@@ -3229,16 +3229,17 @@ export class Store {
 
   /**
    * Each user's activity from `since` (`sinceDay` for the daily totals): API calls by kind
-   * of client, errors, the pages they viewed while signed in, and when they were last seen.
-   * Only users with some activity, busiest first. Calls come from the detailed rows and,
+   * of client, errors, distinct pages uploaded and viewed, and when they were last seen.
+   * The full table lists active users, busiest first. Calls come from the detailed rows and,
    * past those, from the per-user daily totals; views only from views kept with a viewer.
    */
   peopleActivity(since, sinceDay, userId = null) {
     const only = userId == null ? '' : ' AND user_id = ?';
     const more = userId == null ? [] : [userId];
-    const people = new Map(this.all('SELECT id, name, is_admin FROM users').map((u) => [u.id, {
+    const users = this.all('SELECT id, name, is_admin FROM users' + (userId == null ? '' : ' WHERE id = ?'), ...more);
+    const people = new Map(users.map((u) => [u.id, {
       name: u.name, admin: !!u.is_admin, calls: 0, ...Object.fromEntries(CLIENT_KINDS.map((k) => [k, 0])),
-      errors: 0, views: 0, pages: 0, last_seen: null }]));
+      errors: 0, pages_uploaded: 0, views: 0, pages: 0, last_seen: null }]));
     const seen = (p, t) => { if (t != null && (p.last_seen == null || t > p.last_seen)) p.last_seen = t; };
     for (const r of this.all('SELECT user_id, client, SUM(calls) AS calls, SUM(errors) AS errors, MAX(at) AS last FROM'
       + ` (SELECT user_id, client, 1 AS calls, CASE WHEN status >= 400 THEN 1 ELSE 0 END AS errors, at FROM api_calls WHERE user_id IS NOT NULL AND at >= ?${only}`
@@ -3256,6 +3257,12 @@ export class Store {
       const p = people.get(r.user_id);
       if (p) seen(p, new Date(`${r.day}T12:00`).getTime() / 1000);
     }
+    // Credit each version's author once per page, even when someone else owns it.
+    for (const r of this.all('SELECT author_id, COUNT(DISTINCT artifact_id) AS pages_uploaded FROM versions'
+      + ` WHERE author_id IS NOT NULL AND created_at >= ?${userId == null ? '' : ' AND author_id = ?'} GROUP BY author_id`, since, ...more)) {
+      const p = people.get(r.author_id);
+      if (p) p.pages_uploaded = r.pages_uploaded;
+    }
     for (const r of this.all('SELECT viewer_id, COUNT(*) AS views, COUNT(DISTINCT artifact_id) AS pages, MAX(at) AS last FROM views'
       + ` WHERE viewer_id IS NOT NULL AND at >= ?${userId == null ? '' : ' AND viewer_id = ?'} GROUP BY viewer_id`, since, ...more)) {
       const p = people.get(r.viewer_id);
@@ -3263,7 +3270,8 @@ export class Store {
       Object.assign(p, { views: r.views, pages: r.pages });
       seen(p, r.last);
     }
-    return [...people.values()].filter((p) => p.calls || p.views)
+    // Keep the active population in sync with retention. A single account always gets its totals.
+    return [...people.values()].filter((p) => userId != null || p.calls || p.views)
       .sort((a, b) => (b.calls + b.views) - (a.calls + a.views) || a.name.localeCompare(b.name));
   }
 
@@ -3277,8 +3285,7 @@ export class Store {
     const u = this.one('SELECT id, name, is_admin, created_at FROM users WHERE name = ?', String(name ?? '').trim().toLowerCase());
     if (!u) throw new ApiError(404, 'no such user');
     const { since, sinceDay } = usageWindow(days);
-    const totals = this.peopleActivity(since, sinceDay, u.id)[0] ?? { name: u.name, admin: !!u.is_admin, calls: 0,
-      ...Object.fromEntries(CLIENT_KINDS.map((k) => [k, 0])), errors: 0, views: 0, pages: 0, last_seen: null };
+    const [totals] = this.peopleActivity(since, sinceDay, u.id);
     const tools = this.all('SELECT client, name, SUM(calls) AS calls, SUM(errors) AS errors FROM'
       + " (SELECT client, name, 1 AS calls, CASE WHEN status >= 400 THEN 1 ELSE 0 END AS errors FROM api_calls WHERE user_id = ? AND at >= ? AND name != ''"
       + " UNION ALL SELECT client, name, calls, errors FROM api_calls_user_daily WHERE user_id = ? AND day >= ? AND name != '') AS c"

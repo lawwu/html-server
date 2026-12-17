@@ -91,6 +91,7 @@ export const ROUTES = [
     'Go to a random page you can see (a redirect). `?folder=` or `?category=` picks one in a folder or with a tag; `?not=<name>` skips that page'],
   ['GET', '/api/stats/usage', 'usageData', 'admin',
     'API usage over the last 30 days (`?days=365` or `?days=all`), with calls by client, tools, commands, routes and errors. '
+    + '`people[].pages_uploaded` counts distinct pages each user contributed a version to during the period. '
     + '`totals.unique_users` counts signed-in accounts across API calls and recorded views. `retention.period` compares with the previous equal period. '
     + '`retention.by_day` measures exact day 1, 7 and 30 returns after first recorded activity, for return dates through yesterday. Rates are fractions or `null` when unavailable. '
     + '`retention.cohorts` groups first activity by day, week and month for up to 31 complete periods. Each row gives the group size (`users`) and active counts (`retained`) from period 0 onward. '
@@ -98,7 +99,7 @@ export const ROUTES = [
     + 'With `config track-searches on`, `searches` has what was searched for (`top`) and what found nothing (`empty`), per day and without who searched, kept 90 days'],
   ['GET', '/stats/usage', 'usage', 'admin', null], // the same, as the section /stats shows admins
   ['GET', '/api/stats/usage/people/(?<name>[^/]+)', 'personData', 'admin',
-    'One user\'s activity for the last 30 days or a chosen `?days=` period. Includes API calls by kind of client, errors, the MCP tools and CLI commands they used most,'
+    'One user\'s activity for the last 30 days or a chosen `?days=` period. Includes API calls by kind of client, errors, distinct pages uploaded (`totals.pages_uploaded`), the MCP tools and CLI commands they used most,'
     + ' and the pages they viewed while signed in, most recent first (viewers are recorded only with `html-server config track-people on`)'],
   ['GET', '/stats/usage/people/(?<name>[^/]+)', 'person', 'admin', null], // the same, as /stats shows it
   ['GET', '/api/graph', 'graphData', 'anyone*',

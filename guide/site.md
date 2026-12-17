@@ -273,13 +273,15 @@ Results reflect the history still available. By default only recent API calls id
 users. Turn on `track-people` to include signed-in page views and keep per-user API
 history beyond 90 days. Earlier anonymous records cannot be linked to accounts.
 
-**People**, in the same section: each signed-in user's API calls (split by kind of client),
-errors, the pages they viewed, and when they were last seen, busiest first, over the period
-picked. A name opens that person's activity: their totals, the pages they viewed (most recent
-first) and the MCP tools and CLI commands they used most; as JSON,
-`/api/stats/usage/people/NAME`. A page the admin can't see themselves (someone else's private
-page, or one in the trash) is counted there but not named. Who viewed which pages is recorded
-only once it's turned on:
+**People** lists active accounts, busiest first, with API calls by client, errors, pages
+uploaded, pages viewed, views and last activity. **Pages uploaded** counts each page once
+per person in the selected period. If two people upload versions of the same page, both
+get credit. The count comes from version history and works even with `track-people` off.
+
+Select a name to see totals, recently viewed pages and frequently used MCP tools and CLI
+commands. The upload count is available as `people[].pages_uploaded` in `/api/stats/usage`
+and `totals.pages_uploaded` in `/api/stats/usage/people/NAME`. Pages the admin can't see
+contribute to counts without revealing their names. To record who views each page, run
 
 ```bash
 html-server config track-people on
