@@ -8,6 +8,8 @@ couldn't be migrated would be a major version.
 
 ## Unreleased
 
+## 0.36.0 (2026-12-16)
+
 - **Stats → People** now shows how many distinct pages each person uploaded in the selected
   period. Click **Pages uploaded** to sort, or select a name to see the same count in their totals.
 
