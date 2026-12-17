@@ -146,7 +146,16 @@
 .person-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: .3rem .8rem; margin-bottom: .6rem; }
 .person-head h3 { margin: 0; font-size: 1.05rem; }
 .person-head .person-close { margin-left: auto; }
-@media (max-width: 600px) { .mix { min-width: 6.5rem; } .people-table th, .people-table td { padding: .4rem .3rem; } }
+@media (max-width: 600px) {
+  .people-table th, .people-table td { padding: .4rem .3rem; }
+  .people .people-table thead th { vertical-align: bottom; }
+  .people .people-table .sort-column { white-space: normal; line-height: 1.2; position: relative; padding-right: .9em; }
+  .people .people-table .sort-column::after { position: absolute; right: 0; bottom: .12em; }
+  .person-link { max-width: 20vw; white-space: normal; overflow-wrap: anywhere; }
+  .people-table .badge { display: block; width: fit-content; margin-top: .15rem; }
+  .mix { min-width: 3rem; flex-direction: column-reverse; align-items: end; gap: .2rem; }
+  .mix-track { flex: none; width: 100%; height: .35rem; }
+}
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .err-count { color: #ef7d62; } }
 :root[data-theme="dark"] .err-count { color: #ef7d62; }
 .foot-note { margin-top: 2rem; }

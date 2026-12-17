@@ -1442,6 +1442,9 @@ test('People sorts every column, including formatted calls and relative times, a
   store.putVersion(owner, 'beta.md', Buffer.from('# Beta'));
   const names = ['sort-amy', 'sort-ben', 'sort-cam'];
   const [amy, ben, cam] = names.map((name) => store.userForToken(store.createUser(name)).id);
+  store.putVersion(ben, 'one.md', Buffer.from('# One'));
+  store.putVersion(ben, 'two.md', Buffer.from('# Two'));
+  store.putVersion(cam, 'three.md', Buffer.from('# Three'));
   const now = Date.now() / 1000;
   const day = new Date((now - 5 * 86400) * 1000).toLocaleDateString('en-CA');
   for (const [id, calls, errors] of [[amy, 10, 0], [ben, 1200, 10], [cam, 2, 1]]) {
@@ -1454,9 +1457,12 @@ test('People sorts every column, including formatted calls and relative times, a
   await page.goto(base + '/stats#usage');
   const people = page.getByRole('table', { name: 'People' });
   const order = () => people.getByRole('button', { name: /^sort-/ }).allTextContents();
+  const uploaded = people.getByRole('columnheader', { name: 'Pages uploaded' });
+  assert.ok(await uploaded.evaluate((th) => th.getBoundingClientRect().right <= th.closest('.scroll').getBoundingClientRect().right));
   for (const [label, ascending] of [
     ['Person', names], ['API calls', ['sort-cam', 'sort-amy', 'sort-ben']],
-    ['Errors', ['sort-amy', 'sort-cam', 'sort-ben']], ['Pages viewed', ['sort-ben', 'sort-amy', 'sort-cam']],
+    ['Errors', ['sort-amy', 'sort-cam', 'sort-ben']], ['Pages uploaded', ['sort-amy', 'sort-cam', 'sort-ben']],
+    ['Pages viewed', ['sort-ben', 'sort-amy', 'sort-cam']],
     ['Views', ['sort-ben', 'sort-cam', 'sort-amy']], ['Last seen', ['sort-ben', 'sort-cam', 'sort-amy']],
   ]) {
     const header = people.getByRole('columnheader', { name: label, exact: true });
@@ -1470,6 +1476,7 @@ test('People sorts every column, including formatted calls and relative times, a
   await people.getByRole('button', { name: 'sort-cam' }).click();
   const detail = page.locator('#person-detail');
   await detail.getByRole('heading', { name: 'sort-cam' }).waitFor();
+  assert.match(await detail.getByRole('list', { name: "sort-cam's totals" }).textContent(), /1 page uploaded/);
   await detail.getByRole('columnheader', { name: 'Last viewed' }).click();
   assert.deepEqual(await detail.getByRole('link').allTextContents(), ['Alpha', 'Beta']);
   assert.equal(await people.locator('[aria-sort]').textContent(), 'Last seen');

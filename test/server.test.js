@@ -1125,6 +1125,31 @@ test('API usage: each /api call recorded by kind of client, shown to admins only
   assert.ok(!recent.routes.some((r) => r.route === '/api/old')); // outside the last 30 days
 });
 
+test('People counts distinct pages uploaded by each author in the selected period', async () => {
+  const editor = store.createUser('editor');
+  const reader = store.createUser('reader');
+  store.setEditing('open');
+  await put('shared.md', '# Original');
+  await put('shared.md', '# Revision', editor);
+  await put('shared.md', '# Another revision', editor);
+  await put('secret.md', '# Private title', editor, '?visibility=private');
+  assert.equal((await put('secret.md', '# Rejected', reader))[0], 409);
+  await put('older.md', '# Older', editor);
+  store.run('UPDATE versions SET created_at = ? WHERE artifact_id = ?', noonDaysAgo(45), store.exact('older.md').id);
+
+  const counts = async (days) => {
+    const [, usage] = await req('GET', '/api/stats/usage?days=' + days, { token: admin });
+    return Object.fromEntries(usage.people.map((p) => [p.name, p.pages_uploaded]));
+  };
+  assert.deepEqual(await counts(30), { admin: 1, editor: 2, reader: 0 });
+  assert.deepEqual(await counts(90), { admin: 1, editor: 3, reader: 0 });
+  const [, person] = await req('GET', '/api/stats/usage/people/editor?days=all', { token: admin });
+  assert.equal(person.totals.pages_uploaded, 3);
+  assert.doesNotMatch(JSON.stringify(person), /secret\.md|Private title/);
+  store.createUser('idle');
+  assert.equal(store.personActivity('idle').totals.pages_uploaded, 0);
+});
+
 test('People: who made API calls and, with track-people on, who viewed which pages; for admins only', async () => {
   const pal = store.createUser('people-pal');
   const palId = store.one("SELECT id FROM users WHERE name = 'people-pal'").id;
@@ -1154,7 +1179,7 @@ test('People: who made API calls and, with track-people on, who viewed which pag
   const u = (await req('GET', '/api/stats/usage', { token: admin }))[1];
   assert.equal(u.track_people, true);
   const p = u.people.find((x) => x.name === 'people-pal');
-  assert.deepEqual([p.views, p.pages, p.cli, p.admin], [3, 2, 1, false]);
+  assert.deepEqual([p.views, p.pages, p.pages_uploaded, p.cli, p.admin], [3, 2, 1, 1, false]);
   assert.ok(p.calls >= 1 && p.last_seen > 0);
   assert.ok(u.people.some((x) => x.name === 'admin' && x.admin)); // the admin's own calls
   assert.ok(u.users_total >= 2);
