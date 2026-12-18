@@ -598,3 +598,27 @@ test('rare category levels are expandable and filter the whole report', async ()
   await button('Data preview').click();
   await analysis().getByText('sector-19', { exact: true }).waitFor();
 });
+
+test('publish a correlation with inspectable evidence and no row labels or filter terms', async () => {
+  await drop([['evidence.csv', 'Distance,Duration,City\n1,2,PRIVATE PLACE\n2,5,PRIVATE PLACE\n3,6,PRIVATE PLACE\n4,1,EXCLUDED']]);
+  await button('Data preview').click();
+  await page.getByLabel('Search rows').fill('PRIVATE');
+  await page.getByText('3 of 4 rows').waitFor();
+  await button('Relationships').click();
+  await button('Publish report').click();
+  const dialog = page.getByRole('dialog', { name: 'Publish report' });
+  await dialog.getByLabel('Include finding as evidence').check();
+  await dialog.getByText(/Distance × Duration · Pearson r/).waitFor();
+  await dialog.getByLabel('Sign-in token').fill(token);
+  await button('Publish summary').click();
+  const link = dialog.getByRole('link', { name: 'Open report' });
+  await link.waitFor();
+  const html = await reportSource('evidence-report.html');
+  assert.doesNotMatch(html, /PRIVATE|EXCLUDED/);
+  const manifest = JSON.parse(html.split('id="show-work" type="application/json">')[1].split('</script>')[0]);
+  assert.equal(manifest.claims[manifest.root].sampleSize, 3);
+  assert.ok(manifest.claims[manifest.root].result > 0.95);
+  await page.goto(base + await link.getAttribute('href'));
+  await page.getByRole('button', { name: /Show your work for Distance/ }).click();
+  await page.getByRole('dialog').getByText(/linear association/).waitFor();
+});

@@ -14,8 +14,10 @@ import {
   listTypes, getType, pageContent, pageData, setPageData, setPageDataMany, deletePageData, openComments,
 } from './manage.js';
 import { ROLES, SCOPES } from './permissions.js';
-import { LIST_LIMIT, MAX_ASSET_BYTES, VERSION } from './config.js';
+import { LIST_LIMIT, MAX_ASSET_BYTES, MAX_BODY_BYTES, VERSION } from './config.js';
 import { MAX_BUNDLE_FILES, MAX_BUNDLE_NOTE_BYTES, MAX_FILE_LIST, MAX_FILE_READ } from './bundle.js';
+import { evidenceGuide, withEvidence } from './evidence.js';
+import { typeDefinition, typedContent } from './types.js';
 import { encodePath } from './paths.js';
 
 const PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05']; // newest first
@@ -614,9 +616,17 @@ export const TOOLS = [
     },
   },
   {
+    name: 'get_evidence_guide',
+    title: 'Show your work in analytical HTML',
+    description: 'Get the Show your work JSON Schema, calculation and replay instructions and a complete publish_page example. Use this before creating or revising analytical charts, tables, headline metrics or recommendations. No upload or sign-in required.',
+    inputSchema: { type: 'object', properties: {}, required: [] },
+    annotations: { readOnlyHint: true },
+    async run() { return evidenceGuide(); },
+  },
+  {
     name: 'publish_page',
     title: 'Publish an HTML page',
-    description: 'Publish HTML, Markdown, a notebook or a complete static folder. Sending files replaces the entire folder and drops omitted paths from the new version. Use apply_bundle_changes for targeted changes. Sending html alone keeps existing supporting files. For updates pass the exact name and base_version you read. Existing pages retain their audience unless changed explicitly. New pages default to a named or inherited team, otherwise private. Use public: true only when requested.',
+    description: 'Publish HTML, Markdown, a notebook or a complete static folder. For analytical HTML see get_evidence_guide. Sending files replaces the entire folder and drops omitted paths from the new version. Use apply_bundle_changes for targeted changes. Sending html alone keeps existing supporting files. For updates pass the exact name and base_version you read. Existing pages retain their audience unless changed explicitly. New pages default to a named or inherited team, otherwise private. Use public: true only when requested.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -624,6 +634,17 @@ export const TOOLS = [
         files: { type: 'array', minItems: 1, maxItems: MAX_BUNDLE_FILES, description: 'All files, including nonempty index.html. Use relative paths and standard base64, under a .html page name.',
           items: { type: 'object', properties: { path: { type: 'string' }, base64: { type: 'string' } }, required: ['path', 'base64'] } },
         html: { type: 'string', description: 'The complete, self-contained HTML document (for .html names)' },
+        evidence: {
+          type: 'object', description: 'Optional Show your work manifest for html only. See get_evidence_guide. The publisher embeds it safely. Omit this argument when the HTML already has a manifest.',
+          properties: {
+            version: { type: 'integer', enum: [1] },
+            root: { type: 'string', description: 'ID of the main claim or recommendation' },
+            defaults: { type: 'object', description: 'Shared source, sampleSize, computedAt, gitCommit, environment or other evidence fields' },
+            claims: { type: 'object', description: 'Map stable IDs to {title, definition, kind, code, filters, transformations, assumptions, artifacts, dependsOn}. Only title and definition are required per claim. dependsOn is a list of input IDs.' },
+            files: { type: 'object', description: 'Optional map of file names to safe, readable text snapshots' },
+          },
+          required: ['version', 'claims'],
+        },
         markdown: { type: 'string', description: 'The note\'s Markdown, including any frontmatter (for .md names)' },
         notebook: { type: 'string', description: 'A Jupyter notebook\'s JSON, as saved (for .ipynb names); its saved outputs are shown, nothing runs' },
         note: { type: 'string', description: 'One line on what changed in this version' },
@@ -636,7 +657,13 @@ export const TOOLS = [
       required: ['name'],
     },
     annotations: { destructiveHint: false, idempotentHint: false },
-    async run({ name, html, markdown, notebook, files, note = '', public: isPublic, team, base_version: baseVersion, made, category }) {
+    async run({ name, html, evidence, markdown, notebook, files, note = '', public: isPublic, team, base_version: baseVersion, made, category }) {
+      if (evidence !== undefined) {
+        if (files || markdown != null || notebook != null || /\.(md|markdown|ipynb)$/i.test(name)) {
+          throw new Error('evidence requires a single HTML page in html');
+        }
+        html = withEvidence(html, evidence);
+      }
       if (files && [html, markdown, notebook].some((s) => s != null)) throw new Error('give either files or inline page content');
       const source = files ? { files } : notebook ?? markdown ?? html;
       if (!source) throw new Error('give the page content as `html` (`markdown` for a .md note, `notebook` for an .ipynb)');
@@ -645,6 +672,7 @@ export const TOOLS = [
         name: a.slug, version: a.latest_version,
         published: `v${a.latest_version} of ${a.slug}`,
         ...comparisonLink(a),
+        ...(evidence ? { evidence: { claims: Object.keys(evidence.claims).length, root: evidence.root ?? Object.keys(evidence.claims)[0] } } : {}),
         ...(category !== undefined ? { category: a.category } : {}),
         visibility: a.visibility,
         ...(a.team ? { team: a.team } : {}),
@@ -725,14 +753,20 @@ export const TOOLS = [
   {
     name: 'get_page',
     title: 'Read a page',
-    description: 'Read one page’s source or Markdown view, up to 200,000 characters. For bundles this reads only index.html. Use list_bundle_files and read_bundle_file instead for a specific file. Never republish truncated source. Use page_history for versions or get_page_content for typed pages.',
+    description: 'Read one page’s source or Markdown view, up to 200,000 characters. For bundles this reads only index.html. Use list_bundle_files and read_bundle_file instead for a specific file. For large pages use find or offset with limit, then patch_page. Never republish truncated source. Use page_history for versions or get_page_content for typed pages.',
     inputSchema: { type: 'object', properties: {
       name: pageArg, version: { type: 'integer', description: 'Version number (default: latest)' },
+      offset: { type: 'integer', minimum: 0, description: 'Start at this zero-based UTF-16 offset. With find, start searching here.' },
+      limit: { type: 'integer', minimum: 1, maximum: MAX_SOURCE_CHARS, description: 'Maximum source length (200000 by default, 4000 with find)' },
+      find: { type: 'string', description: 'Return context around the first literal match at or after offset' },
       metadata_only: { type: 'boolean', description: 'Get current details and edit permissions without source or history. Omit version and markdown.' },
       markdown: { type: 'boolean', description: 'Return what a reader sees, as Markdown (`markdown`), instead of the HTML source: shorter, for reading rather than editing' },
     }, required: ['name'] },
     annotations: { readOnlyHint: true },
-    async run({ name, version, markdown, metadata_only }) {
+    async run({ name, version, markdown, metadata_only, offset, limit, find }) {
+      if ((metadata_only || markdown) && (find != null || offset != null || limit != null)) {
+        throw new Error('find, offset and limit require a source read');
+      }
       if (metadata_only) {
         if (version != null || markdown) throw new Error('omit version and markdown when requesting current metadata_only');
         const page = await api('GET', `/api/artifacts/${enc(name)}?summary=1`);
@@ -747,11 +781,68 @@ export const TOOLS = [
         const truncated = formatted.length > MAX_SOURCE_CHARS;
         return { ...info, version: n, latest_version: page.latest_version, truncated, markdown: formatted.slice(0, MAX_SOURCE_CHARS) };
       }
-      let html = source.toString('utf8');
-      const truncated = html.length > MAX_SOURCE_CHARS;
-      if (truncated) html = html.slice(0, MAX_SOURCE_CHARS);
+      offset ??= 0;
+      limit ??= find == null ? MAX_SOURCE_CHARS : 4000;
+      const text = source.toString('utf8');
+      if (offset < 0 || offset > text.length || limit < 1 || limit > MAX_SOURCE_CHARS) throw new Error('offset or limit out of range');
+      let match;
+      if (find != null) {
+        if (!find || find.length > limit) throw new Error('find must be nonempty and fit within limit');
+        match = text.indexOf(find, offset);
+        if (match < 0) throw new Error('text not found');
+        offset = Math.max(0, match - Math.floor((limit - find.length) / 2));
+      }
+      const html = text.slice(offset, offset + limit), end = offset + html.length;
       const made = versionInfo?.made; // how its publisher says this version was made
-      return { ...info, version: n, latest_version: page.latest_version, ...(made ? { made } : {}), truncated, html };
+      return { ...info, version: n, latest_version: page.latest_version, ...(made ? { made } : {}),
+        offset, end, total: text.length, match, truncated: offset > 0 || end < text.length, html };
+    },
+  },
+  {
+    name: 'patch_page',
+    title: 'Edit part of a page',
+    description: 'Apply ordered, exact text replacements as one version. Each old_str must occur exactly once. Use get_page with find to read a small region. Pin base_version and preview with dry_run. Preserves visibility and bundled files. For generated pages use update_page_content or publish_page_type.',
+    inputSchema: { type: 'object', additionalProperties: false, properties: {
+      name: exactPageArg, base_version: { type: 'integer', minimum: 1, description: 'The version you read' },
+      edits: { type: 'array', minItems: 1, maxItems: 50, items: { type: 'object', additionalProperties: false, properties: {
+        old_str: { type: 'string', minLength: 1 }, new_str: { type: 'string' },
+      }, required: ['old_str', 'new_str'] } },
+      dry_run: { type: 'boolean', description: 'Validate and preview only. Does not publish.' },
+      note: { type: 'string', description: 'Version note' },
+    }, required: ['name', 'base_version', 'edits'] },
+    annotations: { destructiveHint: false, idempotentHint: false },
+    async run({ name, base_version: base, edits, dry_run = false, note = '' }) {
+      // Bind the source read to the destination, version and audience at publication.
+      const { results: [plan] } = await api('POST', '/api/upload-plan', {
+        auth: 'required', json: true, body: JSON.stringify({ files: [{ kind: 'page', path: name }] }),
+      });
+      if (plan.error) throw new ClientError(plan.error, plan.status);
+      if (!plan.check || plan.path !== name || !plan.base) throw new Error('use the exact name of an existing page');
+      if (plan.base !== base) throw new Error('stale base_version. Read v' + plan.base + ' before editing.');
+      const { page, source } = await readPage(name, base);
+      if (page.slug !== name) throw new Error('use the exact page name: ' + page.slug);
+      if (!page.can_edit) throw new Error('you need editor access to patch this page');
+      if (page.latest_version !== base) throw new Error('stale base_version. Read v' + page.latest_version + ' before editing.');
+      if (typedContent(source) || typeDefinition(source)) throw new Error('use update_page_content or publish_page_type for a generated page');
+      const original = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(source);
+      let text = original;
+      const preview = edits.map(({ old_str: old, new_str: replacement }, i) => {
+        const label = 'edit ' + (i + 1) + ': ';
+        if (!old || !old.isWellFormed() || !replacement.isWellFormed()) throw new Error(label + 'give nonempty old_str and valid Unicode');
+        const offset = text.indexOf(old);
+        if (offset < 0) throw new Error(label + 'no match');
+        if (text.indexOf(old, offset + 1) >= 0) throw new Error(label + 'multiple matches, include more surrounding text');
+        text = text.slice(0, offset) + replacement + text.slice(offset + old.length);
+        if (Buffer.byteLength(text) > MAX_BODY_BYTES) throw new Error(label + 'page exceeds size limit');
+        return { offset, before: old.slice(0, 500), after: replacement.slice(0, 500), shortened: Math.max(old.length, replacement.length) > 500 };
+      });
+      if (!text.trim() || text === original) throw new Error('patch would produce an empty or unchanged page');
+      if (dry_run) return { name, base_version: base, dry_run, preview, bytes: Buffer.byteLength(text) };
+      const query = new URLSearchParams({ base: String(base), note, summary: '1' });
+      const updated = await api('PUT', '/api/artifacts/' + enc(name) + '?' + query, { body: text, auth: 'required', uploadCheck: plan.check });
+      const version = updated.latest_version;
+      return { name, version, visibility: updated.visibility, applied: edits.length,
+        review_url: SERVER + '/review/' + encodePath(name) + '?v=' + version, visual_url: visualUrl(name, base, version) };
     },
   },
   {
@@ -778,20 +869,21 @@ export const TOOLS = [
   {
     name: 'diff_versions',
     title: 'Compare versions',
-    description: 'Compare visible text or source and changes to bundled files between two versions. Defaults to previous vs latest. For a large site, request files_only first and then diff a single file.',
+    description: 'Compare evidence by stable ID (claims: true), visible text or source and changes to bundled files between two versions. Defaults to previous vs latest. For a large site, request files_only first and then diff a single file.',
     inputSchema: {
       type: 'object',
       properties: {
         name: pageArg, from: { type: 'integer' }, to: { type: 'integer' },
         source: { type: 'boolean', description: 'Compare the uploaded page source' },
+        claims: { type: 'boolean', description: 'Compare Show your work claims, their inputs and run metadata' },
         files_only: { type: 'boolean', description: 'Return a visual comparison link and a summary of changed files without their contents' },
         file: { type: 'string', description: 'Diff one changed file by its exact relative path in the published folder' },
       },
       required: ['name'],
     },
     annotations: { readOnlyHint: true },
-    async run({ name, from, to, source, files_only: files, file }) {
-      const diff = await diffVersions(name, { from, to, source, files, file });
+    async run({ name, from, to, source, claims, files_only: files, file }) {
+      const diff = await diffVersions(name, { from, to, source, claims, files, file });
       return diff || 'No differences.';
     },
   },
@@ -814,7 +906,7 @@ export const TOOLS = [
     annotations: { readOnlyHint: true },
     async run({ name, version }) {
       const list = await api('GET', `/api/artifacts/${enc(name)}/comments${version != null ? `?version=${version}` : ''}`);
-      return list.map((c) => ({ id: c.id, version: c.version, reply_to: c.parent, author: c.author, at: iso(c.created_at), can_change: c.can_change, resolved: !!c.resolved_at, ...(c.anchor ? { quote: c.anchor.quote } : {}), body: c.body }));
+      return list.map((c) => ({ id: c.id, version: c.version, reply_to: c.parent, author: c.author, at: iso(c.created_at), can_change: c.can_change, resolved: !!c.resolved_at, ...(c.anchor ? { quote: c.anchor.quote } : {}), ...(c.claim ? { claim: c.claim } : {}), body: c.body }));
     },
   },
   {
@@ -825,12 +917,13 @@ export const TOOLS = [
       type: 'object',
       properties: {
         name: pageArg, body: { type: 'string' }, version: { type: 'integer' }, reply_to: { type: 'integer', description: 'Comment id to reply to' },
+        claim: { type: 'string', description: 'Stable ID of a report claim. Replies inherit the thread’s claim.' },
         quote: { type: 'string', description: 'The words of the page the comment is about, exactly as the page has them (up to 1,000 characters). Not with reply_to' },
       },
       required: ['name', 'body'],
     },
-    async run({ name, body, version, reply_to: parent, quote }) {
-      const c = await addComment(name, body, version, parent, quote);
+    async run({ name, body, version, reply_to: parent, quote, claim }) {
+      const c = await addComment(name, body, version, parent, quote, claim);
       return { id: c.id, version: c.version, posted: true };
     },
   },
@@ -957,6 +1050,8 @@ function toolFailure(tool, e, args) {
   let recovery;
   if (tool === 'apply_bundle_changes' && !args?.dry_run && uncertain) {
     recovery = 'Publication is uncertain. Check list_bundle_files and page_history before retrying.';
+  } else if (tool === 'patch_page' && !args?.dry_run && uncertain) {
+    recovery = 'Check page_history and get_page before retrying.';
   } else if (tool === 'propose_update' && (uncertain || status === 409)) {
     recovery = 'Check get_maintenance for a pending review before retrying. If none exists, reconcile the current source and spec and repeat the checks.';
   } else if (tool === 'propose_update' && status === 413) {
@@ -1002,7 +1097,7 @@ export async function handle(msg) {
         instructions: tools === agentTools ? agentInstructions : `Publish and manage versioned, searchable pages on ${SERVER}. New pages default to team visibility with a named or inherited team, `
           + 'otherwise private. Traces never inherit team visibility. Only public: true makes a new page public. '
           + 'Inspect unresolved threads with get_open_feedback. For bundles start with list_bundle_files, read only needed paths with read_bundle_file, '
-          + 'then apply_bundle_changes in one batch. publish_page with files replaces the entire folder. For single pages use get_page then publish_page, '
+          + 'then apply_bundle_changes in one batch. publish_page with files replaces the entire folder. For single pages use get_page then patch_page for exact replacements or publish_page for full source, '
           + 'or get_page_content then update_page_content for typed pages. Edit the exact name with base_version set to the version read. On conflict reread and merge. ' + agentInstructions,
       });
     }

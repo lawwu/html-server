@@ -4448,3 +4448,80 @@ test('single-file views fold unchanged minified code and distinguish shared from
   assert.match(diff, /modified three\.csv[^\n]*\nFile too large/);
   assert.match((await req('GET', '/api/artifacts/min.html/diff?file=two.csv'))[1], /-💚\n\+💛/);
 });
+
+test('claims compare effective evidence, ignore key order, separate run changes and enforce access', async () => {
+  const slug = 'compare-evidence.html', path = '/api/artifacts/' + slug + '/diff?of=claims';
+  const doc = manifest => '<p data-claim="impact">Impact</p><script type="application/json" id="show-work">' + JSON.stringify(manifest) + '</script>';
+  const rate = { title: 'Rate', definition: 'Share', result: { count: 5, percent: 20 } };
+  const impact = { title: 'Impact', definition: 'Total impact', dependsOn: ['rate'] };
+  const manifest = { version: 1, root: 'impact', defaults: { filters: ['active'], environment: 'node' }, claims: { rate, impact } };
+  const first = doc(manifest);
+  await put(slug, first, admin, '?visibility=private');
+  rate.result = { percent: 20, count: 5 };
+  manifest.defaults.environment = 'browser';
+  await put(slug, doc(manifest));
+  const compare = async () => (await req('GET', path, { token: admin }))[1];
+  assert.equal((await req('GET', path))[0], 404);
+  const reader = store.createUser('evidence-reader'), owner = store.userForToken(admin).id;
+  store.setCollaborator(owner, slug, 'evidence-reader', 'viewer');
+  const [status, , headers] = await req('GET', path, { token: reader });
+  assert.equal(status, 200);
+  assert.match(headers.get('cache-control'), /no-store/);
+  store.revokeCollaborator(owner, slug, 'evidence-reader');
+  assert.equal((await req('GET', path, { token: reader }))[0], 404);
+  const diff = await compare();
+  assert.deepEqual(diff.changes, []);
+  assert.equal(diff.run.length, 2);
+  impact.filters = ['active'];
+  manifest.defaults.filters = ['subscriber'];
+  manifest.claims.new = { title: 'New', definition: 'New group' };
+  await put(slug, doc(manifest));
+  const changed = (await compare()).changes;
+  assert.deepEqual(changed.map(c => c.status), ['changed', 'added', 'input changed']);
+  assert.deepEqual(changed[0].fields.map(c => c.field), ['filters']);
+  const reverse = (await req('GET', path + '&from=3&to=2', { token: admin }))[1];
+  assert.ok(reverse.changes.some(c => c.status === 'removed' && c.id === 'new'));
+  assert.equal((await req('GET', path + '&file=style.css', { token: admin }))[0], 400);
+  for (const bad of ['<p>None</p>', first + first, '<!--' + first + '-->', '<textarea>' + first + '</textarea>',
+    doc({ version: 1, claims: { impact } }), doc({ ...manifest, files: { large: 'a'.repeat(1_048_576) } })]) {
+    await put(slug, bad);
+    assert.equal((await req('GET', path + '&from=1', { token: admin }))[0], 422);
+  }
+});
+
+test('Show your work decorates opted-in HTML only and keeps review identities off share links', async () => {
+  const html = '<p data-claim="risk">5%</p><script type="application/json" id="show-work">{"version":1,"claims":{"risk":{"title":"Risk"}}}</script>';
+  const [, page] = await put('research/private.html', html, admin, '?visibility=private');
+  assert.equal(page.visibility, 'private');
+  assert.equal((await req('GET', '/api/artifacts/research/private.html/versions/1', { token: admin, raw: true }))[1], html);
+  const [, review] = await req('GET', '/research/private.html?v=1&embed=1', { token: admin });
+  assert.match(review, /data-html-server-work data-review="\/review\/research\/private.html\?v=1"/);
+  const [, share] = await req('GET', page.share_url);
+  assert.match(share, /data-html-server-work data-read-only/);
+  assert.doesNotMatch(share, /data-review=|\/review\/research/);
+  await put('ordinary.html', '<main data-claim="sales">Sales</main>');
+  assert.doesNotMatch((await req('GET', '/ordinary.html'))[1], /data-html-server-work/);
+});
+
+test('claim discussions retain their version, target, permissions and feedback context', async () => {
+  const path = '/api/artifacts/forecast.html/comments';
+  const comment = (data, token = admin) => req('POST', path, { body: JSON.stringify(data), token });
+  await put('forecast.html', 'Version one');
+  await put('forecast.html', 'Version two');
+  for (const claim of ['bad slug', '<b>', 'a'.repeat(97), 123]) {
+    assert.equal((await comment({ claim, body: 'Check' }))[0], 400);
+  }
+  const [status, root] = await comment({ version: 1, body: 'Check this', claim: 'risk-30d', quote: 'Version one' });
+  assert.equal(status, 201);
+  const [, reply] = await comment({ parent: root.id, version: 2, body: 'Done', claim: 'different' });
+  assert.deepEqual([reply.version, reply.claim], [1, 'risk-30d']);
+  assert.deepEqual((await req('GET', path + '?version=1'))[1].map(c=>c.claim), ['risk-30d','risk-30d']);
+  assert.deepEqual((await req('GET', path + '?version=2'))[1], []);
+  const feedback = () => store.openFeedback('forecast.html', store.userForToken(admin).id, { version: 1 }).threads;
+  const [thread] = feedback();
+  assert.equal(thread.claim, 'risk-30d');
+  assert.equal(thread.anchor.quote, 'Version one');
+  assert.equal(thread.replies[0].body, 'Done');
+  await req('POST', '/api/comments/' + root.id + '/resolve', { token: admin });
+  assert.deepEqual(feedback(), []);
+});

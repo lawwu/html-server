@@ -2,7 +2,7 @@
 // exported report. An original File is never a request body.
 import { singleAction } from './async-state.js';
 import { browserSignIn, readingPath } from './signin.js';
-import { reportFile } from './report-file.js';
+import { reportFile, findingClaim } from './report-file.js';
 import { icon } from './report-view.js';
 
 const encodePath = (name) => name.split('/').map(encodeURIComponent).join('/');
@@ -33,7 +33,7 @@ async function preview(root, body, includeRows) {
   dialog.showModal();
 }
 
-export function openPublication(root, { run, count, filename, folder, maxBytes, onUploaded }) {
+export function openPublication(root, { run, finding, count, filename, folder, maxBytes, onUploaded }) {
   const auth = browserSignIn();
   const signedAs = auth.token;
   const popup = document.createElement('dialog');
@@ -47,6 +47,8 @@ export function openPublication(root, { run, count, filename, folder, maxBytes, 
       <label class="checkbox"><input type="checkbox" name="raw">Include raw data</label>
       <small class="consequence"></small>
     </div>
+    <div class="finding-option"><label class="checkbox"><input type="checkbox" name="evidence">Include finding as evidence</label>
+      <small></small></div>
     <div class="destination"><label>Report name<input name="filename" required maxlength="100" spellcheck="false"></label>
       <label>Folder<input name="folder" placeholder="Top level" spellcheck="false"></label></div>
     <label>Version note<input name="note" placeholder="Optional"></label>
@@ -63,6 +65,8 @@ export function openPublication(root, { run, count, filename, folder, maxBytes, 
   const form = el('form'), input = form.elements, submit = el('[type="submit"]');
   const signin = el('.signin'), message = el('.message'), existing = el('.existing');
   let prior = null;
+  const claim = findingClaim(finding);
+  el('.finding-option small').textContent = claim.title + ' · ' + claim.value + ' · ' + claim.sampleSize.toLocaleString('en-US') + ' observations';
   input.filename.value = filename;
   input.folder.value = folder;
   input.token.value = signedAs;
@@ -116,11 +120,12 @@ export function openPublication(root, { run, count, filename, folder, maxBytes, 
       input.token.focus();
       return say('Sign in to publish, or download the HTML locally.', true);
     }
+    const selected = input.evidence.checked ? finding : null;
     const confirmed = input.confirm.checked ? prior : null;
     await writing.run(async () => {
       try {
         say('Preparing report…');
-        const body = await reportFile(name, await run('snapshot', { includeRows }));
+        const body = await reportFile(name, await run('snapshot', { includeRows }), selected);
         if (action === 'preview') {
           await preview(root, body, includeRows);
           return say('');

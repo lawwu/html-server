@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Show your work v1",
+  "type": "object",
+  "required": ["version", "claims"],
+  "properties": {
+    "version": { "const": 1 },
+    "root": { "$ref": "#/$defs/id", "description": "Starting claim for the dependency graph." },
+    "defaults": { "$ref": "#/$defs/evidence", "description": "Top-level fields shared by claims. A claim overrides a whole field." },
+    "files": { "type": "object", "additionalProperties": { "type": "string" } },
+    "claims": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": { "$ref": "#/$defs/id" },
+      "additionalProperties": {
+        "allOf": [
+          { "$ref": "#/$defs/evidence" },
+          { "required": ["title", "definition"] }
+        ]
+      }
+    }
+  },
+  "$defs": {
+    "id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$" },
+    "lines": { "type": "array", "items": { "type": "string" } },
+    "evidence": {
+      "type": "object",
+      "properties": {
+        "kind": { "enum": ["metric", "chart", "table", "recommendation", "dataset", "analysis"] },
+        "title": { "type": "string", "minLength": 1 },
+        "value": { "type": ["string", "number"], "description": "Formatted headline value." },
+        "result": { "description": "Optional JSON data for the report's own renderer." },
+        "definition": { "type": "string", "minLength": 1 },
+        "source": {
+          "type": "object",
+          "required": ["name", "fingerprint"],
+          "properties": {
+            "name": { "type": "string" },
+            "fingerprint": { "type": "string", "description": "Algorithm and digest of the input snapshot, e.g. sha256:…" }
+          }
+        },
+        "code": {
+          "type": "object",
+          "required": ["language", "text"],
+          "properties": {
+            "language": { "enum": ["sql", "python"] },
+            "text": { "type": "string" }
+          }
+        },
+        "filters": { "$ref": "#/$defs/lines" },
+        "transformations": { "$ref": "#/$defs/lines" },
+        "sampleSize": { "type": "integer", "minimum": 0 },
+        "assumptions": { "$ref": "#/$defs/lines" },
+        "computedAt": { "type": "string", "format": "date-time" },
+        "gitCommit": { "type": "string" },
+        "environment": { "type": "string" },
+        "dependsOn": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/id" } },
+        "artifacts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["label"],
+            "oneOf": [{ "required": ["href"] }, { "required": ["file"] }],
+            "properties": {
+              "label": { "type": "string" },
+              "href": { "type": "string", "format": "uri-reference" },
+              "file": { "type": "string", "description": "Key of a text snapshot in files." }
+            }
+          }
+        }
+      }
+    }
+  }
+}

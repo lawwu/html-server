@@ -162,6 +162,23 @@ const HEART_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.
  * own (public/heart.js, which also fills in whether they gave one). Not on a site built as files.
  */
 const heartButton = (slug, title, count) => (isStaticSite() ? '' : `<button type="button" class="heart" data-slug="${esc(slug)}" aria-pressed="false" title="Give this page a heart">${HEART_ICON}<span class="sr-only">Heart ${esc(title)}</span><span class="heart-count">${count || ''}</span></button>`);
+function frameActions({ view, path, source, name, origin, bundled }, menu = false) {
+  if (isStaticSite()) return '';
+  const action = (attrs, label) => {
+    const button = `<button type="button" ${menu ? 'role="menuitem" ' : ''}${attrs}><span>${label}</span></button>`;
+    return menu ? `<li role="none">${button}</li>` : button;
+  };
+  const copy = view ? action(`id="copy-view" data-path="${esc(path)}" data-view="${esc(view)}"`, 'Copy this view') : '';
+  const remix = bundled ? '' : action(`id="remix" data-source="${esc(source)}" data-name="${esc(name)}" data-origin="${esc(origin)}" aria-haspopup="dialog"`, 'Remix');
+  return copy + remix;
+}
+
+function pageActions(page, n, view, bundled, menu) {
+  const path = encodePath(page.slug);
+  return frameActions({ view, bundled, name: page.slug, origin: `${page.slug} v${n}`,
+    path: `/pages/${path}?v=${n}`, source: `/api/artifacts/${path}/versions/${n}` }, menu);
+}
+
 const remixButton = (text, attrs = '', held = true) => (text ? `<button type="button" class="copy-source remix" data-copy-source="remix-prompt" ${attrs}title="Copy a prompt that makes your own version of this page">${REMIX_ICON}<span>Make it my own</span></button>${held ? `<script id="remix-prompt" type="application/json">${JSON.stringify(text).replace(/</g, '\\u003c')}</script>` : ''}` : '');
 
 /** What a publisher said of how a version was made: the facts, then the prompt. '' when they said nothing. */
@@ -348,7 +365,7 @@ function galleryCards(items, link, tokenFrames) {
       : `<a class="tag concept-type" data-concept-type="${esc(i.concept_type)}" href="${esc(link({ concept_type: i.concept_type }))}">${esc(i.concept_type)}</a>`) : '';
     const chip = (t) => (isStaticSite() ? `<span class="tag">${esc(categoryLabel(t))}</span>`
       : `<a class="tag" data-category="${esc(t)}" href="${esc(link({ category: t }))}">${esc(categoryLabel(t))}</a>`);
-    const meta = i.example ? '' : `<div class="card-details">
+    const meta = i.example ? (isStaticSite() ? '' : `<a href="${esc(i.url)}?frame=1" aria-label="Remix ${esc(i.title)}">Remix</a>`) : `<div class="card-details">
     <span>${esc(i.owner)} · v${i.latest_version} · <time>${day(i.updated_at)}</time> · <span class="view-count">${plural(i.views, 'view')}</span>${privatePage ? ` · private · <span class="card-access">${esc(i.role)}${i.needs_review ? ' · Needs review' : ''}</span>` : ''}${i.team ? ` · ${i.visibility === 'team' ? 'only ' : ''}team ${esc(i.team)}` : ''}</span>
     ${heartButton(i.slug, i.title, i.hearts)}
     <a href="/review/${S}" title="Review" aria-label="Review ${esc(i.title)}">${ICONS.review}</a>
@@ -983,7 +1000,7 @@ const previewData = (previews) => `<script id="page-previews" type="application/
  * sized to the window so its own scrolling, sticky headers and full-height layouts work.
  * Below it, its local graph and backlinks. ?raw=1 is the page alone.
  */
-export function htmlFramePage({ page, n, freshness, pinned = false, query, canEmbed = false, data = false, room = false, backlinks, explorer, graph, previews = {}, remix = '' }) {
+export function htmlFramePage({ page, n, view, bundled, freshness, pinned = false, query, canEmbed = false, data = false, room = false, backlinks, explorer, graph, previews = {}, remix = '' }) {
   const S = encodePath(page.slug), compare = compareHref(page, n);
   const old = n !== page.latest_version;
   const day = new Date(page.updated_at * 1000).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
@@ -994,23 +1011,25 @@ export function htmlFramePage({ page, n, freshness, pinned = false, query, canEm
 <p class="content-meta">${old ? '' : `${esc(day)} · `}v${n}${old ? ` of ${page.latest_version}` : ''} · ${plural(page.views ?? 0, 'view')}
   · <a href="/history/${S}">history</a>${compare ? ` · <a ${compare}>compare visually</a>` : ''} · <a href="/review/${S}?v=${n}">comments</a>
   · <a href="/pages/${S}?v=${n}&amp;raw=1">full page ↗</a></p>
-<p class="page-actions"><button type="button" class="copy-source" data-src="/api/artifacts/${S}/versions/${n}">${COPY_ICON}<span>Copy HTML</span></button> ${heartButton(page.slug, page.title, page.hearts)} ${remixButton(remix)} ${canEmbed ? embedControl(page.slug, n, page.title, pinned) : ''} ${page.visibility !== 'private' || page.role === 'owner' ? `<a href="/review/${S}?move=1">Move…</a>` : ''}</p>
+<p class="page-actions">${pageActions(page, n, view, bundled)} <button type="button" class="copy-source" data-src="/api/artifacts/${S}/versions/${n}">${COPY_ICON}<span>Copy HTML</span></button> ${heartButton(page.slug, page.title, page.hearts)} ${remixButton(remix)} ${canEmbed ? embedControl(page.slug, n, page.title, pinned) : ''} ${page.visibility !== 'private' || page.role === 'owner' ? `<a href="/review/${S}?move=1">Move…</a>` : ''}</p>
 </div>${page.tags.length ? `<ul class="note-tags">${page.tags.map((t) => `<li><a class="tag-link" href="/?category=${encodeURIComponent(t)}">${esc(t)}</a></li>`).join('')}</ul>` : ''}</header>
 ${freshnessStrip(freshness, page.slug, n, { historical: old })}
-${pageIframe(page, n, query, '1', data, room)}
+${pageIframe(page, n, query, '1', data, room, view)}
 <div class="frame-foot">${graph ? localGraph(graph, page.slug) : ''}${backlinksSection(backlinks)}</div>
-</main>${previewData(previews)}${inlined().popover}${inlined().copy}${FRAME_SCRIPT}`, { scripts: ['heart.js', ...(data ? ['data-bridge.js'] : [])] });
+</main>${previewData(previews)}${inlined().popover}${inlined().copy}${FRAME_SCRIPT}`, { scripts: ['heart.js', 'page-view.js', 'remix.js', ...(data ? ['data-bridge.js'] : [])] });
 }
 
 // The wrapper and its discussion are already bound to n. Pin the inner request
 // even when the outer URL follows latest. Pass through the page's own query and hash.
-function pageIframe(page, n, query, mode, data, room) {
-  const params = new URLSearchParams(query);
+function pageIframe(page, n, query, mode, data, room, view) {
+  const params = new URLSearchParams(view ? undefined : query);
   for (const key of ['bar', 'frame', 'raw', 'preview', 'embed']) params.delete(key);
   params.set('v', String(n));
   params.set('embed', mode);
   const src = `/pages/${encodePath(page.slug)}?${esc(params.toString())}`;
   const iframe = `<iframe class="page-frame${mode === '1' ? ' auto' : ''}" src="${src}" title="${esc(page.title)}"${data ? ` data-keeps-data="${esc(page.slug)}"` : ''}${room ? ' data-keeps-room="1"' : ''}></iframe>`;
+  // For an opted-in page the module supplies only declared state before first paint.
+  if (view && !isStaticSite()) return `${iframe.replace(' src=', ' data-src=')}<noscript>${iframe}</noscript>`;
   return `<template id="page-frame-template">${iframe}</template><noscript>${iframe}</noscript>
 <script>(() => {
   const template = document.getElementById('page-frame-template');
@@ -1034,7 +1053,7 @@ const BAR_ICONS = {
  * are public/page-bar.js; what the viewer may not do stays hidden until the API says they
  * may. ?raw=1 is the page with nothing of the site's; ?frame=1 puts it in the site's frame.
  */
-export function barPage({ page, n, freshness, query = new URLSearchParams(), data = false, room = false, remix = '', made = null }) {
+export function barPage({ page, n, view, bundled, freshness, query = new URLSearchParams(), data = false, room = false, remix = '', made = null }) {
   const S = encodePath(page.slug);
   const old = n !== page.latest_version;
   const v = `v=${n}&amp;`, compare = compareHref(page, n);
@@ -1049,6 +1068,7 @@ export function barPage({ page, n, freshness, query = new URLSearchParams(), dat
 <ul id="page-menu" role="menu" hidden>
 <li role="none" class="meta">Edited ${esc(whenAgo(page.updated_at))} · v${n}${old ? ` of ${page.latest_version}` : ''}</li>
 ${item('data-act="share"', 'Copy link')}
+${pageActions(page, n, view, bundled, true)}
 ${item('data-act="access" hidden', 'Manage access')}
 ${item('data-act="reviewed" hidden', 'Mark reviewed')}
 ${item('data-act="links" hidden', 'Limited links…')}
@@ -1079,7 +1099,7 @@ ${made ? `<button type="button" id="page-about-btn" aria-expanded="false" aria-c
 ${userMenu({ theme: false })}
 </header>
 ${freshnessStrip(freshness, page.slug, n, { historical: old })}
-<main id="main-content" class="page-bar-body"><h1 class="sr-only">${esc(page.title)}</h1>${pageIframe(page, n, query, 'bar', data, room)}
+<main id="main-content" class="page-bar-body"><h1 class="sr-only">${esc(page.title)}</h1>${pageIframe(page, n, query, 'bar', data, room, view)}
 ${made ? `<aside id="page-about" aria-labelledby="atitle" hidden>
 <p class="meta">by ${esc(page.owner)} · edited ${new Date(page.updated_at * 1000).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}</p>
 <h2 id="atitle">${esc(page.title)}</h2>
@@ -1097,7 +1117,7 @@ ${madeFacts(made)}
 <p><button>Post</button></p></form>
 <p id="err" class="err" role="status"></p>
 <div id="list"></div></aside></main>
-${BAR_SCRIPT}<script src="/_static/search.js" type="module"></script>${inlined().copy}<script src="/_static/session.js" type="module"></script><script src="/_static/page-bar.js" type="module"></script><script src="/_static/heart.js" type="module"></script>${data ? '<script src="/_static/data-bridge.js" type="module"></script>' : ''}</body></html>`;
+${BAR_SCRIPT}<script src="/_static/search.js" type="module"></script>${inlined().copy}<script src="/_static/session.js" type="module"></script><script src="/_static/page-bar.js" type="module"></script><script src="/_static/page-view.js" type="module"></script><script src="/_static/remix.js" type="module"></script><script src="/_static/heart.js" type="module"></script>${data ? '<script src="/_static/data-bridge.js" type="module"></script>' : ''}</body></html>`;
 }
 
 // The bar's half of public/in-frame.js: a link the page follows opens in the tab, on the
@@ -1123,9 +1143,10 @@ export function exampleFramePage(e, { explorer } = {}) {
 <nav class="breadcrumbs" aria-label="Breadcrumbs"><a href="/gallery" target="_top">Gallery</a><span class="sep" aria-hidden="true">❯</span><span aria-current="page">${esc(e.title)}</span></nav>
 <h1 class="article-title">${esc(e.title)}</h1>
 <p class="content-meta">${e.description ? `${esc(e.description)} · ` : ''}<a href="/gallery/${e.slug}?raw=1">full page ↗</a></p>${skillLine(e.slug)}
+<p class="page-actions">${frameActions({ view: e.view, path: e.url + '?frame=1', source: e.url + '?source=1', name: e.slug, origin: 'gallery/' + e.slug })}</p>
 </div>${e.category ? `<ul class="note-tags"><li><a class="tag-link" href="/gallery?category=${encodeURIComponent(e.category)}">${esc(categoryLabel(e.category))}</a></li></ul>` : ''}</header>
-<iframe class="page-frame auto" src="/gallery/${e.slug}?embed=1" title="${esc(e.title)}"></iframe>
-</main>${FRAME_SCRIPT}`);
+<iframe class="page-frame auto" ${e.view && !isStaticSite() ? 'data-' : ''}src="/gallery/${e.slug}?embed=1" title="${esc(e.title)}"></iframe>
+</main>${FRAME_SCRIPT}`, { scripts: isStaticSite() ? [] : ['page-view.js', 'remix.js'] });
 }
 
 // The frame's half of the page's scripts (public/embed-size.js, public/in-frame.js). Sizing:
@@ -1226,6 +1247,7 @@ ${a.versions.length > 1 ? `<form class="compare" action="/review/${S}/changes" m
   to <select name="to" aria-label="To version">${opts(a.latest_version)}</select>
   <input type="hidden" name="back" value="1">
   <button name="of" value="visual" formaction="/review/${S}">Compare visually</button>
+  ${isNote(a.slug) ? '' : `<button name="of" value="claims" formaction="/review/${S}">Claims</button>`}
   <button name="of" value="text">Visible text</button><button name="of" value="source">Source</button></form>` : ''}
 <div class="scroll"><table class="versions" aria-label="Version history"><thead><tr><th>Version</th><th>Uploaded</th><th>By</th><th>Note</th><th class="num">Size</th><th>Changes</th></tr></thead>
 <tbody>${rows}</tbody></table></div>${a.moves?.length ? `<h2>Moves</h2><ul>${a.moves.map((m) => `<li>${esc(when(m.created_at))}: ${esc(m.old_path)} → ${esc(m.new_path)}</li>`).join('')}</ul>` : ''}</main>${inlined().copy}`, { scripts: isStaticSite() ? [] : ['heart.js', 'tables.js'] });
@@ -1240,7 +1262,10 @@ export function reviewPage(slug, direct = '') {
 <button id="manage-access" hidden>Manage access</button>
 <button id="mark-reviewed" hidden>Mark reviewed</button>
 <a id="edit-note" hidden>Edit</a>
+<button id="copy-view" hidden><span>Copy this view</span></button>
+<button id="remix" aria-haspopup="dialog" hidden>Remix</button>
 <button id="maintain" hidden>Maintenance</button>
+<button id="claims" hidden>Claims</button>
 <button id="visual" hidden>Compare visually</button>
 <button id="changes">Show changes</button><button id="restore" hidden>Make this version current</button>
 <a id="open" target="_blank" rel="noopener">Open page</a> <button id="hist" aria-expanded="false" aria-controls="history">History</button> <a id="jump" href="#comments">Comments</a></div>
@@ -1248,8 +1273,11 @@ export function reviewPage(slug, direct = '') {
 <div id="update-banner"></div>
 <p id="compare-notice" role="alert" hidden></p>
 <section id="comparison" aria-label="Visual comparison" hidden></section>
+<nav id="diff-types" aria-label="Compare versions" hidden><strong></strong><button data-kind="claims">Claims</button><button data-kind="text">Visible text</button><button data-kind="source">Source</button></nav>
+<section id="claim-comparison" aria-label="Claim changes" hidden></section>
 <div class="review"><div id="frame-slot"><iframe id="frame" title="Page"></iframe></div><section id="history" hidden></section><aside id="comments" aria-labelledby="ctitle">
 <section id="proposal" aria-label="Pending proposal" hidden></section>
+<p id="claim-filter" hidden>Claim <button id="claim-open" type="button"></button> <button id="claim-clear" type="button">Show all comments</button></p>
 <h2 id="ctitle">Comments</h2><p id="who" class="meta"></p>
 <details id="signin"><summary>Sign in to comment</summary>
 <p class="meta">Paste your token (ask the admin for one). It is saved in this browser only.</p>
@@ -1263,6 +1291,7 @@ export function reviewPage(slug, direct = '') {
 <textarea readonly id="feedback-text" aria-label="Feedback preview" hidden></textarea>
 <button type="button" id="copy-feedback" hidden>Copy text</button> <button type="button" id="hide-feedback">Close</button>
 <p id="feedback-status" role="status"></p></section>
+<p id="no-claim-comments" class="meta" hidden>No comments on this claim yet.</p>
 <div id="list"></div></aside></div></main>`, { scripts: ['review.js'], styles: ['maintenance.css', 'compare.css'], bodyAttrs: `class="review-body" data-slug="${esc(slug)}" data-direct="${esc(direct)}"`, frame: false });
 }
 
@@ -1607,7 +1636,7 @@ ${skills}
 
 const TOOL_SECTIONS = [
   ['Find pages and server info', ['list_pages', 'search_pages', 'get_page', 'server_info']],
-  ['Publish and manage versions', ['publish_page', 'publish_trace', 'duplicate_page', 'page_history', 'diff_versions', 'restore_version']],
+  ['Publish and manage versions', ['publish_page', 'patch_page', 'get_evidence_guide', 'publish_trace', 'duplicate_page', 'page_history', 'diff_versions', 'restore_version']],
   ['Edit a published folder', ['list_bundle_files', 'read_bundle_file', 'apply_bundle_changes']],
   ['Organize pages', ['move_pages', 'list_categories', 'set_page_category', 'tag_pages', 'feature_page']],
   ['Share pages', ['list_collaborators', 'set_collaborator', 'revoke_collaborator', 'list_teams', 'set_page_visibility', 'get_share_link', 'rotate_share_link', 'list_share_links', 'create_share_link', 'revoke_share_link']],

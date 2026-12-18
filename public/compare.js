@@ -34,7 +34,7 @@ const markup = `
     <span id="viewport-size"></span>
     <select id="compare-zoom" aria-label="Preview zoom"><option value="fit">Fit</option><option value="1">100%</option></select>
     <label><input id="sync-scroll" type="checkbox" checked> Sync scroll</label>
-    <span class="compare-links"><a id="files-jump" href="#compare-files" hidden></a><button class="link-btn" data-diff-type="text">Visible text</button><button class="link-btn" data-diff-type="source">Source</button></span>
+    <span class="compare-links"><a id="files-jump" href="#compare-files" hidden></a><button class="link-btn" data-diff-type="claims">Claims</button><button class="link-btn" data-diff-type="text">Visible text</button><button class="link-btn" data-diff-type="source">Source</button></span>
   </div>
   <div id="compare-scroll">
     <div id="compare-board">
@@ -121,7 +121,7 @@ export function visualComparison(root, { auth, onPair, onDiff, onReload }) {
   for (const b of root.querySelectorAll('[data-mode]')) b.onclick = () => { mode = b.dataset.mode; layout(); };
   for (const b of root.querySelectorAll('[data-viewport]')) b.onclick = () => { viewport = b.dataset.viewport; layout(); };
   for (const b of root.querySelectorAll('[data-show]')) b.onclick = () => { shown = b.dataset.show; layout(); };
-  for (const b of root.querySelectorAll('[data-diff-type]')) b.onclick = () => onDiff({ ...pair, source: b.dataset.diffType === 'source' });
+  for (const b of root.querySelectorAll('[data-diff-type]')) b.onclick = () => onDiff({ ...pair, claims: b.dataset.diffType === 'claims', source: b.dataset.diffType === 'source' });
   el('flip').onkeydown = (e) => {
     if (!['ArrowLeft', 'ArrowRight'].includes(e.key)) return;
     e.preventDefault();
@@ -194,6 +194,7 @@ export function visualComparison(root, { auth, onPair, onDiff, onReload }) {
   }
 
   async function open(meta, versions) {
+    root.querySelector('[data-diff-type="claims"]').hidden = /\.(md|markdown|ipynb)$/i.test(meta.slug);
     page = meta;
     pair = versions;
     path = page.slug.split('/').map(encodeURIComponent).join('/');

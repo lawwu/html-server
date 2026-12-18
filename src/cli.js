@@ -840,8 +840,23 @@ const clientCommands = {
   async open([name]) { if (!name) fail('usage: open NAME'); openInBrowser(`${SERVER}/pages/${encodePath(name)}`); },
   async review([name]) { if (!name) fail('usage: review NAME'); openInBrowser(`${SERVER}/review/${encodePath(name)}`); },
   async diff([name, from, to, ...extra], opts) {
-    if (!name || extra.length || (from != null && to == null)) fail('usage: diff NAME [FROM TO] [--source | --files | --file PATH]');
-    const diff = await diffVersions(name, { from, to, source: opts.source, files: opts.files, file: opts.file });
+    if (!name || extra.length || (from != null && to == null)) fail('usage: diff NAME [FROM TO] [--source | --claims | --files | --file PATH]');
+    const diff = await diffVersions(name, { from, to, source: opts.source, claims: opts.claims, files: opts.files, file: opts.file });
+    if (opts.claims) {
+      if (opts.json) return printJson(diff);
+      console.log('v' + diff.from + ' → v' + diff.to + '  ' + diff.review_url);
+      if (diff.root.before !== diff.root.after) console.log('Main claim', diff.root.before, '→', diff.root.after);
+      else if (!diff.changes.length) console.log('No claim changes.');
+      for (const change of diff.changes) {
+        console.log(change.status, change.id, '·', change.title);
+        for (const field of change.fields) console.log('  ', field.field, field.before ?? '—', '→', field.after ?? '—');
+        if (change.unchanged != null) console.log('   Unchanged result', change.unchanged);
+        if (change.files.length) console.log('   Updated files', change.files.join(', '));
+        if (change.inputs.length) console.log('   Changed inputs', change.inputs.join(', '));
+      }
+      if (diff.run.length) console.log('Run metadata changed for', diff.run.length, 'claims.');
+      return;
+    }
     if (opts.files) {
       if (opts.json) return printJson(diff);
       console.log(`v${diff.from} → v${diff.to}  ${diff.visual_url}`);
@@ -964,6 +979,7 @@ export async function main(argv) {
     maintainer: { type: 'boolean', default: false },
     purge: { type: 'boolean', default: false },
     source: { type: 'boolean', default: false },
+    claims: { type: 'boolean', default: false },
     files: { type: 'boolean', default: false },
     file: { type: 'string' },
     name: { type: 'string' },

@@ -18,7 +18,7 @@ import { cliPackage } from './package.js';
 import { SESSION_COOKIE, clearLoginCookie, clearSessionCookie, finishLogin, logoutUrl, sessionCookie, startLogin } from './sso.js';
 import { logSignInFailure } from './sso-log.js';
 import { VIEWS, aboutMarkdown, accountPage, claimPage, claimProblemPage, claimedPage, sharedLinkPage, countLabel, docsMarkdown, editPage, galleryMenus, galleryPage, landingPage, markdownPage, pagerNav, personSection, recentPage, resultsBody, reviewPage, statsPage, trashPage, usageSection } from './pages.js';
-import { exampleCategories, findExamples } from './examples.js';
+import { exampleCategories, exampleHtml, findExamples } from './examples.js';
 import { encodePath, pageUrl, parentPath, validatePath } from './paths.js';
 import { Store } from './store.js';
 import { TOOLS as MCP_TOOLS } from './mcp.js';
@@ -221,7 +221,7 @@ export const ROUTES = [
   ['POST', `/api/artifacts/${SLUG}/duplicate`, 'duplicate', 'token',
     'Copy a page you can read into a new private page of your own: body `{"to": "my-copy.html"}`. The copy starts at v1 from the latest version, with its bundled files, and keeps the file extension'],
   ['GET', `/api/artifacts/${SLUG}/diff`, 'diff', 'anyone*',
-    'Unified diff with bundled file changes. `?from=1&to=3` defaults to previous vs latest. Use `?of=source` for source, `?of=files` for a JSON summary of changed files or `?file=css/site.css` for one changed file'],
+    'Unified diff with bundled file changes. `?from=1&to=3` defaults to previous vs latest. Use `?of=source` for source, `?of=files` for a JSON summary of changed files, `?of=claims` for evidence changes by claim ID or `?file=css/site.css` for one changed file'],
   ['POST', `/api/artifacts/${SLUG}/versions/(?<n>\\d+)/restore`, 'restoreVersion', 'owner',
     'Make version n current again. Adds a new version copied from n, so nothing is lost'],
   ['POST', `/api/artifacts/${SLUG}/visibility`, 'visibility', 'owner',
@@ -247,7 +247,7 @@ export const ROUTES = [
   ['GET', `/api/artifacts/${SLUG}/comments`, 'comments', 'anyone*', 'Comments, oldest first. `?version=n` for one version. `can_change` marks comments the viewer can resolve or delete, and replies they can delete'],
   ['POST', `/api/artifacts/${SLUG}/comments`, 'addComment', 'token with comment access',
     'Comment: body `{"body": "..."}`, optionally `"version": n` (default latest) or `"parent": id` to reply.'
-    + ' `"quote": "text from the page"` says which words the comment is about (or `"anchor": {"quote", "prefix", "suffix"}`, with the text on either side when the words appear more than once); the page shows it there'],
+    + ' `"quote": "text from the page"` says which words the comment is about (or `"anchor": {"quote", "prefix", "suffix"}`, with the text on either side when the words appear more than once); the page shows it there. `claim` names a report claim on that version'],
   ['GET', '/api/comments', 'openComments', 'token',
     'The comments waiting on you: open (unresolved) comments on your own pages, newest first, each with its replies, the version it was made on and'
     + ' whether the page has moved on since (`stale`). `?page=` for one page you may edit or one shared with you by name. `?since=` (seconds, or a date) for those made after'],
@@ -873,7 +873,14 @@ const handlers = {
     c.listing(found, { q, category, section: 'gallery', total: q ? findExamples({ category }).length : found.length, found: found.length },
       () => ({ categories: exampleCategories() }));
   },
-  example(c, { file }) { c.deliver('example', file); },
+  example(c, { file }) {
+    if (!c.query.has('source')) return c.deliver('example', file);
+    const bytes = exampleHtml(file);
+    if (!bytes) throw new ApiError(404, 'no such example');
+    c.send(200, 'text/plain; charset=utf-8', bytes, {
+      'X-Content-Type-Options': 'nosniff', 'X-Source-SHA256': createHash('sha256').update(bytes).digest('hex'),
+    });
+  },
   docs(c) { c.html(markdownPage({ title: 'Docs', md: c.docs(), active: 'docs', sourceUrl: '/docs.md', explorer: c.explorer() })); },
   docsSource(c) { c.send(200, 'text/markdown; charset=utf-8', c.docs()); },
   about(c) { c.html(markdownPage({ title: 'About', md: aboutMarkdown(), active: 'about', sourceUrl: '/about.md', explorer: c.explorer() })); },
@@ -1186,7 +1193,7 @@ const handlers = {
     const of = c.query.get('of') || 'text';
     const result = c.store.diff(slug, c.viewerId(), c.int('from'), c.int('to'), of, { file: c.query.get('file') });
     const headers = { 'Cache-Control': 'private, no-store' };
-    if (of === 'files') return c.json(200, result, headers);
+    if (of === 'files' || of === 'claims') return c.json(200, result, headers);
     c.send(200, 'text/plain; charset=utf-8', unifiedComparison(result), headers);
   },
   comments(c, { slug }) { c.json(200, c.store.comments(slug, c.viewerId(), c.int('version'))); },
@@ -1551,7 +1558,7 @@ const handlers = {
     for (const k of ['version', 'parent']) {
       if (data[k] != null && !Number.isInteger(data[k])) throw new ApiError(400, 'version and parent must be numbers');
     }
-    c.json(201, c.store.addComment(u.id, slug, data.body, data.version, data.parent, data.anchor ?? data.quote));
+    c.json(201, c.store.addComment(u.id, slug, data.body, data.version, data.parent, data.anchor ?? data.quote, data.claim));
   },
   openComments(c) {
     const u = c.user();

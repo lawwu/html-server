@@ -81,6 +81,9 @@ function openMenu(open) {
   menuBtn.setAttribute('aria-expanded', String(open));
   if (open) menu.querySelector('[role="menuitem"]:not([hidden])')?.focus();
 }
+menu.addEventListener('click', e => {
+  if (e.target.closest('#remix')) openMenu(false);
+});
 menuBtn.onclick = () => openMenu(menu.hidden);
 document.addEventListener('click', (e) => { if (!menu.hidden && !e.target.closest('.page-bar-menu')) openMenu(false); });
 // A click in the page lands in its frame, never here: losing focus to it closes the menu.
@@ -147,6 +150,11 @@ document.addEventListener('click', async (e) => {
   if (!act || !ACTIONS[act]) return;
   openMenu(false);
   try { await ACTIONS[act](); } catch (err) { say(err.message); }
+});
+
+$('list').addEventListener('click', e => {
+  const id = e.target.dataset.filter;
+  if (id) location.assign('/review/' + SLUG.split('/').map(encodeURIComponent).join('/') + '?v=' + N + '&claim=' + encodeURIComponent(id));
 });
 
 // --- comments ---------------------------------------------------------------------

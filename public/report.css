@@ -550,3 +550,9 @@ button.rank:hover .rail i { background: color-mix(in srgb, var(--series) 80%, va
 @media (max-width: 385px) {
   .workbar .publish svg { display: none; }
 }
+
+.published-finding { max-width:var(--width); margin:auto; padding:24px clamp(16px,3.4vw,48px) 0; overflow-wrap:anywhere; }
+.published-finding h2 { margin:.35rem 0; }
+.published-finding button { margin-top:.65rem; }
+body:not(:has(#show-work[data-work-ready])) .published-finding button { display:none; }
+.finding-option small { overflow-wrap:anywhere; }

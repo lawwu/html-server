@@ -1,7 +1,7 @@
 // Shared remote operations for the CLI and MCP. File access stays in the CLI;
 // permissions and lifecycle transitions remain owned by the server.
 import { api, ClientError, SERVER, versionNumber } from './client.js';
-import { visualPath } from './paths.js';
+import { encodePath, visualPath } from './paths.js';
 import { pageMarkdown } from './markdown-form.js';
 const enc = encodeURIComponent;
 export async function listTrash() {
@@ -86,14 +86,20 @@ export function getType(name, { version, template = false } = {}) {
 }
 export const visualUrl = (name, from, to) => SERVER + visualPath(name, from, to);
 
-export async function diffVersions(name, { from, to, source, files, file }) {
+export async function diffVersions(name, { from, to, source, claims, files, file }) {
+  if (claims && (files || source || file != null)) throw new ClientError('compare claims separately from source or files');
   if (files && (source || file != null)) throw new ClientError('choose a file list or a source diff');
   const query = new URLSearchParams();
   if (from != null) query.set('from', versionNumber(from));
   if (to != null) query.set('to', versionNumber(to));
+  if (claims) query.set('of', 'claims');
   if (files || source) query.set('of', files ? 'files' : 'source');
   if (file != null) query.set('file', file);
   const result = await api('GET', `/api/artifacts/${enc(name)}/diff${query.size ? '?' + query : ''}`);
+  if (claims) {
+    if (!Array.isArray(result?.changes)) throw new ClientError('this server does not support claim comparisons');
+    return { name, ...result, review_url: `${SERVER}/review/${encodePath(name)}?of=claims&from=${result.from}&to=${result.to}` };
+  }
   if (!files) return result;
   if (!Array.isArray(result.files)) throw new ClientError('this server does not support changed-file summaries');
   return { name, ...result, visual_url: visualUrl(name, result.from, result.to) };
@@ -126,8 +132,8 @@ export const revokeCollaborator = (name, user) => api('DELETE', `${collaborators
 export const markReviewed = (name, version) => api('POST', `/api/artifacts/${enc(name)}/reviewed`, {
   auth: 'required', json: true, body: JSON.stringify({ version: versionNumber(version) }),
 });
-export const addComment = (name, body, version, parent, quote) => api('POST', `/api/artifacts/${enc(name)}/comments`, {
+export const addComment = (name, body, version, parent, quote, claim) => api('POST', `/api/artifacts/${enc(name)}/comments`, {
   auth: 'required', json: true, body: JSON.stringify({
-    body, quote, version: version == null ? undefined : versionNumber(version), parent: parent == null ? undefined : commentId(parent),
+    body, quote, claim, version: version == null ? undefined : versionNumber(version), parent: parent == null ? undefined : commentId(parent),
   }),
 });

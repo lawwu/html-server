@@ -1,6 +1,9 @@
 // The review page: the artifact full width on top, its comments underneath.
 // The commenting token lives in this origin's localStorage; artifacts can't read
 // it because they render sandboxed (opaque origin).
+import { renderClaims } from './claim-diff.js';
+import { openRemix } from './remix.js';
+import { reviewView } from './page-view.js';
 import { visualComparison } from './compare.js';
 import { sortableTables } from './tables.js';
 import { privateFrame } from './private-frame.js';
@@ -19,7 +22,11 @@ const commentHint = $('body').placeholder;
 const kb = (n) => (n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} KB`);
 
 const initial = new URLSearchParams(location.search), direct = document.body.dataset.direct;
-const standalone = direct === 'named' || initial.has('open');
+const standalone = (direct === 'named' || initial.has('open')) && !['visual', 'claims'].includes(initial.get('of'));
+const htmlPage = !/\.(md|markdown|ipynb)$/i.test(SLUG);
+const isClaim = id => typeof id === 'string' && /^[a-zA-Z0-9][\w.-]{0,95}$/.test(id);
+let claim = !standalone && isClaim(initial.get('claim')) ? initial.get('claim') : null;
+let claimVersion = Number(initial.get('v'));
 const frames = latestRequest();
 let meta, cur, pair, plan, proposal, view = 'page';
 let requestedProposal = initial.get('proposal');
@@ -34,15 +41,18 @@ function syncControls() {
   const busy = loading.pending || writing.pending;
   $('ver').disabled = writing.pending;
   $('save').disabled = $('tok').disabled = writing.pending;
-  for (const id of ['move-page', 'manage-access', 'share-links', 'mark-reviewed', 'maintain', 'hist']) $(id).disabled = busy || !meta;
+  for (const id of ['copy-view', 'remix', 'move-page', 'manage-access', 'share-links', 'mark-reviewed', 'maintain', 'hist']) $(id).disabled = busy || !meta;
   $('mark-reviewed').hidden = !meta?.needs_review || cur !== meta.latest_version;
   for (const el of document.querySelectorAll('#proposal button, #update-banner button')) el.disabled = busy || !meta;
   $('restore').disabled = $('show-feedback').disabled = busy || !meta;
   $('changes').disabled = busy || !meta || (view === 'page' && cur === 1);
   $('visual').hidden = view === 'visual' || !meta || meta.versions.length < 2;
   $('visual').disabled = busy;
+  $('claims').hidden = view !== 'page' || !htmlPage || !meta || meta.versions.length < 2;
+  $('claims').disabled = busy;
+  $('diff-types').querySelector('[data-kind="claims"]').hidden = !htmlPage;
   for (const el of document.querySelectorAll('.compare-pair :is(select, button), [data-diff-type], #reload-comparison')) el.disabled = busy;
-  for (const el of document.querySelectorAll('#new button, #new textarea, #list button, #list textarea, #history button, #history select, #history input')) el.disabled = busy || !meta;
+  for (const el of document.querySelectorAll('#claim-filter button, #diff-types button, #new button, #new textarea, #list button, #list textarea, #history button, #history select, #history input')) el.disabled = busy || !meta;
   $('new').setAttribute('aria-busy', String(writing.pending));
 }
 
@@ -74,6 +84,8 @@ function setFrame({ url, html, title = 'Page' }) {
   const f = document.createElement('iframe');
   f.id = 'frame';
   f.title = title;
+  if (url && !standalone) f.name = 'html-server-review';
+  if (url && htmlPage) reviewView(f, meta.url + '?v=' + cur, standalone);
   if (html != null) {
     f.setAttribute('sandbox', '');
     f.srcdoc = html;
@@ -91,11 +103,48 @@ function setFrame({ url, html, title = 'Page' }) {
 // The rendered page has an opaque origin; only our current frame, after an actual
 // user gesture, may request HTTP(S) navigation. Never trust a message's claimed origin.
 addEventListener('message', (e) => {
-  if (e.source !== $('frame')?.contentWindow || e.data?.htmlServer !== 'go' || navigator.userActivation?.isActive !== true) return;
+  if (e.source !== $('frame')?.contentWindow || navigator.userActivation?.isActive !== true) return;
+  if (e.data?.htmlServer === 'review-claim') {
+    // An artifact may select a claim, never read or submit comments.
+    if (!standalone && view === 'page' && !loading.pending && !writing.pending && meta &&
+        (e.data.claim === null || isClaim(e.data.claim))) selectClaim(e.data.claim);
+    return;
+  }
+  if (e.data?.htmlServer !== 'go') return;
   let url;
   try { url = new URL(e.data.href); } catch { return; }
   if (/^https?:$/.test(url.protocol)) location.assign(url.href);
 });
+function selectClaim(id, jump = true) {
+  if (!meta || standalone) return;
+  claim = id;
+  claimVersion = cur;
+  discussion.context(meta, cur, claim);
+  $('claim-filter').hidden = !id;
+  $('claim-open').textContent = id ? `View evidence · ${id}` : '';
+  $('body').placeholder = id ? `Comment on ${id}` : commentHint;
+  for (const el of $('list').children) el.hidden = !!id && el.dataset.claim !== id;
+  $('no-claim-comments').hidden = !id || !!$('list').querySelector('.c:not([hidden])');
+  if (jump) {
+    if (view === 'page' && !standalone) history.replaceState(null, '', `?v=${cur}${id ? '&claim=' + id : ''}`);
+    $('comments').scrollIntoView();
+    if (meta.can_comment) $('body').focus({ preventScroll: true });
+  }
+}
+$('claim-clear').onclick = () => selectClaim(null);
+$('claim-open').onclick = () => {
+  if (!claim) return;
+  const open = () => {
+    $('frame').contentWindow.postMessage({ htmlServer: 'show-claim', claim }, '*');
+    $('frame-slot').scrollIntoView({ block: 'center' });
+  };
+  if (view === 'page') open();
+  else { showPage(); $('frame').addEventListener('load', open, { once: true }); }
+};
+$('list').addEventListener('click', e => {
+  if (e.target.dataset.filter && !writing.pending && !loading.pending) selectClaim(e.target.dataset.filter);
+});
+
 function selectMode(mode) {
   for (const button of document.querySelectorAll('#update-banner [data-mode]')) {
     button.setAttribute('aria-pressed', String(button.dataset.mode === mode));
@@ -108,10 +157,15 @@ function setView(next, versions, anchor = '') {
   $('compare-notice').hidden = true;
   if (view === 'visual' && next !== 'visual') comparison.close();
   const switching = !!pair !== !!versions;
+  $('copy-view').hidden = true;
   view = next;
   pair = versions;
   $('changes').textContent = pair ? 'Show page' : 'Show changes';
-  $('frame-slot').hidden = $('ver').hidden = view === 'visual';
+  $('ver').hidden = view === 'visual';
+  $('frame-slot').hidden = view === 'visual' || view === 'claims';
+  $('diff-types').hidden = view !== 'diff' && view !== 'claims';
+  $('claim-comparison').hidden = view !== 'claims';
+  $('claim-comparison').replaceChildren();
   // Comments, drafts, restore and feedback belong to the After version.
   if (pair && cur !== pair.to) {
     cur = pair.to;
@@ -125,12 +179,13 @@ function setView(next, versions, anchor = '') {
   // Never offer a pending update's approval controls beside published versions.
   if (switching) maintenance();
   selectMode(view);
-  $('body').placeholder = view === 'visual' ? `Comment on v${cur} (After). Choose Show page to quote text.` : commentHint;
+  $('body').placeholder = claim ? 'Comment on ' + claim : view === 'visual' ? `Comment on v${cur} (After). Choose Show page to quote text.` : commentHint;
   if (!$('history').hidden) showHistory();
   $('restore').textContent = view === 'visual' ? `Make v${cur} current` : 'Make this version current';
-  if (view !== 'visual') {
+  if (view === 'claims') history.replaceState(null, '', '?of=claims&from=' + pair.from + '&to=' + pair.to);
+  else if (view !== 'visual') {
     const id = !pair && cur === meta.latest_version && requestedProposal;
-    history.replaceState(null, '', `?v=${cur}${standalone && !direct ? '&open=1' : ''}${id ? '&proposal=' + encodeURIComponent(id) : ''}${anchor}`);
+    history.replaceState(null, '', `?v=${cur}${standalone && !direct ? '&open=1' : ''}${id ? '&proposal=' + encodeURIComponent(id) : ''}${claim ? '&claim=' + claim : ''}${anchor}`);
   }
   syncControls();
 }
@@ -158,11 +213,36 @@ function showVisual({ from, to }) {
  * fetched with the saved token, so a private page's show too; a frame pointed at it would
  * go without one.
  */
-async function showDiff({ from = cur - 1, to = cur, source = false, mode = 'diff' } = {}) {
-  if (!meta || loading.pending) return;
+async function showDiff({ from = cur - 1, to = cur, source = false, mode = 'diff', claims = false } = {}) {
+  if (!meta || loading.pending || writing.pending) return;
+  if (mode === 'diff' && ![from, to].every(n => meta.versions.some(v => v.n === n))) {
+    showPage();
+    $('err').textContent = 'Comparison unavailable. Choose two versions in History.';
+    return;
+  }
   const proposed = mode !== 'diff';
-  setView(mode, proposed ? null : { from, to });
+  setView(claims ? 'claims' : mode, proposed ? null : { from, to });
+  const kind = claims ? 'claims' : source ? 'source' : 'text';
+  $('diff-types').querySelector('strong').textContent = 'v' + from + ' → v' + to;
+  for (const b of $('diff-types').querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.kind === kind));
   const request = diffs.start();
+  if (claims) {
+    frames.cancel();
+    $('frame-slot').replaceChildren();
+    const host = $('claim-comparison');
+    host.textContent = 'Comparing evidence…';
+    try {
+      const result = await api('/api/artifacts/' + S + '/diff?of=claims&from=' + from + '&to=' + to, { signal: request.signal });
+      if (request.current) renderClaims(host, result, P);
+    } catch (e) {
+      if (!request.current) return;
+      if ([401, 403, 404].includes(e.status)) {
+        clearPage();
+        $('err').textContent = 'This page is unavailable or your access has changed.';
+      } else host.textContent = e.message;
+    } finally { request.finish(); }
+    return;
+  }
   const say = (msg) => `<p style="font:14px/1.5 system-ui,sans-serif;padding:1rem">${esc(msg)}</p>`;
   setFrame({ html: say(mode === 'preview' ? 'Loading preview…' : 'Loading changes…') });
   let html;
@@ -256,6 +336,7 @@ function showHistory() {
 ${vs.length > 1 ? `<form class="compare">From <select name="from" aria-label="From version">${opts(pair?.from ?? meta.latest_version - 1)}</select>
   to <select name="to" aria-label="To version">${opts(pair?.to ?? meta.latest_version)}</select>
   <button name="of" value="visual">Compare visually</button>
+  ${htmlPage ? '<button name="of" value="claims">Claims</button>' : ''}
   <button name="of" value="text">Visible text</button><button name="of" value="source">Source</button></form>` : ''}
 <div class="scroll"><table class="versions" aria-label="Version history"><thead><tr><th>Version</th><th>Uploaded</th><th>By</th><th>Note</th><th class="num">Size</th><th>Changes</th></tr></thead>
 <tbody>${rows}</tbody></table></div>
@@ -263,7 +344,7 @@ ${meta.moves?.length ? `<h3>Moves</h3><ul>${meta.moves.map((m) => `<li>${esc(whe
   sortableTables($('history'));
 }
 
-async function load(n, { diff = false, visual = false, from, message = '' } = {}) {
+async function load(n, { diff = false, visual = false, claims = false, from, message = '' } = {}) {
   const request = loading.start();
   diffs.cancel(); comments.cancel(); hideFeedback();
   if (view === 'visual') comparison.close();
@@ -302,7 +383,7 @@ async function load(n, { diff = false, visual = false, from, message = '' } = {}
     }
   }
   if (!request.current) return;
-  const anchor = (!meta || n === cur) && /^#comment-\d+$/.test(location.hash) ? location.hash : '';
+  const anchor = standalone ? location.hash : (!meta || n === cur) && /^#comment-\d+$/.test(location.hash) ? location.hash : '';
   meta = next;
   plan = nextPlan;
   pair = null;
@@ -314,8 +395,9 @@ async function load(n, { diff = false, visual = false, from, message = '' } = {}
   const openPlanOnLoad = meta.can_move && params.get('maintenance');
   request.finish();
   if (visual) showVisual({ from: from ?? Math.max(cur - 1, 1), to: n ?? cur });
+  else if (claims) showDiff({ claims, from: from ?? Math.max(cur - 1, 1), to: n ?? cur });
   else if (diff) showDiff();
-  else if (proposal && !anchor) showDiff({ mode: 'preview' });
+  else if (proposal && !anchor && !claim) showDiff({ mode: 'preview' });
   else showPage(anchor);
   if (openMoveOnLoad) $('move-page').click();
   else if (openPlanOnLoad) $('maintain').click();
@@ -328,7 +410,14 @@ async function load(n, { diff = false, visual = false, from, message = '' } = {}
 }
 
 function showVersionDetails() {
-  discussion.context(meta, cur);
+  if (claim && claimVersion && claimVersion !== cur) claim = null;
+  selectClaim(claim, false);
+  const version = meta.versions.find(v => v.n === cur);
+  $('remix').hidden = meta.role !== 'owner' || !/\.html?$/i.test(meta.slug) || !version || version.bundled;
+  $('remix').onclick = () => openRemix({
+    source: '/api/artifacts/' + S + '/versions/' + version.n, name: meta.slug,
+    origin: meta.slug + ' v' + version.n, digest: version.sha256,
+  });
   $('signin').querySelector('summary').textContent = 'Sign in to comment';
   document.title = `Review: ${meta.title}`;
   $('title').textContent = meta.title;
@@ -360,6 +449,7 @@ async function loadComments(anchor) {
     $('jump').textContent = total ? `Comments (${total})` : 'Comments';
     $('list').innerHTML = total ? html : '<p class="meta">No comments on this version yet.</p>';
     discussion.restore(); discussion.mark(all);
+    selectClaim(claim, !!claim && !anchor && !writing.pending && view === 'page');
     syncControls();
     if (anchor && location.hash === anchor) {
       const target = $(anchor.slice(1));
@@ -446,6 +536,11 @@ $('copy-feedback').onclick = async () => {
 
 $('ver').onchange = (e) => { requestedProposal = null; load(Number(e.target.value)); };
 $('changes').onclick = () => (view === 'page' ? showDiff() : showPage());
+$('claims').onclick = () => showDiff({ claims: true, from: Math.max(1, cur - 1), to: Math.max(2, cur) });
+$('diff-types').onclick = e => {
+  const kind = e.target.dataset.kind;
+  if (kind && pair) showDiff({ ...pair, claims: kind === 'claims', source: kind === 'source' });
+};
 $('visual').onclick = () => {
   showVisual(pair ?? { from: Math.max(1, cur - 1), to: Math.max(2, cur) });
   scrollTo(0, 0);
@@ -468,7 +563,7 @@ $('history').onsubmit = (e) => {
   $('history').hidden = true;
   $('hist').setAttribute('aria-expanded', 'false');
   if (of === 'visual') showVisual(versions);
-  else showDiff({ ...versions, source: of === 'source' });
+  else showDiff({ ...versions, source: of === 'source', claims: of === 'claims' });
   scrollTo(0, 0);
 };
 $('restore').onclick = () => act(async () => {
@@ -490,6 +585,11 @@ function clearPage() {
   meta = cur = pair = plan = proposal = null;
   view = 'page';
   comparison.close();
+  $('claim-comparison').replaceChildren();
+  $('claim-comparison').hidden = $('diff-types').hidden = $('claim-filter').hidden = $('no-claim-comments').hidden = true;
+  $('copy-view').hidden = $('remix').hidden = true;
+  $('remix').onclick = null;
+  document.querySelector('.remix-dialog')?.close();
   $('maintain').onclick = null;
   document.querySelector('.maintenance-dialog')?.close();
   $('maintain').hidden = $('proposal').hidden = true;
@@ -549,8 +649,9 @@ $('save').onclick = () => {
 function loadRequested() {
   const params = new URLSearchParams(location.search);
   const visual = !standalone && params.get('of') === 'visual';
-  const requested = params.get(visual ? 'to' : 'v');
-  load(requested == null ? undefined : Number(requested), { visual, from: params.has('from') ? Number(params.get('from')) : undefined });
+  const claims = !standalone && params.get('of') === 'claims';
+  const requested = params.get(visual || claims ? 'to' : 'v');
+  load(requested == null ? undefined : Number(requested), { visual, claims, from: params.has('from') ? Number(params.get('from')) : undefined });
 }
 whoami();
 loadRequested();

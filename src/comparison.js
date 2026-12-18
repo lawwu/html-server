@@ -1,6 +1,7 @@
 // Compare two authorized, immutable versions. The manifest is cheap even for a
 // large site. Only read the bytes of changed text files, within a shared budget.
 import { typeDefinition, typedContent } from './types.js';
+import { compareClaims } from './claim-diff.js';
 import { bundleMime } from './bundle.js';
 import { isMarkdown, noteLines } from './markdown.js';
 import { isNotebook, notebookMarkdown, parseNotebook } from './notebook.js';
@@ -107,6 +108,10 @@ export function compareEntry(page, of, before, after) {
 }
 
 export function compareVersions(page, before, after, of, file) {
+  if (of === 'claims') {
+    if (isMarkdown(page.slug) || isNotebook(page.slug)) throw new ApiError(422, 'Claims are available for HTML reports only.');
+    return compareClaims(before, after);
+  }
   const result = manifest(before, after);
   if (of === 'files') return result; // metadata only, no source or access keys
   if (file != null) {

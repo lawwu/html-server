@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="html-server-view" content="threshold,cost">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Precision and recall, in pictures</title>
 <meta name="description" content="Drag a spam filter’s threshold across 100 emails to see what it catches, what it wrongly flags and what slips through, with precision, recall and the precision–recall curve updating live. Then see why accuracy misleads when spam is rare, and how the cost of each mistake picks the line.">
@@ -650,7 +651,21 @@ footer a{color:inherit;text-underline-offset:2px}
     $('kfn').textContent = 'slipped through × ' + c[1];
     drawCost();
   }
-  $('ratio').addEventListener('input', syncStop);
+  function saveView() {
+    const hash = '#threshold=' + tStr(K) + '&cost=' + stop;
+    if (location.hash === hash) return;
+    try { history.replaceState(null, '', hash); } catch { location.hash = hash; }
+  }
+  function restoreView() {
+    const params = new URLSearchParams(location.hash.slice(1));
+    const score = Number(params.get('threshold')), costIndex = params.get('cost');
+    K = params.has('threshold') && score >= 0 && score <= 1 ? Math.round(score * 20) : 10;
+    $('ratio').value = /^[0-6]$/.test(costIndex) ? costIndex : '5';
+    syncStop();
+    render();
+  }
+  addEventListener('hashchange', restoreView);
+  $('ratio').addEventListener('input', function () { syncStop(); saveView(); });
   $('go').addEventListener('click', function () { setK(+this.getAttribute('data-k')); });
   cost.addEventListener('pointerdown', function (e) {
     var r = cost.getBoundingClientRect(), x = (e.clientX - r.left) * C.W / (r.width || C.W);
@@ -663,6 +678,7 @@ footer a{color:inherit;text-underline-offset:2px}
     if (k === K) return;
     K = k;
     render();
+    saveView();
   }
   function render() { updateMain(); updateScores(); updatePR(); drawCost(); }
 
@@ -670,8 +686,7 @@ footer a{color:inherit;text-underline-offset:2px}
   gridStats('B', ST[10], 'Our filter with the line at 0.50');
   buildMain();
   buildPR();
-  syncStop();
-  render();
+  restoreView();
 
   var seen = {};
   function onWidth(node, key, fn) {

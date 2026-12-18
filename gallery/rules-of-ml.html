@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="html-server-view" content="anchor">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Rules of Machine Learning — field reference</title>
 <meta name="description" content="All 43 of Martin Zinkevich's Rules of Machine Learning plotted along the learning curve they describe, from launching without ML to the plateau. Filter by phase or theme, search, and deep-link to any rule.">
@@ -401,7 +402,7 @@ document.addEventListener("keydown",function(e){
 function go(n,push){
   var el=$("rule-"+n);if(!el)return;
   if(el.hidden)clearAll();
-  if(push){try{history.replaceState(null,"","#rule-"+n)}catch(_){}}
+  if(push){try{history.replaceState(null,"","#rule-"+n)}catch(_){location.hash="rule-"+n}}
   el.scrollIntoView({block:"start",behavior:push&&!matchMedia("(prefers-reduced-motion: reduce)").matches?"smooth":"instant"});
   items.forEach(function(it){it.el.classList.remove("flash")});
   el.classList.add("flash");

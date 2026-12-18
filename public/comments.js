@@ -14,7 +14,8 @@ export function commentCard(c, replies = [], signedIn = false) {
     change && !c.parent && `<button data-resolve="${c.id}" data-undo="${c.resolved_at ? 1 : 0}">${c.resolved_at ? 'Reopen' : 'Resolve'}</button>`,
     change && `<button data-del="${c.id}">Delete</button>`,
   ].filter(Boolean).join('');
-  return `<div id="comment-${c.id}" tabindex="-1" class="${c.parent ? 'r' : 'c'}${c.resolved_at ? ' done' : ''}"><div class="meta">${esc(c.author)} · ${when(c.created_at)}${c.resolved_at ? ' · resolved' : ''}</div>
+  const target = c.claim && !c.parent ? ` <button type="button" data-filter="${esc(c.claim)}">${esc(c.claim)}</button>` : '';
+  return `<div data-claim="${esc(c.claim || '')}" id="comment-${c.id}" tabindex="-1" class="${c.parent ? 'r' : 'c'}${c.resolved_at ? ' done' : ''}"><div class="meta">${esc(c.author)} · ${when(c.created_at)}${c.resolved_at ? ' · resolved' : ''}${target}</div>
     ${c.anchor ? `<button type="button" class="quote" data-quote="${c.id}" data-q="${esc(c.anchor.quote)}" data-p="${esc(c.anchor.prefix ?? '')}" data-s="${esc(c.anchor.suffix ?? '')}" title="Show these words on the page"><span class="sr-only">Show on the page: </span><q>${esc(clip(c.anchor.quote))}</q></button>` : ''}
     <div class="b">${esc(c.body)}</div>${actions ? `<div class="acts">${actions}</div><div class="err" role="status"></div>` : ''}
     ${replies.map((r) => commentCard(r, [], signedIn)).join('')}
@@ -39,7 +40,7 @@ export function commentList(all, signedIn) {
   };
 }
 
-/** Both trusted comment surfaces use one draft per account, page, version and parent.
+/** Both trusted comment surfaces use one draft per account, page, version, claim and parent.
  * The server's opaque key follows moves. Guests and blocked storage use memory only.
  * `frame`: the iframe the page is shown in, for comments on particular words: the page
  * says what its reader selected (public/in-frame.js), the next new comment quotes it, and
@@ -109,14 +110,14 @@ export function commentForms(auth, api, act, { frame = () => null } = {}) {
       if (value) toggle(id, true).value = value;
     }
   }
-  function context(page, version) {
+  function context(page, version, claim = null) {
     if (auth.signedIn && !page?.can_comment) page = null;
-    const prefix = page && 'comment:' + (page.draft_key || 'guest') + ':' + version + ':';
+    const prefix = page && 'comment:' + (page.draft_key || 'guest') + ':' + version + ':' + (claim ? 'claim:' + claim + ':' : '');
     if (scope?.prefix === prefix) return;
     // A replacement frame may announce itself before the new comments arrive.
     marked = [];
     quote(null);
-    scope = page ? { prefix, version, slug: page.slug, persistent: !!page.draft_key, token: auth.token } : null;
+    scope = page ? { prefix, version, claim, slug: page.slug, persistent: !!page.draft_key, token: auth.token } : null;
     body.value = scope ? read(key(0), scope.persistent) : '';
     restore();
   }
@@ -140,7 +141,7 @@ export function commentForms(auth, api, act, { frame = () => null } = {}) {
     run(parent, async (current) => {
       const sent = key(parent);
       await api('/api/artifacts/' + encodeURIComponent(current.slug) + '/comments', {
-        method: 'POST', body: JSON.stringify({ body: text, version: current.version, parent, anchor: about }),
+        method: 'POST', body: JSON.stringify({ body: text, version: current.version, parent, anchor: about, claim: parent ? undefined : current.claim || undefined }),
       });
       if (read(sent, true) === text) save(sent, '', true);
       if (scope === current && field.value === text) field.value = '';
@@ -172,7 +173,7 @@ export function openFeedback(page, version, all) {
   const path = location.origin + '/review/' + page.slug.split('/').map(encodeURIComponent).join('/');
   const lines = [page.title + ' (' + page.slug + ')', 'Reviewing v' + version + ' · Current v' + page.latest_version];
   for (const c of open) {
-    lines.push('', 'Thread #' + c.id + ' · v' + c.version + (c.version < page.latest_version ? ' · stale' : ''),
+    lines.push('', 'Thread #' + c.id + ' · v' + c.version + (c.claim ? ' · Claim ' + c.claim : '') + (c.version < page.latest_version ? ' · stale' : ''),
       path + '?v=' + c.version + '#comment-' + c.id, c.author + ' — ' + c.body);
     for (const r of c.replies) lines.push('Reply #' + r.id + ' · ' + r.author + ' — ' + r.body);
   }

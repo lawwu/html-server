@@ -651,3 +651,15 @@ dialog.access::backdrop { background: #0007; }
   .freshness { padding: .55rem .8rem; font-size: .825rem; gap: .25rem .75rem; }
   .freshness-note { flex-basis: 100%; }
 }
+
+.remix-dialog { width: min(56rem, calc(100vw - 2rem)); padding: 1.25rem; max-height: 94dvh; }
+.remix-dialog label, .remix-dialog p { margin: .65rem 0; }
+.remix-dialog [role=status]:empty { margin: 0; }
+.remix-dialog header { display: flex; align-items: center; justify-content: space-between; }
+.remix-dialog h2 { margin: 0; }
+.remix-dialog p { overflow-wrap: anywhere; }
+.remix-dialog textarea, .remix-dialog iframe { width: 100%; display: block; border: 1px solid var(--line); border-radius: 6px; }
+.remix-dialog textarea { margin-top: .4rem; padding: .7rem; color: var(--fg); background: var(--card); font: .83rem/1.45 var(--code-font); height: clamp(9rem, 35dvh, 22rem); resize: vertical; }
+.remix-dialog iframe { height: 55vh; background: white; }
+.remix-dialog button { margin: .15rem 0; }
+.remix-dialog button.primary { background: var(--accent); color: var(--bg); border-color: var(--accent); }

@@ -140,14 +140,14 @@ export function openAnalysis({ files, folder, maxBytes, onUploaded, cleanName })
       const report = document.createElement('div');
       canvas.append(report);
       let count = profile.count;
-      mountReport(report, { name: file.name, profile, run: owner.run, onBusy(busy, rows) {
+      const selectedFinding = mountReport(report, { name: file.name, profile, run: owner.run, onBusy(busy, rows) {
         if (owner !== session) return;
         if (!busy) count = rows;
         publish.disabled = busy || !count;
       } });
       publish.hidden = false;
       publish.disabled = false;
-      publish.onclick = () => openPublication(root, { run: owner.run, count, folder, maxBytes, onUploaded: () => onUploaded(dialog),
+      publish.onclick = () => openPublication(root, { run: owner.run, finding: selectedFinding(), count, folder, maxBytes, onUploaded: () => onUploaded(dialog),
         filename: cleanName(file.name.replace(DATA_FILE, '-report.html')) });
     } catch (e) {
       if (owner && owner !== session) return;
@@ -185,7 +185,7 @@ export function openAnalysis({ files, folder, maxBytes, onUploaded, cleanName })
 
 // A deterministic, synthetic exercise for every view. It goes through exactly
 // the same file reader as a drop. All findings come from the profile.
-function sampleData() {
+export function sampleData() {
   let seed = 214;
   const random = () => ((seed = Math.imul(1664525, seed) + 1013904223 >>> 0) / 4294967296);
   const stations = ['Central Park', 'Market St', 'Mission Bay', 'Embarcadero', 'North Beach', 'Civic Center', 'Glen Park', 'Waterfront'];
