@@ -772,7 +772,7 @@ ${barList(s.tags.slice(0, 10).map((x) => ({ label: categoryLabel(x.tag), value: 
  * /stats's Popular list: the pages with the most visits (each visitor once a day per page) over
  * the period picked beside its title. public/stats.js swaps in the list for another period.
  */
-function popularList({ weeks, pages }) {
+export function popularList({ weeks, pages }) {
   const period = (w) => (w == null ? 'All time' : w === 1 ? 'Last week' : `Last ${w} weeks`);
   const choices = [...new Set([...POPULAR_CHOICES, weeks ?? POPULAR_CHOICES[0]])].sort((a, b) => a - b);
   const picker = `<form class="period-picker" action="/stats#popular" method="get"><select name="weeks" aria-label="Period">${[...choices, null]

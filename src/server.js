@@ -18,7 +18,7 @@ import { ACTIVE, TRASHED } from './lifecycle.js';
 import { cliPackage } from './package.js';
 import { SESSION_COOKIE, clearLoginCookie, clearSessionCookie, finishLogin, logoutUrl, sessionCookie, startLogin } from './sso.js';
 import { logSignInFailure } from './sso-log.js';
-import { VIEWS, aboutMarkdown, accountPage, claimPage, claimProblemPage, claimedPage, sharedLinkPage, countLabel, docsMarkdown, editPage, galleryMenus, galleryPage, landingPage, markdownPage, pagerNav, personSection, recentPage, resultsBody, reviewPage, runPage, statsPage, trashPage, usageSection } from './pages.js';
+import { VIEWS, aboutMarkdown, accountPage, claimPage, claimProblemPage, claimedPage, sharedLinkPage, countLabel, docsMarkdown, editPage, galleryMenus, galleryPage, landingPage, markdownPage, pagerNav, personSection, popularList, recentPage, resultsBody, reviewPage, runPage, statsPage, trashPage, usageSection } from './pages.js';
 import { exampleCategories, exampleHtml, findExamples } from './examples.js';
 import { encodePath, pageUrl, parentPath, validatePath } from './paths.js';
 import { Store, projectPage } from './store.js';
@@ -947,7 +947,14 @@ const handlers = {
     if (!source || typeof source !== 'string' || typeof dry_run !== 'boolean') throw new ApiError(400, 'give a source folder and a boolean dry_run');
     c.json(200, c.store.movePages(user.id, moves, { source, dryRun: dry_run }), PRIVATE_JSON);
   },
-  stats(c) { c.html(statsPage(c.store.stats(c.viewerId(), { popular: c.popularWeeks() }), { explorer: c.explorer() })); },
+  stats(c) {
+    const viewer = c.viewerId(), popular = c.popularWeeks();
+    if (c.query.get('fragment') === 'popular') {
+      const pages = c.store.popularPages(viewer, { weeks: popular, limit: 10 });
+      return c.html(popularList({ weeks: popular, pages }));
+    }
+    c.html(statsPage(c.store.stats(viewer, { popular }), { explorer: c.explorer() }));
+  },
   statsData(c) { c.json(200, c.store.stats(c.viewerId(), { popular: c.popularWeeks() })); },
   random(c) {
     const filter = (k) => c.query.get(k) || undefined;

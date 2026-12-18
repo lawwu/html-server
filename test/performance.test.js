@@ -1032,4 +1032,23 @@ for (const backend of ['node', 'durable']) {
     assert.doesNotMatch(JSON.stringify(after), /sensitive|Draft/);
     assert.ok(count < 25, `one report used ${count} statements`);
   });
+
+  test(backend + ' period changes fetch only the visible Popular chart, with the same form and links', async t => {
+    const { store, tokens, get, invite, revoke } = await fixture(t, backend);
+    const owner = store.userForToken(tokens.owner).id;
+    store.putVersion(owner, 'draft.md', '# Private plan', { visibility: 'private' });
+    store.countView(store.find('draft.md'), 1, ['127.0.0.1', 'Mozilla/5.0'], 'url');
+    await invite('viewer');
+    const url = '/stats?weeks=4&fragment=popular';
+    const { result: chart, count } = await statements(store, () => get('viewer', url));
+    assert.match(chart, /^<figure class="chart" id="popular">/);
+    assert.match(chart, /Private plan/);
+    assert.doesNotMatch(chart, /<body|<script|<header/);
+    assert.ok((await get('viewer', '/stats?weeks=4')).includes(chart));
+    assert.ok(count <= 4, `period change used ${count} SQL calls`);
+    await revoke('viewer');
+    assert.doesNotMatch(await get('viewer', url), /Private plan/);
+    assert.doesNotMatch(await get(null, url), /Private plan/);
+    await get(null, '/stats?weeks=0&fragment=popular', 400);
+  });
 }

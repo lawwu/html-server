@@ -170,7 +170,7 @@ document.addEventListener('change', async (e) => {
   const url = `/stats?weeks=${encodeURIComponent(e.target.value)}`;
   const request = popularRead.start();
   try {
-    const r = await fetch(url, { signal: request.signal });
+    const r = await fetch(url + '&fragment=popular', { signal: request.signal });
     const next = new DOMParser().parseFromString(await r.text(), 'text/html').getElementById('popular');
     if (!r.ok || !next) throw new Error(`HTTP ${r.status}`);
     if (!request.current) return;
