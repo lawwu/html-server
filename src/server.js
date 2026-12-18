@@ -212,7 +212,7 @@ export const ROUTES = [
     + ' `X-Title`, `X-Visibility: private` (or `team`), `?team=` / `X-Team` (a team you are in: its members may add versions; a new page in a team\'s folder is that team\'s unless you say otherwise, and only its members make one there); use `?new_visibility=team-or-private` or `private` in place of `visibility` to set access only on creation. The former uses team visibility when the new page has a team, otherwise private. `?base=n` refuses if the page has moved past version n. The name is exact: a'
     + ' new name that another page already answers to (`report` while `report.html` exists) is refused, naming that page.'
     + ' `?rename_from=` your page whose name differs only in case renames it (what `sync` does when a file is renamed so).'
-    + ' Use `?summary=1` for a receipt without history on page, bundle, content and type uploads'],
+    + ' Use `?summary=1` for current metadata without history on uploads, copies, version restores and approvals'],
   ['PUT', '/api/artifacts/?', 'putNoName', 'token', null],
   ['POST', `/api/artifacts/${SLUG}`, 'put', 'token', 'Upload a page or add a version with the same options as `PUT /api/artifacts/<slug>`'],
   ['GET', `/api/artifacts/${SLUG}`, 'describe', 'anyone*', 'Metadata and version history. Use `?summary=1` for metadata alone, `?summary=version&v=n` to include one version’s attribution or `?summary=history&limit=10&before=20` for recent history without moves or attribution'],

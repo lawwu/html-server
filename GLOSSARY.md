@@ -6,7 +6,7 @@ HTML Server publishes pages, keeps their versions, and links them into a shared 
 
 **Page**: A published HTML document, Markdown note or Jupyter notebook, identified by its current address and retaining its history when moved.
 
-**Version**: An immutable snapshot of a page's source, with its author, date and optional note.
+**Version**: An immutable snapshot of a page's source and any bundled files. It keeps the path used to resolve links, any pinned page type version, the author, date and optional note.
 
 **Asset**: An uploaded image or PDF that a page can reference. Access follows ownership or an authorized page reference.
 
