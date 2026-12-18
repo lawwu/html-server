@@ -1,0 +1,8 @@
+[
+  { "week": 1, "control": 21, "guided": 24 },
+  { "week": 2, "control": 20, "guided": 22 },
+  { "week": 3, "control": 21, "guided": 20 },
+  { "week": 4, "control": 17, "guided": 21 },
+  { "week": 5, "control": 23, "guided": 24 },
+  { "week": 6, "control": 18, "guided": 60 }
+]

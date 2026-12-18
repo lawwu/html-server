@@ -20,6 +20,10 @@ resolve or delete it. Replies go one level deep. In the same browser tab, signed
 drafts stay with the account, page, version and thread where you started them. Posting
 clears that draft. If browser storage is unavailable, drafts last until you leave the page.
 
+**Proposed updates.** For a report an agent should maintain, the owner can open
+**Maintenance** in Review. [Living artifacts](living-artifacts.md) explains how the
+owner reviews the evidence and compares a proposal with the current version before publishing.
+
 **Comments on particular words.** Select words on the page, under the page bar or on the
 review page, and the comment box says **About “…”**: the comment is then about those words
 (× drops them). The page marks each open comment's words; click marked words to go to the

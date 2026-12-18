@@ -1,0 +1,8 @@
+[
+  { "week": 1, "control": [980, 405],  "guided": [1000, 428] },
+  { "week": 2, "control": [1010, 425], "guided": [1000, 445] },
+  { "week": 3, "control": [990, 421],  "guided": [1000, 459] },
+  { "week": 4, "control": [1020, 430], "guided": [1000, 461] },
+  { "week": 5, "control": [1000, 419], "guided": [1000, 467] },
+  { "week": 6, "control": [1000, 420], "guided": [1000, 500] }
+]

@@ -24,7 +24,12 @@ function makeSource(file) {
   const admin = s.createUser('admin', true), bob = s.createUser('bob');
   const [a, b] = [admin, bob].map((t) => s.userForToken(t).id);
   s.putVersion(a, 'plan.html', Buffer.from('<title>Trip plan</title><p>Lisbon in spring</p>'), { note: 'first' });
-  s.putVersion(a, 'plan.html', Buffer.from('<title>Trip plan</title><p>Lisbon and Porto in spring</p>'), { note: 'second' });
+  const plan = s.maintenance.configure(a, 'plan.html', { purpose: 'Plan a trip', data_sources: ['Itinerary'],
+    instructions: 'Update cities', validation_criteria: ['All stops included'], freshness_days: 7 });
+  const checks = [{ passed: true, evidence: 'Both cities' }];
+  const { proposal_id } = s.maintenance.propose(a, 'plan.html', { ...plan, checks,
+    source: '<title>Trip plan</title><p>Lisbon and Porto in spring</p>', summary: 'second' });
+  s.maintenance.decide(a, 'plan.html', { proposal_id, decision: 'approve' });
   s.putVersion(b, 'notes/Café.md', Buffer.from('---\ntags: [food]\naliases: [Coffee notes]\n---\n# Café\n\nSee [[plan]] and ![[pic.png]].\n'));
   s.putVersion(b, 'secret.html', Buffer.from('<p>private</p>'), { visibility: 'private' });
   s.putVersion(a, 'raw.html', RAW, { title: 'Raw bytes' });
@@ -37,6 +42,8 @@ function makeSource(file) {
   s.setTeamMember(s.userForToken(admin), 'trip', 'admin', 'maintainer');
   s.setTeamMember(s.userForToken(admin), 'trip', 'bob');
   s.setTeam(a, 'plan.html', 'trip'); // still public; its team's to edit
+  const key = s.maintenanceToken(a).token;
+  s.maintenance.propose(a, 'plan.html', { ...plan, base_version: 2, checks, source: '<p>Porto → Lisbon</p>', summary: 'Reverse the order' });
   s.setFolderTeam(s.userForToken(admin), 'trips', 'trip', { teamOnly: true });
   s.setEditing('open');
   s.setEmailDomains('example.org,example.net');
@@ -59,7 +66,7 @@ function makeSource(file) {
   s.rollUpApiCalls(Date.now() / 1000 + 10); // into the daily totals
   s.recordApiCall({ client: 'mcp', name: 'search', method: 'GET', route: '/api/search', status: 500, userId: b });
   s.close();
-  return { admin, bob };
+  return { admin, bob, key };
 }
 
 const fileSha = (f) => createHash('sha256').update(readFileSync(f)).digest('hex');
@@ -82,7 +89,7 @@ test('a preview checks both sides and imports nothing', { skip: live }, () => {
   const before = fileSha(source);
   const r = importSqlite(source, dest);
   assert.deepEqual([r.applied, r.problems], [false, []]);
-  assert.match(r.report[0], /^source: users 2, teams 1, team_members 2, folder_teams 1, artifacts 5, page_addresses 1, moves 1, versions 6, bundle_files 2, views 1, api_calls 1, api_calls_daily 1, api_calls_user_daily 1, search_queries_daily 1, comments 2, live_drafts 1, recent_views 0, user_pins 0, hearts 0, share_links 0, version_made 0, page_data 2, tags 1, aliases 1, assets 1, asset_grants 1, meta 6$/);
+  assert.match(r.report[0], /^source: users 2, teams 1, team_members 2, folder_teams 1, artifacts 5, page_addresses 1, moves 1, versions 6, maintenance 1, maintenance_proposals 1, version_verifications 1, bundle_files 2, views 1, api_calls 1, api_calls_daily 1, api_calls_user_daily 1, search_queries_daily 1, comments 2, live_drafts 1, recent_views 0, user_pins 0, hearts 0, share_links 0, version_made 0, page_data 2, tags 1, aliases 1, assets 1, asset_grants 1, meta 6$/);
   assert.deepEqual(destinationState(dest), { content: {}, settings: [], telemetry: {} });
   assert.equal(fileSha(source), before); // the source is only ever read
 });
@@ -114,6 +121,10 @@ test('--apply keeps everything: users and tokens, ids, addresses, history, bytes
   } finally { src.close(); }
 
   const bob = dest.userForToken(tokens.bob);
+  const admin = dest.userForMaintenanceToken(tokens.key);
+  const plan = dest.maintenance.read(admin.id, 'plan.html');
+  assert.equal(plan.freshness.status, 'fresh');
+  assert.equal(dest.maintenance.pending(admin.id, 'plan.html', plan.pending.id).source.toString(), '<p>Porto → Lisbon</p>');
   assert.equal(dest.describe('plan.html', bob.id).can_edit, true); // through the team that came with it
   dest.setEditing('owner');
   assert.equal(dest.describe('plan.html', bob.id).can_edit, true);
