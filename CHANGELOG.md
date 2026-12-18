@@ -19,6 +19,9 @@ couldn't be migrated would be a major version.
   A stale base refuses the batch. See the [dashboard example](guide/mcp-maintenance.md).
 - `get_page` can return metadata alone and `page_history` can return recent
   versions in batches. Tool failures include structured recovery information.
+- [SQL workspaces](guide/sql-workspace.md) run DuckDB-WASM in the reader's browser.
+  Publish a dataset with saved queries and charts, or join local CSV, JSON and Parquet
+  files. The gallery includes a year of synthetic sales at Summit Supply.
 
 ## 0.36.0 (2026-12-16)
 

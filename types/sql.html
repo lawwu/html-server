@@ -1,0 +1,1755 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="html-server-frame" content="window">
+<meta name="toc" content="off">
+<meta name="html-server-type" content="{{type}}">
+<meta name="category" content="{{category}}">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' blob:; style-src 'unsafe-inline'; worker-src blob:; connect-src blob: https://cdn.jsdelivr.net/npm/@duckdb/duckdb-wasm@1.32.0/dist/ https://cdn.jsdelivr.net/npm/apache-arrow@17.0.0/Arrow.es2015.min.js https://extensions.duckdb.org/v1.4.3/wasm_eh/json.duckdb_extension.wasm https://extensions.duckdb.org/v1.4.3/wasm_eh/parquet.duckdb_extension.wasm; form-action 'none'">
+<title>{{title}} — SQL workspace</title>
+<meta name="description" content="{{description}}">
+<style>
+:root {
+  --paper:#fff; --side:#f8f9fc; --wash:#f3f4f8; --hover:#eceef6;
+  --ink:#1b2133; --body:#384156; --muted:#606a80; --soft:#6d7487;
+  --line:#e1e4ec; --rule:#eceef4; --accent:#5746d9; --over:#4938c5; --tint:#eceafd;
+  --good:#108466; --bad:#c1394e; --warning:#a85d13; --shadow:#2324541a;
+  --word:#7040c2; --fn:#1c60bb; --str:#087e64; --num:#a35612;
+  --mono:"SFMono-Regular","Cascadia Code",Consolas,"Liberation Mono",Menlo,monospace;
+  --rail:clamp(229px,19vw,295px); --lh:22px; --fs:14px;
+}
+* {box-sizing:border-box}
+body {margin:0; background:var(--paper); color:var(--ink); font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif; -webkit-font-smoothing:antialiased}
+button,input,select,textarea {font:inherit; color:inherit}
+button,select {cursor:pointer}
+button {border:0; background:none; padding:0; text-align:left; white-space:nowrap}
+button, .btn, .row {display:inline-flex; align-items:center; gap:7px}
+button, .btn {font-size:13px; font-weight:500; border-radius:7px; padding:0 11px; min-height:33px; color:var(--body); justify-content:center; line-height:1.25}
+button:hover, .btn:hover {background:var(--hover); color:var(--ink)}
+button:disabled, select:disabled {opacity:.46; cursor:default; pointer-events:none}
+:focus-visible {outline:2px solid var(--accent); outline-offset:-2px}
+.outline {background:var(--paper); border:1px solid var(--line); box-shadow:0 1px 2px #10184007}
+.primary {background:var(--accent); color:#fff; font-weight:600; box-shadow:0 1px 2px #37287425; padding:0 14px}
+.primary:hover {background:var(--over); color:#fff}
+.icon {flex:none; width:31px; padding:0; min-height:30px; color:var(--muted)}
+svg.ico {display:block; width:16px; height:16px; flex:none; stroke:currentColor; stroke-width:1.7; fill:none; stroke-linecap:round; stroke-linejoin:round}
+button .ico,.mini {pointer-events:none}
+[hidden] {display:none!important}
+h1,h2,h3,p,pre {margin:0}
+h1,h2,h3 {line-height:1.25; font-weight:620; letter-spacing:-.025em}
+h1 {font-size:18px}
+h2 {font-size:16px}
+h3 {font-size:14px}
+code,pre,kbd,.mono {font-family:var(--mono)}
+.muted,small {color:var(--muted)}
+small {font-size:12px}
+.ellipsis {overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0}
+.spacer {flex:1}
+.sep {height:19px; width:1px; background:var(--line); margin:0 6px; flex:none}
+#studio {height:100vh; height:100dvh; min-height:565px; display:grid; grid-template-rows:61px minmax(0,1fr); grid-template-columns:var(--rail) minmax(0,1fr); overflow:hidden}
+/* A pinned, unframed version has a floating host badge below the workspace. */
+body:has([data-artifact-version-badge]) #studio {height:calc(100dvh - 66px)}
+body:has([data-artifact-version-badge]) {padding-bottom:66px}
+#top {display:flex; grid-column:1/-1; align-items:center; padding:0 20px; gap:11px; border-bottom:1px solid var(--line)}
+.logo {width:32px; height:32px; flex:none; color:var(--accent)}
+.brand {display:flex; align-items:center; gap:10px; flex:none}
+#datasetName {font-size:14px; font-weight:550; color:var(--body); flex-shrink:1; padding:0 4px; min-width:0}
+#datasetName .ico {color:var(--muted)}
+#status {font-size:12px; color:var(--muted); padding:0 6px; letter-spacing:.005em}
+#export {width:auto; padding:0 8px; color:var(--body)}
+.dot {width:7px; height:7px; border-radius:50%; background:var(--good); box-shadow:0 0 0 3px #0f9b7414; margin-right:2px}
+.loading .dot {background:#c99721; box-shadow:0 0 0 3px #c9972117}
+.problem .dot {background:var(--bad); box-shadow:0 0 0 3px #d6565619}
+#tablesPane {position:relative; display:flex; flex-direction:column; background:var(--side); border-right:1px solid var(--line); min-height:0; min-width:0}
+#paneScroll {overflow:auto; flex:1}
+.side-group {padding:18px 12px 15px}
+.side-group + .side-group {border-top:1px solid var(--line)}
+.side-title {display:flex; align-items:center; margin:0 8px 10px; gap:8px}
+.side-title h2 {color:var(--muted); text-transform:uppercase; letter-spacing:.095em; font-size:11px; font-weight:650}
+.badge {font-size:11px; line-height:18px; color:var(--muted); background:var(--hover); padding:0 6px; border-radius:5px; font-weight:600; font-variant-numeric:tabular-nums}
+.side-title .icon {width:23px; min-height:22px; margin-left:auto}
+.side-title .ico {width:15px; height:15px}
+#tables,#saved {display:grid; grid-template-columns:minmax(0,1fr); gap:3px}
+.table-name {display:flex; align-items:center; position:relative; border-radius:6px; gap:0}
+.table-name:hover {background:var(--hover)}
+.table-name > button:first-child, .saved {flex:1; display:flex; justify-content:flex-start; padding:0 8px; gap:8px; min-width:0; height:35px; font-size:13px; width:100%}
+.table-name > button:first-child {font-weight:550; color:var(--ink); padding-left:5px; background:transparent}
+.table-name .ico,.saved .ico {color:var(--muted)}
+.table-name .caret {width:13px; height:13px; color:var(--soft)}
+.table-name [aria-expanded="true"] .caret {transform:rotate(90deg)}
+.table-name small {margin-left:auto; font-size:11.5px; font-weight:400; font-variant-numeric:tabular-nums}
+.preview-table {position:absolute; right:3px; background:var(--hover); visibility:hidden; min-height:27px}
+.table-name:hover .preview-table,.table-name:focus-within .preview-table {visibility:visible}
+.table-name:is(:hover,:focus-within) small {visibility:hidden}
+.columns {margin:2px 0 6px 18px; border-left:1px solid var(--line); padding-left:7px}
+.field {display:flex; width:100%; justify-content:flex-start; padding:0 8px; min-height:28px; font-weight:400; font-size:12.5px; color:var(--body)}
+.field small {margin-left:auto; font:10px var(--mono); max-width:41%; color:var(--muted)}
+.kind {display:inline-flex; align-items:center; justify-content:center; font:500 11px/1.1 var(--mono); color:var(--muted); width:15px; flex:none; letter-spacing:-.04em}
+.kind .ico {width:13px; height:13px}
+.kind.number {font:500 14px var(--mono)}
+.saved {font-weight:450; gap:10px; padding-left:10px}
+.saved.active, .saved.active .ico {color:var(--accent); font-weight:600; background:var(--tint)}
+.side-bottom {padding:10px 12px 12px; border-top:1px solid var(--line); display:grid; gap:2px}
+.side-bottom button {width:100%; justify-content:flex-start; gap:10px}
+.side-bottom .ico {color:var(--muted)}
+#main {display:grid; grid-template-columns:minmax(0,1fr); grid-template-rows:var(--editor,clamp(250px,31vh,350px)) 5px minmax(0,1fr); min-width:0; min-height:0; position:relative}
+#edit {display:flex; flex-direction:column; min-height:0}
+#editBar,#resultsBar,.foot,#chartBar {display:flex; align-items:center; gap:8px; padding:0 20px; flex:none}
+#editBar {height:57px}
+#editBar h2 {font-size:15px; letter-spacing:-.015em}
+#editBar h2.changed::after {content:' •'; color:var(--accent)}
+#editBar > .ico {color:var(--accent); width:18px; height:18px}
+#run kbd {font:12px/1.1 -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif; opacity:.86; letter-spacing:.04em; margin-left:4px}
+#run .ico {fill:currentColor; width:14px; height:14px}
+#editBar .icon {width:26px}
+#save {border:1px solid var(--line)}
+#code {position:relative; flex:1; min-height:0; overflow:hidden; background:var(--paper)}
+#sql,#highlight,#lines {position:absolute; inset:0; border:0; margin:0; padding:7px 17px 12px 10px; background:transparent; tab-size:2; font:var(--fs)/var(--lh) var(--mono); font-variant-ligatures:none; letter-spacing:0; white-space:pre; text-align:left; overflow:auto}
+#sql,#highlight {left:50px; width:calc(100% - 50px); height:100%}
+#sql {resize:none; color:transparent; -webkit-text-fill-color:transparent; caret-color:var(--ink); outline:none}
+#sql::selection {background:#8575fb40}
+#highlight,#lines {overflow:hidden; pointer-events:none}
+#lines {right:auto; width:50px; font-size:calc(var(--fs) - 1px); color:var(--soft); text-align:right; padding-right:12px; user-select:none}
+#highlight {color:var(--ink)}
+#highlight .kw {color:var(--word); font-weight:600}
+#highlight .fn {color:var(--fn)}
+#highlight .literal {color:var(--str)}
+#highlight .number {color:var(--num)}
+#highlight .comment {color:var(--muted); font-style:italic}
+#grip {position:relative; cursor:row-resize; display:grid; place-items:center; touch-action:none; z-index:2}
+#grip::before {content:''; height:1px; width:100%; background:var(--line)}
+#grip::after {content:''; background:#d4d7e3; position:absolute; width:38px; height:3px; border-radius:3px}
+#grip:hover,#grip:focus-visible {background:var(--tint)}
+#grip:hover::after {background:var(--accent)}
+#studio.expanded #main {grid-template-rows:0 0 minmax(0,1fr)}
+.expanded #edit,.expanded #grip {visibility:hidden}
+#results {min-height:0; display:flex; flex-direction:column; position:relative}
+#resultsBar {height:55px; border-bottom:1px solid var(--line); gap:10px}
+#resultsBar h2 {font-size:15px}
+#stats {font-variant-numeric:tabular-nums; font-size:12px; gap:5px; white-space:nowrap; color:var(--muted)}
+#stats .ico {color:var(--good); width:15px; height:15px}
+.segments {display:flex; border:1px solid var(--line); border-radius:8px; padding:3px; background:var(--wash); gap:2px}
+.segments button {min-height:25px; font-size:12px; gap:6px; border-radius:5px; color:var(--muted); padding:0 9px; border:1px solid transparent}
+.segments .ico {width:14px; height:14px}
+.segments button[aria-pressed="true"] {background:var(--paper); box-shadow:0 1px 3px #19204014; border-color:var(--line); color:var(--ink); font-weight:600}
+#tools {display:flex; gap:2px; align-items:center}
+#tools .icon[aria-expanded="true"] {color:var(--accent); background:var(--tint)}
+#searchRow {display:flex; align-items:center; padding:5px 18px; gap:8px; border-bottom:1px solid var(--line); color:var(--muted)}
+#filter {flex:1; min-width:0; border:0; outline:none; color:var(--ink); background:transparent; font-size:13px}
+#output {display:flex; flex:1; flex-direction:column; min-height:0}
+#chart {flex:1; display:flex; flex-direction:column; min-height:0; padding:10px 22px 6px; border-bottom:1px solid var(--line)}
+#output[data-view="split"] #chart {flex:0 1 clamp(162px,51%,390px); min-height:133px}
+#chartBar {height:30px; padding:0; gap:6px}
+#chartBar label {display:flex; align-items:center; min-width:0; max-width:35%; gap:5px}
+.pick {position:relative; display:inline-flex; align-items:center; min-width:0; max-width:100%; color:var(--body)}
+.pick select {appearance:none; background:transparent; padding:4px 21px 4px 6px; max-width:100%; font-size:12px; font-weight:550; color:inherit; border:1px solid transparent; border-radius:5px; text-overflow:ellipsis; min-width:0}
+.pick select:hover {border-color:var(--line); background:var(--side)}
+.pick .ico {position:absolute; right:4px; width:13px; height:13px; pointer-events:none}
+#chartBar .axis {font:11px var(--mono); color:var(--muted)}
+#chartBar .legend {width:9px; height:9px; border-radius:2px; background:var(--accent); flex:none}
+#chartTypes {display:flex; align-items:center; gap:1px}
+#chartTypes button {width:29px; min-height:27px; border-radius:5px}
+#chartTypes [aria-pressed="true"] {background:var(--tint); color:var(--accent)}
+#plot {flex:1; min-height:0; position:relative; margin-top:6px}
+#plot svg {display:block; width:100%; height:100%; overflow:visible}
+#plot text {font:11px -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif; fill:var(--muted); font-variant-numeric:tabular-nums}
+#tip {position:absolute; z-index:2; padding:9px 12px; border-radius:8px; background:var(--paper); border:1px solid var(--line); box-shadow:0 4px 15px var(--shadow); pointer-events:none; font-size:12px; max-width:85%; overflow-wrap:anywhere}
+#tip b {display:block; margin-top:2px}
+#chartEmpty,#empty {flex:1; display:grid; place-content:center; text-align:center; color:var(--muted); font-size:13px; padding:20px}
+#grid {flex:1; min-height:0; position:relative; overflow:auto; overscroll-behavior:contain}
+table {border-spacing:0; width:100%; font-size:13px; color:var(--body); font-variant-numeric:tabular-nums lining-nums}
+th,td {height:35px; text-align:left; white-space:nowrap; padding:0 16px; max-width:340px; border-bottom:1px solid var(--rule); border-right:1px solid var(--rule)}
+th {height:36px; position:sticky; top:0; z-index:1; color:var(--body); background:var(--side); font-size:12px; padding:0; font-weight:550; border-bottom-color:var(--line); border-right-color:var(--line)}
+th button {border-radius:0; width:100%; height:100%; min-height:0; font:inherit; justify-content:flex-start; padding:0 15px; gap:6px}
+th button > .ico {width:13px; color:var(--soft)}
+th button.sorted,th button.sorted > .ico {color:var(--accent)}
+th button.sorted {background:var(--tint)}
+th.numeric button {justify-content:flex-end}
+.numeric {text-align:right}
+td {text-overflow:ellipsis; overflow:hidden}
+th:last-child,td:last-child {border-right:0}
+th:first-child,td:first-child {position:sticky; left:0; text-align:center; color:var(--muted); width:51px; padding:0 10px; font-size:11.5px; background:var(--side); user-select:none}
+th:first-child {z-index:2}
+tr:hover td {background:var(--tint)}
+td .null {font:11px var(--mono); color:var(--muted); background:var(--wash); padding:2px 5px; border-radius:4px}
+td .true {color:var(--good)}
+td .false {color:var(--muted)}
+td.clip {cursor:zoom-in}
+.foot {height:40px; border-top:1px solid var(--line); color:var(--muted); font-size:12px; font-variant-numeric:tabular-nums; gap:6px}
+.foot .icon {width:25px; min-height:24px}
+.foot .pick select {padding-top:2px; padding-bottom:2px}
+#pager {display:flex; align-items:center; gap:3px; white-space:nowrap}
+#note {color:var(--warning)}
+#note:empty {display:none}
+#message {display:flex; gap:12px; padding:18px 22px; align-items:flex-start; overflow:auto; min-height:0; font-size:13px; color:var(--muted)}
+#message .ico {margin-top:2px; color:var(--accent)}
+#message.error h3,#message.error .ico {color:var(--bad)}
+#message pre {font-size:12px; margin-top:8px; white-space:pre-wrap; overflow-wrap:anywhere}
+#message button {margin-top:12px}
+#notice {position:fixed; bottom:54px; left:50%; transform:translateX(-50%); display:flex; gap:14px; align-items:center; border-radius:9px; max-width:calc(100% - 24px); padding:9px 12px 9px 16px; box-shadow:0 5px 28px #17183d21; background:#252840; color:white; font-size:13px; z-index:7; width:max-content; overflow-wrap:anywhere}
+#notice button {color:white}
+#notice button:hover {background:#ffffff25}
+#notice span {white-space:pre-wrap; max-height:45vh; overflow:auto}
+#drop {position:fixed; inset:10px; background:var(--tint); border:2px dashed var(--accent); border-radius:14px; color:var(--accent); font-size:18px; font-weight:600; display:grid; place-content:center; z-index:9; text-align:center; pointer-events:none}
+#drop small {margin-top:6px}
+dialog {border:1px solid var(--line); border-radius:14px; padding:0; color:var(--ink); background:var(--paper); width:min(520px,calc(100vw - 30px)); max-height:90vh; box-shadow:0 12px 64px #0c113829}
+dialog::backdrop,#shade {background:#16193055}
+dialog[open] {display:flex; flex-direction:column}
+.dialog-head {display:flex; align-items:center; padding:15px 17px 13px 22px; border-bottom:1px solid var(--line)}
+.dialog-head h2 {flex:1}
+#dialogBody {padding:19px 22px 22px; font-size:13px; line-height:1.55; overflow:auto; color:var(--body)}
+#dialogBody p+p,#dialogBody p+ul {margin-top:10px}
+#dialogBody ul {margin:0; padding-left:18px}
+#dialogBody li+li {margin-top:6px}
+#dialogBody h3 {margin:17px 0 7px; font-size:13px; letter-spacing:0}
+#dialogBody code,#dialogBody kbd {font-size:12px; color:var(--accent)}
+#dialogBody kbd {padding:2px 5px; background:var(--wash); border-radius:4px}
+#dialogBody :is(input:not([type=checkbox]),textarea,select) {display:block; width:100%; margin-top:5px; padding:8px; background:var(--paper); border:1px solid var(--line); border-radius:6px; font-weight:400}
+#dialogBody label {display:block; margin-top:12px; font-weight:550; color:var(--ink)}
+#dialogBody label:first-child {margin-top:0}
+#dialogBody label.check {display:flex; align-items:center; gap:7px; font-weight:400; margin:5px 0}
+input[type="checkbox"] {accent-color:var(--accent); margin:0}
+#dialogBody pre,#dialogBody textarea {font:12px/1.55 var(--mono); white-space:pre-wrap; overflow-wrap:anywhere}
+#dialogBody textarea {white-space:pre; height:135px; resize:vertical}
+#dialogBody pre {background:var(--side); border-radius:7px; padding:12px; margin-top:8px; max-height:185px; overflow:auto}
+#dialogBody .actions {display:flex; gap:8px; margin-top:18px; justify-content:flex-end; align-items:center; flex-wrap:wrap}
+#dialogBody .entry {width:100%; flex-direction:column; justify-content:flex-start; align-items:stretch; white-space:normal; padding:12px 10px; gap:6px; font-size:13px; font-weight:400}
+#dialogBody .entry b {color:var(--ink); font-weight:600}
+#dialogBody .entry code {white-space:pre-wrap; overflow-wrap:anywhere; color:var(--muted); font-size:11.5px; line-height:1.5}
+.entry+.entry {border-top:1px solid var(--rule)}
+.danger,.error-text {color:var(--bad)}
+#studio.hide-pane {grid-template-columns:0 minmax(0,1fr)}
+.hide-pane #tablesPane,#showPane,#closePane,#shade {display:none}
+.hide-pane #showPane {display:flex}
+@media(min-width:1600px) and (min-height:900px) {
+  :root {--fs:15px; --lh:24px}
+  th,td {height:39px}
+  #editBar,#resultsBar {height:62px}
+  .field {min-height:31px}
+  .saved,.table-name > button:first-child {height:38px; font-size:14px}
+}
+@media(max-height:800px) {
+  :root {--lh:20px; --fs:13px}
+  #studio {grid-template-rows:53px minmax(0,1fr)}
+  #main {grid-template-rows:var(--editor,226px) 5px minmax(0,1fr)}
+  #editBar,#resultsBar {height:49px}
+  .side-group {padding:12px 10px 10px}
+  .side-title {margin-bottom:7px}
+  .field {min-height:25px}
+  .saved,.table-name > button:first-child {height:31px}
+  .side-bottom {padding:6px 10px}
+  #chart {padding-top:6px}
+  #plot {margin-top:2px}
+  .foot {height:35px}
+  th,td {height:32px}
+}
+@media(max-height:680px) {
+  :root {--lh:18px; --fs:12.5px}
+  #main {grid-template-rows:var(--editor,202px) 5px minmax(0,1fr)}
+  #editBar,#resultsBar {height:45px}
+  #chart {padding:4px 15px}
+  .field {min-height:23px}
+  .side-group {padding:10px 8px 8px}
+  .saved,.table-name > button:first-child {height:29px}
+  .side-title {margin-bottom:3px}
+  .foot {height:32px}
+  .side-bottom button {min-height:28px}
+  #tables,#saved {gap:1px}
+  #output[data-view="split"] #chart {flex-basis:52%}
+}
+@media(max-width:1050px) {
+  :root {--rail:220px}
+  #top {padding:0 14px; gap:7px}
+  #editBar,#resultsBar,.foot {padding:0 13px; gap:6px}
+  #chart {padding-left:15px; padding-right:15px}
+  .segments button {padding:0 6px}
+  .saved,.table-name > button:first-child {font-size:12.5px; gap:6px}
+  .field {padding:0 5px; font-size:12px; gap:5px}
+  .field small {font-size:9px}
+  th button,td {padding:0 11px}
+  #tools {gap:0}
+  .foot:has(#note:not(:empty)) {height:auto; flex-wrap:wrap; padding-block:4px; row-gap:2px}
+  #note {order:1; flex:1 0 100%}
+}
+@media(max-width:855px) {
+  #statusText,#run kbd,.secondary-text {display:none}
+  #export {width:31px; padding:0}
+  #status {min-width:24px}
+  .segments button {width:32px; padding:0}
+  .segments button .ico {width:16px; height:16px}
+  #stats {gap:3px}
+  #editBar .outline {width:34px}
+}
+@media(max-width:790px) {
+  #studio,#studio.hide-pane {grid-template-columns:minmax(0,1fr)}
+  #tablesPane {display:none; position:fixed; inset:0 auto 0 0; z-index:6; width:min(300px,90vw); box-shadow:5px 0 30px var(--shadow)}
+  #studio.open-pane #tablesPane {display:flex}
+  #shade {position:fixed; inset:0; z-index:5}
+  .open-pane #shade {display:block}
+  #showPane,#closePane {display:flex}
+  #collapsePane {display:none}
+  #showPane {width:24px; margin-right:4px}
+  .table-name small {padding-right:28px}
+  .table-name .preview-table {visibility:visible; background:transparent}
+  .saved,.table-name > button:first-child {font-size:14px; min-height:37px}
+  .field {font-size:13px; min-height:32px}
+  .field small {font-size:11px}
+  .side-group {padding:14px 12px}
+  .side-bottom button {min-height:38px}
+  .columns {padding-left:12px}
+  .brand {gap:8px}
+  .brand h1 {font-size:16px}
+  .logo {width:29px; height:29px}
+  .field {gap:9px}
+}
+@media(max-width:580px) {
+  :root {--fs:12px; --lh:19px}
+  #studio {grid-template-rows:52px minmax(0,1fr)}
+  #main {grid-template-rows:var(--editor,221px) 5px minmax(0,1fr)}
+  #top {gap:6px; padding:0 10px}
+  #top .sep,#datasetName .ico,#statusText,#resultsBar h2,#resultsBar .sep,#editBar>.ico,#editBar .sep {display:none}
+  #top h1 {position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%)}
+  #datasetName {font-size:14px; letter-spacing:-.02em; padding:0; font-weight:600; color:var(--ink)}
+  #top .outline {padding:0 8px; font-size:12px}
+  #top .logo {width:26px; height:26px}
+  #editBar,#resultsBar {height:48px; gap:4px; padding:0 10px}
+  #editBar h2 {font-size:13px}
+  #editBar #new {width:30px; padding:0}
+  #editBar #run {padding:0 10px}
+  #sql,#highlight {left:31px; width:calc(100% - 31px); padding:7px 5px}
+  #lines {width:31px; padding:7px 7px 0 0; font-size:11px}
+  #stats {font-size:11px; overflow:hidden; text-overflow:ellipsis}
+  #tools .icon {width:27px}
+  .segments button {width:28px}
+  #chart {padding:5px 11px}
+  #chartTypes button {width:26px}
+  #chartBar {gap:4px}
+  #chartBar label {gap:1px; max-width:31%}
+  #plot text {font-size:10px}
+  .foot {padding:0 10px; gap:3px; font-size:11px}
+  .foot .pick select {font-size:11px}
+  .foot .sep {margin:0 2px}
+  #pager {gap:1px}
+  th:first-child,td:first-child {width:32px; padding:0 6px}
+  td {font-size:12px}
+  .foot #columnsCount {display:none}
+  #dialogBody {padding:15px}
+  #output[data-view="split"] #chart {flex-basis:50%}
+}
+@media(max-width:370px) {
+  #stats .ico,#stats .timing,#columnsCount,.small-screen-hide,#pager .sep {display:none}
+  #pager .icon {width:21px}
+  #chartBar label {max-width:28%}
+}
+@media(prefers-color-scheme:dark) {
+  :root {
+    color-scheme:dark; --paper:#191b24; --side:#15171f; --wash:#20232f; --hover:#2a2e3c;
+    --ink:#f1f2f8; --body:#d0d4e1; --muted:#a2aac0; --soft:#848da6;
+    --line:#353948; --rule:#2c303f; --accent:#a69bff; --over:#5d4ddc; --tint:#312e51;
+    --good:#57d6b2; --bad:#ff8399; --warning:#f5be77; --shadow:#0004;
+    --word:#c2a3ff; --fn:#7bb7ff; --str:#6ad9bb; --num:#fbb072;
+  }
+  .primary {background:#6553e6}
+  #grip::after {background:#53586a}
+  .logo {color:#7766ee}
+}
+@media(forced-colors:active) {
+  #highlight {visibility:hidden}
+  #sql {color:CanvasText; -webkit-text-fill-color:CanvasText}
+}
+</style>
+</head>
+<body>
+<div id="studio">
+  <header id="top">
+    <button class="icon" id="showPane" aria-label="Open explorer" title="Open explorer" data-icon="panel"></button>
+    <div class="brand">
+      <svg class="logo" viewBox="0 0 36 36" aria-hidden="true">
+        <rect width="36" height="36" rx="10" fill="currentColor"/>
+        <path d="M7.5 22.5 18 28l10.5-5.5" stroke="#c3baff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+        <path d="M7.5 17.5 18 23l10.5-5.5" stroke="#e5e1ff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+        <path d="M7 12.5 18 7l11 5.5L18 18z" fill="#fff"/>
+      </svg>
+      <h1>SQL Workspace</h1>
+    </div>
+    <span class="sep"></span>
+    <button id="datasetName" title="About this dataset" data-icon="database"><span class="ellipsis"></span></button>
+    <div class="spacer"></div>
+    <button id="status" class="loading" aria-label="DuckDB-WASM connection and privacy" title="DuckDB-WASM connection and privacy">
+      <span class="dot"></span><span id="statusText">Starting DuckDB</span>
+    </button>
+    <button id="import" class="outline" data-icon="upload" title="Import local CSV, JSON or Parquet files">Import<span class="small-screen-hide" style="margin-left:-4px"> files</span></button>
+    <input hidden type="file" id="files" multiple accept=".csv,.json,.jsonl,.ndjson,.parquet">
+    <button id="export" class="icon" title="Export workspace for publishing" aria-label="Export workspace for publishing" data-icon="share"><span class="secondary-text">Export</span></button>
+  </header>
+  <div id="shade"></div>
+  <aside id="tablesPane" aria-label="Explorer">
+    <div id="paneScroll">
+      <section class="side-group">
+        <div class="side-title">
+          <h2>Tables</h2><span class="badge" id="tableCount">0</span>
+          <button id="collapsePane" class="icon" title="Collapse explorer" aria-label="Collapse explorer" data-icon="panel"></button>
+          <button id="closePane" class="icon" title="Close explorer" aria-label="Close explorer" data-icon="close"></button>
+        </div>
+        <div id="tables"></div>
+      </section>
+      <section class="side-group">
+        <div class="side-title">
+          <h2>Saved queries</h2><span class="badge" id="queryCount"></span>
+          <button class="icon" id="newQuery" data-icon="plus" aria-label="New query" title="New query"></button>
+        </div>
+        <div id="saved"></div>
+      </section>
+    </div>
+    <div class="side-bottom">
+      <button id="examples" data-icon="book">SQL examples</button>
+      <button id="history" data-icon="history">Query history</button>
+    </div>
+  </aside>
+  <main id="main">
+    <section id="edit" aria-label="SQL editor">
+      <div id="editBar">
+        <span data-icon="code"></span>
+        <h2 class="ellipsis" id="queryTitle">New query</h2>
+        <div class="spacer"></div>
+        <button class="icon" id="new" data-icon="plus" aria-label="Open a new query" title="New query"></button>
+        <div class="sep"></div>
+        <button id="save" class="outline" data-icon="bookmark" aria-label="Save query" title="Save query"><span class="secondary-text">Save</span></button>
+        <button class="primary" id="run" disabled data-icon="play" title="Run SQL or selection (Ctrl or ⌘ + Enter)"><span>Run</span><kbd aria-hidden="true">⌘ ↵</kbd></button>
+      </div>
+      <div id="code">
+        <pre id="lines" aria-hidden="true"></pre>
+        <pre id="highlight" aria-hidden="true"></pre>
+        <textarea id="sql" aria-label="SQL query" wrap="off" spellcheck="false" autocorrect="off" autocapitalize="none" autocomplete="off" aria-keyshortcuts="Control+Enter Meta+Enter"></textarea>
+      </div>
+    </section>
+    <div id="grip" role="separator" aria-label="Resize SQL editor" aria-orientation="horizontal" aria-controls="edit" tabindex="0" title="Drag to resize. Double-click to reset."></div>
+    <section id="results" aria-label="Query results">
+      <div id="resultsBar">
+        <h2>Results</h2>
+        <div class="row" id="stats" role="status" aria-live="polite"></div>
+        <div class="spacer"></div>
+        <div class="segments" id="views" role="group" aria-label="Result view">
+          <button data-view="table" data-icon="table" aria-label="Table" title="Table"><span class="secondary-text">Table</span></button>
+          <button data-view="chart" data-icon="chart" aria-label="Chart" title="Chart"><span class="secondary-text">Chart</span></button>
+          <button data-view="split" data-icon="split" aria-label="Split" title="Chart and table"><span class="secondary-text">Split</span></button>
+        </div>
+        <div class="sep"></div>
+        <div id="tools">
+          <button id="search" class="icon" data-icon="search" aria-label="Filter rows" aria-expanded="false" title="Filter rows"></button>
+          <button id="copy" class="icon" data-icon="copy" aria-label="Copy results as CSV" title="Copy filtered results as CSV"></button>
+          <button id="full" class="icon" data-icon="expand" aria-label="Expand results" title="Expand results"></button>
+        </div>
+      </div>
+      <div id="searchRow" hidden>
+        <span data-icon="search"></span><input type="search" id="filter" aria-label="Filter result rows" placeholder="Filter across all columns…">
+        <button id="clearFilter" class="icon" data-icon="close" aria-label="Clear and close filter"></button>
+      </div>
+      <div id="message" hidden role="status"></div>
+      <div id="output" hidden>
+        <div id="chart">
+          <div id="chartBar">
+            <label title="Vertical axis"><span class="legend"></span><span class="pick" data-icon="down"><select id="y" aria-label="Y axis"></select></span></label>
+            <small>by</small>
+            <label title="Horizontal axis"><span class="pick" data-icon="down"><select id="x" aria-label="X axis"></select></span></label>
+            <div class="spacer"></div>
+            <div id="chartTypes" role="group" aria-label="Chart type">
+              <button class="icon" data-type="area" data-icon="area" title="Area chart" aria-label="Area chart"></button>
+              <button class="icon" data-type="line" data-icon="line" title="Line chart" aria-label="Line chart"></button>
+              <button class="icon" data-type="bar" data-icon="chart" title="Bar chart" aria-label="Bar chart"></button>
+              <button class="icon" data-type="scatter" data-icon="dots" title="Scatter plot" aria-label="Scatter plot"></button>
+            </div>
+          </div>
+          <div id="plot" tabindex="0" role="img"><svg aria-hidden="true"></svg><div id="tip" hidden></div></div>
+          <div id="chartEmpty" hidden></div>
+        </div>
+        <div id="grid" tabindex="0" aria-label="Result table" role="region">
+          <table aria-label="Results"><thead></thead><tbody></tbody></table>
+          <div id="empty" hidden></div>
+        </div>
+        <div class="foot">
+          <span id="range"></span><span id="columnsCount"></span><span id="note"></span>
+          <div class="spacer"></div>
+          <div id="pager">
+            <label class="pick" data-icon="down"><select id="pageSize" aria-label="Rows per page">
+              <option value="25">25 rows</option><option value="50">50 rows</option><option value="100">100 rows</option>
+            </select></label>
+            <span class="sep"></span>
+            <button id="prev" class="icon" aria-label="Previous page" title="Previous page" data-icon="left"></button>
+            <span id="page"></span>
+            <button id="next" class="icon" aria-label="Next page" title="Next page" data-icon="right"></button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+  <div id="notice" role="status" hidden><span></span><button class="icon" data-icon="close" aria-label="Dismiss"></button></div>
+  <div id="drop" hidden>Drop files to create tables<small>CSV, JSON, JSON Lines or Parquet</small></div>
+  <dialog id="dialog" aria-labelledby="dialogTitle">
+    <div class="dialog-head">
+      <h2 id="dialogTitle"></h2>
+      <button class="icon" data-icon="close" aria-label="Close dialog" id="dismiss"></button>
+    </div>
+    <div id="dialogBody"></div>
+  </dialog>
+</div>
+<noscript>This SQL workspace needs JavaScript and WebAssembly.</noscript>
+<script type="application/json" id="page-content">{{content}}</script>
+<script id="sample">
+// The prototype ships its generator and queries in the same HTML version. All
+// demo rows are fictional. Integer cents keep the line items and refunds in sync.
+function sampleFiles() {
+  let seed = 7429;
+  const random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32);
+  const int = n => Math.floor(random() * n);
+  const pick = array => array[int(array.length)];
+  const date = day => new Date(Date.UTC(2025, 0, 1 + day)).toISOString().slice(0, 10);
+  const price = cents => (cents / 100).toFixed(2);
+  const products = [
+    ['Trail running shoes', 'Footwear', 11900], ['Ridge boots', 'Footwear', 17500], ['Approach shoes', 'Footwear', 9600],
+    ['Camp sandals', 'Footwear', 5900], ['Alpine gaiters', 'Footwear', 4250], ['Merino socks', 'Footwear', 1800],
+    ['Summit shell', 'Apparel', 22900], ['Mesa fleece', 'Apparel', 7900], ['Trail shorts', 'Apparel', 5400],
+    ['River cap', 'Apparel', 2800], ['Base layer', 'Apparel', 4900], ['Down vest', 'Apparel', 13900],
+    ['Daypack 18L', 'Packs', 7400], ['Trek pack 45L', 'Packs', 18900], ['Hip pack', 'Packs', 3500],
+    ['Packing cubes', 'Packs', 2650], ['Dry bag', 'Packs', 2250], ['Hydration vest', 'Packs', 8500],
+    ['Cedar tent 2P', 'Camp', 29500], ['Sleeping pad', 'Camp', 8900], ['Cloud quilt', 'Camp', 16400],
+    ['Hammock', 'Camp', 4995], ['Camp stool', 'Camp', 3400], ['Ground sheet', 'Camp', 3200],
+    ['Pocket stove', 'Kitchen', 5400], ['Trail mug', 'Kitchen', 1650], ['Steel bottle', 'Kitchen', 2995],
+    ['Water filter', 'Kitchen', 4500], ['Cook set', 'Kitchen', 6900], ['Coffee press', 'Kitchen', 2800],
+    ['Headlamp', 'Gear', 3900], ['Trek poles', 'Gear', 9900], ['Camp lantern', 'Gear', 5495],
+    ['Compass', 'Gear', 2495], ['Repair kit', 'Gear', 1250], ['First aid kit', 'Gear', 3200]
+  ];
+  const markets = [
+    ['West', 'CA CA WA WA CO OR UT AZ'], ['Northeast', 'NY NY MA PA NJ VT NH'],
+    ['South', 'TX TX FL NC GA VA TN'], ['Midwest', 'IL IL MI MN WI OH MO']
+  ];
+  const customers = Array.from({length: 3200}, (_, i) => {
+    const [region, states] = markets[pick([0,0,0,0,1,1,2,2,2,3,3])];
+    const channel = pick(['Organic','Organic','Search ads','Search ads','Referral','Social','Social','Email','Direct']);
+    return [i + 1001, region, pick(states.split(' ')), channel, date(Math.floor(i * 610 / 3200) - 246)];
+  });
+  const orders = [], items = [], refunds = [];
+  // Summer trekking, September lull, then gift shopping and holiday discounts.
+  const volumes = [618,814,737,1082,967,1336,1213,1395,987,1150,1884,1603];
+  volumes.forEach((count, month) => {
+    const days = new Date(Date.UTC(2025, month + 1, 0)).getUTCDate();
+    const start = (Date.UTC(2025, month, 1) - Date.UTC(2025, 0, 1)) / 86400000;
+    for (let i = 0; i < count; i++) {
+      const day = start + Math.floor(i * days / count);
+      const id = orders.length + 100001;
+      const buyer = customers[int((day + 246) * customers.length / 610)];
+      const promo = (month === 10 && day - start >= 23) || month === 5;
+      const discount = pick(promo ? [0,10,15,20,25] : [0,0,0,0,0,5,10,15]);
+      const basket = new Set();
+      const lines = pick([1,1,1,1,2,2,2,3,3,4]);
+      while (basket.size < lines) {
+        const hot = month > 3 && month < 9 ? [0,3,8,12,18,26] : [1,5,6,7,11,30];
+        basket.add(random() < .25 ? pick(hot) : int(products.length));
+      }
+      let cents = 0;
+      for (const index of basket) {
+        const quantity = random() < .14 ? 2 + int(2) : 1;
+        const unit = products[index][2];
+        cents += quantity * unit;
+        items.push([id, index + 1, quantity, price(unit)]);
+      }
+      const total = price(Math.round(cents * (100 - discount) / 100));
+      const roll = random();
+      const status = roll < .028 ? 'cancelled' : day > 359 ? 'shipped' :
+        roll < (basket.has(0) || basket.has(1) ? .16 : .086) ? 'refunded' : 'delivered';
+      orders.push([id, date(day), buyer[0], status, discount, total]);
+      if (status === 'refunded') {
+        const reason = pick(['Wrong size','Wrong size','Changed mind','Late delivery','Damaged','Not as pictured']);
+        refunds.push([5001 + refunds.length, id, date(day + 5 + int(25)), reason, total]);
+      }
+    }
+  });
+  const csv = (name, fields, rows) => ({
+    name, format: 'csv', bytes: new TextEncoder().encode([fields, ...rows.map(row => row.join(','))].join('\n'))
+  });
+  return [
+    csv('orders', 'order_id,order_date,customer_id,status,discount_pct,total', orders),
+    csv('order_items', 'order_id,product_id,quantity,unit_price', items),
+    csv('products', 'product_id,product_name,category,unit_price', products.map(([name,category,cents],i) => [i + 1,name,category,price(cents)])),
+    csv('customers', 'customer_id,region,state,channel,joined_on', customers),
+    csv('refunds', 'refund_id,order_id,refund_date,reason,amount', refunds)
+  ];
+}
+</script>
+<script id="program" type="module">
+const $ = id => document.getElementById(id);
+const model = {description:'',files:[],...JSON.parse($('page-content').textContent)};
+const sql = $('sql');
+const enc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[c]));
+const identifier = name => '"' + name.replaceAll('"', '""') + '"';
+const fmt = n => n.toLocaleString('en-US');
+const plural = n => n === 1 ? 'row' : 'rows';
+const measure = bytes => bytes < 1048576 ? Math.ceil(bytes / 1024) + ' KiB' : (bytes / 1048576).toFixed(2) + ' MiB';
+const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+const params = new URLSearchParams(location.search);
+const thumbnail = (params.has('preview') && !params.has('compare')) || location.pathname.includes('/gallery/preview/');
+const paths = {
+  database:'M4 6a8 3.5 0 1 0 16 0 8 3.5 0 1 0-16 0M4 6v12a8 3.5 0 0 0 16 0V6M4 12a8 3.5 0 0 0 16 0',
+  table:'M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2ZM3 9h18M3 14.5h18M9 9v11',
+  panel:'M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2ZM9 4v16',
+  upload:'M12 16V3m-5 5 5-5 5 5M4 15v4q0 2 2 2h12q2 0 2-2v-4',
+  share:'M12 13V2m-4 4 4-4 4 4M8 9H5q-1 0-1 2v9q0 1 1 1h14q1 0 1-1v-9q0-2-1-2h-3',
+  left:'m15 6-6 6 6 6', right:'m9 6 6 6-6 6', down:'m6 9 6 6 6-6', plus:'M12 5v14M5 12h14',
+  close:'M6 6l12 12M18 6 6 18', play:'M6 4q0-1 1.1-.5l13 8q1 .5 0 1l-13 8Q6 21 6 20Z',
+  stop:'M6 6h12v12H6z', check:'M4 12l5 5L20 6', success:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM8 12l3 3 5-6',
+  bookmark:'M6 5q0-2 2-2h8q2 0 2 2v16l-6-4-6 4Z',
+  copy:'M10 8h9q2 0 2 2v9q0 2-2 2h-9q-2 0-2-2v-9q0-2 2-2ZM4 16q-1 0-1-2V5q0-2 2-2h9q2 0 2 1',
+  chart:'M4 20V10h3v10ZM11 20V4h3v16ZM18 20V8h3v12Z',
+  line:'M3 17 9 10l4 4 8-10M3 21h18', area:'M3 20v-6l6-7 5 4 7-8v17ZM4 17l5-6 5 4 6-7',
+  dots:'M4 3v17h17M8 16h1m2-5h1m2 3h1m2-6h1m-5-2h1m5 5h1',
+  split:'M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2ZM3 12h18',
+  history:'M3 4v5h5M3.4 9a9 9 0 1 1 .8 8M12 7v5l3 2',
+  book:'M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5Q16 3 12 6v14',
+  code:'m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16',
+  search:'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 6 6',
+  expand:'M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5',
+  shrink:'M4 9h5V4m11 5h-5V4M4 15h5v5m11-5h-5v5',
+  calendar:'M4 5h16v16H4ZM8 3v5m8-5v5M4 10h16',
+  preview:'M2 12q10-16 20 0-10 16-20 0Zm13 0a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z',
+  sort:'m8 9 4-4 4 4m-8 6 4 4 4-4', asc:'M12 20V4m-6 6 6-6 6 6', desc:'M12 4v16m-6-6 6 6 6-6',
+  alert:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 7v6m0 3v.1'
+};
+function icon(name, extra='') {
+  return `<svg aria-hidden="true" class="ico ${extra}" viewBox="0 0 24 24"><path d="${paths[name]}"/></svg>`;
+}
+for (const node of document.querySelectorAll('[data-icon]')) {
+  if (node.tagName === 'SPAN' && !node.children.length) node.outerHTML = icon(node.dataset.icon);
+  else node.insertAdjacentHTML('afterbegin', icon(node.dataset.icon));
+}
+$('datasetName').querySelector('span').textContent = model.title;
+$('run').querySelector('kbd').textContent = mac ? '⌘ ↵' : 'Ctrl ↵';
+
+let toastTimer;
+function notify(text, persistent=false) {
+  clearTimeout(toastTimer);
+  $('notice').querySelector('span').textContent = text;
+  $('notice').hidden = false;
+  if (!persistent) toastTimer = setTimeout(() => $('notice').hidden = true, 3500);
+}
+$('notice').querySelector('button').onclick = () => $('notice').hidden = true;
+const close = () => $('dialog').close();
+$('dismiss').onclick = close;
+$('dialog').onclick = e => { if (e.target === $('dialog')) close(); };
+function modal(title, html) {
+  $('dialogTitle').textContent = title;
+  $('dialogBody').innerHTML = html;
+  $('dialogBody').scrollTop = 0;
+  if (!$('dialog').open) $('dialog').showModal();
+}
+function message(title, detail='', failed=false, retry=false) {
+  // Release the last preview before asking the worker for another result.
+  result = null;
+  ordered = [];
+  $('grid').querySelector('tbody').replaceChildren();
+  $('message').className = failed ? 'error' : '';
+  $('message').innerHTML = icon(failed ? 'alert' : 'database') + `<div><h3>${enc(title)}</h3>${detail ? '<pre>'+enc(detail)+'</pre>' : ''}
+    ${retry ? '<button id="retry" class="outline">Retry</button>' : ''}</div>`;
+  if (retry) $('retry').onclick = start;
+  $('message').hidden = false;
+  $('output').hidden = true;
+  $('stats').textContent = '';
+  $('searchRow').hidden = true;
+  $('search').setAttribute('aria-expanded','false');
+  resultTools(false);
+}
+function resultTools(enabled) {
+  for (const b of document.querySelectorAll('#views button,#search,#copy')) b.disabled = !enabled;
+}
+function status(text, state='') {
+  $('status').className = state;
+  $('statusText').textContent = text;
+}
+
+let db, conn, busy = true, running = false, cancelled = false, ready = false;
+let tables = [], sampleNames = [], history = [], queries = model.queries.slice(), active, result, ordered = [];
+let view = 'table', sort = null, page = 0, chartType = 'bar', lastSql = '';
+const expanded = new Set(), imports = [], missing = new Set();
+function setBusy(value) {
+  busy = value;
+  $('run').disabled = !ready || (busy && !running) || (!running && !sql.value.trim());
+  $('import').disabled = busy || !ready;
+  $('export').disabled = busy || !ready;
+  $('run').querySelector('span').textContent = running ? 'Stop' : 'Run';
+  $('run').querySelector('.ico').outerHTML = icon(running ? 'stop' : 'play');
+  $('run').querySelector('kbd').hidden = running;
+}
+function about() {
+  modal(model.title, `<p>${enc(model.description)}</p>
+    <h3>Data in this tab</h3>
+    <p>DuckDB-WASM runs in a browser worker. Starting it loads versioned code from jsDelivr and signed JSON and Parquet extensions from DuckDB. SQL, results and files you import stay in memory here.</p>
+    <p>Large files and joins can use several times the file size in memory. Start with a small extract on a phone or a device with limited memory.</p>
+    <p>Drop files or use <b>Import files</b>. Expand a table to see its columns. Select a column to insert its name, or the eye icon to preview rows.</p>
+    <h3>Shortcuts</h3><p><kbd>${mac ? '⌘' : 'Ctrl'} Enter</kbd> runs the selected SQL or the whole editor. Drag the divider to resize the editor.</p>
+    <h3>Sharing</h3><p>Saving a query changes this tab. Export the selected data and queries as JSON to publish a versioned page. Reloading clears your session.</p>
+    ${missing.size ? '<p class="error-text">Unavailable extensions: '+enc([...missing].join(', '))+'. Reload to try again.</p>' : ''}`);
+}
+$('datasetName').onclick = $('status').onclick = about;
+
+// Static npm distribution files, with integrity checks. A direct Worker(CDN)
+// would fail the origin check in an opaque frame. No COOP/COEP or storage needed.
+async function engine() {
+  const dist = '@duckdb/duckdb-wasm@1.32.0/dist/';
+  async function get(path, hash) {
+    const response = await fetch('https://cdn.jsdelivr.net/npm/' + path, {
+      credentials:'omit', referrerPolicy:'no-referrer', integrity:'sha384-' + hash,
+      signal:AbortSignal.timeout(60000)
+    });
+    if (!response.ok) throw new Error(path + ' returned HTTP ' + response.status);
+    return response.blob();
+  }
+  const [arrow, client, worker, wasm] = await Promise.all([
+    get('apache-arrow@17.0.0/Arrow.es2015.min.js', 'o0NAvZLrsqSiiIs62e876tz3P1Hg140RXcPkhBnT4wA90iCtIL230llnh6dB8/Fv'),
+    get(dist + 'duckdb-browser.cjs', 'Lomwwsm826UlzWDz7YU1lqOa5r2t7sY90meZdfcvKE5qbTrYQaegEH0N0wdhuCy4'),
+    get(dist + 'duckdb-browser-eh.worker.js', 'a2Q5wPfMJHriw96D3xhtkym83ST11xUIm6e27q9d3v4ykPqSzeY7WCXK6CTlJFwb'),
+    get(dist + 'duckdb-eh.wasm', 'hw3GjeJZY5QapQ8mwqMHXBPVmTLO+jKm5dlDwkGsEfjyu/HcXx1d0Rwlr/ZAShjq')
+  ]);
+  // The browser CJS entry has one dependency, Arrow. Combine the original
+  // distributions into a module instead of trusting a CDN to transform them.
+  const library = new Blob([
+    'const exports={},module={exports};\n', arrow, '\nconst require=()=>exports;\n',
+    client, '\nexport default module.exports;'
+  ], {type:'text/javascript'});
+  // On file://, WebKit can reject even a blob URL created inside the worker.
+  // Give only that standalone mode a one-use response for the verified Wasm.
+  // The published page runs the unmodified worker under the server's sandbox.
+  const local = location.protocol === 'file:';
+  const bootstrap = `self.addEventListener('message', event => {
+    event.stopImmediatePropagation();
+    const {url,bytes} = event.data, original = self.fetch;
+    self.fetch = (input,options) => {
+      if ((input.url || input) !== url) return original.call(self,input,options);
+      self.fetch = original;
+      return Promise.resolve(new Response(bytes,{headers:{'Content-Type':'application/wasm'}}));
+    };
+  }, {once:true});\n`;
+  const script = local ? new Blob([bootstrap, worker], {type:'text/javascript'}) : worker;
+  const clientURL = URL.createObjectURL(library), workerURL = URL.createObjectURL(script);
+  const wasmURL = URL.createObjectURL(wasm);
+  let timer;
+  try {
+    const {default: duckdb} = await import(clientURL);
+    const thread = new Worker(workerURL);
+    const failure = new Promise((_,reject) => {
+      thread.addEventListener('error', () => reject(new Error('Could not start the database worker.')), {once:true});
+      timer = setTimeout(() => reject(new Error('DuckDB startup timed out.')), 45000);
+    });
+    if (local) {
+      const bytes = await wasm.arrayBuffer();
+      thread.postMessage({url:wasmURL,bytes}, [bytes]);
+    }
+    db = new duckdb.AsyncDuckDB(new duckdb.VoidLogger(), thread);
+    await Promise.race([db.instantiate(wasmURL), failure]);
+    await Promise.race([configureDatabase(), failure]);
+  } finally {
+    clearTimeout(timer);
+    URL.revokeObjectURL(wasmURL);
+    URL.revokeObjectURL(clientURL);
+    URL.revokeObjectURL(workerURL);
+  }
+}
+async function configureDatabase() {
+  conn = await db.connect();
+  missing.clear();
+  for (const name of ['json','parquet']) {
+    try { await conn.query('LOAD ' + name); } catch { missing.add(name); }
+  }
+  // Import files serially through these exact virtual paths. Finish loading
+  // signed extensions and lock down file/network access before ANY author SQL.
+  await conn.query(`SET allowed_paths = ['input.csv','input.json','input.parquet'];
+    SET autoinstall_known_extensions = false;
+    SET autoload_known_extensions = false;
+    SET enable_external_access = false;
+    SET memory_limit = '512MB';
+    SET lock_configuration = true;`);
+}
+async function tableFromBytes(name, format, bytes) {
+  const readers = {csv:'read_csv_auto', json:'read_json_auto', parquet:'read_parquet'};
+  if (!Object.hasOwn(readers, format)) throw new Error('Choose CSV, JSON, JSON Lines or Parquet.');
+  if (missing.has(format)) throw new Error(`The ${format} extension could not load. Check access to extensions.duckdb.org and reload.`);
+  if (!bytes.length) throw new Error('The file is empty.');
+  const path = 'input.' + format;
+  await db.registerFileBuffer(path, bytes);
+  try {
+    await conn.query(`CREATE TABLE ${identifier(name)} AS SELECT * FROM ${readers[format]}('${path}')`);
+  } finally {
+    await db.dropFile(path);
+  }
+}
+async function unpack(file) {
+  if (!file.encoding || file.encoding === 'text') return new TextEncoder().encode(file.data);
+  const bytes = Uint8Array.from(atob(file.data), c => c.charCodeAt(0));
+  if (file.encoding !== 'gzip-base64') return bytes;
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+async function start() {
+  ready = false;
+  setBusy(true);
+  status('Starting DuckDB','loading');
+  $('notice').hidden = true;
+  message('Starting DuckDB-WASM…', 'Loading the browser engine. Your files stay on this device.');
+  try {
+    await engine();
+    const sample = model.sample ? sampleFiles() : [];
+    sampleNames = sample.map(file => file.name);
+    const failures = [];
+    for (const file of [...sample, ...model.files, ...imports]) {
+      try {
+        const bytes = file.bytes || (file.local ? new Uint8Array(await file.local.arrayBuffer()) : await unpack(file));
+        await tableFromBytes(file.name, file.format, bytes);
+      } catch (e) { failures.push(file.name + ' — ' + e.message); }
+    }
+    if (!expanded.size && (sample[0] || model.files[0])) expanded.add((sample[0] || model.files[0]).name);
+    await schema();
+    ready = true;
+    engineStatus();
+    if (missing.size) failures.push('Unavailable extensions: ' + [...missing].join(', '));
+    if (failures.length) notify(failures.join('\n'), true);
+    setBusy(false);
+    if (sql.value.trim() && !changed()) await run(false);
+    else message('Ready to run SQL', 'Select a saved query or run the SQL in the editor.');
+  } catch (e) {
+    ready = false;
+    if (db) {
+      await db.terminate().catch(() => {});
+      db = conn = null;
+    }
+    setBusy(false);
+    status('Offline','problem');
+    message('DuckDB could not start', 'Check WebAssembly support and access to cdn.jsdelivr.net and extensions.duckdb.org.\n' + e.message, true, true);
+  }
+}
+function engineStatus() {
+  status(missing.size ? 'Limited formats' : 'DuckDB-WASM', missing.size ? 'problem' : '');
+}
+async function schema() {
+  const fields = await conn.query(`SELECT c.table_name, c.column_name, c.data_type, t.estimated_size
+    FROM duckdb_columns() c
+    LEFT JOIN duckdb_tables() t USING (database_name, schema_name, table_name)
+    WHERE NOT c.internal AND c.schema_name = 'main'
+    ORDER BY c.table_oid, c.column_index`);
+  const groups = new Map();
+  for (const row of fields) {
+    const name = row.table_name;
+    if (!groups.has(name)) groups.set(name, {name, count:row.estimated_size, fields:[]});
+    groups.get(name).fields.push({name:row.column_name, type:row.data_type});
+  }
+  tables = [...groups.values()];
+  renderTables();
+}
+async function loadFiles(files) {
+  if (!files.length) return;
+  if (!ready || busy) return notify('Wait for DuckDB to finish, then import your files.');
+  setBusy(true);
+  const names = new Set(tables.map(t => t.name.toLowerCase()));
+  const added = [], errors = [];
+  for (const [index,local] of files.entries()) {
+    status(`Importing ${index+1} of ${files.length}`,'loading');
+    const ext = /\.([^.]+)$/.exec(local.name)?.[1].toLowerCase();
+    const format = ['jsonl','ndjson'].includes(ext) ? 'json' : ext;
+    let base = local.name.replace(/\.[^.]+$/,'').toLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_+|_+$/g,'') || 'data';
+    if (/^\d/.test(base)) base = 'data_' + base;
+    let name = base;
+    for (let i = 2; names.has(name); i++) name = base + '_' + i;
+    try {
+      if (!['csv','json','parquet'].includes(format)) throw new Error('Expected CSV, JSON, JSON Lines or Parquet.');
+      await tableFromBytes(name, format, new Uint8Array(await local.arrayBuffer()));
+      imports.push({name, format, local});
+      names.add(name);
+      added.push(name);
+    } catch (e) {
+      errors.push(local.name + ' — ' + e.message.slice(0,300));
+    }
+  }
+  try {
+    if (added.length) {
+      expanded.clear();
+      expanded.add(added[0]);
+      await schema();
+      if (!changed()) preview(added[0], true);
+      else showPane();
+    }
+  } catch (e) { errors.push(e.message); }
+  finally { engineStatus(); setBusy(false); }
+  if (added.length && active?.preview === added[0]) await run(false);
+  notify([...(added.length ? ['Imported ' + added.join(', ')] : []), ...errors].join('\n'), errors.length > 0);
+}
+$('import').onclick = () => $('files').click();
+$('files').onchange = e => {
+  const list = Array.from(e.target.files);
+  e.target.value = '';
+  loadFiles(list);
+};
+let depth = 0;
+for (const event of ['dragenter','dragleave','dragover','drop']) {
+  addEventListener(event, e => {
+    if (!e.dataTransfer.types.includes('Files')) return;
+    e.preventDefault();
+    if (event === 'dragenter') depth++;
+    if (event === 'dragleave') depth = Math.max(0,depth - 1);
+    if (event === 'drop') {
+      depth = 0;
+      if (!$('dialog').open) loadFiles(Array.from(e.dataTransfer.files));
+    }
+    $('drop').hidden = !depth || $('dialog').open;
+  });
+}
+
+function kind(type) {
+  if (/^(?:DATE|TIME|INTERVAL)/i.test(type)) return 'date';
+  if (/^(?:U?(?:TINY|SMALL|BIG|HUGE)?INT|FLOAT|DOUBLE|REAL|DECIMAL|NUMERIC)/i.test(type) && !type.endsWith('[]')) return 'number';
+  return /^bool/i.test(type) ? 'bool' : 'text';
+}
+function typeIcon(type) {
+  const glyph = {number:'#', date:icon('calendar'), bool:icon('check'), text:'Aa'};
+  return `<span class="kind ${kind(type)}" aria-hidden="true">${glyph[kind(type)]}</span>`;
+}
+function renderTables() {
+  $('tableCount').textContent = tables.length;
+  $('tables').innerHTML = tables.map(({name,count,fields},i) => `<div>
+    <div class="table-name">
+      <button aria-expanded="${expanded.has(name)}" data-table="${i}" title="Inspect ${enc(name)}">
+        ${icon('right','caret')}${icon('table')}<span class="ellipsis">${enc(name)}</span><small>${count == null ? 'view' : fmt(count)}</small>
+      </button>
+      <button class="preview-table icon" title="Preview ${enc(name)}" aria-label="Preview ${enc(name)}" data-preview="${i}">${icon('preview')}</button>
+    </div>
+    ${expanded.has(name) ? `<div class="columns">${fields.map(({name:column,type},j) =>
+      `<button class="field" data-owner="${i}" data-field="${j}" title="Insert ${enc(column)} · ${enc(type)}">
+        ${typeIcon(type)}<span class="ellipsis">${enc(column)}</span><small class="ellipsis">${enc(type)}</small></button>`
+    ).join('')}</div>` : ''}
+  </div>`).join('') || '<small>Import a file to create a table.</small>';
+}
+function renderQueries() {
+  $('queryCount').textContent = queries.length;
+  $('saved').innerHTML = queries.map((q,i) =>
+    `<button class="saved ${q === active ? 'active' : ''}" data-index="${i}" aria-current="${q === active}" title="${enc(q.name)}">${icon(q.chart?.type === 'bar' ? 'chart' : q.chart?.type === 'scatter' ? 'dots' : q.chart ? 'line' : 'table')}<span class="ellipsis">${enc(q.name)}</span></button>`
+  ).join('') || '<small>Save a query to revisit it here.</small>';
+}
+function showPane() {
+  $('studio').classList.remove('hide-pane');
+  $('studio').classList.add('open-pane');
+}
+function hidePane() {
+  $('studio').classList.remove('open-pane');
+}
+$('showPane').onclick = showPane;
+$('shade').onclick = $('closePane').onclick = hidePane;
+$('collapsePane').onclick = () => {
+  hidePane();
+  $('studio').classList.add('hide-pane');
+};
+$('tables').onclick = e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  const d = b.dataset;
+  if ('preview' in d) return preview(tables[d.preview].name);
+  if ('field' in d) {
+    const column = tables[d.owner].fields[d.field].name;
+    sql.setRangeText(identifier(column), sql.selectionStart, sql.selectionEnd, 'end');
+    hidePane();
+    sql.focus();
+    paint();
+    return;
+  }
+  const name = tables[d.table].name;
+  if (expanded.has(name)) expanded.delete(name); else expanded.add(name);
+  renderTables();
+  $('tables').querySelector(`[data-table="${d.table}"]`).focus({preventScroll:true});
+};
+function preview(name, importing=false) {
+  openQuery({name, preview:name, sql:`SELECT *\nFROM ${identifier(name)}\nLIMIT 100;`}, !importing);
+}
+$('saved').onclick = e => {
+  const b = e.target.closest('button');
+  if (b) openQuery(queries[b.dataset.index],true);
+};
+
+// Native text editing, selection and undo, with a noninteractive color layer.
+const keywords = new Set('select from with recursive as distinct all join on using left right full outer inner cross lateral natural where group by having order asc desc limit offset and or not is null true false between like ilike in exists union intersect except case when then else end over partition rows range unbounded preceding following current row qualify filter window pivot unpivot order exclude replace create temporary temp view table drop if update delete insert into values set show describe explain analyze interval date timestamp cast nulls first last'.split(' '));
+const token = /--[^\n]*|\/\*[\s\S]*?(?:\*\/|$)|'(?:''|[^'])*(?:'|$)|"(?:""|[^"])*(?:"|$)|[A-Za-z_]\w*|\d+(?:\.\d+)?|[^]/g;
+function highlight(code) {
+  const fragments = [];
+  for (const m of code.matchAll(token)) {
+    const t = m[0];
+    let cls = '';
+    if (t.startsWith('--') || t.startsWith('/*')) cls = 'comment';
+    else if (t[0] === "'") cls = 'literal';
+    else if (/^\d/.test(t)) cls = 'number';
+    else if (keywords.has(t.toLowerCase())) cls = 'kw';
+    else if (/^\w/.test(t) && code[m.index+t.length] === '(') cls = 'fn';
+    fragments.push(cls ? `<span class="${cls}">${enc(t)}</span>` : enc(t));
+  }
+  return fragments.join('');
+}
+const changed = () => sql.value !== (active?.sql || '');
+function paint() {
+  $('highlight').innerHTML = highlight(sql.value) + '\n';
+  $('lines').textContent = sql.value.split('\n').map((_,i) => i+1).join('\n') + '\n';
+  $('queryTitle').classList.toggle('changed', changed());
+  $('save').disabled = !sql.value.trim();
+  $('run').disabled = !ready || (busy && !running) || (!running && !sql.value.trim());
+  sql.onscroll();
+}
+sql.oninput = paint;
+sql.onscroll = () => {
+  $('highlight').scrollTop = $('lines').scrollTop = sql.scrollTop;
+  $('highlight').scrollLeft = sql.scrollLeft;
+};
+sql.onkeydown = e => {
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+    e.preventDefault();
+    if (!busy) run();
+  }
+};
+function openQuery(query, execute=false) {
+  if (running) return notify('Stop the running query before switching.');
+  if (changed() && sql.value.trim() && !history.some(item => item.sql === sql.value)) {
+    record({sql:sql.value, name:'Unrun draft', status:'Draft'});
+  }
+  hidePane();
+  expandResults(false);
+  active = query;
+  $('queryTitle').textContent = query.name;
+  sql.value = query.sql;
+  sql.setSelectionRange(0,0);
+  sql.scrollTop = sql.scrollLeft = 0;
+  paint();
+  renderQueries();
+  if (execute && ready && !busy) run(false);
+  else if (ready) message('Ready to run', 'Use Run or ' + (mac ? '⌘' : 'Ctrl') + ' + Enter to execute this SQL.');
+}
+$('new').onclick = $('newQuery').onclick = () => {
+  if (running) return;
+  openQuery({name:'New query', sql:''});
+  sql.focus();
+};
+function expandResults(full) {
+  $('studio').classList.toggle('expanded',full);
+  const text = full ? 'Show editor' : 'Expand results';
+  $('full').setAttribute('aria-label', text);
+  $('full').title = text;
+  $('full').innerHTML = icon(full ? 'shrink' : 'expand');
+}
+$('full').onclick = () => expandResults(!$('studio').classList.contains('expanded'));
+const maxEditor = () => Math.max(110, $('main').clientHeight - 245);
+function resizeEditor(height) {
+  const h = Math.round(Math.min(maxEditor(), Math.max(100,height)));
+  $('main').style.setProperty('--editor', h + 'px');
+}
+new ResizeObserver(() => {
+  const height = $('edit').offsetHeight;
+  if (!height) return;
+  $('grip').setAttribute('aria-valuenow', height);
+  $('grip').setAttribute('aria-valuetext', height + ' pixels');
+  $('grip').setAttribute('aria-valuemax', Math.max(height, maxEditor()));
+  $('grip').setAttribute('aria-valuemin', '100');
+}).observe($('edit'));
+$('grip').onpointerdown = e => $('grip').setPointerCapture(e.pointerId);
+$('grip').onpointermove = e => {
+  if ($('grip').hasPointerCapture(e.pointerId)) resizeEditor(e.clientY - $('main').getBoundingClientRect().top);
+};
+$('grip').ondblclick = () => $('main').style.removeProperty('--editor');
+$('grip').onkeydown = e => {
+  if (['ArrowUp','ArrowDown','Home','End'].includes(e.key)) {
+    e.preventDefault();
+    if (e.key === 'Home' || e.key === 'End') return resizeEditor(e.key === 'Home' ? 100 : maxEditor());
+    resizeEditor($('edit').offsetHeight + (e.key === 'ArrowUp' ? -20 : 20));
+  }
+};
+addEventListener('resize', () => {
+  if ($('main').style.getPropertyValue('--editor') && !$('studio').classList.contains('expanded')) resizeEditor($('edit').offsetHeight);
+});
+addEventListener('keydown', e => {
+  if (e.key === 'Escape' && !$('dialog').open) {
+    hidePane();
+    if ($('studio').classList.contains('expanded')) expandResults(false);
+  }
+});
+
+// Read the schema even for an empty result. Bound the preview without rewriting
+// the user's SQL (including WITH, SHOW, multiple statements and trailing comments).
+async function execute(text) {
+  const batches = await conn.send(text, true);
+  await batches.open();
+  const columns = batches.schema.fields.map(({name,type}) => ({
+    name, type:String(type), scale:type.scale, kind:kind(String(type))
+  }));
+  const rows = [];
+  const limit = Math.max(1, Math.min(10000, Math.floor(500000 / Math.max(1, columns.length))));
+  for await (const batch of batches) {
+    const vectors = columns.map((_,i) => batch.getChildAt(i));
+    for (let i = 0; i < batch.numRows; i++) {
+      if (rows.length === limit) return {columns, rows, truncated:true};
+      rows.push(vectors.map((v,j) => cellValue(v,i,columns[j])));
+    }
+    if (cancelled) break;
+  }
+  return {columns, rows};
+}
+function clockTime(ns) {
+  const sign = ns < 0n ? '-' : '';
+  if (ns < 0n) ns = -ns;
+  const seconds = ns / 1000000000n;
+  const clock = [seconds / 3600n, seconds / 60n % 60n, seconds % 60n]
+    .map(n => String(n).padStart(2,'0')).join(':');
+  const fraction = String(ns % 1000000000n).padStart(9,'0').replace(/0+$/,'');
+  return sign + clock + (fraction ? '.' + fraction : '');
+}
+function cellValue(vector,i,col) {
+  const value = vector.get(i);
+  if (value == null) return null;
+  if (/^Time\d+/.test(col.type)) {
+    const nanos = [1000000000n, 1000000n, 1000n, 1n][vector.type.unit];
+    return clockTime(BigInt(value) * nanos);
+  }
+  if (col.type === 'Interval<MONTH_DAY_NANO>') {
+    // Arrow JS 17's interval getter reads only two words of this 16-byte type.
+    const {values,offset} = vector.data[0];
+    const raw = new DataView(values.buffer, values.byteOffset + (offset + i) * 16, 16);
+    const units = (n,name) => n ? n + ' ' + name + (Math.abs(n) === 1 ? '' : 's') : '';
+    const nanos = raw.getBigInt64(8,true);
+    return [units(raw.getInt32(0,true),'month'), units(raw.getInt32(4,true),'day'), nanos && clockTime(nanos)]
+      .filter(Boolean).join(' ') || '00:00:00';
+  }
+  if (col.kind === 'date' && typeof value === 'number') {
+    const date = new Date(value);
+    if (!isNaN(date)) {
+      const iso = date.toISOString();
+      if (col.type.startsWith('Date')) return iso.split('T')[0];
+      return iso.replace('T',' ').slice(0,-1);
+    }
+  }
+  if (col.type.startsWith('Decimal')) {
+    const digits = String(value).replace(/^-/,'').padStart(col.scale+1,'0');
+    return (String(value).startsWith('-') ? '-' : '') + (col.scale ? digits.slice(0,-col.scale)+'.'+digits.slice(-col.scale) : digits);
+  }
+  if (value instanceof Uint8Array) return '0x' + Array.from(value,x => x.toString(16).padStart(2,'0')).join('');
+  if (typeof value === 'object') {
+    try { return JSON.stringify(value, (_,v) => typeof v === 'bigint' ? v.toString() : v); }
+    catch { return String(value); }
+  }
+  return value;
+}
+function record(entry) {
+  history.unshift({...entry, time:new Date().toLocaleTimeString([], {hour:'2-digit', minute:'2-digit', second:'2-digit'})});
+  history.length = Math.min(100,history.length);
+}
+async function run(selection=true) {
+  if (busy || !ready) return;
+  const part = selection && sql.value.slice(sql.selectionStart,sql.selectionEnd).trim();
+  const text = part || sql.value.trim();
+  if (!text) return;
+  const chart = !part && !changed() ? active?.chart : undefined;
+  const entry = {name:part ? 'Selection' : $('queryTitle').textContent, sql:text, chart, usd:!part && !changed() ? active?.usd : undefined};
+  cancelled = false;
+  running = true;
+  setBusy(true);
+  message('Running query…');
+  const start = performance.now();
+  try {
+    result = await execute(text);
+    result.usd = entry.usd;
+    if (cancelled) throw new Error('Stopped');
+    lastSql = text;
+    result.ms = Math.max(1,Math.round(performance.now() - start));
+    entry.status = `${fmt(result.rows.length)}${result.truncated ? '+' : ''} ${plural(result.rows.length)} · ${result.ms} ms`;
+    present(chart);
+  } catch (e) {
+    entry.status = cancelled ? 'Stopped' : 'Error';
+    message(cancelled ? 'Query stopped' : 'Query failed', cancelled ? '' : e.message, !cancelled);
+  } finally {
+    record(entry);
+    try { await schema(); } catch (e) { notify('Could not refresh the schema. ' + e.message, true); }
+    running = false;
+    setBusy(false);
+  }
+}
+$('run').onclick = async () => {
+  if (!running) return run();
+  cancelled = true;
+  $('run').disabled = true;
+  $('run').querySelector('span').textContent = 'Stopping…';
+  try { await conn.cancelSent(); } catch { /* the stream may already be complete */ }
+};
+function present(chart) {
+  const {columns,rows,truncated,ms} = result;
+  $('stats').innerHTML = (ms ? icon('success') : '') + `${fmt(rows.length)}${truncated ? '+' : ''} ${plural(rows.length)}<span class="timing"> · ${ms ? ms+' ms' : 'Preview'}</span>`;
+  $('message').hidden = true;
+  $('output').hidden = false;
+  $('filter').value = '';
+  $('searchRow').hidden = true;
+  $('search').setAttribute('aria-expanded','false');
+  resultTools(true);
+  sort = null;
+  chartType = chart?.type || 'bar';
+  const y = $('y'), x = $('x');
+  x.replaceChildren(new Option('Row number','-1'));
+  y.replaceChildren();
+  columns.forEach((c,i) => {
+    x.add(new Option(c.name,i));
+    if (c.kind === 'number') y.add(new Option(c.name,i));
+  });
+  let ix = columns.findIndex(c => c.name === chart?.x);
+  let iy = columns.findIndex(c => c.name === chart?.y && c.kind === 'number');
+  if (iy < 0) iy = columns.findIndex((c,i) => c.kind === 'number' && i > 0);
+  if (iy < 0) iy = columns.findIndex(c => c.kind === 'number');
+  if (ix < 0 && chart?.x !== null) ix = columns.findIndex(c => c.kind !== 'number');
+  if (ix < 0 && chart?.x !== null) ix = columns.findIndex((_,i) => i !== iy);
+  x.value = String(ix);
+  y.value = String(iy);
+  view = chart?.view || (chart ? 'split' : 'table');
+  arrange();
+}
+function arrange() {
+  const filter = $('filter').value.trim().toLowerCase();
+  ordered = filter ? result.rows.filter(row => row.some(v => String(v).toLowerCase().includes(filter))) : result.rows.slice();
+  if (sort) {
+    const {index,dir} = sort;
+    const col = result.columns[index];
+    const compare = new Intl.Collator(undefined,{numeric:true, sensitivity:'base'}).compare;
+    ordered.sort((a,b) => {
+      const x = a[index], y = b[index];
+      if (x == null || y == null) return (x == null) - (y == null);
+      if (col.type.startsWith('Decimal')) {
+        const left = BigInt(x.replace('.','')), right = BigInt(y.replace('.',''));
+        return dir * ((left > right) - (left < right));
+      }
+      return dir * (typeof x === 'string' ? compare(x,y) : (x > y) - (x < y));
+    });
+  }
+  page = 0;
+  renderView();
+}
+const currency = new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'});
+function money(col) {
+  return result.usd?.includes(col.name);
+}
+function display(v,col) {
+  if (v === null) return 'NULL';
+  if (col.kind === 'number' && money(col)) return currency.format(v);
+  if (col.kind === 'number' && !/(?:^|_)id$/i.test(col.name) && (typeof v === 'bigint' || Number.isInteger(v))) return fmt(v);
+  return String(v);
+}
+function grid() {
+  const {columns} = result;
+  const size = Number($('pageSize').value);
+  const pages = Math.max(1,Math.ceil(ordered.length/size));
+  page = Math.min(pages-1,Math.max(page,0));
+  const start = page*size, end = Math.min(ordered.length,start+size);
+  const root = $('grid');
+  root.querySelector('thead').innerHTML = '<tr><th scope="col">#</th>' + columns.map((c,i) => {
+    const direction = sort?.index === i ? sort.dir : 0;
+    return `<th scope="col" class="${c.kind==='number'?'numeric':''}" aria-sort="${direction ? (direction===1?'ascending':'descending') : 'none'}">
+      <button class="${direction?'sorted':''}" data-sort="${i}" title="${enc(c.name)} · ${enc(c.type)}">
+      ${typeIcon(c.type)}<span class="ellipsis">${enc(c.name)}</span>${icon(direction===1?'asc':direction===-1?'desc':'sort')}</button></th>`;
+  }).join('') + '</tr>';
+  root.querySelector('tbody').innerHTML = ordered.slice(start,end).map((row,i) =>
+    `<tr><td>${start+i+1}</td>${row.map((v,j) => {
+      const c = columns[j], text = display(v,c);
+      const value = v === null ? '<span class="null">NULL</span>' : typeof v === 'boolean' ? `<span class="${v}">${v}</span>` : enc(text.slice(0,500));
+      return `<td class="${c.kind === 'number' ? 'numeric' : ''} ${text.length>30 ? 'clip' : ''}" data-row="${start+i}" data-col="${j}" title="${enc(String(v).slice(0,500))}">${value}</td>`;
+    }).join('')}</tr>`
+  ).join('');
+  root.scrollTop = 0;
+  $('empty').hidden = ordered.length > 0;
+  $('empty').textContent = result.rows.length ? 'No matching rows.' : 'Query complete. No rows returned.';
+  $('range').textContent = `${ordered.length ? start+1 : 0}–${fmt(end)} of ${fmt(ordered.length)} ${plural(ordered.length)}`;
+  $('columnsCount').textContent = ' · ' + columns.length + (columns.length === 1 ? ' column' : ' columns');
+  $('page').textContent = (page+1) + ' / ' + pages;
+  $('next').disabled = page+1 >= pages;
+  $('prev').disabled = page === 0;
+}
+$('grid').onclick = e => {
+  const button = e.target.closest('[data-sort]');
+  if (button) {
+    const index = Number(button.dataset.sort);
+    sort = sort?.index !== index ? {index,dir:1} : sort.dir === 1 ? {index,dir:-1} : null;
+    arrange();
+    $('grid').querySelector(`[data-sort="${index}"]`).focus({preventScroll:true});
+  }
+  const td = e.target.closest('td[data-row]');
+  if (td && (td.scrollWidth > td.clientWidth || td.classList.contains('clip')) && !getSelection().toString()) {
+    const {row,col} = td.dataset;
+    modal(result.columns[col].name, `<pre>${enc(ordered[row][col])}</pre>`);
+  }
+};
+$('prev').onclick = () => { page--; grid(); };
+$('next').onclick = () => { page++; grid(); };
+$('pageSize').onchange = () => { page = 0; grid(); };
+$('search').onclick = () => {
+  if (!$('searchRow').hidden) return $('clearFilter').click();
+  $('searchRow').hidden = false;
+  $('search').setAttribute('aria-expanded','true');
+  $('filter').focus();
+};
+$('filter').oninput = arrange;
+$('filter').onkeydown = e => { if (e.key === 'Escape') $('clearFilter').click(); };
+$('clearFilter').onclick = () => {
+  $('filter').value = '';
+  $('searchRow').hidden = true;
+  $('search').setAttribute('aria-expanded','false');
+  $('search').focus();
+  arrange();
+};
+
+const chartLimit = 500;
+function renderView() {
+  $('output').dataset.view = view;
+  $('grid').hidden = $('pager').hidden = view === 'chart';
+  $('chart').hidden = view === 'table';
+  for (const b of $('views').children) b.setAttribute('aria-pressed',String(b.dataset.view === view));
+  for (const b of $('chartTypes').children) b.setAttribute('aria-pressed',String(b.dataset.type === chartType));
+  const notes = result.truncated ? ['First ' + fmt(result.rows.length) + ' rows only'] : [];
+  if (view !== 'table' && ordered.length > chartLimit) notes.push('Chart uses first ' + chartLimit);
+  $('note').textContent = notes.join(' · ');
+  $('copy').disabled = !ordered.length;
+  if (view !== 'chart') grid();
+  else {
+    $('range').textContent = fmt(ordered.length) + ' ' + plural(ordered.length);
+    $('columnsCount').textContent = '';
+  }
+  if (view !== 'table') draw();
+}
+$('views').onclick = e => {
+  const b = e.target.closest('button');
+  if (b) { view = b.dataset.view; renderView(); }
+};
+$('chartTypes').onclick = e => {
+  const b = e.target.closest('button');
+  if (b) { chartType = b.dataset.type; renderView(); }
+};
+$('x').onchange = $('y').onchange = () => renderView();
+const plot = $('plot'), svg = plot.querySelector('svg');
+new ResizeObserver(() => {
+  if (result && !$('output').hidden && view !== 'table') draw();
+}).observe(plot);
+const compact = new Intl.NumberFormat('en-US',{notation:'compact',maximumFractionDigits:2});
+const monthName = s => new Date(s+'-01T00:00:00Z').toLocaleString('en-US',{month:'short',timeZone:'UTC'});
+function draw() {
+  $('tip').hidden = true;
+  const xi = Number($('x').value), yi = Number($('y').value);
+  const yCol = result.columns[yi], xCol = result.columns[xi];
+  const scatter = chartType === 'scatter', bar = chartType === 'bar';
+  const linear = scatter && (xi === -1 || xCol?.kind === 'number');
+  const points = ordered.slice(0,chartLimit).map((row,i) => ({
+    x:xi < 0 ? i+1 : row[xi], y:row[yi]
+  })).filter(p => p.y != null && Number.isFinite(Number(p.y)) && (!linear || (p.x != null && Number.isFinite(Number(p.x)))));
+  const unavailable = !$('y').options.length || !points.length;
+  $('chartEmpty').hidden = !unavailable;
+  plot.hidden = unavailable;
+  if (unavailable) {
+    $('chartEmpty').textContent = !$('y').options.length ? 'Select a numeric column in SQL, such as count(*), to make a chart.' : 'No numeric values to plot.';
+    return;
+  }
+  const w = plot.clientWidth, h = plot.clientHeight;
+  if (w < 50 || h < 40) return;
+  const n = points.length;
+  const values = points.map(p=>Number(p.y));
+  const low = Math.min(0,...values), high = Math.max(0,...values);
+  const target = Math.max(2,Math.min(7,Math.floor((h-20)/35)));
+  const raw = (high-low || 1)/target;
+  const magnitude = 10 ** Math.floor(Math.log10(raw));
+  const step = ([1,1.5,2,2.5,3,4,5,6,8,10].find(f => f*magnitude >= raw) || 10)*magnitude;
+  const y0 = Math.floor(low/step)*step;
+  const y1 = Math.ceil(high/step)*step || (low ? 0 : step);
+  const ticks = Array.from({length:Math.round((y1-y0)/step)+1}, (_,i) => y0+i*step);
+  const amount = v => (money(yCol) ? '$' : '') + (Math.abs(v) < .01 && v !== 0 ? Number(v.toPrecision(2)) : compact.format(v));
+  const left = Math.max(27,...ticks.map(v=>amount(v).length*7+12));
+  const right = w - (bar ? 6 : 19), top = 9, bottom = h - 24;
+  const dy = bottom-top, dx = right-left;
+  const yPos = v => bottom-(Number(v)-y0)/(y1-y0)*dy;
+  const x0 = linear ? Math.min(...points.map(p=>Number(p.x))) : 0;
+  const x1 = linear ? Math.max(...points.map(p=>Number(p.x))) : 0;
+  const xPos = (p,i) => left+dx*(bar ? (i+.5)/n : linear ? (x1 === x0 ? .5 : (Number(p.x)-x0)/(x1-x0)) : n===1 ? .5 : i/(n-1));
+  const sameYear = points.every(p => /^\d{4}-(0[1-9]|1[0-2])$/.test(String(p.x)) && p.x.slice(0,4) === points[0].x.slice(0,4));
+  const labels = Math.max(2, Math.floor(dx / (sameYear ? 36 : w<450 ? 54 : 68))+1);
+  const tickLabel = x => sameYear ? monthName(x) : String(x ?? 'NULL');
+  const used = new Set();
+  if (sameYear) {
+    for (let i=0;i<n;i+=Math.ceil(n/labels)) used.add(i);
+  } else {
+    for (let i=0;i<labels;i++) used.add(Math.round(i*(n-1)/(labels-1)));
+  }
+  let html = `<defs><linearGradient id="fill" x1="0" x2="0" y1="0" y2="1">
+    <stop offset="0%" stop-color="var(--accent)" stop-opacity=".26"/><stop offset="100%" stop-color="var(--accent)" stop-opacity=".015"/></linearGradient></defs>`;
+  for (const value of ticks) {
+    const y = yPos(value);
+    html += `<path stroke="var(--line)" stroke-dasharray="${value ? '3 4' : 'none'}" d="M${left} ${y}H${right}"/>
+      <text x="${left-10}" y="${y+3.5}" text-anchor="end">${enc(amount(value))}</text>`;
+  }
+  function label(x,s) {
+    const max = Math.max(4,Math.floor(dx/Math.max(1,Math.min(n,labels))/6.5));
+    const text = s.length > max ? s.slice(0,max-1)+'…' : s;
+    const offset = Math.min(w-3-text.length*3.25,Math.max(3+text.length*3.25,x));
+    html += `<text x="${offset}" y="${h-5}" text-anchor="middle">${enc(text)}</text>`;
+  }
+  if (linear) {
+    const count = x0 === x1 ? 1 : Math.min(labels,6);
+    for(let i=0;i<count;i++) {
+      const k = count === 1 ? .5 : i/(count-1);
+      label(left+dx*k, compact.format(x0+(x1-x0)*k));
+    }
+  }
+  points.forEach((p,i) => {
+    p.px = xPos(p,i); p.py = yPos(p.y);
+    if (!linear && used.has(i)) label(p.px,tickLabel(p.x));
+  });
+  const path = points.map((p,i) => (i?'L':'M') + p.px + ' ' + p.py).join('');
+  if (bar) {
+    const width = Math.max(.8,Math.min(65,dx/n*.62));
+    for (const p of points) html += `<rect x="${p.px-width/2}" width="${width}" y="${Math.min(p.py,yPos(0))}" height="${Math.abs(yPos(0)-p.py)}" rx="${Math.min(width*.15,3)}" fill="var(--accent)" opacity=".88"/>`;
+  } else {
+    if (chartType === 'area') html += `<path d="${path}L${points.at(-1).px} ${yPos(0)}H${points[0].px}Z" fill="url(#fill)"/>`;
+    if (!scatter) html += `<path d="${path}" stroke="var(--accent)" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" fill="none"/>`;
+    if (scatter || n <= 42) for (const p of points) html += `<circle cx="${p.px}" cy="${p.py}" r="${scatter?3.7:3.5}" fill="${scatter?'var(--accent)':'var(--paper)'}" stroke="var(--accent)" opacity="${scatter?.62:1}" stroke-width="${scatter?0:2}"/>`;
+  }
+  svg.innerHTML = html + '<g id="guide"></g>';
+  plot.setAttribute('aria-label',`${chartType} chart of ${yCol.name} by ${xCol?.name || 'row number'}, ${n} points. Use arrow keys to inspect.`);
+  let at = -1;
+  function inspect(index) {
+    if (at === index) return;
+    at = index;
+    const p = points[at], tip = $('tip');
+    $('guide').innerHTML = p ? `<path d="M${p.px} ${top}V${bottom}" stroke="var(--accent)" stroke-dasharray="3 3" opacity=".55"/>
+      <circle cx="${p.px}" cy="${p.py}" r="5" fill="var(--accent)" stroke="var(--paper)" stroke-width="2"/>` : '';
+    tip.hidden = !p;
+    if (!p) return;
+    tip.innerHTML = `${enc(p.x ?? 'NULL')}<b>${enc(yCol.name)} &nbsp; ${enc(display(p.y,yCol))}</b>`;
+    tip.style.left = Math.max(0,p.px+tip.offsetWidth+12>w ? p.px-tip.offsetWidth-12 : p.px+12)+'px';
+    tip.style.top = Math.max(0,Math.min(h-tip.offsetHeight, p.py-tip.offsetHeight/2))+'px';
+    plot.setAttribute('aria-description', tip.textContent);
+  }
+  plot.onpointermove = e => {
+    const box = plot.getBoundingClientRect();
+    let best = Infinity, nearest = 0;
+    points.forEach((p,i) => {
+      const dist = Math.hypot(e.clientX-box.left-p.px,scatter ? e.clientY-box.top-p.py : 0);
+      if (dist < best) { best = dist; nearest = i; }
+    });
+    inspect(nearest);
+  };
+  plot.onpointerleave = plot.onblur = () => inspect(-1);
+  plot.onkeydown = e => {
+    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+      e.preventDefault();
+      inspect((at+(e.key==='ArrowRight' ? 1 : -1)+n)%n);
+    } else if (e.key === 'Escape') inspect(-1);
+  };
+}
+
+function snippets() {
+  const t = tables[0];
+  const list = [
+    {name:'Start with a calculation', sql:'SELECT 12 * 8 AS units, round(12 * 8 * 3.95, 2) AS cost;'},
+    {name:'Generate a series', sql:'SELECT i, i * i AS square\nFROM range(1, 13) AS series(i);'}
+  ];
+  if (!t) return list;
+  const name = identifier(t.name);
+  const key = identifier((t.fields.find(f=>kind(f.type)==='text') || t.fields[0]).name);
+  list.unshift(
+    {name:'Preview rows', sql:`SELECT * FROM ${name}\nLIMIT 25;`},
+    {name:'Inspect column types', sql:`DESCRIBE ${name};`},
+    {name:'Count rows by group', sql:`SELECT ${key}, count(*) AS frequency\nFROM ${name}\nGROUP BY ${key}\nORDER BY frequency DESC\nLIMIT 20;`},
+    {name:'Find missing values', sql:`SELECT * FROM ${name}\nWHERE ${key} IS NULL;`}
+  );
+  const other = tables.slice(1).find(b => b.fields.some(f=>t.fields.some(a=>a.name===f.name)));
+  if (other) {
+    const common = other.fields.find(f => t.fields.some(a=>a.name===f.name));
+    list.splice(1,0,{name:'Join two tables',sql:`SELECT *\nFROM ${name}\nJOIN ${identifier(other.name)} USING (${identifier(common.name)})\nLIMIT 50;`});
+  }
+  return list;
+}
+function collection(title, entries, historyMode) {
+  hidePane();
+  modal(title, `<p>${historyMode ? 'This tab only. Choose an entry to load it without running it.' : 'Choose a starting point, then edit the SQL or press Run.'}</p>
+    ${entries.map((entry,i) => `<button class="entry" data-open="${i}">
+      <b>${enc(entry.name)}</b><code>${enc(entry.sql.slice(0,260))}${entry.sql.length>260?'…':''}</code>
+      ${entry.time ? `<small>${enc(entry.time)} · ${enc(entry.status)}</small>` : ''}</button>`).join('')}
+    ${historyMode ? (entries.length ? '<div class="actions"><button id="clearHistory" class="outline">Clear history</button></div>' : '<p>No queries yet.</p>') : ''}`);
+  for (const b of $('dialogBody').querySelectorAll('[data-open]')) b.onclick = () => {
+    close();
+    openQuery(entries[b.dataset.open]);
+    sql.focus();
+  };
+  if ($('clearHistory')) $('clearHistory').onclick = () => { history = []; close(); };
+}
+$('examples').onclick = () => collection('SQL examples', snippets(), false);
+$('history').onclick = () => collection('Query history', history.slice(), true);
+function chartSettings() {
+  if (!result || lastSql !== sql.value.trim() || $('output').hidden || !$('y').options.length) return undefined;
+  return {view, type:chartType, x:result.columns[$('x').value]?.name ?? null, y:result.columns[$('y').value].name};
+}
+$('save').onclick = () => {
+  const original = queries.includes(active) ? active : null;
+  const existing = original && !changed();
+  const initial = existing || !original && active.name !== 'New query' ? active.name : '';
+  modal('Save query', `<form id="saveForm">
+    <label>Query name<input id="saveName" required maxlength="90" placeholder="e.g. Sales by region" value="${enc(initial)}"></label>
+    <pre>${enc(sql.value)}</pre>
+    <p style="margin-top:12px">Saved in this tab${chartSettings() ? ' with the current chart settings' : ''}. Export the workspace to keep your queries.</p>
+    <p class="error-text" id="saveError" role="alert"></p>
+    <div class="actions">${original ? '<button id="remove" type="button" class="danger">Remove</button><span class="spacer"></span>' : ''}
+      ${original && !existing ? '<button id="update" type="button" class="outline">Update original</button>' : ''}
+      <button class="primary" type="submit">Save query</button></div></form>`);
+  $('saveName').focus();
+  $('saveName').select();
+  function save(name, replace) {
+    if (!name) return $('saveError').textContent = 'Enter a query name.';
+    if (queries.some(q => q !== replace && q.name.toLowerCase() === name.toLowerCase())) {
+      $('saveError').textContent = 'That name is in use. Choose another name.';
+      return;
+    }
+    const query = {name, sql:sql.value, chart:chartSettings() || (existing ? active.chart : undefined), usd:!changed() ? active.usd : undefined};
+    if (replace) queries[queries.indexOf(replace)] = query;
+    else queries.push(query);
+    active = query;
+    $('queryTitle').textContent = name;
+    renderQueries();
+    paint();
+    close();
+    notify('Saved “'+name+'” in this tab.');
+  }
+  $('saveForm').onsubmit = e => {
+    e.preventDefault();
+    const name = $('saveName').value.trim();
+    save(name, existing || name === original?.name ? original : null);
+  };
+  if ($('update')) $('update').onclick = () => save(original.name,original);
+  if ($('remove')) $('remove').onclick = () => {
+    queries = queries.filter(q=>q!==original);
+    active = {name:'New query',sql:''};
+    $('queryTitle').textContent = active.name;
+    renderQueries();
+    paint();
+    close();
+    notify('Removed from saved queries. The SQL is still in the editor.');
+  };
+};
+
+// Clipboard permission varies in sandboxed iframes. Always offer a selectable
+// plain-text fallback; publishing credentials stay in the trusted host or CLI.
+async function copyText(text, success, source) {
+  const field = source || document.createElement('textarea');
+  if (!source) {
+    field.style.cssText = 'position:fixed;top:0;left:-10000px';
+    field.value = text;
+    document.body.append(field);
+  }
+  field.focus();
+  field.select();
+  let copied = false;
+  try { copied = document.execCommand('copy'); } catch {}
+  if (!source) field.remove();
+  if (!copied) {
+    try { await navigator.clipboard.writeText(text); copied = true; } catch {}
+  }
+  if (copied && !source) notify(success);
+  if (!copied && !source) {
+    modal('Copy CSV', `<p>Press ${mac?'⌘':'Ctrl'} + C to copy the selected result.</p><textarea readonly id="manual" aria-label="CSV result"></textarea>`);
+    $('manual').value = text;
+    $('manual').select();
+  }
+  return copied;
+}
+$('copy').onclick = () => {
+  const field = value => value == null ? '' : /[",\n\r]/.test(String(value)) ? '"' + String(value).replaceAll('"','""') + '"' : String(value);
+  const header = result.columns.map(c => field(c.name)).join(',');
+  const csv = [header,...ordered.map(r => r.map(field).join(','))].join('\r\n');
+  copyText(csv, `Copied ${fmt(ordered.length)} ${plural(ordered.length)} as CSV.`);
+};
+
+async function pack(file) {
+  if (!file.local) return file;
+  const {name,format,local} = file;
+  let payload = local;
+  if (typeof CompressionStream !== 'undefined') {
+    const compressed = await new Response(local.stream().pipeThrough(new CompressionStream('gzip'))).blob();
+    if (compressed.size < local.size) payload = compressed;
+  }
+  if (payload.size > 768 * 1024) throw new Error(name + ' is too large to publish. Use a smaller extract.');
+  const bytes = new Uint8Array(await payload.arrayBuffer());
+  let encoded = '';
+  for (let i=0;i<bytes.length;i+=24576) encoded += btoa(String.fromCharCode(...bytes.subarray(i,i+24576)));
+  return {name,format,encoding:payload !== local ? 'gzip-base64' : 'base64',data:encoded};
+}
+// Advisory only. Ask DuckDB to parse saved SELECTs without running them. This
+// also handles quoted identifiers and joins with USING. A reader may be expected
+// to supply a table, so allow the author to continue without including it.
+async function omittedSources(selected, names) {
+  const excluded = new Set(tables.map(t => t.name.toLowerCase()));
+  for (const name of names) excluded.delete(name.toLowerCase());
+  if (!excluded.size || missing.has('json')) return [];
+  const omitted = new Set();
+  let parser;
+  try {
+    parser = await conn.prepare('SELECT json_serialize_sql(?::VARCHAR) AS ast');
+    for (const query of selected) {
+      const ast = (await parser.query(query.sql)).get(0).ast;
+      const referenced = new Set(), aliases = new Set();
+      JSON.parse(ast, (_,node) => {
+        if (node?.type === 'BASE_TABLE') referenced.add(node.table_name.toLowerCase());
+        for (const cte of node?.cte_map?.map || []) aliases.add(cte.key.toLowerCase());
+        return node;
+      });
+      for (const table of referenced) if (excluded.has(table) && !aliases.has(table)) omitted.add(table);
+    }
+  } catch { /* The parser supports a subset of SQL. The export still works. */ }
+  finally { await parser?.close(); }
+  return [...omitted];
+}
+function publishInstructions(data, bytes) {
+  const previous = [...$('dialogBody').children];
+  const slug = data.title.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,65) || 'workspace';
+  const download = self.origin !== 'null' || location.protocol === 'file:';
+  modal('Ready to publish', `<p><b>${slug}.json</b> · ${measure(bytes)} of 1 MiB</p>
+    <p>${download ? 'Save the JSON file' : 'Copy this JSON into a plain text file named <b>'+slug+'.json</b>'}, then publish a private SQL workspace from a signed-in terminal.</p>
+    <pre>html-server new sql ${slug}.html ${slug}.json --private</pre>
+    <p>To update a page, use its existing name and current version number.</p>
+    <pre>html-server content put ${slug}.html ${slug}.json --base 1</pre>
+    <label>Workspace content<textarea id="source" readonly spellcheck="false" wrap="off"></textarea></label>
+    <p id="copyStatus" role="status"></p>
+    <div class="actions"><button class="outline" id="back">Back</button>
+      <button id="copyJSON" class="${download ? 'outline':'primary'}">Copy JSON</button>
+      ${download ? '<button class="primary" id="download">Save JSON</button>' : ''}</div>`);
+  const text = JSON.stringify(data,null,2);
+  $('source').value = text;
+  $('back').onclick = () => {
+    $('dialogTitle').textContent = 'Export workspace';
+    $('dialogBody').replaceChildren(...previous);
+    $('build').focus();
+  };
+  $('copyJSON').onclick = async () => {
+    const ok = await copyText(text,'',$('source'));
+    if ($('copyStatus')) $('copyStatus').textContent = ok ? 'Copied JSON.' : `Press ${mac?'⌘':'Ctrl'} + C to copy the selected JSON.`;
+  };
+  if (download) $('download').onclick = () => {
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(new Blob([text],{type:'application/json'}));
+    link.download = slug + '.json';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href),10000);
+  };
+}
+function exportDialog() {
+  const files = [...model.files,...imports];
+  modal('Export workspace', `<p>Choose what to include in a versioned SQL page. Nothing is uploaded here.</p>
+    <form id="packageForm">
+      <label>Workspace title<input id="packageTitle" required maxlength="200" value="${enc(model.title)}"></label>
+      <label>Description<input id="description" maxlength="400" value="${enc(model.description)}"></label>
+      <h3>Source data</h3>
+      ${model.sample ? '<label class="check"><input id="useSample" type="checkbox" checked>Summit Supply · five synthetic tables</label>' : ''}
+      ${files.map((file,i) => `<label class="check"><input type="checkbox" name="file" value="${i}" ${file.local?'':'checked'}>${enc(file.name)} <small>${file.format.toUpperCase()} ${file.local ? '· '+measure(file.local.size)+' · local' : ''}</small></label>`).join('')}
+      <small>Readers can access every row of each selected file. Edits made with SQL, temporary tables and history stay out of the export.</small>
+      <h3>Saved queries</h3>
+      ${queries.map((query,i) => `<label class="check" title="${enc(query.sql)}"><input type="checkbox" name="query" value="${i}" checked>${enc(query.name)}</label>`).join('') || '<p>Save a query before exporting.</p>'}
+      <label>Run on open<select id="opening"></select></label>
+      <p class="error-text" role="alert" id="packageError"></p>
+      <div class="actions"><button class="outline" id="cancel" type="button">Cancel</button><button class="primary" id="build">Prepare export</button></div>
+    </form>`);
+  const form = $('packageForm'), opening = $('opening'), build = $('build');
+  let warned = false;
+  const chosen = name => Array.from(form.querySelectorAll(`input[name="${name}"]:checked`), input=>Number(input.value));
+  function choices() {
+    const prev = opening.value;
+    opening.replaceChildren(...chosen('query').map(i=>new Option(queries[i].name,i)));
+    if (chosen('query').includes(Number(prev)) && prev) opening.value = prev;
+    build.disabled = !opening.options.length;
+  }
+  choices();
+  if (queries.includes(active)) opening.value = String(queries.indexOf(active));
+  form.onchange = e => {
+    warned = false;
+    build.textContent = 'Prepare export';
+    $('packageError').textContent = '';
+    if (e.target.id === 'useSample' && !model.files.length) {
+      for (const input of form.querySelectorAll('input[name=query]')) {
+        if (model.queries.includes(queries[input.value])) input.checked = e.target.checked;
+      }
+      if (!e.target.checked && $('description').value === model.description) $('description').value = '';
+      if (e.target.checked && !$('description').value) $('description').value = model.description;
+    }
+    choices();
+  };
+  $('cancel').onclick = close;
+  form.onsubmit = async e => {
+    e.preventDefault();
+    const first = Number(opening.value);
+    const title = $('packageTitle').value.trim();
+    if (!title) return $('packageError').textContent = 'Enter a title.';
+    const data = {title, description:$('description').value.trim(), category:model.category, sample:!!$('useSample')?.checked, files:[],
+      queries:[first,...chosen('query').filter(i=>i!==first)].map(i=>queries[i])};
+    const selected = chosen('file').map(i => files[i]);
+    form.inert = true;
+    build.textContent = 'Preparing…';
+    try {
+      if (!warned) {
+        const names = selected.map(f => f.name).concat(data.sample ? sampleNames : []);
+        const omitted = await omittedSources(data.queries, names);
+        if (!form.isConnected || !$('dialog').open) return;
+        if (omitted.length) {
+          warned = true;
+          $('packageError').textContent = 'Saved SQL uses tables outside this export (' + omitted.join(', ') +
+            '). Include their source files or export anyway if readers will supply them.';
+          return;
+        }
+      }
+      for (const file of selected) data.files.push(await pack(file));
+      const bytes = new Blob([JSON.stringify(data).replaceAll('<','\\u003c')]).size;
+      if (bytes > 1024*1024) throw new Error('This content is ' + measure(bytes) + '. Page types accept up to 1 MiB. Select fewer or smaller source files.');
+      if ($('dialog').open && form.isConnected) publishInstructions(data, bytes);
+    } catch (e) {
+      if (!form.isConnected) return;
+      $('packageError').textContent = e.message;
+    } finally {
+      form.inert = false;
+      build.textContent = warned ? 'Export anyway' : 'Prepare export';
+    }
+  };
+}
+$('export').onclick = exportDialog;
+
+// Only the inert gallery card uses a cached rendering of the example. The
+// browser check compares every displayed value to the live DuckDB result.
+// Opening the example or any published version always starts a fresh worker.
+function galleryPreview() {
+  tables = Object.entries({orders:13786, order_items:27743, products:36, customers:3200, refunds:947})
+    .map(([name,count]) => ({name,count,fields:[]}));
+  renderTables();
+  const columns = ['month','orders','customers','revenue','avg_order'].map((name,i) => {
+    const type = ['Utf8','Int64','Int64','Float64','Float64'][i];
+    return {name,type,kind:kind(type)};
+  });
+  const rows = [
+    ['2025-01',559,474,110601.07,197.86], ['2025-02',745,591,145854.54,195.78],
+    ['2025-03',668,560,125840,188.38], ['2025-04',963,756,193594.25,201.03],
+    ['2025-05',858,699,164267.15,191.45], ['2025-06',1211,943,207323.07,171.2],
+    ['2025-07',1106,858,216767.65,195.99], ['2025-08',1267,985,233416.78,184.23],
+    ['2025-09',897,769,173225.47,193.12], ['2025-10',1031,863,194817.84,188.96],
+    ['2025-11',1694,1276,316865.22,187.05], ['2025-12',1466,1176,284778.15,194.26]
+  ];
+  result = {columns,rows,usd:active.usd};
+  present(active.chart);
+}
+openQuery(queries[0]);
+if (thumbnail) {
+  status('Preview','loading');
+  setBusy(true);
+  $('studio').inert = true;
+  if (model.sample && /\/gallery\/(?:preview\/)?type-sql\.html$/.test(location.pathname)) galleryPreview();
+  else {
+    $('tableCount').textContent = (model.sample ? 5 : 0) + model.files.length;
+    $('tables').innerHTML = model.files.map(f => '<small>' + enc(f.name) + '</small>').join('');
+    message('Open this workspace to run SQL',model.description);
+  }
+} else start();
+</script>
+</body>
+</html>
