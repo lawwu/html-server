@@ -11,7 +11,6 @@ import { setCategory, siteCategories, listTrash, restorePage, sharePage, shareLi
 import { LIST_LIMIT, MAX_ASSET_BYTES, VERSION } from './config.js';
 import { MAX_BUNDLE_FILES, MAX_BUNDLE_NOTE_BYTES, MAX_FILE_LIST, MAX_FILE_READ } from './bundle.js';
 import { encodePath } from './paths.js';
-import { pageMarkdown } from './markdown-form.js';
 
 const PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05']; // newest first
 const MAX_SOURCE_CHARS = 200_000; // get_page truncates past this, so one call can't flood the context
@@ -693,16 +692,14 @@ export const TOOLS = [
         const page = await api('GET', `/api/artifacts/${enc(name)}?summary=1`);
         return { ...brief(page), latest_version: page.latest_version, can_edit: page.can_edit };
       }
-      const { page, version: n, source } = await readPage(name, version);
+      const { page, version: n, source, markdown: formatted } = await readPage(name, version, { markdown });
       const info = brief(page);
       if (n !== page.latest_version) delete info.freshness;
       const versionInfo = page.versions ? page.versions.find((v) => v.n === n) : page;
       if (versionInfo?.verified_at != null) info.verified_at = iso(versionInfo.verified_at);
       if (markdown) {
-        let text = pageMarkdown(page, source, { url: `${SERVER}${page.url}` });
-        const truncated = text.length > MAX_SOURCE_CHARS;
-        if (truncated) text = text.slice(0, MAX_SOURCE_CHARS);
-        return { ...info, version: n, latest_version: page.latest_version, truncated, markdown: text };
+        const truncated = formatted.length > MAX_SOURCE_CHARS;
+        return { ...info, version: n, latest_version: page.latest_version, truncated, markdown: formatted.slice(0, MAX_SOURCE_CHARS) };
       }
       let html = source.toString('utf8');
       const truncated = html.length > MAX_SOURCE_CHARS;

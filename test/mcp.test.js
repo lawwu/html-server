@@ -728,6 +728,30 @@ test('MCP publishes a page type of its own, makes a page from it and upgrades it
   assert.match(wrong.content[0].text, /must hold the content/);
 });
 
+test('MCP still converts raw HTML when an older server ignores the Markdown format', async (t) => {
+  const page = { slug: 'legacy.html', url: '/legacy.html', latest_version: 2, title: 'Latest', updated_at: 1 };
+  t.mock.method(globalThis, 'fetch', async (url) => String(url).includes('/versions/')
+    ? new Response('<title>Earlier</title><p>Old text</p>', { headers: { 'Content-Type': 'text/plain' } })
+    : Response.json(page));
+  const result = await TOOLS.find((tool) => tool.name === 'get_page').run({ name: page.slug, version: 1, markdown: true });
+  assert.equal(result.markdown, '# Earlier\n\nOld text\n');
+});
+
+test('MCP Markdown uses the requested version after a move without recording a view', async () => {
+  const owner = store.userForToken(token).id;
+  const from = 'draft/plan.html', name = 'done/plan.html';
+  const html = '<title>First</title><p><a href="details.html">See details</a></p>';
+  await call('publish_page', { name: from, html });
+  store.movePages(owner, [{ from, to: name }]);
+  await call('publish_page', { name, html: '<title>Second</title><p>New plan</p>', base_version: 1 });
+  const result = data(await call('get_page', { name, version: 1, markdown: true }));
+  assert.equal(result.version, 1);
+  assert.equal(result.latest_version, 2);
+  assert.equal(result.markdown, `# First\n\n[See details](${url}/draft/details.html)\n`);
+  assert.equal(data(await call('get_page', { name, version: 1 })).html, html);
+  assert.equal(store.views(owner, name).views, 0);
+});
+
 test('MCP requests compact receipts and checks a name only for the older visibility fallback', async (t) => {
   const requests = transfers(t);
   const name = 'compat.html', html = '<title>Compatibility</title>';

@@ -135,7 +135,7 @@ export class Maintenance {
       spec: { ...JSON.parse(a.spec), freshness_days: a.freshness_days }, freshness: this.status(a),
       pending: p ? { id: p.id, base_version: p.base_version, summary: p.summary, submitted_at: p.submitted_at,
         checks: JSON.parse(p.checks), blocked: approvalBlock(a, p, a.freshness_days), review_url: reviewUrl(a.slug, p.id) } : null,
-      ...(includeSource ? { source: this.store.version(a).toString('utf8'),
+      ...(includeSource ? { source: this.store.readVersion(a).source.toString('utf8'),
         format: isMarkdown(a.slug) ? 'markdown' : isNotebook(a.slug) ? 'notebook' : 'html' } : {}),
     };
   }

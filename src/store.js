@@ -18,6 +18,7 @@ import { bundleMime, checkPath, fileSlice, MAX_FILE_LIST, MAX_FILE_READ, planBun
 import { ACTIVE, NONE, PURGED, TRASHED, transition } from './lifecycle.js';
 import { compareEntry, compareVersions } from './comparison.js';
 import { typeDefinition, typedContent } from './types.js';
+import { Version } from './version.js';
 import { Maintenance } from './maintenance.js';
 import {
   assetPaths, indexFolder, isMarkdown, linkCandidates, pageNameKey, noteAssets, noteLinks, noteSlug, noteTags, noteTitle, pageHref, parseFrontmatter, publishedRoot, renderMarkdown, safeDecode,
@@ -1762,11 +1763,6 @@ export class Store {
     return null;
   }
 
-  /** The server-recorded template for a particular published version. */
-  typePin(a, n) {
-    return this.one('SELECT type_artifact_id AS id, type_version AS version FROM versions WHERE artifact_id = ? AND n = ? AND type_version IS NOT NULL', a.id, n) ?? null;
-  }
-
   artifactById(id) { return this.one('SELECT * FROM artifacts WHERE id = ?', id); }
   userName(id) { return this.one('SELECT name FROM users WHERE id = ?', id)?.name ?? null; }
 
@@ -1921,8 +1917,7 @@ export class Store {
         doc = proposal.source;
         note = proposal.summary;
         base = proposal.base_version;
-        basePath = this.versionBase(a, base);
-        typePin = this.typePin(a, base);
+        ({ basePath, typePin } = this.readVersion(a, base));
       }
       if (draft && (a?.id !== draft.id || a.state !== ACTIVE || a.source || !isMarkdown(a.slug)
           || !this.one('SELECT 1 AS ok FROM live_drafts WHERE artifact_id = ? AND gen = ?', a.id, draft.gen))) {
@@ -1951,11 +1946,10 @@ export class Store {
         if (bundlePatch.dryRun) return { ...patch.summary, dry_run: true, latest_version: base };
         doc = patch.doc;
         if (!patch.writes.has('index.html')) title = a.title;
-        basePath = this.versionBase(a, base);
-        typePin = this.typePin(a, base);
+        ({ basePath, typePin } = this.readVersion(a, base));
       }
       const text = Buffer.from(doc).toString('utf8');
-      const authoredPath = basePath || (source && a?.source === source && a.path === path ? this.versionBase(a) : slug.includes('/') ? slug : path ?? a?.path ?? slug);
+      const authoredPath = basePath || (source && a?.source === source && a.path === path ? this.readVersion(a).basePath : slug.includes('/') ? slug : path ?? a?.path ?? slug);
       const meta = pageMeta(slug, text, { path: authoredPath, root: publishedRoot(authoredPath, path ?? a?.path) });
       const { title: htmlTitle, body, description, category } = meta;
       // A page of a bundle stays one through versions made any other way (an edit, a restore).
@@ -2040,7 +2034,7 @@ export class Store {
       // Tags a page declares (HTML: its category; Markdown: frontmatter tags) follow
       // the page: newly declared ones are added, ones it stopped declaring are removed.
       // Tags added by hand, which the page never declared, are left alone.
-      const before = a && pageMeta(a.slug, this.version(a, a.latest_version).toString('utf8'));
+      const before = a && pageMeta(a.slug, this.readVersion(a).source.toString('utf8'));
       const add = meta.tags.filter((t) => !before?.tags.includes(t));
       const remove = before?.tags.filter((t) => !meta.tags.includes(t)) ?? [];
       const listed = this.siteCategories().map((c) => c.name);
@@ -2058,7 +2052,7 @@ export class Store {
   #prepareBundlePatch(a, base, changes) {
     if (!Number.isSafeInteger(base) || base < 1) throw new ApiError(400, 'give the positive base_version from list_bundle_files');
     const files = this.#bundleManifest(a, base);
-    const original = this.version(a, base);
+    const original = this.readVersion(a, base).source;
     const { writes, ...summary } = planBundleChanges(files, changes, (path) => path === 'index.html' ? original :
       Buffer.from(this.one('SELECT data FROM bundle_files WHERE artifact_id = ? AND n = ? AND path = ?', a.id, base, path).data));
     if (writes.has('index.html') && (typedContent(original) || typeDefinition(original))) {
@@ -2079,10 +2073,10 @@ export class Store {
     validatePath(to);
     const [was, will] = [a.slug, to].map((s) => (s.match(PAGE_EXT_RE)?.[0] || '').toLowerCase());
     if (was !== will && !(was === '' && /^\.html?$/.test(will))) throw new ApiError(400, `a copy keeps the file extension: name it like '${a.slug.split('/').at(-1)}'`);
-    const n = a.latest_version, doc = this.version(a, n);
+    const { n, source: doc, typePin } = this.readVersion(a);
     const files = this.all('SELECT path, data FROM bundle_files WHERE artifact_id = ? AND n = ?', a.id, n);
     const bundle = files.length ? new Map(files.map((f) => [f.path, f.path === 'index.html' ? doc : Buffer.from(f.data)])) : null;
-    return this.putVersion(userId, to, doc, { note: `copied from ${a.slug} v${n}`, visibility: 'private', bundle, typePin: this.typePin(a, n), create: true });
+    return this.putVersion(userId, to, doc, { note: `copied from ${a.slug} v${n}`, visibility: 'private', bundle, typePin, create: true });
   }
 
   /** All moves are atomic, including a bulk selection. Old addresses remain reserved. */
@@ -2141,10 +2135,6 @@ export class Store {
   oldAddress(path) {
     const candidates = PAGE_EXT_RE.test(path) ? [path] : [path, `${path}.html`, `${path}.md`, `${path}.ipynb`];
     return this.one(`SELECT artifact_id FROM page_addresses WHERE path IN (${candidates.map(() => '?').join(',')})`, ...candidates);
-  }
-
-  versionBase(a, n) {
-    return this.one('SELECT base_path FROM versions WHERE artifact_id = ? AND n = ?', a.id, n ?? a.latest_version)?.base_path || a.slug;
   }
 
   /** Navigation follows published folders after a move; legacy flat syncs keep their source tree. */
@@ -2314,7 +2304,8 @@ export class Store {
   /** Make version n current again by appending a copy of it; history is never rewritten. */
   restoreVersion(userId, slug, n) {
     const a = this.editable(slug, userId);
-    return this.putVersion(userId, a.slug, this.version(a, n), { note: `restored from v${n}`, basePath: this.versionBase(a, n), restoreFilesFrom: n, typePin: this.typePin(a, n) });
+    const { source, basePath, typePin } = this.readVersion(a, n);
+    return this.putVersion(userId, a.slug, source, { note: `restored from v${n}`, basePath, restoreFilesFrom: n, typePin });
   }
 
   /**
@@ -2391,7 +2382,7 @@ export class Store {
     if (summaryOnly === 'version') {
       version ??= a.latest_version;
       if (version < 1 || version > a.latest_version) throw new ApiError(404, 'no such version');
-      if (version !== a.latest_version) details.bundled = this.hasBundle(a, version);
+      if (version !== a.latest_version) details.bundled = this.readVersion(a, version).bundled;
       const check = this.one('SELECT verified_at FROM version_verifications WHERE artifact_id = ? AND n = ?', a.id, version);
       return { ...details, version, made: this.madeFor(a, version, viewerId), ...check };
     }
@@ -2776,8 +2767,8 @@ export class Store {
     const light = (a) => ({ slug: a.slug, title: a.title, url: pageUrl(a.slug) });
     const log = rows.find((r) => r.okf === 'log'), idx = rows.find((r) => r.okf === 'index');
     if (!idx) return { index: null, log: log ? light(log) : null };
-    const text = this.version(idx, idx.latest_version).toString('utf8');
-    const path = this.versionBase(idx), root = publishedRoot(path, idx.path);
+    const { source, basePath: path } = this.readVersion(idx);
+    const text = source.toString('utf8'), root = publishedRoot(path, idx.path);
     const target = (href) => {
       if (/^https?:\/\//i.test(href)) return href;
       if (/^[a-z][a-z0-9+.-]*:|^\/\//i.test(href)) return null; // no other scheme is a link here
@@ -3116,20 +3107,14 @@ export class Store {
     return this.vocab;
   }
 
-  version(a, n) {
-    const row = this.one('SELECT html FROM versions WHERE artifact_id = ? AND n = ?', a.id, n ?? a.latest_version);
-    if (!row) throw new ApiError(404, 'no such version');
-    return Buffer.from(row.html);
-  }
+  /** Read one version of a page the caller has permission to use. */
+  readVersion(page, n) { return new Version(this, page, n); }
 
   // A sandboxed document can fetch only this version’s files. Rotating the share
   // or enabling SSO invalidates previously issued file URLs.
   bundleKey(page, n, sso) {
     return createHmac('sha256', this.visitorSecret).update(`bundle/${page.id}/${page.share_id}/${n}/${!!sso}`).digest('hex');
   }
-
-  /** The paths of the files version n keeps beside its page (index.html among them), if any. */
-  bundlePaths(page, n) { return this.all('SELECT path FROM bundle_files WHERE artifact_id = ? AND n = ? ORDER BY path', page.id, n).map((r) => r.path); }
 
   /** The index.html row is a marker. Its real bytes and hash live in versions. */
   #bundleEntry(a, n) {
@@ -3179,36 +3164,24 @@ export class Store {
       ...fileSlice({ path, mime: bundleMime(path), ...file }, Buffer.from(row.part ?? []), offset, limit, encoding) };
   }
 
-  hasBundle(page, n) {
-    return !!this.one("SELECT 1 FROM bundle_files WHERE artifact_id = ? AND n = ? AND path = 'index.html'", page.id, n);
-  }
-
-  bundleBase(page, n, sso) {
-    if (!this.hasBundle(page, n)) return null;
-    return `/_bundle/${page.id}/${n}/${this.bundleKey(page, n, sso)}/`;
-  }
-
   bundleFile(id, n, key, path, sso) {
     if (!Number.isSafeInteger(id) || !Number.isSafeInteger(n) || !/^[0-9a-f]{64}$/.test(key)) throw new ApiError(404, 'no such file');
-    const page = this.one('SELECT id, share_id FROM artifacts WHERE id = ? AND state = ?', id, ACTIVE);
+    const page = this.one('SELECT id, share_id, latest_version FROM artifacts WHERE id = ? AND state = ?', id, ACTIVE);
     if (!page || !timingSafeEqual(Buffer.from(key), Buffer.from(this.bundleKey(page, n, sso)))) throw new ApiError(404, 'no such file');
-    const file = this.one('SELECT data FROM bundle_files WHERE artifact_id = ? AND n = ? AND path = ?', id, n, path);
-    if (!file) throw new ApiError(404, 'no such file');
-    return path === 'index.html' ? this.version(page, n) : Buffer.from(file.data);
+    return this.readVersion(page, n).bundleFile(path);
   }
 
   /** Raw source; trashed pages still readable here by their owner. */
-  versionHtml(slug, n, viewerId) { return this.version(this.readable(slug, viewerId), n); }
+  versionFor(slug, n, viewerId) { return this.readVersion(this.readable(slug, viewerId), n); }
 
   /** `visit` is [ip, userAgent] to count a page view, or null not to. */
-  /** { body, slug, n, latest }: the HTML of version n (default latest), counting a view if `visit`. */
   render(slug, n, viewerId, visit) {
     const a = this.readable(slug, viewerId);
     if (a.state !== ACTIVE) throw new ApiError(404, 'no such artifact');
     n ??= a.latest_version;
-    const body = this.version(a, n);
+    const version = this.readVersion(a, n);
     this.countView(a, n, visit, 'url', viewerId);
-    return { body, slug: a.slug, n, latest: a.latest_version, page: a };
+    return { version, latest: a.latest_version, page: a };
   }
 
   /** Capability link: works for private artifacts too, never for trashed ones. */
@@ -3221,10 +3194,10 @@ export class Store {
     }
     if (!a || a.state !== ACTIVE) throw new ApiError(404, 'not found');
     n = link?.n ?? n ?? a.latest_version;
-    const body = this.version(a, n);
+    const version = this.readVersion(a, n);
     this.countView(a, n, visit, 'share', viewerId);
     if (link && visit) this.emit({ type: 'link.opened', page: a.id, version: n, link: { id: link.id, views: link.views + 1, max_views: link.max_views ?? null, note: link.note } });
-    return { body, slug: a.slug, n, latest: link?.n ?? a.latest_version, page: a, ...(link ? { via: this.#linkKey(link) } : {}) };
+    return { version, latest: link?.n ?? a.latest_version, page: a, ...(link ? { via: this.#linkKey(link) } : {}) };
   }
 
   /**
@@ -3527,12 +3500,14 @@ export class Store {
       // An unpublished update has no version or file manifest of its own.
       const { page, base_version: base, source } = this.maintenance.pending(viewerId, slug, proposal);
       if (file != null || !['text', 'source'].includes(of)) throw new ApiError(400, 'proposals support only text or source comparisons');
-      return { from: base, proposed: true, files: [], entry: compareEntry(page, of, this.version(page, base), source) };
+      return { from: base, proposed: true, files: [], entry: compareEntry(page, of, this.readVersion(page, base).source, source) };
     }
     const page = this.readable(slug, viewerId);
     if (!['text', 'source', 'files'].includes(of)) throw new ApiError(400, 'of must be text, source or files');
     if (of === 'files' && file != null) throw new ApiError(400, 'choose a file or request the file list');
-    return compareVersions(this, page, from, to, of, file);
+    to ??= page.latest_version;
+    from ??= Math.max(to - 1, 1);
+    return compareVersions(page, this.readVersion(page, from), this.readVersion(page, to), of, file);
   }
 
   // --- page data -------------------------------------------------------------------
@@ -3552,7 +3527,7 @@ export class Store {
     const reader = scope === 'shared' ? '' : viewerId != null ? `u${viewerId}` : anon != null ? `a${anon}` : null;
     const owner = viewerId != null && a.owner_id === viewerId;
     if (write && !owner) {
-      const html = this.version(a, a.latest_version).toString('utf8');
+      const html = this.readVersion(a).source.toString('utf8');
       if (!keepsData(html)) throw new ApiError(403, `'${a.slug}' doesn't keep data from its readers; its owner can write to it`);
       const mode = metaContent(html, 'html-server-data').match(/\bshared-write\s*=\s*(anyone|signed-in|owner)\b/)?.[1] ?? 'signed-in';
       if (scope === 'shared' && mode === 'owner') throw new ApiError(403, `only ${a.owner} writes this page's shared data`);

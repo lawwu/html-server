@@ -29,7 +29,7 @@ import { attachRooms, roomHub } from './rooms.js';
 import { SearchLog } from './search-log.js';
 import { vendorFile } from './vendor.js';
 import { Webhooks, webhook, webhookInfo } from './webhooks.js';
-import { wantsMarkdown, pageMarkdown, llmsTxt } from './markdown-form.js';
+import { wantsMarkdown, llmsTxt } from './markdown-form.js';
 import { buildTypePage, renderTemplate, typeDefinition, typeInfo, typeNamed, typedContent, types } from './types.js';
 
 const FILE = '(?<slug>[\\p{L}\\p{N}][\\p{L}\\p{N}\\p{M}_.-]*)'; // a page or asset name (see SLUG_RE)
@@ -216,7 +216,7 @@ export const ROUTES = [
   ['PUT', '/api/artifacts/?', 'putNoName', 'token', null],
   ['POST', `/api/artifacts/${SLUG}`, 'put', 'token', 'Upload a page or add a version with the same options as `PUT /api/artifacts/<slug>`'],
   ['GET', `/api/artifacts/${SLUG}`, 'describe', 'anyone*', 'Metadata and version history. Use `?summary=1` for metadata alone, `?summary=version&v=n` to include one version’s attribution or `?summary=history&limit=10&before=20` for recent history without moves or attribution'],
-  ['GET', `/api/artifacts/${SLUG}/versions/(?<n>\\d+)`, 'raw', 'anyone*', 'The source of version n as text: HTML, or a note\'s Markdown. `?download=1` saves it as a file under the page\'s name'],
+  ['GET', `/api/artifacts/${SLUG}/versions/(?<n>\\d+)`, 'raw', 'anyone*', 'The source of version n as text. `?format=md` reads it as Markdown without recording a view. `?download=1` saves it as a file under the page\'s name'],
   ['POST', `/api/artifacts/${SLUG}/duplicate`, 'duplicate', 'token',
     'Copy a page you can read into a new private page of your own: body `{"to": "my-copy.html"}`. The copy starts at v1 from the latest version, with its bundled files, and keeps the file extension'],
   ['GET', `/api/artifacts/${SLUG}/diff`, 'diff', 'anyone*',
@@ -368,14 +368,14 @@ function resolveType(c, name, viewerId, { version, pin, upgrade = false } = {}) 
     const source = pin.id == null ? null : c.store.artifactById(pin.id);
     if (!source) throw new ApiError(409, `this page was made with v${pin.version} of the '${name}' type, which is gone: upload the page's HTML instead`);
     if (upgrade) return resolveType(c, source.slug, viewerId);
-    const definition = typeDefinition(c.store.version(source, pin.version));
+    const definition = typeDefinition(c.store.readVersion(source, pin.version).source);
     if (!definition) throw lost();
     return { ...definition, name, version: pin.version, pin, category: definition.title };
   }
   let a;
   try { a = c.store.readable(name, viewerId); } catch (e) { if (e.status === 404) throw lost(); throw e; }
   const n = version ?? a.latest_version;
-  const d = typeDefinition(c.store.version(a, n));
+  const d = typeDefinition(c.store.readVersion(a, n).source);
   if (!d) throw a.is_type ? new ApiError(404, `v${n} of '${a.slug}' is not a page type`) : lost();
   return { ...typeSummary(a, n, d), template: d.template, category: d.title, pin: { id: a.id, version: n } };
 }
@@ -684,10 +684,10 @@ function pageAsMarkdown(c, slug, share) {
     if (old?.artifact_id === a.id && a.state === ACTIVE) return c.send(302, 'text/plain', '', { Location: asciiLocation(pageUrl(a.slug) + c.url.search), 'Cache-Control': 'no-store' });
   }
   const r = share ? c.store.renderShare(share, n, c.visit(), viewer, { password: c.req.headers['x-share-password'] }) : c.store.render(slug, n, viewer, c.visit());
-  const url = c.origin() + (share ? `/v/${encodeURIComponent(share)}` : pageUrl(r.slug));
-  c.send(200, 'text/markdown; charset=utf-8', pageMarkdown(r.page, r.body, { url }), {
+  const url = c.origin() + (share ? `/v/${encodeURIComponent(share)}` : pageUrl(r.page.slug));
+  c.send(200, 'text/markdown; charset=utf-8', r.version.markdown(c.origin()), {
     'X-Content-Type-Options': 'nosniff', Vary: 'Accept-Encoding, Accept', 'Cache-Control': 'private, no-cache',
-    'Content-Location': `${url}?format=md${n ? `&v=${n}` : ''}`, 'X-HTML-Server-Version': String(r.n),
+    'Content-Location': `${url}?format=md${n ? `&v=${n}` : ''}`, 'X-HTML-Server-Version': String(r.version.n),
   });
 }
 
@@ -1116,11 +1116,14 @@ const handlers = {
     c.json(200, c.store.describe(slug, c.viewerId(), options));
   },
   raw(c, { slug, n }) {
-    const body = c.store.versionHtml(slug, Number(n), c.viewerId());
-    if (!['1', 'true'].includes(c.query.get('download'))) return c.text(body);
+    const version = c.store.versionFor(slug, Number(n), c.viewerId());
+    if (!['1', 'true'].includes(c.query.get('download'))) {
+      if (c.query.get('format') === 'md') return c.send(200, 'text/markdown; charset=utf-8', version.markdown(c.origin()));
+      return c.text(version.source);
+    }
     // Saved under the page's own file name; the plain name for clients that read only that.
     const name = slug.split('/').at(-1);
-    c.send(200, 'text/plain; charset=utf-8', body, {
+    c.send(200, 'text/plain; charset=utf-8', version.source, {
       'Content-Disposition': `attachment; filename="${name.replace(/[^\x20-\x7e]|["\\]/g, '_')}"; filename*=UTF-8''${encodeURIComponent(name)}`,
     });
   },
@@ -1394,7 +1397,7 @@ const handlers = {
   types(c) {
     const viewer = c.viewerId();
     const own = c.store.typePages(viewer).flatMap((a) => {
-      const d = typeDefinition(c.store.version(a, a.latest_version));
+      const d = typeDefinition(c.store.readVersion(a).source);
       return d ? [typeSummary(a, a.latest_version, d)] : [];
     });
     c.json(200, [...types().map((t) => ({ ...typeInfo(t), builtin: true })), ...own]);
@@ -1410,7 +1413,7 @@ const handlers = {
     let a = null;
     try { a = c.store.exact(slug, u.id); } catch (e) { if (e.status !== 404) throw e; }
     // A page that isn't a type page is someone's work: a type isn't published over it.
-    if (a && !typeDefinition(c.store.version(a, a.latest_version))) throw new ApiError(409, `'${slug}' is a page already, not a page type; pick another name`);
+    if (a && !typeDefinition(c.store.readVersion(a).source)) throw new ApiError(409, `'${slug}' is a page already, not a page type; pick another name`);
     const res = c.store.putVersion(u.id, slug, buildTypePage(body), {
       summary: c.query.get('summary') === '1',
       note: c.query.get('note') || c.req.headers['x-note'] || '',
@@ -1421,12 +1424,13 @@ const handlers = {
   },
   content(c, { slug }) {
     const a = c.store.readable(slug, c.viewerId());
-    const n = c.int('v') ?? a.latest_version;
-    const typed = typedContent(c.store.version(a, n));
+    const version = c.store.readVersion(a, c.int('v'));
+    const { n, source } = version;
+    const typed = typedContent(source);
     if (!typed) throw new ApiError(404, `'${a.slug}' was not made from a page type; its source is at /api/artifacts/<name>/versions/${n}`);
     const info = { name: a.slug, version: n, latest_version: a.latest_version, type: typed.type, type_version: typed.type_version };
     if (c.query.get('summary') === '1') return c.json(200, info);
-    const files = c.store.bundlePaths(a, n).filter((f) => f !== 'index.html');
+    const files = version.supportingPaths();
     c.json(200, { ...info, content: typed.content, ...(files.length ? { files } : {}) });
   },
   async putContent(c, { slug }, bytes, metadata) {
@@ -1439,13 +1443,14 @@ const handlers = {
     let type;
     if (a) {
       // New content for a page keeps its type: the old versions were written for it.
-      const now = typedContent(c.store.version(a, a.latest_version));
+      const { source, typePin } = c.store.readVersion(a);
+      const now = typedContent(source);
       if (!now) throw new ApiError(409, `'${slug}' was not made from a page type; upload its HTML instead`);
       if (body.type != null && body.type !== now.type) throw new ApiError(409, `'${slug}' is a ${now.type} page; make a new page for another type`);
       // And the version of a type page it was made with, until asked to move: someone else's
       // change to a template shouldn't redraw this page, or refuse its content, unasked.
       const upgrade = body.type_version === 'latest';
-      type = resolveType(c, now.type, u.id, { pin: c.store.typePin(a, a.latest_version), upgrade, version: upgrade ? undefined : now.type_version });
+      type = resolveType(c, now.type, u.id, { pin: typePin, upgrade, version: upgrade ? undefined : now.type_version });
     } else if (typeof body.type !== 'string') throw new ApiError(400, `say which type the new page is: {"type": "${types()[0]?.name}", "content": {...}} (GET /api/types lists them)`);
     else type = resolveType(c, body.type, u.id);
     const doc = renderTemplate(type, body.content);

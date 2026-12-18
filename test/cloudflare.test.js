@@ -43,8 +43,8 @@ test('the store runs on a Durable Object-shaped database', () => {
   store.putVersion(ann.id, 'trip.html', Buffer.from('<title>Trip</title><p>Uber XL every leg, booked</p>'));
   store.putVersion(ann.id, 'Notes.md', Buffer.from('# Notes\n\nSee [[trip]].'));
   const r = store.render('trip', null, ann.id, null);
-  assert.ok(Buffer.isBuffer(r.body)); // BLOBs come back as Buffers, as from node:sqlite
-  assert.match(r.body.toString(), /booked/);
+  assert.ok(Buffer.isBuffer(r.version.source)); // BLOBs come back as Buffers, as from node:sqlite
+  assert.match(r.version.source.toString(), /booked/);
   assert.equal(r.latest, 2);
   assert.deepEqual(store.list(ann.id, { q: 'uber' }).map((p) => p.slug), ['trip.html']); // FTS5
   assert.deepEqual(store.backlinks(store.find('trip.html'), ann.id).map((b) => b.slug), ['Notes.md']);
@@ -71,7 +71,7 @@ test('a pending proposal survives reopening Worker storage and publishes through
   store = openWorkerStore(storage, env);
   assert.equal(store.maintenance.stale(owner).pages[0].pending, true);
   store.maintenance.decide(owner, name, { proposal_id, decision: 'approve' });
-  assert.equal(store.version(store.find(name)).toString(), '# Week two');
+  assert.equal(store.readVersion(store.find(name)).source.toString(), '# Week two');
   assert.equal(store.describe(name, owner).freshness.status, 'fresh');
 });
 

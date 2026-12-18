@@ -203,11 +203,13 @@ export function htmlToMarkdown(html, { base, title } = {}) {
 }
 
 /** A version of a page as Markdown, from its source. `url`: the page's address. */
-export function pageMarkdown(page, source, { url } = {}) {
+export function pageMarkdown(page, source, { url, version = page.latest_version } = {}) {
   const text = Buffer.isBuffer(source) ? source.toString('utf8') : String(source);
   if (isMarkdown(page.slug)) return text.endsWith('\n') ? text : `${text}\n`;
   if (isNotebook(page.slug)) return `${notebookMarkdown(parseNotebook(text)).trim()}\n`;
-  return htmlToMarkdown(text, { base: url, title: page.title });
+  // The page's current title can override its HTML. Earlier versions supply
+  // their own title, even when the page has since been given a different one.
+  return htmlToMarkdown(text, { base: url, title: version === page.latest_version ? page.title : undefined });
 }
 
 /** The site's index for agents (llmstxt.org): what it is, where its API and MCP are, and the pages this reader may read, each as Markdown. */

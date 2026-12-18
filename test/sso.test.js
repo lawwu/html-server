@@ -687,7 +687,7 @@ test('an SSO-protected bundle issues version file links only from an authorized 
   const owner = store.userForToken(admin).id;
   store.putVersion(owner, 'internal.html', entry, { bundle: new Map([['index.html', entry], ['data.json', Buffer.from('[42]')]]) });
   const page = store.find('internal.html');
-  const old = store.bundleBase(page, 1, false);
+  const old = store.readVersion(page, 1).bundleBase(false);
   assert.equal((await fetch(base + old + 'data.json')).status, 404);
   assert.equal((await fetch(base + '/pages/internal.html')).status, 401);
   const gated = await (await fetch(base + '/pages/internal.html', { headers: { Authorization: 'Bearer ' + admin } })).text();

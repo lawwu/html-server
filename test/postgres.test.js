@@ -221,7 +221,7 @@ test('binary content comes back byte for byte; NUL in text is refused', { skip: 
   const u = store.userForToken(store.createUser('bytes'));
   const doc = Buffer.from([0x3c, 0x70, 0x3e, 0x00, 0xff, 0xfe, 0x0a, 0x3c, 0x2f, 0x70, 0x3e]); // <p>, NUL, invalid UTF-8, </p>
   store.putVersion(u.id, 'raw.html', doc, { title: 'Raw' });
-  assert.ok(store.version(store.find('raw.html'), 1).equals(doc));
+  assert.ok(store.readVersion(store.find('raw.html'), 1).source.equals(doc));
   assert.throws(() => store.putVersion(u.id, 'nul.html', Buffer.from('<p>x</p>'), { title: 'a\0b' }), (e) => e.status === 400);
   assert.equal(store.find('nul.html'), undefined); // nothing half-written
 });

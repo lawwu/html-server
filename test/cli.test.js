@@ -116,7 +116,7 @@ test('client commands: put, ls, find, diff, restore, views, rm, whoami', async (
     assert.equal(result.code, 0, result.err);
   } finally { server.off('request', afterWrite); }
   assert.deepEqual(store.describe('first.html', userId).versions.map((v) => v.made?.prompt), ['first publisher', undefined]);
-  assert.deepEqual(store.version(store.find('first.html'), 1), readFileSync(first));
+  assert.deepEqual(store.readVersion(store.find('first.html'), 1).source, readFileSync(first));
 
   // The site's categories: an admin keeps the list; anyone puts their own page in one.
   assert.match((await cli(['categories'], env)).out, /no categories listed/);
@@ -392,7 +392,7 @@ test('backup: a checked, private snapshot, safe while the server is serving', { 
   assert.match(r.out, /^backed up 1 pages, 1 versions → .*\/backups\/artifacts-\d{4}-\d{2}-\d{2}T\d{6}\.db/);
   assert.equal(statSync(file).mode & 0o777, 0o600);
   const copy = new Store(file);
-  assert.match(copy.versionHtml('a.html', 1, null).toString(), /<p>a<\/p>/); // real, readable data
+  assert.match(copy.versionFor('a.html', 1, null).source.toString(), /<p>a<\/p>/); // real, readable data
   copy.close();
 
   const explicit = join(dir, 'elsewhere', 'snap.db');
@@ -654,7 +654,7 @@ test('folder publishing, mv, sync after moving, and explicit legacy path migrati
   r = await cli(['sync', root, '--prune'], env);
   assert.equal(r.code, 0, r.err);
   assert.equal(store.find('destination/note.md').latest_version, 2);
-  assert.equal(store.versionBase(store.find('destination/note.md')), 'source/note.md');
+  assert.equal(store.readVersion(store.find('destination/note.md')).basePath, 'source/note.md');
   assert.equal(store.all('SELECT id FROM artifacts WHERE id = ?', id).length, 1);
   const html = await (await fetch(url + '/destination/note.md')).text();
   assert.match(html, /href="\/source\/sibling.md"/);

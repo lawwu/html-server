@@ -72,7 +72,7 @@ test('only the approved revision reaches versions, search, comments, events and 
   assert.throws(() => decide(second), { status: 409 });
   await Promise.resolve();
   assert.deepEqual(events.map((e) => [e.type, e.version]), [['page.published', 2]]);
-  assert.equal(store.version(store.find(name)).toString(), update.source);
+  assert.equal(store.readVersion(store.find(name)).source.toString(), update.source);
   assert.equal(store.list(null, { q: 'hydrangea' })[0].slug, name);
   assert.deepEqual(live().versions[0], original.versions[0]);
   assert.equal(live().versions[1].note, update.summary);
@@ -196,7 +196,7 @@ test('moves, restarts, trash, restoration and purging follow the artifact, not i
   assert.throws(() => decide({ ...p, name: moved }), { status: 404 });
   store.apply(owner, moved, 'restore');
   assert.equal(decide({ ...p, name: moved }).latest_version, 2);
-  assert.equal(store.versionBase(store.find(moved), 2), name);
+  assert.equal(store.readVersion(store.find(moved), 2).basePath, name);
   propose(store.maintenance.read(owner, moved));
   store.apply(owner, moved, 'trash');
   store.apply(owner, moved, 'purge');
@@ -345,7 +345,7 @@ test('readers see freshness and approved notes, never instructions, evidence or 
   assert.equal(approved.body.latest_version, 2);
   assert.notEqual(approved.body.freshness.verified_at, 1);
   assert.match((await request(null, '/history/' + name)).body, /owner approved a maintenance proposal for v2/);
-  assert.equal(store.version(store.find(name)).toString(), update.source);
+  assert.equal(store.readVersion(store.find(name)).source.toString(), update.source);
   for (const path of urls.slice(0, -1)) {
     const r = await request(null, path);
     assert.match(r.body, /Up to date/);

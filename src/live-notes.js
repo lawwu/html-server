@@ -57,13 +57,13 @@ export function attachLiveNotes(hub, { draftMs = DRAFT_SAVE_MS, autosaveMs = AUT
     if (!isLiveNote(a)) return (room.note = null);
     const n = { doc: new Y.Doc(), revision: store.revision, latest: a.latest_version, base: a.latest_version, saved: '', gen: '', by: null, unsaved: false, draftTimer: null, idleTimer: null };
     const draft = store.liveDraft(a.id);
-    n.saved = store.version(a, a.latest_version).toString('utf8');
+    n.saved = store.readVersion(a).source.toString('utf8');
     if (draft) {
       Y.applyUpdate(n.doc, draft.state);
       Object.assign(n, { gen: draft.gen, base: draft.base_version, by: draft.updated_by, unsaved: draft.unsaved });
       if (draft.base_version !== a.latest_version) {
         // The draft started from an older version: compare with that one.
-        try { n.saved = store.version(a, draft.base_version).toString('utf8'); } catch { n.saved = ''; }
+        try { n.saved = store.readVersion(a, draft.base_version).source.toString('utf8'); } catch { n.saved = ''; }
       }
       if (!n.unsaved && (draft.base_version !== a.latest_version || text(n).toString() !== n.saved)) reseed(n, a);
     } else {
@@ -91,7 +91,7 @@ export function attachLiveNotes(hub, { draftMs = DRAFT_SAVE_MS, autosaveMs = AUT
   // must never apply to its text, including updates already on their way to us.
   function reseed(n, a, room) {
     const doc = new Y.Doc(), gen = randomBytes(9).toString('base64url'), base = a.latest_version;
-    const saved = store.version(a, base).toString('utf8');
+    const saved = store.readVersion(a, base).source.toString('utf8');
     doc.getText('source').insert(0, saved);
     store.saveLiveDraft(a.id, { state: Y.encodeStateAsUpdate(doc), previous: n.gen, gen, base, unsaved: false });
     clearTimeout(n.idleTimer); clearTimeout(n.draftTimer);

@@ -1897,10 +1897,10 @@ test('page types of your own: a type page, pages made from it pinned to its vers
   const editor = store.userForToken(bob).id;
   store.duplicate(editor, 'bob/w50.html', 'bob/copy.html');
   const copy = store.find('bob/copy.html');
-  assert.deepEqual({ ...store.typePin(copy, 1) }, { ...store.typePin(store.find('bob/w50.html'), 1) });
-  const original = store.version(copy, 1);
+  assert.deepEqual({ ...store.readVersion(copy, 1).typePin }, { ...store.readVersion(store.find('bob/w50.html'), 1).typePin });
+  const original = store.readVersion(copy, 1).source;
   store.putVersion(editor, copy.slug, original);
-  assert.equal(store.typePin(copy, 2), null);
+  assert.equal(store.readVersion(store.find(copy.slug), 2).typePin, null);
   assert.equal((await send(copy.slug, { content: { title: 'copy', items: [] } }, bob))[0], 404);
   store.restoreVersion(editor, copy.slug, 1);
   assert.equal((await send(copy.slug, { content: { title: 'restored', items: [] } }, bob))[0], 200);
@@ -2654,7 +2654,7 @@ test('move aliases and version link bases survive reopening the database', async
   try {
     const page = second.find('persist/note.md');
     assert.equal(page.slug, 'else/note.md');
-    assert.equal(second.versionBase(page), 'persist/note.md');
+    assert.equal(second.readVersion(page).basePath, 'persist/note.md');
     assert.equal(second.describe('else/note.md', null).moves.length, 1);
   } finally { second.close(); }
 });
@@ -3694,7 +3694,7 @@ test('publishing limits the metadata line separately from the exact bytes of the
   assert.equal((await put('plain.html', page + 'x'))[0], 413);
   const saved = store.find('boundary.html');
   assert.equal(saved.latest_version, 1);
-  assert.equal(store.version(saved, 1).toString(), page);
+  assert.equal(store.readVersion(saved, 1).source.toString(), page);
 });
 
 test('upgrades preserve shared boards, untouched layouts and older category choices', async () => {
@@ -4184,6 +4184,34 @@ test('markdown form: a page as Markdown when asked, by format or Accept, for tho
   assert.ok(!index.includes('md-secret'));
   const [, mine] = await req('GET', '/llms.txt', { token: owner, raw: true });
   assert.ok(String(mine).includes('md-secret.html?format=md'));
+});
+
+test('Markdown keeps the selected version’s title and authored links after a move, a new version and a restore', async () => {
+  const owner = store.userForToken(admin).id;
+  const first = 'source/quarter.html', moved = 'archive/quarter.html';
+  const html = '<title>Q1 &amp; outlook</title><p>First quarter. <a href="details.html">Details</a></p>';
+  await put('source/details.html', '<p>Breakdown</p>');
+  await put(first, html);
+  store.movePages(owner, [{ from: first, to: moved }]);
+  await put(moved, '<title>Q2</title><p>Second quarter.</p>');
+  const expected = `# Q1 & outlook\n\nFirst quarter. [Details](${base}/source/details.html)\n`;
+  const [status, md, headers] = await req('GET', '/' + moved + '?format=md&v=1');
+  assert.equal(status, 200);
+  assert.equal(md, expected);
+  assert.equal(headers.get('x-html-server-version'), '1');
+  assert.equal((await req('GET', '/' + moved + '?format=md'))[1], '# Q2\n\nSecond quarter.\n');
+  const pinned = store.createShareLink(owner, moved, { version: 1 });
+  assert.equal((await req('GET', pinned.url + '?format=md&v=2'))[1], expected);
+  const before = store.views(owner, moved).views;
+  const raw = '/api/artifacts/' + moved + '/versions/1';
+  assert.equal((await req('GET', raw + '?format=md'))[1], expected);
+  assert.equal((await req('GET', raw))[1], html);
+  assert.equal(store.views(owner, moved).views, before);
+  store.restoreVersion(owner, moved, 1);
+  assert.equal((await req('GET', '/' + moved + '?format=md'))[1], expected);
+  store.setVisibility(owner, moved, 'private');
+  assert.equal((await req('GET', raw + '?format=md'))[0], 404);
+  assert.equal((await req('GET', raw + '?format=md', { token: admin }))[1], expected);
 });
 
 test('comparison previews and changed-file reads authorize the page and pin the same immutable versions', async () => {

@@ -19,20 +19,11 @@ function fileKind(path, before, after) {
   return Math.max(before, after) > MAX_FILE_BYTES ? 'large' : 'text';
 }
 
-function manifest(store, page, from, to) {
-  // The bundle marker for index.html has empty data and hash. The real entry
-  // is in versions, even when one side predates publishing as a folder.
-  const args = [page.id, from, to];
-  const entries = store.all('SELECT n, sha256, size FROM versions WHERE artifact_id = ? AND n IN (?, ?)', ...args);
-  if (entries.length !== (from === to ? 1 : 2)) throw new ApiError(404, 'no such version');
-  const files = store.all('SELECT n, path, sha256, length(data) AS size FROM bundle_files WHERE artifact_id = ? AND n IN (?, ?)', ...args);
-  if (!files.length) return { from, to, bundled: false, files: [] };
-  const snapshot = (n) => {
-    const byPath = new Map(files.filter((f) => f.n === n).map((f) => [f.path, f]));
-    byPath.set(ENTRY, entries.find((f) => f.n === n));
-    return byPath;
-  };
-  const a = snapshot(from), b = snapshot(to);
+function manifest(before, after) {
+  const from = before.n, to = after.n;
+  const left = before.manifest(), right = after.manifest();
+  if (!left.bundled && !right.bundled) return { from, to, bundled: false, files: [] };
+  const a = left.files, b = right.files;
   const changed = [];
   for (const path of [...new Set([...a.keys(), ...b.keys()])].sort()) {
     const old = a.get(path), next = b.get(path);
@@ -66,7 +57,7 @@ function expandJson(text) {
 const split = (s) => s.split(/\r?\n/);
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
-function addFileDiffs(store, page, { from, to, files, entry }) {
+function addFileDiffs(before, after, { files, entry }) {
   let bytes = MAX_TOTAL_BYTES, lines = MAX_LINES;
   const selected = [];
   for (const file of files) {
@@ -77,16 +68,12 @@ function addFileDiffs(store, page, { from, to, files, entry }) {
     selected.push(file);
   }
   if (!selected.length) return;
-  // A request for index.html alone uses the real source and the same limits
-  // as any other selected file. In a full diff the entry is already present.
-  const rows = selected[0].path === ENTRY
-    ? [from, to].map((n) => ({ n, path: ENTRY, data: store.version(page, n) }))
-    : store.all('SELECT n, path, data FROM bundle_files WHERE artifact_id = ? AND n IN (?, ?)'
-      + ` AND path IN (${selected.map(() => '?').join(',')})`, page.id, from, to, ...selected.map((f) => f.path));
+  const paths = selected.map((f) => f.path);
+  const sides = [before.readFiles(paths), after.readFiles(paths)];
   for (const file of selected) {
     let texts;
     try {
-      texts = [from, to].map((n) => decoder.decode(rows.find((r) => r.n === n && r.path === file.path)?.data));
+      texts = sides.map((side) => decoder.decode(side.get(file.path)));
     } catch { file.kind = 'binary'; continue; }
     if (texts.some((s) => /[\x00-\x08\x0b\x0e-\x1f\x7f]/.test(s))) { file.kind = 'binary'; continue; }
     if (/\.(?:json|geojson|map|webmanifest)$/i.test(file.path)) {
@@ -119,20 +106,16 @@ export function compareEntry(page, of, before, after) {
   return [before, after].map((body) => lines(body.toString('utf8')));
 }
 
-/** The caller must resolve the page through Store.readable before comparing. */
-export function compareVersions(store, page, from, to, of, file) {
-  to ??= page.latest_version;
-  from ??= Math.max(to - 1, 1);
-  if (![from, to].every((n) => Number.isInteger(n) && n >= 1 && n <= page.latest_version)) throw new ApiError(404, 'no such version');
-  const result = manifest(store, page, from, to);
+export function compareVersions(page, before, after, of, file) {
+  const result = manifest(before, after);
   if (of === 'files') return result; // metadata only, no source or access keys
   if (file != null) {
     result.files = result.files.filter((f) => f.path === file);
     if (!result.files.length) throw new ApiError(404, 'no such changed file');
   } else {
-    result.entry = compareEntry(page, of, store.version(page, from), store.version(page, to));
+    result.entry = compareEntry(page, of, before.source, after.source);
   }
-  addFileDiffs(store, page, result);
+  addFileDiffs(before, after, result);
   return result;
 }
 

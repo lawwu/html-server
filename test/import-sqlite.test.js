@@ -53,7 +53,7 @@ function makeSource(file) {
   s.setPageData('plan.html', a, 'shared', 'agenda', ['Lisbon', 'Porto']);
   s.setPageData('plan.html', a, 'mine', 'packed', true);
   const note = s.find('notes/Café.md'), draft = new Y.Doc();
-  draft.getText('source').insert(0, s.version(note, 1).toString());
+  draft.getText('source').insert(0, s.readVersion(note, 1).source.toString());
   s.createLiveDraft(note.id, Y.encodeStateAsUpdate(draft), 'draft-gen', 1);
   draft.getText('source').insert(0, 'Unsaved edits\n');
   s.saveLiveDraft(note.id, { state: Y.encodeStateAsUpdate(draft), gen: 'draft-gen', base: 1, unsaved: true, by: b });
@@ -115,7 +115,7 @@ test('--apply keeps everything: users and tokens, ids, addresses, history, bytes
       assert.deepEqual(rows(dest, sql), rows(src, sql), sql);
     }
     assert.deepEqual(dest.liveDraft(dest.find('notes/Café.md').id), src.liveDraft(src.find('notes/Café.md').id));
-    assert.ok(dest.version(dest.find('raw.html'), 1).equals(RAW)); // byte for byte
+    assert.ok(dest.readVersion(dest.find('raw.html'), 1).source.equals(RAW)); // byte for byte
     assert.ok(Buffer.from(dest.asset('pic.png').data).equals(PNG));
     assert.ok(dest.canReadAsset(dest.asset('pic.png', { data: false }), null)); // its grant came too: a public note shows it
   } finally { src.close(); }

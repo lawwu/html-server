@@ -2209,7 +2209,7 @@ test('saving an exact recovered live copy in the classic editor retires only tha
   await page.getByRole('button', { name: 'Use this text' }).click();
   await page.locator('#save').click();
   await page.waitForURL(base + '/pages/' + slug);
-  assert.equal(store.version(store.find(slug), 2).toString(), 'Recovered');
+  assert.equal(store.readVersion(store.find(slug), 2).source.toString(), 'Recovered');
   await page.goto(base + '/docs');
   assert.deepEqual(await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('live-edit:'))
     .map((k) => JSON.parse(localStorage.getItem(k)).text)), ['Other tab']);
