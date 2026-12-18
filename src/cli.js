@@ -19,7 +19,7 @@ import { encodePath } from './paths.js';
 import { isBuiltInName } from './types.js';
 import { packTrace, traceFromFile } from './trace.js';
 import { publisher } from './publish.js';
-import { setMade, setCategory, siteCategories, listTrash, restorePage, sharePage, shareLinks, createShareLink, revokeShareLink, readPage, restoreVersion, listAssets, putAsset, deleteAsset, resolveComment, listTypes, getType, pageContent, pageData, setPageData, deletePageData, openComments } from './manage.js';
+import { setMade, setCategory, siteCategories, listTrash, restorePage, sharePage, shareLinks, createShareLink, revokeShareLink, readPage, restoreVersion, diffVersions, listAssets, putAsset, deleteAsset, resolveComment, listTypes, getType, pageContent, pageData, setPageData, deletePageData, openComments } from './manage.js';
 import { usage } from './usage.js';
 import { BACKUP_DIR, CREDENTIALS_FILE, DEFAULT_DB, DEFAULT_HOST, DEFAULT_PORT, FALLBACK_URL, HOME_DIR } from './config.js';
 
@@ -803,12 +803,16 @@ const clientCommands = {
   },
   async open([name]) { if (!name) fail('usage: open NAME'); openInBrowser(`${SERVER}/pages/${encodePath(name)}`); },
   async review([name]) { if (!name) fail('usage: review NAME'); openInBrowser(`${SERVER}/review/${encodePath(name)}`); },
-  async diff([name, from, to], opts) {
-    if (!name) fail('usage: diff NAME [FROM TO] [--source]');
-    const q = new URLSearchParams();
-    if (from && to) { q.set('from', from); q.set('to', to); }
-    if (opts.source) q.set('of', 'source');
-    const diff = await api('GET', `/api/artifacts/${enc(name)}/diff${q.size ? `?${q}` : ''}`);
+  async diff([name, from, to, ...extra], opts) {
+    if (!name || extra.length || (from != null && to == null)) fail('usage: diff NAME [FROM TO] [--source | --files | --file PATH]');
+    const diff = await diffVersions(name, { from, to, source: opts.source, files: opts.files, file: opts.file });
+    if (opts.files) {
+      if (opts.json) return printJson(diff);
+      console.log(`v${diff.from} → v${diff.to}  ${diff.visual_url}`);
+      if (!diff.files.length) return console.log(diff.bundled ? 'No files changed.' : 'No bundled files.');
+      for (const f of diff.files) console.log(`${f.status.padEnd(10)}${f.path}`);
+      return;
+    }
     if (opts.json) return printJson({ name, diff });
     process.stdout.write(diff || '(no differences)\n');
   },
@@ -924,6 +928,8 @@ export async function main(argv) {
     maintainer: { type: 'boolean', default: false },
     purge: { type: 'boolean', default: false },
     source: { type: 'boolean', default: false },
+    files: { type: 'boolean', default: false },
+    file: { type: 'string' },
     name: { type: 'string' },
     folder: { type: 'string' },
     scope: { type: 'string' },

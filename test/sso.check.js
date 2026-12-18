@@ -251,3 +251,49 @@ test('a signed-in reader opens the sandboxed whiteboard with its packaged librar
     assert.equal(await page.frameLocator('.page-frame').locator('#fallback').isVisible(), false);
   } finally { await context.close(); }
 });
+
+test('SSO visual review keeps session data outside both versions and rechecks team access on reload', async (t) => {
+  const context = await browser.newContext();
+  t.after(() => context.close());
+  const page = await context.newPage();
+  page.setDefaultTimeout(8000);
+  idp.st.next = { sub: 'compare-1', email: 'compare-reader@example.com', email_verified: true };
+  await page.goto(base + '/account');
+  const session = (await context.cookies(base)).find((c) => c.name === 'html_server_session');
+  const reader = store.sessionUser(session.value);
+  const slug = 'designs/board.html', manager = store.userForToken(author), owner = manager.id;
+  store.createTeam(manager, 'designers');
+  store.setTeamMember(manager, 'designers', manager.name);
+  store.setTeamMember(manager, 'designers', reader.name);
+  const entry = Buffer.from(`<title>Private bundle</title><p></p><script type="module" src="./app.js"></script>`);
+  for (const n of [1, 2]) {
+    const script = Buffer.from(`let status;
+      try { status = (await fetch('/api/me', {credentials: 'include'})).status; } catch { status = 'blocked'; }
+      document.querySelector('p').textContent = 'Version ${n}: ' + status;`);
+    store.putVersion(owner, slug, entry, { visibility: 'team', team: 'designers', bundle: new Map([['index.html', entry], ['app.js', script]]) });
+  }
+  store.addComment(owner, slug, 'Confidential draft', 2);
+  const { share_url } = store.describe(slug, owner);
+  await page.goto(base + '/review/' + slug + '?of=visual&from=1&to=2');
+  for (const [side, n] of [['before', 1], ['after', 2]]) {
+    const pane = page.locator('#' + side + '-pane iframe');
+    await pane.contentFrame().getByText(new RegExp(`Version ${n}: (blocked|401)`)).waitFor();
+    const html = await pane.getAttribute('srcdoc');
+    for (const secret of [share_url.slice(3), session.value, reader.name, 'data-sso-user']) assert.ok(!html.includes(secret), secret === reader.name ? 'session name' : 'credential');
+  }
+  await page.locator('#compare-files summary').click();
+  await page.frameLocator('#compare-files iframe').getByText('v1', { exact: true }).waitFor();
+  await page.getByText('Confidential draft').waitFor();
+  store.removeTeamMember(manager, 'designers', reader.name);
+  await page.getByRole('button', { name: 'Reload both previews' }).click();
+  await page.locator('#err').filter({ hasText: /no such artifact/i }).waitFor();
+  assert.equal(await page.locator('#comparison iframe').count(), 0);
+  assert.equal(await page.locator('#compare-files code').count(), 0);
+  assert.equal(await page.locator('#after-label').textContent(), '');
+  assert.equal(await page.locator('#list').textContent(), '');
+  assert.equal(await page.locator('#title').textContent(), '');
+  store.setVisibility(owner, slug, 'public');
+  await page.reload();
+  await page.frameLocator('#before-pane iframe').getByText(/Version 1: (blocked|401)/).waitFor();
+  await page.frameLocator('#after-pane iframe').getByText(/Version 2: (blocked|401)/).waitFor();
+});

@@ -7,7 +7,7 @@
 // Publication defaults, including the stricter rule for traces, live in publish.js.
 import { SERVER, api, token, withClient } from './client.js';
 import { publisher } from './publish.js';
-import { setCategory, siteCategories, listTrash, restorePage, sharePage, shareLinks, createShareLink, revokeShareLink, readPage, restoreVersion, listAssets, putAsset, deleteAsset, resolveComment, listTypes, getType, pageContent, pageData, setPageData, setPageDataMany, deletePageData, openComments } from './manage.js';
+import { setCategory, siteCategories, listTrash, restorePage, sharePage, shareLinks, createShareLink, revokeShareLink, readPage, restoreVersion, diffVersions, visualUrl, listAssets, putAsset, deleteAsset, resolveComment, listTypes, getType, pageContent, pageData, setPageData, setPageDataMany, deletePageData, openComments } from './manage.js';
 import { MAX_ASSET_BYTES, VERSION } from './config.js';
 import { pageMarkdown } from './markdown-form.js';
 
@@ -33,6 +33,7 @@ const categoryArg = { type: 'string', description: 'One of this site\'s categori
 const exactPageArg = { type: 'string', description: 'The page\'s exact name, as get_page or list_pages give it (e.g. "trip-plan.html")' };
 
 const publish = publisher('mcp', api);
+const comparisonLink = (a) => a.latest_version > 1 ? { visual_url: visualUrl(a.slug, a.latest_version - 1, a.latest_version) } : {};
 const specRevision = { type: 'string', description: 'The spec_revision returned by get_maintenance' };
 const entries = { type: 'array', minItems: 1, maxItems: 20, items: { type: 'string' } };
 const agentInstructions = 'For maintenance, use list_stale_pages, skip pending reviews, then get_maintenance. '
@@ -374,7 +375,8 @@ export const TOOLS = [
     annotations: { destructiveHint: false, idempotentHint: false },
     async run({ name, content, note = '', base_version: base, upgrade = false, made }) {
       const a = await publish.updateContent(name, content, { note, base, upgrade, made });
-      return { published: `v${a.latest_version} of ${a.slug}`, type: a.type, type_version: a.type_version, visibility: a.visibility, url: `${SERVER}${a.url}` };
+      return { published: `v${a.latest_version} of ${a.slug}`, type: a.type, type_version: a.type_version,
+        visibility: a.visibility, url: `${SERVER}${a.url}`, ...comparisonLink(a) };
     },
   },
   {
@@ -412,7 +414,7 @@ export const TOOLS = [
     annotations: { destructiveHint: false, idempotentHint: false },
     async run({ name, template, definition, note = '', public: isPublic, team, base_version: base }) {
       const a = await publish.typePage(name, { template, definition }, { note, public: isPublic, team, base });
-      return { published: `v${a.latest_version} of ${a.slug}`, type: a.slug, visibility: a.visibility, url: `${SERVER}${a.url}`,
+      return { published: `v${a.latest_version} of ${a.slug}`, type: a.slug, visibility: a.visibility, url: `${SERVER}${a.url}`, ...comparisonLink(a),
         ...(a.visibility !== 'public' ? { share_url: `${SERVER}${a.share_url}` } : {}) };
     },
   },
@@ -488,6 +490,7 @@ export const TOOLS = [
       const a = await publish.page(name, source, { note, public: isPublic, team, base: baseVersion, made, category });
       return {
         published: `v${a.latest_version} of ${a.slug}`,
+        ...comparisonLink(a),
         ...(category !== undefined ? { category: a.category } : {}),
         visibility: a.visibility,
         ...(a.team ? { team: a.team } : {}),
@@ -608,19 +611,20 @@ export const TOOLS = [
   {
     name: 'diff_versions',
     title: 'Compare versions',
-    description: 'What changed between two versions of a page, as a unified diff of the visible text (or of the HTML source). Default: previous version vs latest.',
+    description: 'Compare visible text or source and changes to bundled files between two versions. Defaults to previous vs latest. For a large site, request files_only first and then diff a single file.',
     inputSchema: {
       type: 'object',
-      properties: { name: pageArg, from: { type: 'integer' }, to: { type: 'integer' }, source: { type: 'boolean', description: 'Diff the HTML source instead of visible text' } },
+      properties: {
+        name: pageArg, from: { type: 'integer' }, to: { type: 'integer' },
+        source: { type: 'boolean', description: 'Compare the uploaded page source' },
+        files_only: { type: 'boolean', description: 'Return a visual comparison link and a summary of changed files without their contents' },
+        file: { type: 'string', description: 'Diff one changed file by its exact relative path in the published folder' },
+      },
       required: ['name'],
     },
     annotations: { readOnlyHint: true },
-    async run({ name, from, to, source = false }) {
-      const q = new URLSearchParams();
-      if (from != null) q.set('from', String(from));
-      if (to != null) q.set('to', String(to));
-      if (source) q.set('of', 'source');
-      const diff = await api('GET', `/api/artifacts/${enc(name)}/diff${q.size ? `?${q}` : ''}`);
+    async run({ name, from, to, source, files_only: files, file }) {
+      const diff = await diffVersions(name, { from, to, source, files, file });
       return diff || 'No differences.';
     },
   },

@@ -46,9 +46,13 @@
   Myers' diff, whose time grows with how much changed (a few edits to a 40,000-line page
   take milliseconds). Versions that differ almost everywhere get "too many changes to show"
   (a 422) rather than a diff that would hold up the server (`DIFF_MAX_*` in `src/config.js`).
+  For bundles, the diff also lists file changes. It compares up to 40 supporting text
+  files, 512 KiB per file per version, 1 MiB and 8,000 lines combined. Open a file
+  separately in [visual review](versions.md#compare-two-designs) or use `?file=...`
+  to give it the full comparison budget.
 - **Page views** count each time a page is opened at `/pages/<name>`, its `/<name>` alias
   or its share link (for a framed page, when the frame loads it). The API, crawlers,
-  link-preview bots, `curl` and gallery previews don't count. A visitor is a hash of a
+  link-preview bots, `curl`, gallery previews and visual comparisons don't count. A visitor is a hash of a
   server secret, the day, the IP address and the browser, so one person counts once per
   day and no IP address or browser string is stored. With `config track-people on`, a view
   made while signed in also keeps the viewer's user (see People under [The site](site.md)

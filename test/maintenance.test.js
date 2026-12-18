@@ -304,6 +304,14 @@ test('readers see freshness and approved notes, never instructions, evidence or 
     assert.match(out.cache, /no-store/);
     assert.match(JSON.stringify(out.body), /Hydrangea/);
   }
+  const sourceDiff = await request(token, diff + '&of=source&back=1');
+  assert.match(sourceDiff.body, /v1 → Proposed update/);
+  assert.doesNotMatch(sourceDiff.body, /Compare visually|vundefined/);
+  for (const extra of ['&of=visual', '&of=files', '&file=index.html']) {
+    // Only published versions can participate in interactive or bundled comparisons.
+    assert.equal((await request(token, diff + extra)).status, 400);
+    assert.equal((await request(null, diff + extra)).status, 404);
+  }
   const urls = [share, '/pages/' + name + '?bar=1', '/pages/' + name + '?frame=1', '/history/' + name, '/api/artifacts/' + name];
   for (const path of urls) {
     const r = await request(null, path);

@@ -1,6 +1,7 @@
 // Shared remote operations for the CLI and MCP. File access stays in the CLI;
 // permissions and lifecycle transitions remain owned by the server.
 import { api, ClientError, SERVER, versionNumber } from './client.js';
+import { visualPath } from './paths.js';
 const enc = encodeURIComponent;
 export async function listTrash() {
   const pages = [];
@@ -74,6 +75,20 @@ export function getType(name, { version, template = false } = {}) {
   if (version != null) q.set('v', String(versionNumber(version)));
   if (template) q.set('template', '1');
   return api('GET', `/api/types/${enc(name)}?${q}`);
+}
+export const visualUrl = (name, from, to) => SERVER + visualPath(name, from, to);
+
+export async function diffVersions(name, { from, to, source, files, file }) {
+  if (files && (source || file != null)) throw new ClientError('choose a file list or a source diff');
+  const query = new URLSearchParams();
+  if (from != null) query.set('from', versionNumber(from));
+  if (to != null) query.set('to', versionNumber(to));
+  if (files || source) query.set('of', files ? 'files' : 'source');
+  if (file != null) query.set('file', file);
+  const result = await api('GET', `/api/artifacts/${enc(name)}/diff${query.size ? '?' + query : ''}`);
+  if (!files) return result;
+  if (!Array.isArray(result.files)) throw new ClientError('this server does not support changed-file summaries');
+  return { name, ...result, visual_url: visualUrl(name, result.from, result.to) };
 }
 export const restoreVersion = (name, version) => api('POST', `/api/artifacts/${enc(name)}/versions/${versionNumber(version)}/restore`, { auth: 'required' });
 export const listAssets = () => api('GET', '/api/assets', { auth: 'required' });

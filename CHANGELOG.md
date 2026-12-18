@@ -8,6 +8,13 @@ couldn't be migrated would be a major version.
 
 ## Unreleased
 
+- **Compare visually** in History or Review opens two live versions side by side.
+  Switch between them or drag a slider to compare layouts at desktop, tablet and mobile sizes.
+  Copy a link to the selected versions, layout and viewport. The page’s permissions still apply.
+- **Changed files** lists added, modified and removed files in a published folder.
+  Review a stylesheet, script, JSON file or other text file in the browser, through
+  the API, with `html-server diff --file` or with the `diff_versions` MCP tool.
+
 ## 0.36.0 (2026-12-16)
 
 - **Stats → People** now shows how many distinct pages each person uploaded in the selected

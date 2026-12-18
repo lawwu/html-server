@@ -2,6 +2,7 @@
 // the API docs, the review shell, and the side-by-side diff. Browser behaviour lives in public/*.js; shared styles in public/style.css.
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { CLI_FROM_GITHUB, CLAIM_LINK_MINUTES, DEFAULT_TEAM_CREATION, MAX_BODY_BYTES, POPULAR_CHOICES, POPULAR_WEEKS, RECENT_KEPT, RECENT_PAGES, RELEASE_URL, REPO_URL, RESERVED_SLUGS, SEARCH_SORT, SORTS, VERSION } from './config.js';
+import { fileMessage } from './comparison.js';
 import { MAX_BUNDLE_FILES } from './bundle.js';
 import { fileBytes, fileText } from './files.js';
 import { barList, cohortChart, columnChart, heroTile, sparkline, stackedColumnChart } from './charts.js';
@@ -9,7 +10,7 @@ import { HIT, escapeHtml as esc, groupedOpcodes, markHits } from './text.js';
 import { headingId, renderMarkdown } from './markdown.js';
 import { isNote } from './notebook.js';
 import { SKILLS, SKILLS_REPO, findExamples } from './examples.js';
-import { encodePath, pageUrl } from './paths.js';
+import { encodePath, pageUrl, visualPath } from './paths.js';
 import { usage } from './usage.js';
 import { galleryHref, galleryParams } from '../public/gallery-links.js';
 import { freshnessStrip } from '../public/freshness.js';
@@ -177,6 +178,14 @@ function madePanel(a, remix) {
   return `<section class="made" id="made" aria-labelledby="made-h"><h2 id="made-h">How it was made</h2>
 <p class="meta">${made ? `v${a.latest_version}, as whoever published it said. Nothing checks it.` : origin}</p>
 ${facts}${remix ? `<p class="page-actions">${remixButton(remix)}</p>` : ''}</section>`;
+}
+
+// From an older page, compare it with today's version. From the current
+// page, compare with the previous one. Pin both ends before leaving the page.
+function compareHref(page, n) {
+  if (isStaticSite() || page.latest_version < 2) return '';
+  const from = n < page.latest_version ? n : n - 1;
+  return `href="${esc(visualPath(page.slug, from, page.latest_version))}"`;
 }
 
 const embedControl = (slug, n, title, pinned) => isStaticSite() ? '' : `<span class="embed-control"><select aria-label="Embed version"><option value="">Latest version</option><option value="${n}"${pinned ? ' selected' : ''}>Fixed at v${n}</option></select>
@@ -949,7 +958,7 @@ const previewData = (previews) => `<script id="page-previews" type="application/
  * Below it, its local graph and backlinks. ?raw=1 is the page alone.
  */
 export function htmlFramePage({ page, n, freshness, pinned = false, query, canEmbed = false, data = false, room = false, backlinks, explorer, graph, previews = {}, remix = '' }) {
-  const S = encodePath(page.slug);
+  const S = encodePath(page.slug), compare = compareHref(page, n);
   const old = n !== page.latest_version;
   const day = new Date(page.updated_at * 1000).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
   return shell(`${page.title} · HTML Server`, `${siteNav('pages', { explorer, current: page.slug })}<main id="main-content" class="center framed">
@@ -957,7 +966,7 @@ export function htmlFramePage({ page, n, freshness, pinned = false, query, canEm
 <nav class="breadcrumbs" aria-label="Breadcrumbs">${crumbs(page.slug, page.title, explorer)}</nav>
 <h1 class="article-title">${esc(page.title)}</h1>
 <p class="content-meta">${old ? '' : `${esc(day)} · `}v${n}${old ? ` of ${page.latest_version}` : ''} · ${plural(page.views ?? 0, 'view')}
-  · <a href="/history/${S}">history</a> · <a href="/review/${S}?v=${n}">comments</a>
+  · <a href="/history/${S}">history</a>${compare ? ` · <a ${compare}>compare visually</a>` : ''} · <a href="/review/${S}?v=${n}">comments</a>
   · <a href="/pages/${S}?v=${n}&amp;raw=1">full page ↗</a></p>
 <p class="page-actions"><button type="button" class="copy-source" data-src="/api/artifacts/${S}/versions/${n}">${COPY_ICON}<span>Copy HTML</span></button> ${heartButton(page.slug, page.title, page.hearts)} ${remixButton(remix)} ${canEmbed ? embedControl(page.slug, n, page.title, pinned) : ''} <a href="/review/${S}?move=1">Move…</a></p>
 </div>${page.tags.length ? `<ul class="note-tags">${page.tags.map((t) => `<li><a class="tag-link" href="/?category=${encodeURIComponent(t)}">${esc(t)}</a></li>`).join('')}</ul>` : ''}</header>
@@ -1002,7 +1011,7 @@ const BAR_ICONS = {
 export function barPage({ page, n, freshness, query = new URLSearchParams(), data = false, room = false, remix = '', made = null }) {
   const S = encodePath(page.slug);
   const old = n !== page.latest_version;
-  const v = `v=${n}&amp;`;
+  const v = `v=${n}&amp;`, compare = compareHref(page, n);
   const item = (attrs, label) => `<li role="none"><${attrs.startsWith('href') ? 'a' : 'button type="button"'} role="menuitem" ${attrs}>${label}</${attrs.startsWith('href') ? 'a' : 'button'}></li>`;
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -1020,6 +1029,7 @@ ${item(`href="/pages/${S}?${v}frame=1"`, 'Open in site')}
 ${item(`href="/pages/${S}?${v}raw=1"`, 'Page alone')}
 <li role="separator"></li>
 ${item(`href="/history/${S}"`, 'History')}
+${compare ? item(compare, 'Compare visually') : ''}
 ${item(`href="/history/${S}#made"`, 'How it was made')}
 ${remix ? `<li role="none">${remixButton(remix, 'role="menuitem" ')}</li>` : ''}
 ${item('data-act="mypin" hidden', 'Pin for me')}
@@ -1183,10 +1193,11 @@ ${freshnessStrip(a.freshness, a.slug, a.latest_version)}
 ${madePanel(a, remix)}
 <h2>Versions</h2>
 ${a.versions.length > 1 ? `<form class="compare" action="/review/${S}/changes" method="get">
-  Compare <select name="from" aria-label="From version">${opts(a.latest_version - 1)}</select>
-  with <select name="to" aria-label="To version">${opts(a.latest_version)}</select>
-  <label><input type="checkbox" name="of" value="source"> HTML source</label> <input type="hidden" name="back" value="1">
-  <button>Show changes</button></form>` : ''}
+  From <select name="from" aria-label="From version">${opts(a.latest_version - 1)}</select>
+  to <select name="to" aria-label="To version">${opts(a.latest_version)}</select>
+  <input type="hidden" name="back" value="1">
+  <button name="of" value="visual" formaction="/review/${S}">Compare visually</button>
+  <button name="of" value="text">Visible text</button><button name="of" value="source">Source</button></form>` : ''}
 <div class="scroll"><table class="versions" aria-label="Version history"><thead><tr><th>Version</th><th>Uploaded</th><th>By</th><th>Note</th><th class="num">Size</th><th>Changes</th></tr></thead>
 <tbody>${rows}</tbody></table></div>${a.moves?.length ? `<h2>Moves</h2><ul>${a.moves.map((m) => `<li>${esc(when(m.created_at))}: ${esc(m.old_path)} → ${esc(m.new_path)}</li>`).join('')}</ul>` : ''}</main>${inlined().copy}`, { scripts: isStaticSite() ? [] : ['heart.js', 'tables.js'] });
 }
@@ -1197,10 +1208,13 @@ export function reviewPage(slug) {
 <button id="move-page" hidden>Move…</button>
 <button id="share-links" hidden>Limited links…</button>
 <button id="maintain" hidden>Maintenance</button>
+<button id="visual" hidden>Compare visually</button>
 <button id="changes">Show changes</button><button id="restore" hidden>Make this version current</button>
 <a id="open" target="_blank" rel="noopener">Open page</a> <button id="hist" aria-expanded="false" aria-controls="history">History</button> <a id="jump" href="#comments">Comments</a></div>
 <div id="update-result" role="status"></div>
 <div id="update-banner"></div>
+<p id="compare-notice" role="alert" hidden></p>
+<section id="comparison" aria-label="Visual comparison" hidden></section>
 <div class="review"><div id="frame-slot"><iframe id="frame" title="Page"></iframe></div><section id="history" hidden></section><aside id="comments" aria-labelledby="ctitle">
 <section id="proposal" aria-label="Pending proposal" hidden></section>
 <h2 id="ctitle">Comments</h2><p id="who" class="meta"></p>
@@ -1215,7 +1229,7 @@ export function reviewPage(slug) {
 <textarea readonly id="feedback-text" aria-label="Feedback preview" hidden></textarea>
 <button type="button" id="copy-feedback" hidden>Copy text</button> <button type="button" id="hide-feedback">Close</button>
 <p id="feedback-status" role="status"></p></section>
-<div id="list"></div></aside></div></main>`, { scripts: ['review.js'], styles: ['maintenance.css'], bodyAttrs: `class="review-body" data-slug="${esc(slug)}"`, frame: false });
+<div id="list"></div></aside></div></main>`, { scripts: ['review.js'], styles: ['maintenance.css', 'compare.css'], bodyAttrs: `class="review-body" data-slug="${esc(slug)}"`, frame: false });
 }
 
 /**
@@ -1240,17 +1254,40 @@ export function editPage(slug) {
   { scripts: ['edit.js'], bodyAttrs: `data-slug="${esc(slug)}" class="edit-body"`, frame: false });
 }
 
-/** Side-by-side changes. Served sandboxed (it shows page content), so styles are inline. */
-/** `back`: when opened full-page from History (not framed in the review page), link back to it. */
-export function diffPage(fromN, toN, a, b, { back, proposed = false } = {}) {
-  const target = proposed ? 'Proposed update' : `v${toN}`;
+// Minified styles and scripts can put an entire app on one line. Fold long
+// unchanged runs but keep the original text available without running scripts.
+const lowSurrogate = (s, i) => s.charCodeAt(i) >= 0xdc00 && s.charCodeAt(i) <= 0xdfff;
+function lineContext(text, leading) {
+  if (text.length < 240) return esc(text);
+  let at = leading ? text.length - 80 : 80;
+  if (lowSurrogate(text, at)) at++;
+  const hidden = leading ? text.slice(0, at) : text.slice(at);
+  const fold = `<details class="fold"><summary aria-label="Show unchanged text" title="Show unchanged text">…</summary>${esc(hidden)}</details>`;
+  return leading ? fold + esc(text.slice(at)) : esc(text.slice(0, at)) + fold;
+}
+
+function changedLine(line, other) {
+  if (!other) return esc(line);
+  const length = Math.min(line.length, other.length);
+  let start = 0, end = 0;
+  while (start < length && line[start] === other[start]) start++;
+  while (end < length - start && line[line.length - end - 1] === other[other.length - end - 1]) end++;
+  if (start + end === 0) return esc(line);
+  if (start && lowSurrogate(line, start)) start--;
+  if (end && lowSurrogate(line, line.length - end)) end--;
+  const changed = line.slice(start, line.length - end);
+  return lineContext(line.slice(0, start), true) + (changed ? `<mark>${esc(changed)}</mark>` : '')
+    + lineContext(line.slice(line.length - end), false);
+}
+
+function diffTable(fromN, target, [a, b], { code, empty } = {}) {
   let groups, tooMany = null;
   try { groups = groupedOpcodes(a, b); } catch (e) {
     if (e.status !== 422) throw e;
     [groups, tooMany] = [[], e.message]; // versions too far apart: say so in place of the table
   }
-  const cell = (n, text, cls) => (n == null ? '<td class="n"></td><td class="x"></td>'
-    : `<td class="n">${n}</td><td class="${cls}">${esc(text)}</td>`);
+  const cell = (n, text, cls, other) => (n == null ? '<td class="n"></td><td class="x"></td>'
+    : `<td class="n">${n}</td><td class="${cls}">${code && cls !== 'eq' ? changedLine(text, other) : esc(text)}</td>`);
   let rows = '';
   groups.forEach((g, gi) => {
     if (gi) rows += '<tr class="gap"><td colspan="4">⋯</td></tr>';
@@ -1259,13 +1296,31 @@ export function diffPage(fromN, toN, a, b, { back, proposed = false } = {}) {
       for (let k = 0; k < len; k++) {
         const ai = i1 + k < i2 ? i1 + k : null, bj = j1 + k < j2 ? j1 + k : null;
         const cls = t === 'equal' ? 'eq' : null;
-        rows += `<tr>${cell(ai == null ? null : ai + 1, a[ai], cls || 'del')}${cell(bj == null ? null : bj + 1, b[bj], cls || 'ins')}</tr>`;
+        rows += `<tr>${cell(ai == null ? null : ai + 1, a[ai], cls || 'del', b[bj])}${cell(bj == null ? null : bj + 1, b[bj], cls || 'ins', a[ai])}</tr>`;
       }
     }
   });
-  const body = groups.length
-    ? `<table><colgroup><col class="cn"><col><col class="cn"><col></colgroup><thead><tr><th colspan="2">v${fromN}</th><th colspan="2">${target}</th></tr></thead><tbody>${rows}</tbody></table>`
-    : `<p class="same">${tooMany ? `${esc(tooMany[0].toUpperCase() + tooMany.slice(1))}.` : `No differences between v${fromN} and ${target}.`}</p>`;
+  return groups.length
+    ? `<table${code ? ' class="code"' : ''}><colgroup><col class="cn"><col><col class="cn"><col></colgroup><thead><tr><th colspan="2">v${fromN}</th><th colspan="2">${target}</th></tr></thead><tbody>${rows}</tbody></table>`
+    : `<p class="same">${tooMany ? `${esc(tooMany[0].toUpperCase() + tooMany.slice(1))}.` : empty || `No differences between v${fromN} and ${target}.`}</p>`;
+}
+
+/** Side-by-side changes. Served sandboxed, with no scripts even in the review iframe. */
+export function diffPage({ from: fromN, to: toN, proposed, entry, files }, { back, visual, source, single } = {}) {
+  const target = proposed ? 'Proposed update' : `v${toN}`;
+  const bytes = (n) => n == null ? '—' : `${n.toLocaleString('en-US')} B`;
+  const summary = files.map((file) => {
+    const heading = `<b>${file.status}</b> <code>${esc(file.path)}</code> <small>${bytes(file.before)} → ${bytes(file.after)}</small>`;
+    if (file.path === 'index.html' && entry) return `<div class="file">${heading}</div>`;
+    const empty = esc(fileMessage(file));
+    if (single) return file.lines ? diffTable(fromN, target, file.lines, { code: true, empty }) : `<p class="same">${empty}</p>`;
+    if (!file.lines && file.kind === 'text') return `<div class="file">${heading}</div>`;
+    if (!file.lines) return `<div class="file">${heading} · ${empty}</div>`;
+    return `<details${files.length <= 3 ? ' open' : ''}><summary class="file">${heading}</summary>${diffTable(fromN, target, file.lines, { code: true, empty })}</details>`;
+  }).join('');
+  const empty = files.length ? (source ? 'No changes to the entry source.' : 'No visible text changes to the entry page.') : '';
+  const body = (single ? summary : files.length || !entry ? `<section><h2>Changed files (${files.length})</h2>${summary}</section>` : '')
+    + (entry ? diffTable(fromN, target, entry, { code: source, empty }) : '');
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>v${fromN} → ${target}</title><style>
 :root{color-scheme:light dark;--bg:#fff;--fg:#161814;--mute:#60635b;--line:#dedfd9;--del:#fcecec;--ins:#ecf6dc;--deltx:#902720;--instx:#305111}
@@ -1281,8 +1336,13 @@ td.n:has(+.del)::after{content:"−";color:var(--deltx)}td.n:has(+.ins)::after{c
 td.del,td.n:has(+.del){background:var(--del)}td.del{color:var(--deltx)}
 td.ins,td.n:has(+.ins){background:var(--ins)}td.ins{color:var(--instx)}
 .gap td{text-align:center;color:var(--mute);padding:.4rem}
+section{border-bottom:1px solid var(--line)}h2,.file{margin:0;padding:.6rem .75rem;font-size:14px}
+.file{border-top:1px solid var(--line);overflow-wrap:anywhere}summary{cursor:pointer}b{text-transform:capitalize}
+small{color:var(--mute);white-space:nowrap}code,.code td:not(.n){font:13px/1.6 ui-monospace,monospace;tab-size:2}
+.fold{display:inline}.fold summary{display:inline-block;background:var(--bg);padding:0 .4rem;border:1px solid var(--line);border-radius:.25rem}
+mark{color:inherit;background:#eb575733}.ins mark{background:#28b86533}nav{display:flex;gap:1rem}
 .back{display:block;padding:.6rem .75rem;border-bottom:1px solid var(--line);color:inherit;font-size:13px}.same{padding:1.5rem;color:var(--mute)}
-</style></head><body>${back ? `<a class="back" href="${esc(back)}" target="_top">← History</a>` : ''}${body}</body></html>`;
+</style></head><body>${back ? `<nav><a class="back" href="${esc(back)}" target="_top">← History</a>${visual ? `<a class="back" href="${esc(visual)}" target="_top">Compare visually</a>` : ''}</nav>` : ''}${body}</body></html>`;
 }
 
 /**
@@ -1493,8 +1553,8 @@ An HTML file on your laptop is easy to make and hard to share: it has no address
 history, and nobody else can find it. HTML Server gives each page:
 
 - **An address** to send, public or private (a private page has a share link).
-- **Every version,** with diffs, restore, and comments on each, so a page can be reviewed
-  the way code is.
+- **Every version,** with visual comparisons, file diffs, restore and comments.
+  Open History to compare two designs side by side, toggle between them or drag a slider.
 - **Search, links and a graph** across everything: backlinks, hover previews and each
   page's local graph, so pages find each other.
 - **Many ways in:** **Upload** in the browser, the \`html-server\` command line, Claude and
