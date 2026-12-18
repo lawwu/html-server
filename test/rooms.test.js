@@ -282,3 +282,18 @@ test('the whiteboard type: its example is valid, its page joins a room, and the 
   assert.deepEqual((await a.next('data')).items[0].value.label.text, 'Hi');
   a.ws.close();
 });
+
+test('revocation closes a named session before its next data update and rejects outstanding tickets', async (t) => {
+  const owner = store.userForToken(ann).id;
+  store.putVersion(owner, 'board.html', Buffer.from(PAGE), { visibility: 'private' });
+  store.setCollaborator(owner, 'board.html', 'bob', 'viewer');
+  const active = await join('board.html', bob);
+  t.after(() => active.ws.close());
+  assert.equal(active.welcome.you.editor, false);
+  const [, pending] = await ticket('board.html', bob);
+  store.revokeCollaborator(owner, 'board.html', 'bob');
+  store.setPageData('board.html', owner, 'shared', 'after', 42);
+  assert.equal((await active.closed).code, CLOSE.lostAccess);
+  assert.equal(active.msgs.some((m) => m.t === 'data'), false);
+  assert.equal(await refused(wsUrl(pending)), 403);
+});

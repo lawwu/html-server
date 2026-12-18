@@ -172,7 +172,13 @@ const live = {
   closed(e) {
     this.synced = false;
     this.peers.clear(); carets.clear(); who(); drawCarets();
-    if (e.code === 4403 || e.code === 4404) { src.readOnly = true; problem('You can no longer edit this note: it was made private, moved or deleted.'); return; }
+    if (e.code === 4403 || e.code === 4404) {
+      // Drop the private document and any preview before checking current access.
+      if (meta?.visibility === 'private') { load(); return; }
+      setEditor(false);
+      problem('You can no longer edit this note: it was made private, moved or deleted.');
+      return;
+    }
     if (!this.opened) return;
     status();
     const wait = Math.min(30000, 500 * 2 ** this.retry++);
@@ -465,7 +471,7 @@ async function load() {
     offerLocalDraft();
     preview();
     src.focus();
-  } catch (e) { if (request.current) problem(e.status === 404 ? 'No such note, or it is private: sign in as its owner.' : e.message); }
+  } catch (e) { if (request.current) problem(e.status === 404 ? 'This note is missing or private. Sign in with an account that has access.' : e.message); }
   finally { request.finish(); }
 }
 

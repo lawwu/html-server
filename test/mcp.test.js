@@ -771,6 +771,94 @@ test('MCP requests compact receipts and checks a name only for the older visibil
   ]);
 });
 
+test('named collaborators get scoped MCP results and current per-page permissions', async () => {
+  const owner = store.userForToken(store.createUser('mcp-host')).id;
+  const name = 'team/itinerary.md', user = 'agent', page = { name };
+  const own = 'my-plan.md', invite = { name: own, user: 'mcp-host' };
+  const published = data(await call('publish_page', { name: own, markdown: '# Itinerary' }));
+  assert.equal((await call('set_collaborator', { ...invite, role: 'admin' })).isError, true);
+  assert.deepEqual(data(await call('set_collaborator', { ...invite, role: 'viewer' })), { name: invite.user, role: 'viewer' });
+  assert.deepEqual(data(await call('list_collaborators', { name: own })), [{ name: invite.user, role: 'viewer' }]);
+  assert.deepEqual(data(await call('revoke_collaborator', invite)), { revoked: invite.user });
+  assert.equal(data(await call('get_share_link', { name: own })).share_url, published.share_url);
+  store.putVersion(owner, name, Buffer.from('# Itinerary'), { visibility: 'private' });
+  store.setCollaborator(owner, name, user, 'viewer');
+  const shared = data(await call('list_pages', { scope: 'shared' }));
+  assert.deepEqual(shared.map((p) => [p.name, p.role, p.needs_review]), [[name, 'viewer', false]]);
+  const view = data(await call('get_page', page));
+  assert.equal(view.can_comment, false);
+  assert.equal(view.can_manage_collaborators, false);
+  assert.equal(view.can_edit, false);
+  for (const [tool, args] of [['list_collaborators', page], ['set_collaborator', { name, user: 'mcp-host', role: 'viewer' }],
+    ['publish_page', { name, markdown: '# New' }], ['add_comment', { name, body: 'No' }], ['mark_reviewed', { name, version: 1 }]]) {
+    assert.equal((await call(tool, args)).isError, true, tool);
+  }
+  store.setCollaborator(owner, name, user, 'commenter');
+  const pending = data(await call('search_pages', { scope: 'review', query: 'Itinerary' }));
+  assert.deepEqual(pending.results.map((p) => [p.name, p.role, p.needs_review]), [[name, 'commenter', true]]);
+  assert.equal(data(await call('mark_reviewed', { name, version: 1 })).reviewed_version, 1);
+  assert.deepEqual(data(await call('list_pages', { scope: 'review' })), []);
+  const c = data(await call('add_comment', { name, body: 'Read it' }));
+  assert.equal(data(await call('list_comments', page))[0].can_change, true);
+  store.setCollaborator(owner, name, user, 'editor');
+  const edit = data(await call('publish_page', { name, markdown: '# Itinerary v2', base_version: 1 }));
+  assert.match(edit.published, /v2/);
+  assert.ok(!('share_url' in edit));
+  assert.equal(data(await call('diff_versions', { name, files_only: true })).visual_url, url + '/review/' + name + '?of=visual&from=1&to=2');
+  assert.equal(data(await call('get_page', { name, markdown: true })).can_edit, true);
+  assert.equal((await call('rotate_share_link', page)).isError, true);
+  store.revokeCollaborator(owner, name, user);
+  assert.equal((await call('resolve_comment', { id: c.id })).isError, true);
+  assert.equal((await call('get_page', page)).isError, true);
+  assert.equal((await call('diff_versions', { name, files_only: true })).isError, true);
+  assert.deepEqual(data(await call('list_pages', { scope: 'shared' })), []);
+});
+
+test('MCP checks named access again for targeted changes, feedback and metadata reads', async () => {
+  const name = 'private/forecast.html', user = 'agent';
+  const owner = store.userForToken(store.createUser('mcp-publisher')).id;
+  const entry = Buffer.from('<title>Forecast</title><script src="app.js"></script>');
+  store.putVersion(owner, name, entry, {
+    visibility: 'private', bundle: new Map([['index.html', entry], ['app.js', Buffer.from('show(5)')]]),
+  });
+  const site = store.describe(name, owner, { summary: true });
+  const grant = (role) => store.setCollaborator(owner, name, user, role);
+  grant('commenter');
+  const comment = data(await call('add_comment', { name, body: 'Check the forecast' }));
+  const first = data(await call('list_bundle_files', { name }));
+  assert.equal(first.can_edit, false);
+  const read = { name, path: 'app.js', version: 1 };
+  assert.equal(data(await call('read_bundle_file', read)).text, 'show(5)');
+  const patch = { name, base_version: 1, changes: [{ op: 'edit', path: read.path, old_text: 'show(5)', new_text: 'show(6)' }] };
+  assert.equal((await call('apply_bundle_changes', patch)).isError, true);
+  grant('editor');
+  const manifest = data(await call('list_bundle_files', { name }));
+  assert.equal(manifest.can_edit, true);
+  patch.base_check = manifest.base_check;
+  assert.equal(data(await call('apply_bundle_changes', { ...patch, dry_run: true })).dry_run, true);
+  grant('viewer');
+  assert.equal((await call('apply_bundle_changes', patch)).isError, true);
+  const meta = data(await call('get_page', { name, metadata_only: true }));
+  assert.deepEqual([meta.role, meta.can_edit, meta.can_comment, meta.can_manage_collaborators], ['viewer', false, false, false]);
+  const feedback = data(await call('get_open_feedback', { name }));
+  assert.deepEqual([feedback.threads[0].id, feedback.threads[0].can_resolve], [comment.id, false]);
+  grant('editor');
+  const next = data(await call('apply_bundle_changes', patch));
+  assert.equal(next.version, 2);
+  assert.ok(!JSON.stringify(next).includes(site.share_url.slice(3)));
+  assert.equal(store.describe(name, owner).share_url, site.share_url);
+  const history = { name, version: 1, markdown: true };
+  const prior = data(await call('get_page', history));
+  assert.deepEqual([prior.version, prior.latest_version, prior.role, prior.can_edit], [1, 2, 'editor', true]);
+  assert.match(prior.markdown, /Forecast/);
+  assert.ok(!JSON.stringify(prior).includes(site.share_url.slice(3)));
+  store.revokeCollaborator(owner, name, user);
+  for (const [tool, args] of [['list_bundle_files', { name }], ['read_bundle_file', read], ['get_open_feedback', { name }],
+    ['get_page', { name, metadata_only: true }], ['get_page', history], ['apply_bundle_changes', { ...patch, base_version: 2 }]]) {
+    assert.equal((await call(tool, args)).isError, true, tool);
+  }
+});
+
 test('a restricted stdio client discovers a private report, reads all its source and requests human review', async (t) => {
   const name = 'metrics/weekly.html', owner = store.userForToken(token).id;
   const source = '<!--'.padEnd(199999, ' ') + '📊--><p>Week one</p>';

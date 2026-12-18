@@ -86,7 +86,7 @@ export function openPublication(root, { run, count, filename, folder, maxBytes, 
     el('.disclosure').classList.toggle('raw', raw);
     submit.textContent = raw ? 'Publish with rows' : 'Publish summary';
     el('.audience').textContent = input.private.checked
-      ? 'Only you and anyone with the share link can read this report.'
+      ? 'The owner, invited collaborators and anyone with a valid share link can read this report.'
       : 'Public. Anyone who can browse this server can read this report.';
   }
   function forgetPrior() {
@@ -153,7 +153,8 @@ export function openPublication(root, { run, count, filename, folder, maxBytes, 
           if (plan.base) {
             prior = plan;
             existing.hidden = false;
-            el('.existing span').textContent = `Add version ${plan.next_version} to ${slug} (${visibility}). Existing versions and share links will remain available.`;
+            el('.existing span').textContent = `Add version ${plan.next_version} to ${slug} (${visibility}). Existing versions and share links will remain available.`
+              + (visibility === 'private' ? ' Invited collaborators will see the new version.' : '');
             return say('Confirm the new version or choose another name.');
           }
         }

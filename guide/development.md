@@ -38,6 +38,17 @@ server and stop them afterward. `PLAYWRIGHT_EXECUTABLE_PATH` optionally selects 
 Chromium executable. Example metadata and bytes are a single process snapshot; restart a
 development server after editing the bundled gallery.
 
+The [permission matrix](collaborators.md#permission-matrix) runs through the HTTP
+server on SQLite or PostgreSQL and the Durable Object SQLite adapter. To also exercise
+the compiled Worker, set `TEST_WRANGLER` to a local Wrangler executable. Each test uses
+its own temporary project, database and admin token.
+
+```sh
+node --test test/collaborators.test.js
+TEST_DATABASE_URL="$LOCAL_TEST_DATABASE" REQUIRE_POSTGRES=1 node --test test/collaborators.test.js test/import-sqlite.test.js
+TEST_WRANGLER="$(command -v wrangler)" node --test test/collaborators.test.js
+```
+
 `test/profile.test.js` checks file parsing and calculations. `test/analysis.check.js` covers
 the browser workflow, network requests, sandbox and report contents. After updating the
 Parquet dependencies, run `node scripts/build-parquet.js` to rebuild `public/parquet-reader.js`.

@@ -137,6 +137,11 @@ note. Plans and check evidence stay out of the public page and its history.
 | Up to date | The owner approved this version and its check is still within the freshness interval. |
 | Overdue | The deadline has passed, including while the next proposal is awaiting review. |
 
+[Named collaborators](collaborators.md) see the published version and its verification
+status. Only the owner can inspect and decide a proposal in Review. A collaborator
+marking the published version reviewed leaves the proposal pending. A normal edit by
+an invited editor supersedes a pending proposal just like an upload by the owner.
+
 The server records the time the proposal arrived. Approval uses that timestamp
 so time spent in review counts toward the interval. A day is 24 hours. Once the
 checks expire the owner must reject and request a new check. Freshness is computed

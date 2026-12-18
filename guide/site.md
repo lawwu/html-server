@@ -7,12 +7,17 @@ SIL Open Font License. The licences are in `public/fonts`.
 
 ## Navigation and search
 
+The Artifacts view starts with public pages. **Shared with me** lists private pages
+shared with your account. **Needs my review** narrows that list to versions awaiting
+your feedback. You can search, filter and sort within either view. Sign in from
+your menu and see [Named collaborators](collaborators.md) for how to invite a reader.
+
 - **Top bar** links to Artifacts, Gallery, Docs and About. It includes search and
   **your menu** behind the person icon at the right. On phones, open the navigation
   menu to see the sections. The version in the footer links to the release notes.
 - **Your menu** links to **History and your pages** and **Stats**. It also has a
   light/dark switch and lets you sign in with a token or single sign-on. Once signed
-  in, you'll see your name, [Trash](managing-pages.md#restore-from-trash), **Account**
+  in, you'll see your name, **Shared with me**, **Needs my review**, [Trash](managing-pages.md#restore-from-trash), **Account**
   (with single sign-on) and **Sign out**. Sandboxed notes show just the two links and
   keep the theme switch in the top bar.
 - **Explorer** lists your folders and pages in the left sidebar. Click a folder name

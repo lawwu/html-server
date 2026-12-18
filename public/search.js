@@ -3,8 +3,10 @@
 // opens. ⌘/Ctrl+Enter, ⌘/Ctrl-click or a middle click opens the result in a new tab, an HTML
 // page on its own (?bar=1) rather than in the site's frame. Where the page can't fetch (some browsers block a sandboxed note's requests), it
 // matches titles from the explorer already on the page, and Enter searches everything.
+import { browserSignIn } from './signin.js';
 import { trapModal } from './modal.js';
 import { latestRequest } from './async-state.js';
+const auth = browserSignIn();
 let releaseFocus;
 const trigger = document.querySelector('[data-quick-search]');
 let modal, input, list, status, items = [], at = -1, timer;
@@ -28,6 +30,14 @@ const marked = (s) => {
   });
   return frag;
 };
+
+function forget() {
+  clearTimeout(timer);
+  reading.cancel(); cache.clear();
+  if (modal) { input.value = ''; show([], ''); }
+}
+auth?.subscribe(forget);
+addEventListener('pageshow', (event) => { if (event.persisted) forget(); });
 
 function open() {
   if (modal && !modal.hidden) return;
@@ -146,11 +156,16 @@ async function run() {
   const request = reading.start();
   show([], 'Searching…');
   try {
-    const r = await fetch(`/api/search?q=${encodeURIComponent(q)}&limit=12`, { signal: request.signal });
+    const path = `/api/search?q=${encodeURIComponent(q)}&limit=12`;
+    let r = await (auth?.request ?? fetch)(path, { signal: request.signal });
+    if (r.status === 401 && auth?.token) r = await fetch(path, { signal: request.signal });
     if (!r.ok) throw Object.assign(new Error(), { status: r.status, retry: Number(r.headers.get('Retry-After')) });
     const data = await r.json();
     if (!request.current) return;
-    cache.set(q, data);
+    if (!auth?.signedIn) cache.set(q, data);
+    if (auth?.token) for (const page of data.results) {
+      if (page.visibility === 'private') page.url = '/review/' + page.slug.split('/').map(encodeURIComponent).join('/');
+    }
     if (cache.size > 200) cache.delete(cache.keys().next().value);
     show(data.results || [], said(data));
   } catch (e) {

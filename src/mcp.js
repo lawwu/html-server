@@ -7,7 +7,13 @@
 // Publication defaults, including the stricter rule for traces, live in publish.js.
 import { ClientError, SERVER, api, token, withClient } from './client.js';
 import { publisher } from './publish.js';
-import { setCategory, siteCategories, listTrash, restorePage, sharePage, shareLinks, createShareLink, revokeShareLink, readPage, restoreVersion, diffVersions, visualUrl, listAssets, putAsset, deleteAsset, resolveComment, listTypes, getType, pageContent, pageData, setPageData, setPageDataMany, deletePageData, openComments } from './manage.js';
+import {
+  setCategory, siteCategories, listTrash, restorePage, sharePage, shareLinks, createShareLink, revokeShareLink, readPage,
+  restoreVersion, diffVersions, visualUrl, listAssets, putAsset, deleteAsset, resolveComment, addComment,
+  listCollaborators, setCollaborator, revokeCollaborator, markReviewed,
+  listTypes, getType, pageContent, pageData, setPageData, setPageDataMany, deletePageData, openComments,
+} from './manage.js';
+import { ROLES, SCOPES } from './permissions.js';
 import { LIST_LIMIT, MAX_ASSET_BYTES, VERSION } from './config.js';
 import { MAX_BUNDLE_FILES, MAX_BUNDLE_NOTE_BYTES, MAX_FILE_LIST, MAX_FILE_READ } from './bundle.js';
 import { encodePath } from './paths.js';
@@ -16,6 +22,8 @@ const PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05']; // newest 
 const MAX_SOURCE_CHARS = 200_000; // get_page truncates past this, so one call can't flood the context
 
 const enc = encodeURIComponent;
+const scopeArg = { type: 'string', enum: SCOPES, description: 'Filter to Shared with me (shared) or Needs my review (review). Omit for all visible pages.' };
+const userArg = { type: 'string', description: 'Existing account username' };
 const pageArg = { type: 'string', description: 'Page path, e.g. reports/trip.html (.html optional).' };
 // Tools that change a page take its exact name: a near miss is refused with the name it may have meant.
 // How a version was made: the same on every tool that publishes one.
@@ -260,7 +268,7 @@ export const TOOLS = [
   {
     name: 'list_open_comments',
     title: 'List comments waiting on you',
-    description: 'List the newest 500 open threads on pages you own, or one page you can edit, with all replies. since filters by thread creation. For bounded batches on one readable page, including new replies on older threads, use get_open_feedback.',
+    description: 'List the newest 500 open threads on pages you own, or one page you can edit or that is shared with you by name, with all replies. since filters by thread creation. For bounded batches on one readable page, including new replies on older threads, use get_open_feedback.',
     inputSchema: {
       type: 'object',
       properties: { name: exactPageArg, since: { type: 'string', description: 'Only comments made after this time, e.g. "2026-11-30" or "2026-11-30T09:00:00Z"' } },
@@ -370,7 +378,7 @@ export const TOOLS = [
     async run({ type, name, content, note = '', public: isPublic, team, made, category }) {
       const a = await publish.fromType(name, type, content, { note, public: isPublic, team, made, category });
       return { published: `v${a.latest_version} of ${a.slug}`, type: a.type, visibility: a.visibility, ...(a.team ? { team: a.team } : {}), url: `${SERVER}${a.url}`,
-        ...(a.visibility !== 'public' ? { share_url: `${SERVER}${a.share_url}` } : {}) };
+        ...(a.visibility !== 'public' && a.share_url ? { share_url: `${SERVER}${a.share_url}` } : {}) };
     },
   },
   {
@@ -396,7 +404,7 @@ export const TOOLS = [
       const { content, files } = packTrace(traceFromFile(transcript, { title }));
       const a = await publish.fromType(name, 'trace', content, { files, note, public: isPublic, team });
       return { published: `v${a.latest_version} of ${a.slug}`, events: content.events.length, files: files.length, visibility: a.visibility, url: `${SERVER}${a.url}`,
-        ...(a.visibility !== 'public' ? { share_url: `${SERVER}${a.share_url}` } : {}) };
+        ...(a.visibility !== 'public' && a.share_url ? { share_url: `${SERVER}${a.share_url}` } : {}) };
     },
   },
   {
@@ -466,7 +474,7 @@ export const TOOLS = [
     async run({ name, template, definition, note = '', public: isPublic, team, base_version: base }) {
       const a = await publish.typePage(name, { template, definition }, { note, public: isPublic, team, base });
       return { published: `v${a.latest_version} of ${a.slug}`, type: a.slug, visibility: a.visibility, url: `${SERVER}${a.url}`, ...comparisonLink(a),
-        ...(a.visibility !== 'public' ? { share_url: `${SERVER}${a.share_url}` } : {}) };
+        ...(a.visibility !== 'public' && a.share_url ? { share_url: `${SERVER}${a.share_url}` } : {}) };
     },
   },
   {
@@ -499,8 +507,43 @@ export const TOOLS = [
       if (!['public', 'team', 'private'].includes(visibility)) throw new Error('visibility must be public, team or private');
       const a = await api('POST', `/api/artifacts/${enc(name)}/visibility?to=${visibility}${team ? `&team=${enc(team)}` : ''}`, { auth: 'required' });
       return { name: a.slug, visibility: a.visibility, ...(a.team ? { team: a.team } : {}), url: `${SERVER}${a.url}`,
-        ...(a.visibility !== 'public' ? { share_url: `${SERVER}${a.share_url}` } : {}) };
+        ...(a.visibility !== 'public' && a.share_url ? { share_url: `${SERVER}${a.share_url}` } : {}) };
     },
+  },
+  {
+    name: 'list_collaborators',
+    title: 'List collaborators',
+    description: 'List the accounts with named access to your private page and their roles. Owner only.',
+    inputSchema: { type: 'object', properties: { name: exactPageArg }, required: ['name'] },
+    annotations: { readOnlyHint: true },
+    async run({ name }) { return listCollaborators(name); },
+  },
+  {
+    name: 'set_collaborator',
+    title: 'Invite or change a collaborator',
+    description: 'Invite an existing user to a private page or change their role. Viewers can read every version and comments. Commenters can also comment. Editors can also publish, restore and tag. Owner only.',
+    inputSchema: {
+      type: 'object', properties: { name: exactPageArg, user: userArg, role: { type: 'string', enum: ROLES } },
+      required: ['name', 'user', 'role'],
+    },
+    annotations: { destructiveHint: true, idempotentHint: true },
+    async run({ name, user, role }) { return setCollaborator(name, user, role); },
+  },
+  {
+    name: 'revoke_collaborator',
+    title: 'Remove a collaborator',
+    description: 'Remove one account’s access. Other roles and the independent share link keep working. Owner only.',
+    inputSchema: { type: 'object', properties: { name: exactPageArg, user: userArg }, required: ['name', 'user'] },
+    annotations: { destructiveHint: true },
+    async run({ name, user }) { return revokeCollaborator(name, user); },
+  },
+  {
+    name: 'mark_reviewed',
+    title: 'Mark a version reviewed',
+    description: 'Mark the current version reviewed for yourself. Use the version you read. Invited commenters and editors only.',
+    inputSchema: { type: 'object', properties: { name: exactPageArg, version: { type: 'integer' } }, required: ['name', 'version'] },
+    annotations: { destructiveHint: false, idempotentHint: true },
+    async run({ name, version }) { return markReviewed(name, version); },
   },
   {
     name: 'list_teams',
@@ -606,7 +649,7 @@ export const TOOLS = [
         visibility: a.visibility,
         ...(a.team ? { team: a.team } : {}),
         url: `${SERVER}${a.url}`,
-        ...(a.visibility === 'private' && a.share_url ? { share_url: `${SERVER}${a.share_url}`, note: 'Private: send the share_url to let someone else open it.' } : {}),
+        ...(a.visibility === 'private' && a.share_url ? { share_url: `${SERVER}${a.share_url}`, note: 'Use set_collaborator for individual access. Anyone with the share link can view this page within the deployment.' } : {}),
         ...(a.visibility === 'team' && a.share_url ? { share_url: `${SERVER}${a.share_url}`, note: `Only the ${a.team} team and admins can read it; send the share_url to let someone outside the team open it.` } : {}),
         review_url: `${SERVER}/review/${enc(a.slug)}`,
       };
@@ -628,6 +671,7 @@ export const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
+        scope: scopeArg,
         query: { type: 'string', description: 'Words to search for' },
         tag: { type: 'string', description: 'Only pages with this tag' },
         concept_type: { type: 'string', description: 'Only notes whose frontmatter `type` is this (Open Knowledge Format concepts), e.g. "BigQuery Table"' },
@@ -643,9 +687,9 @@ export const TOOLS = [
       required: ['query'],
     },
     annotations: { readOnlyHint: true },
-    async run({ query, tag, concept_type, folder, owner, team, match, excerpts = 0, limit = 10, offset = 0, sort }) {
+    async run({ query, tag, concept_type, folder, owner, team, scope, match, excerpts = 0, limit = 10, offset = 0, sort }) {
       const q = new URLSearchParams({ q: query, limit: String(Math.min(Math.max(limit, 1), 50)), offset: String(Math.max(offset, 0)) });
-      for (const [k, v] of Object.entries({ tag, concept_type, sort, owner, team, match })) if (v) q.set(k, v);
+      for (const [k, v] of Object.entries({ tag, concept_type, sort, owner, team, scope, match })) if (v) q.set(k, v);
       if (folder != null) q.set('folder', folder);
       if (excerpts > 0) q.set('excerpts', String(Math.min(excerpts, 5)));
       const r = await api('GET', `/api/search?${q}`);
@@ -659,6 +703,7 @@ export const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
+        scope: scopeArg,
         tag: { type: 'string', description: 'Only pages with this tag' },
         folder: { type: 'string', description: 'Only pages under this folder, including subfolders' },
         limit: { type: 'integer', description: 'Default 25, max 200' },
@@ -667,8 +712,9 @@ export const TOOLS = [
       },
     },
     annotations: { readOnlyHint: true },
-    async run({ tag, folder, limit = 25, offset, sort }) {
+    async run({ tag, folder, limit = 25, offset, sort, scope }) {
       const q = new URLSearchParams({ limit: String(Math.min(Math.max(limit, 1), 200)) });
+      if (scope) q.set('scope', scope);
       if (offset != null) q.set('offset', offset);
       if (tag) q.set('category', tag);
       if (sort) q.set('sort', sort);
@@ -690,10 +736,10 @@ export const TOOLS = [
       if (metadata_only) {
         if (version != null || markdown) throw new Error('omit version and markdown when requesting current metadata_only');
         const page = await api('GET', `/api/artifacts/${enc(name)}?summary=1`);
-        return { ...brief(page), latest_version: page.latest_version, can_edit: page.can_edit };
+        return { ...pageDetails(page), latest_version: page.latest_version };
       }
       const { page, version: n, source, markdown: formatted } = await readPage(name, version, { markdown });
-      const info = brief(page);
+      const info = pageDetails(page);
       if (n !== page.latest_version) delete info.freshness;
       const versionInfo = page.versions ? page.versions.find((v) => v.n === n) : page;
       if (versionInfo?.verified_at != null) info.verified_at = iso(versionInfo.verified_at);
@@ -704,8 +750,8 @@ export const TOOLS = [
       let html = source.toString('utf8');
       const truncated = html.length > MAX_SOURCE_CHARS;
       if (truncated) html = html.slice(0, MAX_SOURCE_CHARS);
-      const made = versionInfo?.made;
-      return { ...info, version: n, latest_version: page.latest_version, can_edit: page.can_edit, ...(made ? { made } : {}), truncated, html };
+      const made = versionInfo?.made; // how its publisher says this version was made
+      return { ...info, version: n, latest_version: page.latest_version, ...(made ? { made } : {}), truncated, html };
     },
   },
   {
@@ -763,12 +809,12 @@ export const TOOLS = [
   {
     name: 'list_comments',
     title: 'Read comments',
-    description: 'Read all comments on a page or version, oldest first, including resolved threads and replies. For outstanding work use get_open_feedback.',
+    description: 'Read all comments on a page or version, oldest first, including resolved threads and replies, with can_change for the signed-in account. For outstanding work use get_open_feedback.',
     inputSchema: { type: 'object', properties: { name: pageArg, version: { type: 'integer', description: 'Only comments on this version' } }, required: ['name'] },
     annotations: { readOnlyHint: true },
     async run({ name, version }) {
       const list = await api('GET', `/api/artifacts/${enc(name)}/comments${version != null ? `?version=${version}` : ''}`);
-      return list.map((c) => ({ id: c.id, version: c.version, reply_to: c.parent, author: c.author, at: iso(c.created_at), resolved: !!c.resolved_at, ...(c.anchor ? { quote: c.anchor.quote } : {}), body: c.body }));
+      return list.map((c) => ({ id: c.id, version: c.version, reply_to: c.parent, author: c.author, at: iso(c.created_at), can_change: c.can_change, resolved: !!c.resolved_at, ...(c.anchor ? { quote: c.anchor.quote } : {}), body: c.body }));
     },
   },
   {
@@ -784,7 +830,7 @@ export const TOOLS = [
       required: ['name', 'body'],
     },
     async run({ name, body, version, reply_to: parent, quote }) {
-      const c = await api('POST', `/api/artifacts/${enc(name)}/comments`, { body: JSON.stringify({ body, version, parent, quote }), auth: 'required', json: true });
+      const c = await addComment(name, body, version, parent, quote);
       return { id: c.id, version: c.version, posted: true };
     },
   },
@@ -856,9 +902,15 @@ function maintenanceResult({ freshness, pending, has_agent_key, ...page }) {
     ...pending, submitted_at: iso(pending.submitted_at), review_url: SERVER + pending.review_url,
   } };
 }
+function pageDetails(page) {
+  return { ...brief(page), can_edit: page.can_edit, can_comment: page.can_comment,
+    can_manage_collaborators: page.can_manage_collaborators };
+}
+
 function brief(a) {
   return {
     name: a.slug, title: a.title, url: `${SERVER}${a.url}`, owner: a.owner, tags: a.tags, version: a.latest_version,
+    role: a.role, needs_review: a.needs_review,
     ...(a.bundled ? { bundled: true } : {}), ...(a.synced ? { synced: true } : {}),
     ...(a.state === 'trashed' ? { state: a.state } : {}),
     visibility: a.visibility, ...(a.team ? { team: a.team } : {}), featured: a.pinned, updated: iso(a.updated_at),

@@ -2954,6 +2954,22 @@ test('another database connection invalidates cached visibility, titles, and voc
     assert.equal(store.list(null).length, 0);
     assert.equal(store.graph(null).nodes.length, 0);
     assert.equal(store.explorer(null).length, 0);
+
+    const reader = store.userForToken(store.createUser('reader')).id;
+    const page = store.find('cached.md');
+    assert.equal(store.access(reader).page(page).read, false);
+    writer.setCollaborator(owner, page.slug, 'reader', 'editor');
+    assert.equal(store.access(reader).page(page).edit, true);
+    assert.equal(store.graph(reader).nodes.length, 1);
+    assert.equal(store.explorer(reader).length, 1);
+    writer.setCollaborator(owner, page.slug, 'reader', 'viewer');
+    assert.equal(store.access(reader).page(page).edit, false);
+    assert.equal(store.access(reader).page(page).read, true);
+    writer.revokeCollaborator(owner, page.slug, 'reader');
+    assert.equal(store.access(reader).page(page).read, false);
+    assert.equal(store.graph(reader).nodes.length, 0);
+    assert.equal(store.explorer(reader).length, 0);
+
     writer.putVersion(owner, 'new.md', Buffer.from('# Axolotl'));
     assert.deepEqual(store.list(null, { q: 'axolotl' }).map((p) => p.slug), ['new.md']);
   } finally { writer.close(); }

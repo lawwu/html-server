@@ -95,7 +95,7 @@ export function openUpload({ files = [], analyze = false, folder = '', reserved 
     <datalist id="upload-folders"></datalist>
     <label>Version note <input name="note" placeholder="What changed? (optional)" autocomplete="off"></label>
     </div>
-    <label class="upload-private"><input type="checkbox" name="private"><span><strong>Private</strong> · Only you and people with the share link can read it.</span></label>
+    <label class="upload-private"><input type="checkbox" name="private"><span><strong>Private</strong> · The owner, invited collaborators and people with a valid share link can read it.</span></label>
     <div class="upload-team" hidden><label>Team <select name="team"><option value="">Use page or folder default</option></select></label>
       <label><input type="checkbox" name="teamOnly" disabled> Only the team and admins can read it. Its members can add versions either way.</label></div>
     <label class="move-signin">Sign-in token <input name="token" type="password" autocomplete="off"></label>

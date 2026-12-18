@@ -8,6 +8,9 @@ couldn't be migrated would be a major version.
 
 ## Unreleased
 
+- Owners can invite and independently remove viewers, commenters and editors on
+  private artifacts. **Shared with me** and **Needs my review** are available in
+  the library, CLI, MCP and API. See [Named collaborators](guide/collaborators.md).
 - [Explore a dataset](guide/pages.md#explore-a-dataset) by dropping CSV, JSON or Parquet
   files on **Artifacts**. Profiles, linked charts, quality checks and searchable
   rows run locally. Preview or download a standalone report, or publish it as a

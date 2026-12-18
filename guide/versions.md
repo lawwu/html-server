@@ -15,8 +15,9 @@ Use `html-server history NAME` and `html-server diff NAME FROM TO` in a terminal
 **Review** (`/review/<name>`) shows the page and its comments. Drag the bottom of
 the page to resize it. Use the version picker, **Show changes**, **Compare visually**,
 **History** and **Make this version current** to review iterations. Anyone can read
-a public page's comments. Sign in to post. A comment's author and the page's owner can
-resolve or delete it. Replies go one level deep. In the same browser tab, signed-in
+a public page's comments. Sign in to post. On private pages, owners and invited
+commenters and editors can post. The owner or an author who still has comment access
+can resolve or delete a thread. Replies go one level deep. In the same browser tab, signed-in
 drafts stay with the account, page, version and thread where you started them. Posting
 clears that draft. If browser storage is unavailable, drafts last until you leave the page.
 
@@ -53,6 +54,9 @@ data file to see what changed.
 **Copy link** keeps the pair, mode and viewport. For example,
 `/review/dashboard.html?of=visual&from=1&to=3&mode=slider&viewport=mobile`
 opens the mobile slider. The recipient needs access to the page’s history.
+[Named viewers, commenters and editors](collaborators.md) can compare published
+versions and individual bundle files. A share link alone provides no history access.
+**Mark reviewed** applies to the After version when that version is current.
 The previews run in separate sandboxes and each loads its own version’s bundled
 files. External content can change. Previews have no connection to the server’s
 live page data or rooms and do not count as views.
@@ -86,8 +90,8 @@ resolve each thread. Its `since` filter includes activity on older threads.
 
 **Comments waiting on you.** `html-server comments open` lists the open comments on your own
 pages, newest first, each with its replies, the version it was made on and whether the page
-has changed since (`v1 (now v3)`); `comments open NAME` does one page, which may be any you
-can edit. Over MCP that is `list_open_comments`, so an agent can work through feedback: read
+has changed since (`v1 (now v3)`). Use `comments open NAME` on one page you
+can edit or a private page [shared with you by name](collaborators.md). Over MCP that is `list_open_comments`, so an agent can work through feedback: read
 each comment, publish the fix, reply with what changed (`add_comment` with `reply_to`), then
 `resolve_comment`. Over HTTP: `GET /api/comments` (`?page=`, `?since=`).
 
@@ -96,8 +100,8 @@ of v2, noted "restored from v2".
 
 ## Open editing
 
-By default only a page's owner can upload new versions of it. To let any signed-in user
-add versions to public pages, like a wiki:
+Owners, team members on team or public pages, and editors on private pages can
+upload versions. The following command lets any signed-in user add versions to public pages.
 
 ```bash
 html-server config editing open
@@ -107,8 +111,8 @@ html-server config editing open
 
 - **Who can do what:** with editing open, anyone signed in can upload a new version of a
   **public, active** page, or restore an old one. Only the owner can trash or delete a
-  page, change its visibility, or touch a private page. To open a page to some people
-  rather than everyone, give it to a [team](teams.md): that works with editing set either way.
+  page or change its visibility. The setting leaves [teams](teams.md) and
+  [named access to private pages](collaborators.md) unchanged.
 - **Every version records who uploaded it**, shown in the history, the review page and
   `html-server history`.
 - **Nothing is ever overwritten.** A bad edit is undone by restoring the previous version.

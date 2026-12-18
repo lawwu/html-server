@@ -48,12 +48,15 @@ async function describe() {
   } catch { if (request.current) meta = null; }
   if (!request.current) return;
   request.finish();
+  $('new').hidden = auth.signedIn && !meta?.can_comment;
   discussion.context(meta, N);
   syncControls();
   const owner = !!meta?.can_move;
   show('pin', meta?.can_feature);
   show('mypin', auth.signedIn && !!meta);
   show('move', owner);
+  show('access', meta?.can_manage_collaborators);
+  show('reviewed', meta?.needs_review && N === meta.latest_version);
   show('maintenance', owner);
   $('pending-update')?.remove();
   if (owner && meta.pending_review_url && N === meta.latest_version) {
@@ -102,6 +105,12 @@ async function copyLink() {
 
 const ACTIONS = {
   share: copyLink,
+  access: async () => (await import('./collaborators.js')).manageAccess(meta.slug, api),
+  reviewed: () => writing.run(async () => {
+    await api(`/api/artifacts/${S}/reviewed`, { method: 'POST', body: JSON.stringify({ version: N }) });
+    say(`Marked v${N} reviewed`);
+    await describe();
+  }),
   links: async () => (await import('./share-links.js')).openShareLinks({ slug: meta.slug, title: meta.title, version: N, api }),
   mypin: () => writing.run(async () => {
     await api(`/api/artifacts/${S}/my-pin`, { method: meta.pinned_by_you ? 'DELETE' : 'POST' });
@@ -158,9 +167,12 @@ async function whoami() {
 async function loadComments() {
   const request = comments.start();
   try {
-    const all = await api(`/api/artifacts/${S}/comments?version=${N}`, { signal: request.signal });
+    const [all] = await Promise.all([
+      api(`/api/artifacts/${S}/comments?version=${N}`, { signal: request.signal }),
+      permissions,
+    ]);
     if (!request.current) return;
-    const { total, open, html } = commentList(all, auth.signedIn);
+    const { total, open, html } = commentList(all, meta?.can_comment);
     panelBtn.querySelector('span').textContent = open ? `Comments (${open})` : 'Comments';
     $('ctitle').textContent = `Comments on v${N}${total ? ` (${total}${open < total ? `, ${open} open` : ''})` : ''}`;
     $('list').innerHTML = total ? html : '<p class="meta">No comments on this version yet.</p>';
@@ -173,7 +185,12 @@ async function loadComments() {
 async function act(fn, id) {
   const current = meta;
   await writing.run(async () => {
-    try { await fn(); if (current === meta) await loadComments(); }
+    try {
+      await fn();
+      if (current !== meta) return;
+      if (meta?.visibility === 'private') permissions = describe();
+      await loadComments();
+    }
     catch (e) { if (current === meta) discussion.error(e.message, id); }
   });
 }
@@ -203,18 +220,19 @@ $('save').onclick = () => { auth.save($('tok').value); $('tok').value = ''; };
 // An earlier account's content and controls must disappear before another read.
 auth.subscribe(() => {
   meta = null;
-  show('pin', false);
+  for (const dialog of document.querySelectorAll('dialog.access, dialog.link-dialog')) dialog.close();
+  for (const action of ['pin', 'links', 'access', 'reviewed', 'move', 'trash']) show(action, false);
   discussion.context(null);
   comments.cancel();
   $('list').replaceChildren();
   $('err').textContent = '';
   syncControls();
-  describe();
+  permissions = describe();
   if (!panel.hidden) whoami();
   loadComments();
 });
 syncControls();
-describe();
+let permissions = describe();
 let reopen = false;
 try { reopen = sessionStorage.getItem('page-comments') === 'open'; } catch { /* closed */ }
 if (reopen || location.hash === '#comments') openPanel(true); else loadComments();

@@ -36,14 +36,15 @@ admin (`team delete docs`).
 | --- | --- | --- |
 | `public` | Everyone | The owner, the page's team if it has one, and any signed-in user under [open editing](versions.md#open-editing) |
 | `team` | The owner, the team's members, and admins | The owner and the team's members |
-| `private` | The owner | The owner |
+| `private` | The owner and [named collaborators](collaborators.md) | The owner and invited editors |
 
 - **The owner keeps control.** Only the owner trashes, deletes or moves a page, changes
   its visibility or its team, and rotates its share link. A page can only be given to a
   team its owner is in.
 - **Admins read every team's pages**, since they could add themselves to any team
   anyway. Reading is all: they don't edit a page unless they own it or are in its team.
-  Private pages stay their owners' alone.
+  On private pages admins and team members need their own invitation. The invitation
+  only applies while the page is active and private.
 - **A team's own pages stay out of sight** of everyone else: lists, search, the explorer,
   the graph, backlinks, tags and stats leave them out, and their address answers 404.
 - **In a browser,** a tab sends no token, so members open a `team` page by its share

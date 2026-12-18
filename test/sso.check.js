@@ -253,6 +253,57 @@ test('a signed-in reader opens the sandboxed whiteboard with its packaged librar
   } finally { await context.close(); }
 });
 
+test('SSO: an owner invites an existing account, the recipient reviews the latest version and loses only named access', async (t) => {
+  async function signIn(name) {
+    const context = await browser.newContext();
+    t.after(() => context.close());
+    const page = await context.newPage();
+    page.setDefaultTimeout(8000);
+    idp.st.next = { sub: name, email: name + '@example.com', email_verified: true };
+    await page.goto(base + '/account');
+    const session = (await context.cookies(base)).find((c) => c.name === 'html_server_session');
+    return { page, user: store.sessionUser(session.value) };
+  }
+  const { page: writer, user: owner } = await signIn('invite-author');
+  const { page: reader, user: reviewer } = await signIn('invite-reader');
+  const slug = 'reports/changes.md';
+  store.putVersion(owner.id, slug, Buffer.from('# Project timeline'), { visibility: 'private' });
+  const { share_url } = store.describe(slug, owner.id, { summary: true });
+  await writer.goto(base + '/review/' + slug);
+  await writer.getByRole('button', { name: 'Manage access' }).click();
+  const dialog = writer.getByRole('dialog', { name: 'Manage access' });
+  await dialog.getByLabel('Username').fill(reviewer.name);
+  await dialog.getByRole('combobox', { name: 'Role', exact: true }).selectOption('commenter');
+  await dialog.getByRole('button', { name: 'Invite' }).click();
+  await dialog.getByLabel('Role for ' + reviewer.name).waitFor();
+  await reader.goto(base + '/?scope=shared');
+  const card = reader.locator('.card[data-role=commenter]');
+  await card.frameLocator('iframe').getByText('Project timeline').waitFor();
+  await reader.getByRole('link', { name: 'Needs my review' }).click();
+  await card.getByRole('link', { name: /review/i }).click();
+  await reader.locator('#mark-reviewed').waitFor();
+  assert.equal(await reader.locator('#manage-access').isVisible(), false);
+  assert.equal(await reader.locator('#signin').isVisible(), false);
+  assert.equal(await reader.evaluate(() => localStorage.getItem('artifact_token')), null);
+  await reader.locator('#body').fill('The dates look good.');
+  await reader.locator('#new button:not([type])').click();
+  await reader.getByText('The dates look good.').waitFor();
+  await reader.goto(base + '/?scope=review');
+  await reader.getByText('No pages need your review.').waitFor();
+  store.putVersion(owner.id, slug, Buffer.from('# New timeline'));
+  await reader.reload();
+  await card.getByRole('link', { name: 'New timeline', exact: true }).click();
+  await reader.getByRole('heading', { name: 'New timeline' }).waitFor();
+  assert.equal(await reader.locator('a[href*="move=1"]').count(), 0);
+  await dialog.getByRole('button', { name: 'Remove ' + reviewer.name }).click();
+  await dialog.getByText('Removed ' + reviewer.name + '.').waitFor();
+  assert.equal((await reader.reload()).status(), 404);
+  await reader.goto(base + '/?scope=shared');
+  await reader.getByText('No private pages have been shared with you yet.').waitFor();
+  assert.equal((await reader.goto(base + share_url)).status(), 200);
+  await reader.getByRole('heading', { name: 'New timeline' }).waitFor();
+});
+
 test('SSO visual review keeps session data outside both versions and rechecks team access on reload', async (t) => {
   const context = await browser.newContext();
   t.after(() => context.close());

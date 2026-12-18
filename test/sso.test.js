@@ -697,3 +697,47 @@ test('an SSO-protected bundle issues version file links only from an authorized 
   store.rotateShare(owner, 'internal.html');
   assert.equal((await fetch(base + prefix + 'data.json')).status, 404);
 });
+
+test('SSO named grants follow the account through email changes and never authorize an embedded script', async () => {
+  store.setUsernames('email');
+  const login = async (sub, email) => {
+    const { session } = await signIn({ sub, email, email_verified: true });
+    return { ...OWN, cookie: session, Origin: base };
+  };
+  const owner = await login('owner', 'owner@example.com');
+  const email = 'reader+test@example.com';
+  const viewer = await login('reader', email);
+  const slug = 'drafts/internal.html', api = '/api/artifacts/' + slug, roster = api + '/collaborators';
+  const ownerId = store.one('SELECT id FROM users WHERE name = ?', 'owner@example.com').id;
+  store.putAsset(ownerId, 'data.svg', Buffer.from('graphic'));
+  const entry = Buffer.from('<title>Signed report</title><img src="/assets/data.svg">');
+  store.putVersion(ownerId, slug, entry, { visibility: 'private',
+    bundle: new Map([['index.html', entry], ['chart.json', Buffer.from('[2]')]]) });
+  const { share_url } = store.describe(slug, ownerId, { summary: true });
+  const invite = JSON.stringify({ name: email, role: 'commenter' });
+  assert.equal((await send('PUT', base + roster, { ...owner, Origin: 'null' }, invite)).status, 401);
+  assert.equal((await send('PUT', base + roster, owner, invite)).status, 200);
+  const gallery = await get('/?scope=review', viewer);
+  assert.equal(gallery.headers.get('cache-control'), 'private, no-store');
+  assert.match(await gallery.text(), /class="card[^"]*" data-slug="drafts\/internal.html"/);
+  const page = await get('/' + slug + '?embed=1', viewer);
+  const html = await page.text();
+  const image = html.match(/src="(\/assets\/data.svg\?from=[^"]+)"/)[1];
+  const bundle = html.match(/<base href="([^"]+\/)index.html"/)[1] + 'chart.json';
+  for (const secret of [email, viewer.cookie, share_url.slice(3)]) assert.ok(!html.includes(secret));
+  for (const url of [api, '/api/artifacts?scope=shared', '/' + slug, '/assets/data.svg', share_url]) {
+    assert.equal((await get(url, { ...viewer, Origin: 'null' })).status, 401, url);
+  }
+  assert.equal(await (await get(image)).text(), 'graphic');
+  assert.equal(await (await get(bundle)).text(), '[2]');
+  assert.equal((await send('POST', base + api + '/comments', viewer, '{"body":"Checked"}')).status, 201);
+  assert.deepEqual(await (await get('/api/artifacts?scope=review', viewer)).json(), []);
+  const changed = 'new+reader@example.com';
+  const same = await login('reader', changed), different = await login('different', email);
+  assert.equal((await (await get(api, same)).json()).role, 'commenter');
+  assert.equal((await get(api, different)).status, 404);
+  assert.deepEqual(await (await get(roster, owner)).json(), [{ name: changed, role: 'commenter' }]);
+  assert.equal((await send('DELETE', base + roster + '?name=' + encodeURIComponent(changed), owner)).status, 200);
+  for (const url of [api, image, bundle]) assert.equal((await get(url, same)).status, 404, url);
+  assert.equal((await get(share_url, same)).status, 200); // SSO gate and share link are still independent
+});

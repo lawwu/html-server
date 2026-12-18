@@ -32,6 +32,8 @@ function makeSource(file) {
   s.maintenance.decide(a, 'plan.html', { proposal_id, decision: 'approve' });
   s.putVersion(b, 'notes/Café.md', Buffer.from('---\ntags: [food]\naliases: [Coffee notes]\n---\n# Café\n\nSee [[plan]] and ![[pic.png]].\n'));
   s.putVersion(b, 'secret.html', Buffer.from('<p>private</p>'), { visibility: 'private' });
+  s.setCollaborator(b, 'secret.html', 'admin', 'commenter');
+  s.markReviewed(a, 'secret.html', 1);
   s.putVersion(a, 'raw.html', RAW, { title: 'Raw bytes' });
   const entry = Buffer.from('<p>moved</p>');
   s.putVersion(a, 'old-name.html', entry, { bundle: new Map([['index.html', entry], ['image.png', PNG]]) });
@@ -89,7 +91,7 @@ test('a preview checks both sides and imports nothing', { skip: live }, () => {
   const before = fileSha(source);
   const r = importSqlite(source, dest);
   assert.deepEqual([r.applied, r.problems], [false, []]);
-  assert.match(r.report[0], /^source: users 2, teams 1, team_members 2, folder_teams 1, artifacts 5, page_addresses 1, moves 1, versions 6, maintenance 1, maintenance_proposals 1, version_verifications 1, bundle_files 2, views 1, api_calls 1, api_calls_daily 1, api_calls_user_daily 1, search_queries_daily 1, comments 2, live_drafts 1, recent_views 0, user_pins 0, hearts 0, share_links 0, version_made 0, page_data 2, tags 1, aliases 1, assets 1, asset_grants 1, meta 6$/);
+  assert.match(r.report[0], /^source: users 2, teams 1, team_members 2, folder_teams 1, artifacts 5, collaborators 1, page_addresses 1, moves 1, versions 6, maintenance 1, maintenance_proposals 1, version_verifications 1, bundle_files 2, views 1, api_calls 1, api_calls_daily 1, api_calls_user_daily 1, search_queries_daily 1, comments 2, live_drafts 1, recent_views 0, user_pins 0, hearts 0, share_links 0, version_made 0, page_data 2, tags 1, aliases 1, assets 1, asset_grants 1, meta 6$/);
   assert.deepEqual(destinationState(dest), { content: {}, settings: [], telemetry: {} });
   assert.equal(fileSha(source), before); // the source is only ever read
 });
@@ -136,6 +138,11 @@ test('--apply keeps everything: users and tokens, ids, addresses, history, bytes
   assert.deepEqual(dest.backlinks(dest.find('plan.html'), null).map((p) => p.slug), ['notes/Café.md']); // links rebuilt
   assert.deepEqual(dest.list(null, { q: 'porto' }).map((p) => p.slug), ['plan.html']); // search rebuilt
   assert.equal(dest.list(bob.id, { q: 'private' }).length, 1); // still bob's private page
+  const invited = dest.userForToken(tokens.admin).id;
+  assert.equal(dest.describe('secret.html', invited).role, 'commenter');
+  assert.equal(dest.describe('secret.html', invited).can_edit, false);
+  assert.equal(dest.list(invited, { scope: 'shared' }).length, 1);
+  assert.equal(dest.list(invited, { scope: 'review' }).length, 0);
   assert.equal(dest.list(null, { q: 'private' }).length, 0);
   assert.equal(dest.stats(null).totals.views, 1);
   assert.equal(dest.usage({ days: null }).totals.calls, 2); // a detailed call and a day's total

@@ -9,7 +9,7 @@ import WebSocket from 'ws';
 import * as Y from 'yjs';
 import { editFrame } from '../public/note-protocol.js';
 import { SYNC1, SYNC2, UPDATE, attachLiveNotes } from '../src/live-notes.js';
-import { roomHub } from '../src/rooms.js';
+import { CLOSE, roomHub } from '../src/rooms.js';
 import { makeServer } from '../src/server.js';
 import { testDatabase } from './fixture.js';
 
@@ -272,4 +272,26 @@ test('only Markdown notes take edits; a synced note and an HTML page refuse them
   await req('PUT', '/api/artifacts/synced.md?source=notes', { token: ann, body: 'from a folder' });
   const s = await open('synced.md', ann).catch((e) => e);
   assert.match(String(s.message), /timed out waiting for the note/);
+});
+
+test('a connected named editor loses write access on downgrade and read access on revocation', async () => {
+  const owner = store.userForToken(ann).id;
+  store.putVersion(owner, 'brief.md', Buffer.from('hello'), { visibility: 'private' });
+  store.setCollaborator(owner, 'brief.md', 'bob', 'editor');
+  const a = await open('brief.md', ann), b = await open('brief.md', bob);
+  assert.equal(b.state.editor, true);
+  typeAt(b, 5, ' world');
+  await until(() => a.text() === 'hello world', 'a shared edit');
+  store.setCollaborator(owner, 'brief.md', 'bob', 'commenter');
+  b.ws.send(JSON.stringify({ t: 'save' }));
+  await until(() => b.msgs.some((m) => m.t === 'error' && /only editors/.test(m.error)), 'refusal after downgrade');
+  await until(() => !b.state.editor, 'a read-only editor');
+  assert.equal(latest('brief.md'), 1);
+  const closed = new Promise((resolve) => b.ws.on('close', resolve));
+  store.revokeCollaborator(owner, 'brief.md', 'bob');
+  assert.equal(await closed, CLOSE.lostAccess);
+  assert.equal((await req('POST', '/api/artifacts/brief.md/room-ticket', { token: bob }))[0], 404);
+  a.ws.send(JSON.stringify({ t: 'save' }));
+  await until(() => latest('brief.md') === 2, 'the owner saving the draft');
+  assert.equal(await versionText('brief.md', 2), 'hello world');
 });

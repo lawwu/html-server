@@ -74,9 +74,9 @@ export class Version {
     return !!this.#store.one('SELECT 1 FROM bundle_files WHERE artifact_id = ? AND n = ? AND path = ?', this.#page.id, this.n, ENTRY);
   }
 
-  bundleBase(sso) {
+  bundleBase(sso, grantId) {
     if (!this.bundled) return null;
-    return `/_bundle/${this.#page.id}/${this.n}/${this.#store.bundleKey(this.#page, this.n, sso)}/`;
+    return `/_bundle/${this.#page.id}/${this.n}/${this.#store.bundleKey(this.#page, this.n, sso, grantId)}/`;
   }
 
   // A standalone page has a source but no addressable bundle entry.

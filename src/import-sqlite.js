@@ -42,6 +42,7 @@ export const TABLES = [
   { name: 'team_members', key: ['team_id', 'user_id'] },
   { name: 'folder_teams', key: ['path:text'] },
   { name: 'artifacts', key: ['id'] },
+  { name: 'collaborators', key: ['artifact_id', 'user_id'] },
   { name: 'page_addresses', key: ['path:text'] },
   { name: 'moves', key: ['id'] },
   { name: 'versions', key: ['artifact_id', 'n'], binary: ['html'] },

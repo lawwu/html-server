@@ -3,6 +3,7 @@
 // it because they render sandboxed (opaque origin).
 import { visualComparison } from './compare.js';
 import { sortableTables } from './tables.js';
+import { privateFrame } from './private-frame.js';
 import { openMove } from './move.js';
 import { browserSignIn, readingPath } from './signin.js';
 import { latestRequest, singleAction } from './async-state.js';
@@ -17,8 +18,11 @@ const $ = (id) => document.getElementById(id);
 const commentHint = $('body').placeholder;
 const kb = (n) => (n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} KB`);
 
+const initial = new URLSearchParams(location.search), direct = document.body.dataset.direct;
+const standalone = direct === 'named' || initial.has('open');
+const frames = latestRequest();
 let meta, cur, pair, plan, proposal, view = 'page';
-let requestedProposal = new URLSearchParams(location.search).get('proposal');
+let requestedProposal = initial.get('proposal');
 const comparison = visualComparison($('comparison'), {
   auth, onPair: showVisual, onDiff: showDiff,
   onReload: ({ from, to }) => load(to, { visual: true, from }),
@@ -30,8 +34,8 @@ function syncControls() {
   const busy = loading.pending || writing.pending;
   $('ver').disabled = writing.pending;
   $('save').disabled = $('tok').disabled = writing.pending;
-  $('move-page').disabled = $('share-links').disabled = $('hist').disabled = busy || !meta;
-  $('maintain').disabled = busy || !meta;
+  for (const id of ['move-page', 'manage-access', 'share-links', 'mark-reviewed', 'maintain', 'hist']) $(id).disabled = busy || !meta;
+  $('mark-reviewed').hidden = !meta?.needs_review || cur !== meta.latest_version;
   for (const el of document.querySelectorAll('#proposal button, #update-banner button')) el.disabled = busy || !meta;
   $('restore').disabled = $('show-feedback').disabled = busy || !meta;
   $('changes').disabled = busy || !meta || (view === 'page' && cur === 1);
@@ -66,12 +70,21 @@ async function whoami() {
 // `html` is shown sandboxed, as the server serves it: no scripts, and no way to this
 // page's token.
 function setFrame({ url, html, title = 'Page' }) {
+  frames.cancel();
   const f = document.createElement('iframe');
   f.id = 'frame';
   f.title = title;
   if (html != null) {
     f.setAttribute('sandbox', '');
     f.srcdoc = html;
+  } else if (meta.visibility === 'private') {
+    const request = frames.start();
+    // The signal also closes a live data bridge when this frame is replaced.
+    privateFrame(f, url, { auth, signal: request.signal, slug: meta.slug }).catch((e) => {
+      if (!request.current) return;
+      clearPage();
+      $('err').textContent = e.message;
+    });
   } else f.src = url;
   $('frame-slot').replaceChildren(f);
 }
@@ -117,14 +130,14 @@ function setView(next, versions, anchor = '') {
   $('restore').textContent = view === 'visual' ? `Make v${cur} current` : 'Make this version current';
   if (view !== 'visual') {
     const id = !pair && cur === meta.latest_version && requestedProposal;
-    history.replaceState(null, '', `?v=${cur}${id ? '&proposal=' + encodeURIComponent(id) : ''}${anchor}`);
+    history.replaceState(null, '', `?v=${cur}${standalone && !direct ? '&open=1' : ''}${id ? '&proposal=' + encodeURIComponent(id) : ''}${anchor}`);
   }
   syncControls();
 }
 
 function showPage(anchor) {
   setView('page', null, anchor);
-  setFrame({ url: `${readingPath(meta, auth.session)}?v=${cur}&embed=1` });
+  setFrame({ url: `${meta.visibility === 'private' ? meta.url : readingPath(meta, auth.session)}?v=${cur}&embed=1` });
 }
 
 function showVisual({ from, to }) {
@@ -135,7 +148,8 @@ function showVisual({ from, to }) {
     $('compare-notice').hidden = false;
     return;
   }
-  if (view !== 'visual') $('frame-slot').replaceChildren(); // unload the page, including its scripts
+  frames.cancel();
+  $('frame-slot').replaceChildren(); // unload the page, including its scripts
   setView('visual', { from, to });
   comparison.open(meta, pair);
 }
@@ -162,6 +176,11 @@ async function showDiff({ from = cur - 1, to = cur, source = false, mode = 'diff
       const query = proposed ? `proposal=${proposal.id}` : `from=${from}&to=${to}`;
       const path = proposed ? encodeURIComponent(meta.slug) : P;
       const r = await auth.request(`/review/${path}/changes?${query}${source ? '&of=source' : ''}`, { signal: request.signal });
+      if (request.current && !proposed && [401, 403, 404].includes(r.status)) {
+        clearPage();
+        $('err').textContent = 'This page is unavailable or your access has changed.';
+        return;
+      }
       html = r.ok ? await r.text() : say((await r.json().catch(() => null))?.error || r.statusText);
     }
   } catch (e) { html = say(e.message); }
@@ -273,7 +292,7 @@ async function load(n, { diff = false, visual = false, from, message = '' } = {}
     }
     return;
   }
-  if (request.current && next.can_move && next.freshness) {
+  if (request.current && !standalone && next.can_move && next.freshness) {
     try {
       nextPlan = await api('/api/maintenance/pages/' + encodeURIComponent(next.slug), { signal: request.signal });
       if (nextPlan.base_version !== next.latest_version) throw new Error('A newer version is available.');
@@ -300,7 +319,12 @@ async function load(n, { diff = false, visual = false, from, message = '' } = {}
   else showPage(anchor);
   if (openMoveOnLoad) $('move-page').click();
   else if (openPlanOnLoad) $('maintain').click();
-  loadComments(anchor);
+  if (standalone) document.body.classList.add('standalone');
+  else {
+    if ((direct === 'history' || initial.has('history')) && $('history').hidden) $('hist').click();
+    initial.delete('history');
+    loadComments(anchor);
+  }
 }
 
 function showVersionDetails() {
@@ -310,14 +334,19 @@ function showVersionDetails() {
   $('title').textContent = meta.title;
   $('ver').innerHTML = meta.versions.slice().reverse().map((v) =>
     `<option value=${v.n} ${v.n === cur ? 'selected' : ''}>v${v.n}${v.n === meta.latest_version ? ' (current)' : ''} · ${esc(v.author)}${v.note ? ` · ${esc(v.note)}` : ''}</option>`).join('');
+  $('new').hidden = auth.signedIn && !meta.can_comment;
+  $('role').hidden = !meta.role || meta.role === 'owner';
+  $('role').textContent = meta.role || '';
+  $('manage-access').hidden = !meta.can_manage_collaborators;
+  $('edit-note').hidden = !meta.can_edit || !/\.(md|markdown)$/i.test(meta.slug) || meta.synced || cur !== meta.latest_version;
+  $('edit-note').href = `/review/${P}?edit=1`;
   $('move-page').hidden = !meta.can_move;
   $('share-links').hidden = !meta.can_move;
   $('share-links').onclick = async () => (await import('./share-links.js')).openShareLinks({ slug: meta.slug, title: meta.title, version: cur, api });
   $('move-page').onclick = () => openMove([meta.slug], (out) => { location.href = `/review/${out[0].slug.split('/').map(encodeURIComponent).join('/')}`; });
   $('restore').hidden = cur === meta.latest_version || !meta.can_edit;
-  // Through the share link, like the frame: a private page's own address needs a token a
-  // new tab doesn't send, so it would 404 there.
   $('open').href = `${readingPath(meta, auth.session)}?v=${cur}`;
+  if (meta.visibility === 'private' && !meta.share_url && auth.token) $('open').href += '&open=1';
 }
 
 async function loadComments(anchor) {
@@ -325,7 +354,7 @@ async function loadComments(anchor) {
   try {
     const all = await api(`/api/artifacts/${S}/comments?version=${version}`, { signal: request.signal });
     if (!request.current) return;
-    const { total, open, html } = commentList(all, auth.signedIn);
+    const { total, open, html } = commentList(all, meta.can_comment);
     const label = `Comments on v${version}${total ? ` (${total}${open < total ? `, ${open} open` : ''})` : ''}`;
     $('ctitle').textContent = label;
     $('jump').textContent = total ? `Comments (${total})` : 'Comments';
@@ -337,7 +366,12 @@ async function loadComments(anchor) {
       if (target) { target.focus({ preventScroll: true }); target.scrollIntoView({ block: 'center' }); }
       else $('err').textContent = 'This comment is no longer available.';
     }
-  } catch (e) { if (request.current) { $('ctitle').textContent = `Comments on v${version}`; $('err').textContent = e.message; } }
+  } catch (e) {
+    if (!request.current) return;
+    if ([401, 403, 404].includes(e.status)) clearPage();
+    else $('ctitle').textContent = `Comments on v${version}`;
+    $('err').textContent = e.message;
+  }
   finally { request.finish(); }
 }
 
@@ -346,8 +380,22 @@ async function act(fn, id) {
   const current = meta;
   await writing.run(async () => {
     hideFeedback();
-    try { await fn(); if (current === meta) await loadComments(); }
-    catch (e) { if (current === meta) discussion.error(e.message, id); }
+    try {
+      await fn();
+      if (current !== meta) return;
+      // Posting or removing a comment can move the page in or out of the review list.
+      if (meta.visibility === 'private' && !meta.can_move) {
+        const update = await api(`/api/artifacts/${S}?summary=1`);
+        if (current !== meta) return;
+        if (update.role !== meta.role || update.latest_version !== meta.latest_version) return load(cur);
+        meta.needs_review = update.needs_review;
+      }
+      await loadComments();
+    } catch (e) {
+      if (current !== meta) return;
+      if ([401, 403, 404].includes(e.status)) await load(cur);
+      if (meta === current || !meta) discussion.error(e.message, id);
+    }
   });
 }
 
@@ -430,7 +478,15 @@ $('restore').onclick = () => act(async () => {
   const m = await api(`/api/artifacts/${encodeURIComponent(meta.slug)}/versions/${cur}/restore?summary=1`, { method: 'POST' });
   if (meta === current) await load(m.latest_version);
 });
+$('manage-access').onclick = async () => {
+  const { manageAccess } = await import('./collaborators.js');
+  if (meta?.can_manage_collaborators) manageAccess(meta.slug, api);
+};
+$('mark-reviewed').onclick = () => act(() =>
+  api(`/api/artifacts/${encodeURIComponent(meta.slug)}/reviewed`, { method: 'POST', body: JSON.stringify({ version: cur }) }));
 function clearPage() {
+  frames.cancel(); diffs.cancel(); comments.cancel(); hideFeedback();
+  document.body.classList.remove('standalone');
   meta = cur = pair = plan = proposal = null;
   view = 'page';
   comparison.close();
@@ -439,7 +495,12 @@ function clearPage() {
   $('maintain').hidden = $('proposal').hidden = true;
   for (const id of ['proposal', 'update-banner', 'update-result']) $(id).replaceChildren();
   discussion.context(null);
-  document.querySelector('dialog.link-dialog')?.close();
+  discussion.mark([]);
+  $('list').replaceChildren();
+  $('role').textContent = '';
+  for (const id of ['role', 'manage-access', 'edit-note', 'new']) $(id).hidden = true;
+  $('edit-note').removeAttribute('href');
+  for (const dialog of document.querySelectorAll('dialog.access, dialog.link-dialog')) dialog.close();
   $('history').replaceChildren();
   $('history').hidden = true;
   $('hist').setAttribute('aria-expanded', 'false');
@@ -455,14 +516,29 @@ function clearPage() {
   $('jump').textContent = 'Comments';
   document.title = 'Review';
   $('frame-slot').replaceChildren();
+  $('ctitle').textContent = 'Comments unavailable.';
+  if (!auth.signedIn) {
+    $('signin').querySelector('summary').textContent = 'Sign in to review';
+    if (direct) $('signin').open = true;
+  }
+  syncControls();
 }
 
 function refreshIdentity() {
+  // Keep an explicitly requested proposal, never one discovered under
+  // another account. Remove it even when the next account can't read.
+  if (requestedProposal && !initial.has('proposal')) {
+    requestedProposal = null;
+    const url = new URL(location.href);
+    url.searchParams.delete('proposal');
+    history.replaceState(null, '', url);
+  }
   clearPage();
   whoami();
   loadRequested();
 }
 auth.subscribe(refreshIdentity);
+addEventListener('pageshow', (event) => { if (event.persisted) refreshIdentity(); });
 $('save').onclick = () => {
   const previous = auth.token;
   auth.save($('tok').value);
@@ -472,7 +548,7 @@ $('save').onclick = () => {
 
 function loadRequested() {
   const params = new URLSearchParams(location.search);
-  const visual = params.get('of') === 'visual';
+  const visual = !standalone && params.get('of') === 'visual';
   const requested = params.get(visual ? 'to' : 'v');
   load(requested == null ? undefined : Number(requested), { visual, from: params.has('from') ? Number(params.get('from')) : undefined });
 }

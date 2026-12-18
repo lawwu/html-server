@@ -36,7 +36,9 @@ filter terms and individual scatter points.
 Choose **Include raw data** to let readers search, filter and extract all columns of the
 selected rows. Only the generated HTML is published. It uses the usual page sandbox,
 version history, access controls and upload size limit. Publishing another version keeps
-earlier versions and existing share links available.
+earlier versions and existing share links available. On a private report, all
+[named collaborators](collaborators.md) can read every published version,
+including any rows it contains. Only the owner and invited editors can add versions.
 
 Use UTF-8 text and a header row for CSV. JSON accepts arrays of records, rows or values, equal-length
 column arrays, a wrapped array of records and JSON Lines (`.jsonl` or `.ndjson`).

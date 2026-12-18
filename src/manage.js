@@ -102,14 +102,32 @@ export const restoreVersion = (name, version) => api('POST', `/api/artifacts/${e
 export const listAssets = () => api('GET', '/api/assets', { auth: 'required' });
 export const putAsset = (name, body) => api('PUT', `/api/assets/${enc(name)}`, { body, auth: 'required' });
 export const deleteAsset = (name) => api('DELETE', `/api/assets/${enc(name)}`, { auth: 'required' });
-/** Open comments on your pages (or on one page you may edit), newest first. `since`: seconds, or a date string. */
+/** Open comments on your pages (or on one page you can edit or that was shared with you by name), newest first. `since`: seconds, or a date string. */
 export async function openComments({ page, since } = {}) {
   const q = new URLSearchParams({ state: 'open' });
   if (page) q.set('page', page);
   if (since != null) q.set('since', String(since));
   return (await api('GET', `/api/comments?${q}`, { auth: 'required' })).comments;
 }
-export function resolveComment(id, reopen = false) {
+function commentId(id) {
   if (!/^\d+$/.test(String(id)) || !Number.isSafeInteger(Number(id)) || Number(id) < 1) throw new ClientError('comment id must be a positive integer');
-  return api('POST', `/api/comments/${id}/resolve${reopen ? '?undo=1' : ''}`, { auth: 'required' });
+  return Number(id);
 }
+export function resolveComment(id, reopen = false) {
+  return api('POST', `/api/comments/${commentId(id)}/resolve${reopen ? '?undo=1' : ''}`, { auth: 'required' });
+}
+
+const collaboratorsPath = (name) => `/api/artifacts/${enc(name)}/collaborators`;
+export const listCollaborators = (name) => api('GET', collaboratorsPath(name), { auth: 'required' });
+export const setCollaborator = (name, user, role) => api('PUT', collaboratorsPath(name), {
+  auth: 'required', json: true, body: JSON.stringify({ name: user, role }),
+});
+export const revokeCollaborator = (name, user) => api('DELETE', `${collaboratorsPath(name)}?name=${enc(user)}`, { auth: 'required' });
+export const markReviewed = (name, version) => api('POST', `/api/artifacts/${enc(name)}/reviewed`, {
+  auth: 'required', json: true, body: JSON.stringify({ version: versionNumber(version) }),
+});
+export const addComment = (name, body, version, parent, quote) => api('POST', `/api/artifacts/${enc(name)}/comments`, {
+  auth: 'required', json: true, body: JSON.stringify({
+    body, quote, version: version == null ? undefined : versionNumber(version), parent: parent == null ? undefined : commentId(parent),
+  }),
+});

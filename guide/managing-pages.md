@@ -20,6 +20,7 @@ html-server assets put chart.png
 html-server assets rm chart.png
 html-server comments open                     # open comments on your pages
 html-server comments ls research/report.html --json
+html-server comments add research/report.html "Please check this date" --quote "June 5"
 html-server comments resolve 42
 html-server comments reopen 42
 ```
@@ -30,7 +31,7 @@ link; deleting an asset is permanent and breaks references to it. Server permiss
 apply to every operation.
 
 `--json` emits a single JSON value on stdout for `get`, `types`, `content`, `data`, `trash`, `share`, `assets`,
-`comments`, `ls`, `find`, `search`, `history`, `tags`, `diff`, `views`, and `whoami`.
+`comments`, `collaborators`, `reviewed`, `ls`, `find`, `search`, `history`, `tags`, `diff`, `views`, and `whoami`.
 Errors go to stderr with a nonzero exit. `get --json` returns `{name, version, source}`;
 `diff --json` returns `{name, diff}`. With `--files --json` it returns
 `{name, from, to, bundled, files, visual_url}`. With `get --output FILE --json`, the source is
@@ -44,6 +45,12 @@ source. For a [published folder](mcp-maintenance.md), use `list_bundle_files`,
 `read_bundle_file` and `apply_bundle_changes`. `upload_asset` takes a file name and standard base64 bytes, so the
 MCP server does not need access to the client's filesystem. MCP results are already
 structured; no JSON flag is needed.
+
+## Named access
+
+Choose **Manage access** in Review to invite a viewer, commenter or editor to a private page.
+The [permissions guide](collaborators.md) covers the browser, CLI, MCP and API, including
+how to remove a single user and how **Needs my review** works.
 
 ## Limited links
 
