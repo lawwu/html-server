@@ -119,6 +119,12 @@ function show(results, message, selectFirst = true) {
     a.target = '_top';
     const h = document.createElement('span');
     h.className = 'r-title';
+    if (r.kind === 'prompt' || r.kind === 'skill') {
+      const kind = document.createElement('span');
+      kind.className = 'page-kind';
+      kind.textContent = r.kind === 'skill' ? 'Skill' : 'Prompt';
+      h.append(kind, ' ');
+    }
     h.append(marked(r.title_highlight || r.title));
     a.append(h);
     if (r.tags?.length || r.concept_type) {
@@ -164,7 +170,10 @@ async function run() {
     if (!request.current) return;
     if (!auth?.signedIn) cache.set(q, data);
     if (auth?.token) for (const page of data.results) {
-      if (page.visibility === 'private') page.url = '/review/' + page.slug.split('/').map(encodeURIComponent).join('/');
+      if (page.visibility === 'private' || page.visibility === 'team') {
+        page.url = '/review/' + page.slug.split('/').map(encodeURIComponent).join('/');
+        if (page.kind === 'skill' || page.kind === 'prompt') page.url += '/runs';
+      }
     }
     if (cache.size > 200) cache.delete(cache.keys().next().value);
     show(data.results || [], said(data));

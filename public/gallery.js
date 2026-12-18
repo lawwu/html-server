@@ -15,6 +15,8 @@ import { latestRequest, singleAction } from './async-state.js';
 const auth = browserSignIn();
 const box = document.getElementById('q');
 const scope = box.form.elements.namedItem('scope')?.value;
+const kind = box.form.elements.namedItem('kind')?.value;
+const personal = scope || kind;
 const prompt = document.getElementById('scope-signin');
 const results = document.getElementById('results');
 const count = document.getElementById('count');
@@ -42,7 +44,7 @@ let view = [url.get('view'), pref()].find((v) => v === 'grid' || v === 'list') |
 
 /** The URL for the current state; grid is the default, so it stays implicit. */
 function stateParams(q = box.value.trim(), over = {}) {
-  return galleryParams({ q, category, conceptType, team, scope, view, sort, recursive, page }, over);
+  return galleryParams({ q, category, kind, conceptType, team, scope, view, sort, recursive, page }, over);
 }
 const href = (params) => galleryHref(BASE, params);
 
@@ -100,7 +102,7 @@ function setView(v) {
 /** Where the cards for a query come from: just the results area of the page. */
 function fragmentUrl(q = box.value.trim()) {
   const params = new URLSearchParams({ fragment: '1' });
-  if (scope) params.set('filters', '1');
+  if (personal) params.set('filters', '1');
   for (const [k, v] of stateParams(q)) params.set(k, v);
   return `${BASE}?${params}`;
 }
@@ -110,7 +112,7 @@ const cache = new Map();
 let cached = 0;
 function clearCache() { cache.clear(); cached = 0; }
 function remember(key, html) {
-  if (scope || team || auth.session) return;
+  if (personal || team || auth.session) return;
   // Keep lightweight version information with the bounded HTML cache. Moves
   // and republishes must still invalidate a query after its frames are evicted.
   const previews = new Map([...results.querySelectorAll('.card:not([hidden]) iframe[data-created]')].map((frame) =>
@@ -166,7 +168,7 @@ function show(html) {
   next.innerHTML = html;
   const cardCount = next.content.querySelectorAll('.card').length;
   const label = next.content.querySelector('[data-count]')?.dataset.count;
-  if (scope) {
+  if (personal) {
     showPersonal(next.content);
     return label;
   }
@@ -186,6 +188,10 @@ function show(html) {
     const nextPreview = el.querySelector('.thumb iframe');
     const previous = known.get(key(el));
     if (previous ? previous !== nextPreview?.getAttribute('src') : creations.has(nextPreview?.dataset.created)) clearCache();
+    if (cur && cur.dataset.kind !== el.dataset.kind) {
+      cur.replaceWith(el);
+      cur = el;
+    }
     if (!cur) {
       grid.append(cur = el);
     } else if (el.matches('.card')) {
@@ -239,7 +245,7 @@ async function search({ fresh = false, keepPage = false } = {}) {
   try {
     let html = cache.get(key)?.html;
     if (html == null) {
-      const r = await (scope ? auth.request : fetch)(key, { signal: request.signal });
+      const r = await (personal ? auth.request : fetch)(key, { signal: request.signal });
       if (!r.ok || r.redirected) throw Object.assign(new Error(), { status: r.status });
       html = await r.text();
       if (!request.current) return;
@@ -248,7 +254,7 @@ async function search({ fresh = false, keepPage = false } = {}) {
     if (!cache.has(key)) remember(key, html);
   } catch (e) {
     if (!request.current) return;
-    if (scope) {
+    if (personal) {
       clearPersonal();
       count.hidden = false;
       count.textContent = e.status === 401 ? 'Sign in again to view these pages.' : 'Could not load these pages. Press Enter to retry.';
@@ -432,7 +438,7 @@ if (selectBtn && bulk) {
   });
 }
 
-if (scope) {
+if (personal) {
   function refresh() {
     reading.cancel();
     clearPersonal();
@@ -456,7 +462,12 @@ function syncWelcome() {
   const hint = results.querySelector('[data-publish-signin]');
   if (hint) hint.hidden = browserSignIn().signedIn;
 }
-const open = bindUpload(() => search({ fresh: true }));
+document.getElementById('new-instruction')?.addEventListener('click', async () => {
+  const { editSource } = await import('./run-forms.js');
+  const { folder, maxBytes } = document.getElementById('upload').dataset;
+  editSource({ kind, folder, maxBytes: Number(maxBytes) });
+});
+const open = bindUpload(() => search({ fresh: true }), kind);
 if (open) {
   syncWelcome();
   browserSignIn().subscribe(syncWelcome);

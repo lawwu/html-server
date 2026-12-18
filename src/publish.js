@@ -73,7 +73,9 @@ export function publisher(client, request) {
   return {
     /** A page's source bytes or a complete static folder, { files }. */
     page(name, source, options = {}) {
-      return write(name, source?.files ? 'bundle' : 'page', source, options, audience(options));
+      const q = audience(options);
+      if (options.kind) q.set('kind', options.kind);
+      return write(name, source?.files ? 'bundle' : 'page', source, options, q);
     },
     /** MCP creation and all new traces require an unused name. For other
      * types, CLI new can append a version to an existing page of the same type. */

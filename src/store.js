@@ -9,7 +9,7 @@ import { createHash, createHmac, pbkdf2Sync, randomBytes, timingSafeEqual } from
 import {
   API_CALL_RETENTION_DAYS, ASSET_TYPES, BOT_UA_RE, CLAIM_LINK_MINUTES, CLIENT_KINDS, GITHUB_LOGIN_RE, MAX_ASSET_BYTES, MAX_TAGS_PER_PAGE, SEARCH_MATCH, SEARCH_WEIGHTS, TAG_RE, DEFAULT_EDITING, DEFAULT_USERNAMES, DEFAULT_VISIBILITY, EDITING_MODES, MAX_COMMENT_CHARS,
   DATA_SCOPES, LIST_LIMIT, MAX_DATA_BATCH, MAX_DATA_PAGE_BYTES, MAX_DATA_READER_KEYS, MAX_DATA_SHARED_KEYS, MAX_DATA_VALUE_BYTES,
-  PAGE_EXT_RE, POPULAR_WEEKS, SEARCH_SORT, SLUG_HINT, SLUG_RE, SORTS, USERNAME_RULES,
+  PAGE_EXT_RE, PAGE_KINDS, isInstruction, POPULAR_WEEKS, SEARCH_SORT, SLUG_HINT, SLUG_RE, SORTS, USERNAME_RULES,
   DEFAULT_TEAM_CREATION, TEAM_CREATION, TEAM_NAME, TEAM_ROLES, VIEW_REPORT_DAYS, VISIBILITIES,
   RECENT_KEPT, RECENT_SHOWN, COMMENT_QUOTE_MAX, COMMENT_ANCHOR_CONTEXT, SHARE_LINK_MAX_DAYS, SHARE_LINKS_PER_PAGE, MADE_FIELDS, MADE_PROMPT_MAX, MADE_FIELD_MAX, MADE_SKILLS_MAX, MAX_SITE_CATEGORIES, CATEGORY_DESCRIPTION_MAX,
 } from './config.js';
@@ -20,6 +20,7 @@ import { compareEntry, compareVersions } from './comparison.js';
 import { typeDefinition } from './types.js';
 import { Version } from './version.js';
 import { ROLES, ViewerAccess, displayName } from './permissions.js';
+import { AgentRuns, RUN_SCHEMA } from './runs.js';
 import { Maintenance } from './maintenance.js';
 import {
   assetPaths, indexFolder, isMarkdown, linkCandidates, pageNameKey, noteAssets, noteLinks, noteSlug, noteTags, noteTitle, pageHref, parseFrontmatter, publishedRoot, renderMarkdown, safeDecode,
@@ -37,7 +38,7 @@ import {
  * Markdown links are read from where it lives, `path`, under `root`: see pageHref). A note
  * whose frontmatter names a `type` is a concept (src/okf.js), and `conceptType` is that type.
  */
-export function pageMeta(slug, text, { path = slug, root = '' } = {}) {
+export function pageMeta(slug, text, { path = slug, root = '', kind } = {}) {
   if (isNotebook(slug)) {
     // Title, tags and description: frontmatter cell, else notebook metadata; else the first
     // # heading of a Markdown cell, else the file name.
@@ -65,9 +66,10 @@ export function pageMeta(slug, text, { path = slug, root = '' } = {}) {
     const tags = noteTags(data).map(normalizeTag).filter(Boolean);
     const category = normalizeTag(data.category);
     if (category && !tags.includes(category)) tags.push(category);
+    kind ??= isInstruction(data.kind) ? data.kind : slug.match(/(?:^|[/.])(skill|prompt)\.(md|markdown)$/i)?.[1].toLowerCase() ?? 'markdown';
     return {
-      kind: 'markdown',
-      title: noteTitle(data, body, slug),
+      kind,
+      title: noteTitle(isInstruction(kind) && !data.title && data.name ? { title: data.name } : data, body, slug),
       description: String(data.description ?? data.summary ?? ''),
       category: category || tags[0] || '',
       tags,
@@ -184,6 +186,8 @@ CREATE TABLE IF NOT EXISTS version_verifications (
     PRIMARY KEY (artifact_id, n),
     FOREIGN KEY (artifact_id, n) REFERENCES versions(artifact_id, n) ON DELETE CASCADE
 );
+${RUN_SCHEMA}
+
 CREATE TABLE IF NOT EXISTS views (
     artifact_id INTEGER NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
     n INTEGER NOT NULL,             -- version shown
@@ -465,6 +469,10 @@ const ADDED_COLUMNS = {
     ['last_sso_at', 'REAL'],
   ],
   artifacts: [
+    // A kind belongs to the page, so a move, restore or source-only edit cannot
+    // orphan its runs. Don't reclassify anyone's existing notes during upgrade.
+    ['kind', "TEXT NOT NULL DEFAULT 'html'",
+      "UPDATE artifacts SET kind = CASE WHEN lower(slug) LIKE '%.ipynb' THEN 'notebook' WHEN lower(slug) LIKE '%.md' OR lower(slug) LIKE '%.markdown' THEN 'markdown' ELSE 'html' END"],
     ['description', "TEXT NOT NULL DEFAULT ''"], // from <meta name="description">, for the gallery
     ['category', "TEXT NOT NULL DEFAULT ''"], //    from <meta name="category">
     // The team a page belongs to: its members add versions, and are who reads it when its
@@ -760,6 +768,7 @@ export class Store {
     // node:sqlite is loaded only when asked for a file, so runtimes without it can use the rest.
     this.db = typeof db === 'string' ? new (process.getBuiltinModule('node:sqlite').DatabaseSync)(db) : db;
     this.search = this.db.search ?? sqliteSearch;
+    this.runs = new AgentRuns(this);
     this.maintenance = new Maintenance(this);
     this.statements = new Map();
     this.db.exec(SCHEMA);
@@ -1973,6 +1982,7 @@ export class Store {
       if (was !== will && !(was === '' && /^\.html?$/.test(will))) throw new ApiError(400, `a copy keeps the file extension: name it like '${a.slug.split('/').at(-1)}'`);
       const version = this.readVersion(a);
       return { page: this.#currentPage(to), doc: version.source, typePin: version.typePin, inherit: version,
+        kind: isMarkdown(slug) ? a.kind : undefined,
         note: `copied from ${a.slug} v${version.n}` };
     });
   }
@@ -1997,10 +2007,21 @@ export class Store {
       }
       const content = change.edit ? this.#bundleEdit(a, userId, previous, change.edit, access) : change;
       if (content.preview) return content.preview;
-      const { doc, typePin, basePath, inherit = previous, title = options.title, patch } = content;
+      const { doc: input, typePin, basePath, inherit = previous, title = options.title, patch, kind = options.kind } = content;
+      const doc = Buffer.isBuffer(input) ? input : Buffer.from(input);
+      const text = doc.toString('utf8');
       const sameSource = sync.source && a?.source === sync.source && a.path === sync.path;
       const authoredPath = basePath || (sameSource ? previous.basePath : slug.includes('/') ? slug : sync.path ?? a?.path ?? slug);
-      const meta = pageMeta(slug, Buffer.from(doc).toString('utf8'), { path: authoredPath, root: publishedRoot(authoredPath, sync.path ?? a?.path) });
+      if (kind != null && (!isMarkdown(slug) || !(isInstruction(kind) || kind === 'markdown'))) {
+        throw new ApiError(400, 'use kind=prompt, skill or markdown with a .md or .markdown page');
+      }
+      if (kind && a && a.kind !== kind && !(access.owner && a.kind === 'markdown')) {
+        throw new ApiError(409, 'only the owner can turn a note into a prompt or skill, and that choice is permanent');
+      }
+      const meta = pageMeta(slug, text, { path: authoredPath, root: publishedRoot(authoredPath, sync.path ?? a?.path), kind: kind ?? a?.kind });
+      if (isInstruction(meta.kind) && (!text.trim() || text.includes('\0') || !Buffer.from(text).equals(doc))) {
+        throw new ApiError(400, 'a prompt or skill needs nonempty UTF-8 text');
+      }
       const grants = this.#versionGrants(a, access, meta.assets, !!proposal);
       const namesBefore = a ? this.namesOf(a.id) : [];
       const t = now();
@@ -2037,15 +2058,15 @@ export class Store {
     return grants;
   }
 
-  #advancePage(a, userId, slug, { vis, teamId, state }, { title: htmlTitle, description, category }, title, t) {
+  #advancePage(a, userId, slug, { vis, teamId, state }, { title: htmlTitle, description, category, kind }, title, t) {
     let id, n;
     if (!a) {
       title = title || htmlTitle || slug;
       id = Number(this.run(
         'INSERT INTO artifacts (owner_id, slug, title, state, share_id, visibility, team_id, latest_version,'
-        + ' created_at, updated_at, description, category) VALUES (?,?,?,?,?,?,?,1,?,?,?,?)',
+        + ' created_at, updated_at, description, category, kind) VALUES (?,?,?,?,?,?,?,1,?,?,?,?,?)',
         userId, slug, title, state, randomBytes(12).toString('base64url'), vis, teamId,
-        t, t, description, category,
+        t, t, description, category, kind,
       ).lastInsertRowid);
       n = 1;
     } else {
@@ -2053,8 +2074,8 @@ export class Store {
       n = a.latest_version + 1;
       title = title || htmlTitle || a.title;
       const updated = this.run('UPDATE artifacts SET title=?, state=?, visibility=?, team_id=?, latest_version=?, updated_at=?,'
-        + ' description=?, category=? WHERE id=? AND latest_version=?',
-      title, state, vis, teamId, n, t, description, category, id, a.latest_version);
+        + ' description=?, category=?, kind=? WHERE id=? AND latest_version=?',
+      title, state, vis, teamId, n, t, description, category, kind, id, a.latest_version);
       if (!updated.changes) throw this.#versionConflict(this.editable(slug, userId), a.latest_version);
       if (fewerReaders(a, vis, teamId)) this.replaceShare(id);
     }
@@ -2397,10 +2418,20 @@ export class Store {
       const review = this.maintenance.ownerReview(a);
       if (review) details.pending_review_url = review;
     }
+    const instruction = isInstruction(a.kind);
+    const selectedVersion = summaryOnly === 'version' ? version ?? a.latest_version : a.latest_version;
+    const counts = this.runs.counts([a], viewerId, {
+      includeOutputs: !summaryOnly || summaryOnly === 'version',
+      version: summaryOnly && summaryOnly !== 'history' ? selectedVersion : undefined,
+    }).get(a.id);
+    if (instruction) details.run_count = counts.get(selectedVersion) ?? 0;
     if (summaryOnly === 'version') {
       const selected = this.readVersion(a, version);
       if (selected.n !== a.latest_version) details.bundled = selected.bundled;
-      const check = this.one('SELECT verified_at FROM version_verifications WHERE artifact_id = ? AND n = ?', a.id, selected.n);
+      const check = this.one('SELECT v.sha256, c.verified_at FROM versions v LEFT JOIN version_verifications c'
+        + ' ON c.artifact_id = v.artifact_id AND c.n = v.n WHERE v.artifact_id = ? AND v.n = ?', a.id, selected.n);
+      if (check.verified_at == null) delete check.verified_at;
+      if (!instruction && counts.has(selected.n)) details.produced_by_run = true;
       const made = this.#made(a.id, viewer, selected.n).get(selected.n) ?? null;
       return { ...details, version: selected.n, made, ...check };
     }
@@ -2409,6 +2440,7 @@ export class Store {
       + ' FROM versions v LEFT JOIN users u ON u.id = v.author_id LEFT JOIN version_verifications c ON c.artifact_id = v.artifact_id AND c.n = v.n'
       + ' WHERE v.artifact_id = ?';
     const withAuthor = ({ verified_at, bundled, ...v }) => ({
+      ...(instruction ? { run_count: counts.get(v.n) ?? 0 } : counts?.has(v.n) ? { produced_by_run: true } : {}),
       ...v, ...(bundled ? { bundled: true } : {}), author: v.author ? displayName(v.author, viewerId) : '(deleted user)', ...(verified_at == null ? {} : { verified_at }),
     });
     if (summaryOnly === 'history') {
@@ -2418,7 +2450,10 @@ export class Store {
       const versions = this.all(sql + ' AND v.n <= ? ORDER BY v.n DESC LIMIT ?', a.id, through, limit ?? through);
       return { ...details, versions: versions.reverse().map(withAuthor) };
     }
-    if (summaryOnly) return details;
+    if (summaryOnly) {
+      if (instruction) details.sha256 = this.one('SELECT sha256 FROM versions WHERE artifact_id = ? AND n = ?', a.id, a.latest_version).sha256;
+      return details;
+    }
     const versions = this.all(sql + ' ORDER BY v.n', a.id);
     const made = this.#made(a.id, viewer);
     for (const v of versions) if (made.has(Number(v.n))) v.made = made.get(Number(v.n));
@@ -2436,23 +2471,22 @@ export class Store {
    * `snippets` results a snippet (default: all of them), and with `excerpts` up to that
    * many longer passages each. `any`: pages with any of the words, not only those with all.
    */
-  list(viewerId, { q, any = false, state = ACTIVE, scope, limit = 50, offset = 0, owner, team, category, conceptType: type, listed = false, source, sort, snippets = limit, excerpts: passages = 0, folder, recursive = true, pinnedFirst = true } = {}, parsedWords) {
+  list(viewerId, { q, any = false, state = ACTIVE, scope, limit = 50, offset = 0, owner, team, kind, category, conceptType: type, listed = false, source, sort, snippets = limit, excerpts: passages = 0, folder, recursive = true, pinnedFirst = true } = {}, parsedWords) {
     validateSort(sort, q);
     const ranked = q && (!sort || sort === SEARCH_SORT);
     const viewer = this.access(viewerId); // once for the whole list, not per page
-    const [where, args] = this.#listFilter(viewer, { state, scope, owner, team, category, conceptType: type, listed, source, folder, recursive });
-    if (!q) {
-      return this.all(`${SELECT} WHERE ${where} ORDER BY ${pinnedFirst ? `${PINNED_FIRST}, ` : ''}${SORT_ORDER[sort || 'updated']} LIMIT ? OFFSET ?`, ...args, limit, offset)
-        .map((r) => viewer.summary(r));
-    }
-    const words = parsedWords ?? queryWords(q, this.vocabulary());
-    const rows = this.search.search(this, {
+    const [where, args] = this.#listFilter(viewer, { state, scope, owner, team, kind, category, conceptType: type, listed, source, folder, recursive });
+    const words = q && (parsedWords ?? queryWords(q, this.vocabulary()));
+    const rows = q ? this.search.search(this, {
       cols: PAGE_COLS, where, args, words, any, q: q.replace(/"/g, ''), ranked, order: SORT_ORDER[sort], limit, offset,
-    });
+    }) : this.all(`${SELECT} WHERE ${where} ORDER BY ${pinnedFirst ? `${PINNED_FIRST}, ` : ''}${SORT_ORDER[sort || 'updated']} LIMIT ? OFFSET ?`, ...args, limit, offset);
+    const counts = this.runs.counts(rows, viewerId);
     // A one-letter search gets no snippets: nearly every word would be marked.
-    const texts = passages || requiredTerms(words).some((w) => w.word.length > 1) ? this.indexedText(rows.slice(0, snippets).map((r) => r.id)) : new Map();
+    const texts = q && (passages || requiredTerms(words).some((w) => w.word.length > 1)) ? this.indexedText(rows.slice(0, snippets).map((r) => r.id)) : new Map();
     return rows.map((r) => {
       const item = viewer.summary(r);
+      if (isInstruction(r.kind)) item.run_count = counts.get(r.id).get(r.latest_version) ?? 0;
+      if (!q) return item;
       const snip = texts.has(r.id) ? snippet(texts.get(r.id), words) || null : null;
       // The API gets [brackets] around matched words; cards get the raw markers (HIT, not serialized).
       Object.assign(item, { snippet: snip && bracketHits(snip), title_highlight: bracketHits(r.title_hits) });
@@ -2617,9 +2651,13 @@ export class Store {
   }
 
   /** Which pages a list() may give: the SQL condition on `a` (and its owner, `u`) and its values. */
-  #listFilter(viewer, { state = ACTIVE, scope, owner, team, category, conceptType: type, listed = false, source, folder, recursive = true } = {}) {
+  #listFilter(viewer, { state = ACTIVE, scope, owner, team, kind, category, conceptType: type, listed = false, source, folder, recursive = true } = {}) {
     if (folder != null) validatePath(folder, { folder: true });
     let [where, args] = viewer.pageFilter({ state, scope });
+    if (kind) {
+      if (!PAGE_KINDS.includes(kind)) throw new ApiError(400, `kind must be one of ${PAGE_KINDS.join(', ')}`);
+      where += ' AND a.kind = ?'; args.push(kind);
+    }
     if (owner) { where += ' AND u.name = ?'; args.push(owner.toLowerCase()); }
     if (team) { where += ' AND a.team_id = (SELECT tm.id FROM teams tm WHERE tm.name = ?)'; args.push(team.toLowerCase()); }
     if (source) { where += ' AND a.source = ? AND a.owner_id = ?'; args.push(source, viewer.id ?? -1); } // your synced pages
@@ -2819,10 +2857,10 @@ export class Store {
    * its order and with its descriptions (`listed`, even with no pages yet), then every
    * other tag in use.
    */
-  categories(viewerId, scope) {
+  categories(viewerId, scope, kind) {
     const listed = this.siteCategories();
     const names = new Set(listed.map((c) => c.name));
-    const counts = new Map(this.tags(viewerId, [...names], scope).map(({ tag, count }) => [tag, Number(count)]));
+    const counts = new Map(this.tags(viewerId, [...names], scope, kind).map(({ tag, count }) => [tag, Number(count)]));
     return [
       ...listed.map((c) => ({ category: c.name, count: counts.get(c.name) ?? 0, listed: true, description: c.description })),
       ...[...counts].filter(([tag]) => !names.has(tag)).map(([tag, count]) => ({ category: tag, count })),
@@ -2998,8 +3036,8 @@ export class Store {
   }
 
   /** Tags in use on pages this viewer can see, with counts, alphabetical. */
-  tags(viewerId, categories = [], scope) {
-    const [where, args] = this.access(viewerId).pageFilter({ scope });
+  tags(viewerId, categories = [], scope, kind) {
+    const [where, args] = this.#listFilter(this.access(viewerId), { scope, kind });
     // Keep the full tag inventory for editors. Category counts use the single
     // indexed choice even before an editor resolves any pre-upgrade overlap.
     const selected = categories.length ? ` AND (t.tag = a.category OR t.tag NOT IN (${categories.map(() => '?').join(', ')}))` : '';

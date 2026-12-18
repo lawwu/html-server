@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { ClientError, SERVER, api, creds, saveCredentials, setClient, token } from './client.js';
 import { MAX_BUNDLE_FILES } from './bundle.js';
-import { MAX_BODY_BYTES, VERSION, githubSignIn, publicOrigin, setGitHubSignIn, setPublicUrl, setSso, sso } from './config.js';
+import { MAX_BODY_BYTES, VERSION, githubSignIn, isInstruction, publicOrigin, setGitHubSignIn, setPublicUrl, setSso, sso } from './config.js';
 import { noteSlug } from './markdown.js';
 import { encodePath } from './paths.js';
 import { isBuiltInName } from './types.js';
@@ -24,6 +24,7 @@ import {
   restoreVersion, diffVersions, listAssets, putAsset, deleteAsset, resolveComment, addComment,
   listCollaborators, setCollaborator, revokeCollaborator, markReviewed,
   listTypes, getType, pageContent, pageData, setPageData, deletePageData, openComments,
+  addRun, listRuns, getRun, runFile, setRunVisibility, deleteRun,
 } from './manage.js';
 import { usage } from './usage.js';
 import { BACKUP_DIR, CREDENTIALS_FILE, DEFAULT_DB, DEFAULT_HOST, DEFAULT_PORT, FALLBACK_URL, HOME_DIR } from './config.js';
@@ -363,8 +364,44 @@ const enc = encodeURIComponent;
 const day = (t) => new Date(t * 1000).toLocaleDateString('en-CA');
 const oneLine = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
 
-const accessLabel = (a) => a.role && a.role !== 'owner'
-  ? ` [${a.role}]${a.needs_review ? ' [needs review]' : ''}` : '';
+function accessLabel(a) {
+  return (isInstruction(a.kind) ? ` [${a.kind}]` : '')
+    + (a.role && a.role !== 'owner' ? ` [${a.role}]${a.needs_review ? ' [needs review]' : ''}` : '');
+}
+
+function runInput(opts, files) {
+  if (!opts.at) fail('runs add needs the exact version you used, e.g. --at 2');
+  if (opts.shared && opts.private) fail('choose either --shared or --private');
+  if (opts['share-trace'] && !opts.shared) fail('--share-trace also requires --shared');
+  const data = {
+    version: opts.at, sha256: opts.sha256, title: opts.title, agent: opts.agent, model: opts.model, note: opts.note,
+    visibility: opts.shared ? 'shared' : 'private', share_trace: !!opts['share-trace'],
+  };
+  for (const key of ['skill', 'prompt', 'output-page']) {
+    if (opts[key] == null) continue;
+    if (Array.isArray(opts[key]) && opts[key].length !== 1) fail('pin just one skill per run');
+    const pin = /^(.+)@([1-9]\d*)$/.exec(key === 'skill' ? opts.skill[0] : opts[key]);
+    if (!pin) fail(`--${key} needs NAME@VERSION`);
+    data[key.replace('-', '_')] = { name: pin[1], version: Number(pin[2]) };
+  }
+  let bytes = 0;
+  const file = (path) => {
+    if (!existsSync(path) || !statSync(path).isFile()) fail(`no such file: ${path}`);
+    bytes += statSync(path).size;
+    if (bytes > MAX_BODY_BYTES) fail('run files too large');
+    return { name: basename(path), base64: readFileSync(path).toString('base64') };
+  };
+  if (opts.trace) data.trace = file(opts.trace);
+  data.outputs = (opts.output ? [opts.output, ...files] : files).map(file);
+  return data;
+}
+
+function printRun(run) {
+  const pins = [run.skill, run.prompt, run.output_page].filter(Boolean).map((p) => `${p.slug}@${p.version}`).join(' · ');
+  console.log(`${run.id}  ${run.title.replace(/[\x00-\x1f\x7f-\x9f]/g, ' ')}  [${run.visibility}]  ${run.author}`);
+  console.log(`  ${pins} · ${run.outputs.length} output file(s)${run.trace ? ` · ${run.trace.shared ? 'shared' : 'private'} trace` : ''}`);
+  console.log(`  ${SERVER}${run.url}`);
+}
 
 function printList(items) {
   if (!items.length) return console.log('(nothing)');
@@ -423,6 +460,31 @@ function readJson(file) {
   try { return JSON.parse(readFileSync(file, 'utf8')); } catch (e) { return fail(`${file} is not JSON: ${e.message}`); }
 }
 const clientCommands = {
+  async runs([op, target, ...extra], opts) {
+    if (!target) fail(commandHelp('runs'));
+    let result;
+    if (op === 'add') result = await addRun(target, runInput(opts, extra));
+    else if (op === 'ls' && !extra.length) {
+      result = await listRuns(target, { version: opts.at, limit: opts.limit, offset: opts.offset });
+      if (opts.json) return printJson(result);
+      if (!result.length) return console.log('(no runs)');
+      return result.forEach(printRun);
+    } else if (op === 'get' && !extra.length) {
+      if (opts.file || opts.output) {
+        if (!opts.file || !opts.output) fail('to download a file use --file trace|N --output PATH');
+        const bytes = await runFile(target, opts.file);
+        writeFileSync(opts.output, bytes, { flag: 'wx', mode: 0o600 });
+        return opts.json ? printJson({ output: opts.output, size: bytes.length }) : console.log(`saved ${opts.output}`);
+      }
+      result = await getRun(target);
+    } else if (op === 'visibility' && extra.length === 1) {
+      result = await setRunVisibility(target, extra[0], opts['share-trace']);
+    } else if (op === 'rm' && !extra.length) {
+      result = await deleteRun(target);
+      return opts.json ? printJson(result) : console.log(`deleted ${target}`);
+    } else fail(commandHelp('runs'));
+    (opts.json ? printJson : printRun)(result);
+  },
   async trash([op, name, ...extra], opts) {
     if (extra.length || !['ls', 'restore'].includes(op) || (op === 'ls' ? name : !name)) fail('usage: trash ls | trash restore NAME');
     const result = op === 'ls' ? await listTrash() : await restorePage(name);
@@ -467,7 +529,8 @@ const clientCommands = {
     if (!name || extra.length) fail('usage: get NAME [--output FILE] [--version N] [--json]');
     const { page, version, source } = await readPage(name, opts.version);
     if (opts.output) writeFileSync(opts.output, source, { flag: 'wx', mode: 0o600 });
-    if (opts.json) return printJson({ name: page.slug, version, source: source.toString('utf8') });
+    if (opts.json) return printJson({ name: page.slug, version, source: source.toString('utf8'),
+      ...(isInstruction(page.kind) ? { kind: page.kind, sha256: page.sha256, run_count: page.run_count } : {}) });
     if (!opts.output) process.stdout.write(source);
   },
   async assets([op, value, ...extra], opts) {
@@ -528,7 +591,7 @@ const clientCommands = {
     const source = isFolder ? { files: readBundle(file) } : readFileSync(file);
     const fields = madeOptions(opts);
     const made = Object.values(fields).some((v) => v?.length) ? fields : undefined;
-    const a = await publish.page(name, source, { note, ...access, base: opts.base, made, category: opts.category });
+    const a = await publish.page(name, source, { note, ...access, kind: opts.kind, base: opts.base, made, category: opts.category });
     console.log(`published v${a.latest_version}: ${SERVER}${a.url}`);
     console.log(`review:       ${SERVER}/review/${encodePath(a.slug)}`);
     if (made) console.log('made:         recorded how this version was made');
@@ -808,13 +871,13 @@ const clientCommands = {
   },
   async ls(args, opts) {
     const q = new URLSearchParams({ limit: '500' });
-    for (const key of ['folder', 'team', 'scope', 'sort']) if (opts[key]) q.set(key, opts[key]);
+    for (const key of ['folder', 'team', 'scope', 'kind', 'sort']) if (opts[key]) q.set(key, opts[key]);
     (opts.json ? printJson : printList)(await api('GET', `/api/artifacts?${q}`));
   },
   async search(words, opts) {
     if (!words.length) fail('usage: search WORDS... [--scope shared|review] [--folder FOLDER] [--tag TAG] [--concept-type TYPE] [--owner USER] [--team NAME] [--sort S] [--any] [--limit N] [--offset N] [--excerpts N] [--json]');
     const q = new URLSearchParams({ q: words.join(' ') });
-    for (const k of ['tag', 'folder', 'sort', 'owner', 'team', 'scope', 'limit', 'offset', 'excerpts']) if (opts[k]) q.set(k, opts[k]);
+    for (const k of ['tag', 'folder', 'sort', 'owner', 'team', 'scope', 'kind', 'limit', 'offset', 'excerpts']) if (opts[k]) q.set(k, opts[k]);
     if (opts.any) q.set('match', 'any');
     if (opts['concept-type']) q.set('concept_type', opts['concept-type']);
     const r = await api('GET', `/api/search?${q}`);
@@ -835,6 +898,7 @@ const clientCommands = {
     if (!words.length) fail('usage: find WORDS... [--scope shared|review]');
     const q = new URLSearchParams({ q: words.join(' ') });
     if (opts.scope) q.set('scope', opts.scope);
+    if (opts.kind) q.set('kind', opts.kind);
     (opts.json ? printJson : printList)(await api('GET', `/api/artifacts?${q}`));
   },
   async open([name]) { if (!name) fail('usage: open NAME'); openInBrowser(`${SERVER}/pages/${encodePath(name)}`); },
@@ -985,6 +1049,13 @@ export async function main(argv) {
     name: { type: 'string' },
     folder: { type: 'string' },
     scope: { type: 'string' },
+    kind: { type: 'string' },
+    agent: { type: 'string' },
+    note: { type: 'string' },
+    'output-page': { type: 'string' },
+    sha256: { type: 'string' },
+    shared: { type: 'boolean' },
+    'share-trace': { type: 'boolean' },
     at: { type: 'string' },
     quote: { type: 'string' },
     'reply-to': { type: 'string' },

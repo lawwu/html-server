@@ -1,5 +1,6 @@
 // Shared remote operations for the CLI and MCP. File access stays in the CLI;
 // permissions and lifecycle transitions remain owned by the server.
+import { MAX_BODY_BYTES } from './config.js';
 import { api, ClientError, SERVER, versionNumber } from './client.js';
 import { encodePath, visualPath } from './paths.js';
 import { pageMarkdown } from './markdown-form.js';
@@ -57,6 +58,38 @@ export async function readPage(name, version, { markdown = false } = {}) {
     ? source.toString('utf8') : pageMarkdown(page, source, { url: SERVER + page.url, version: n });
   return { page, version: n, markdown: formatted };
 }
+
+// Runs use the exact same payload over HTTP, CLI, and MCP. The client never
+// substitutes "latest" when contributing on behalf of an earlier execution.
+function runPath(id) {
+  if (typeof id !== 'string' || !/^[a-f0-9]{24}$/.test(id)) throw new ClientError('invalid run ID');
+  return `/api/runs/${id}`;
+}
+export function addRun(name, data) {
+  const body = JSON.stringify({ ...data, version: versionNumber(data.version) });
+  if (Buffer.byteLength(body) > MAX_BODY_BYTES) throw new ClientError('encoded run upload too large');
+  return api('POST', `/api/artifacts/${enc(name)}/runs`, { body, json: true, auth: 'required' });
+}
+export function listRuns(name, { version, limit, offset } = {}) {
+  const query = new URLSearchParams();
+  if (version != null) query.set('version', versionNumber(version));
+  if (limit != null) query.set('limit', limit);
+  if (offset != null) query.set('offset', offset);
+  return api('GET', `/api/artifacts/${enc(name)}/runs?${query}`);
+}
+export const getRun = (id) => api('GET', runPath(id));
+export async function runFile(id, file) {
+  if (file !== 'trace' && !/^[1-9]\d?$/.test(String(file))) throw new ClientError('choose trace or an output number starting at 1');
+  const { bytes } = await api('GET', runPath(id) + (file === 'trace' ? '/trace' : '/outputs/' + file), { download: true });
+  return bytes;
+}
+export function setRunVisibility(id, visibility, shareTrace = false) {
+  return api('POST', runPath(id) + '/visibility', {
+    body: JSON.stringify({ visibility, share_trace: shareTrace }), json: true, auth: 'required',
+  });
+}
+export const deleteRun = (id) => api('DELETE', runPath(id), { auth: 'required' });
+
 /** A page's data in one scope ('shared' | 'each' | 'mine'), optionally one key's. */
 export async function pageData(name, { scope = 'shared', key } = {}) {
   const q = new URLSearchParams({ scope });

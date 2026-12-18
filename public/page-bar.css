@@ -1,6 +1,8 @@
 /* The page bar: one slim bar of the site's over an HTML page opened on its own, which has
    the rest of the window (public/page-bar.js). */
 body.bar-page { display: flex; flex-direction: column; height: 100vh; height: 100dvh; overflow: hidden; }
+.bar-page > #made-with { padding: .4rem .9rem; border-bottom: 1px solid var(--line); font-size: .875rem;
+  color: var(--mute); overflow: auto; max-height: 5rem; overflow-wrap: anywhere; }
 .page-bar { flex: none; display: flex; align-items: center; gap: .6rem; min-height: 2.75rem; padding: .3rem .75rem;
   border-bottom: 1px solid var(--line); background: var(--bg); font-size: 14px; }
 .page-bar svg { width: 1.05rem; height: 1.05rem; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }

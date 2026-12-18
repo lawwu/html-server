@@ -128,6 +128,7 @@ export class ViewerAccess {
   summary(a, access = this.page(a)) {
     return {
       slug: a.slug,
+      kind: a.kind,
       url: pageUrl(a.slug),
       path: a.slug,
       source_path: a.path || '',

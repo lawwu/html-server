@@ -40,7 +40,8 @@ Sign this CLI in to a server (saved, so there's nothing to add to your shell pro
   logout
 
 Use a running server:
-  put FILE_OR_DIR [NOTE] [--private | [--team NAME] [--team-only]] [--name PATH] [--folder FOLDER] [--base N]
+  put FILE_OR_DIR [NOTE] [--private | [--team NAME] [--team-only]] [--name PATH] [--folder FOLDER] [--base N] [--kind prompt|skill|markdown]
+                                        Create prompts and skills from Markdown. SKILL.md and PROMPT.md are recognized automatically.
                                         upload an .html page, .md note or .ipynb notebook; it lives at /pages/<file name>.
                                         --team NAME gives the page to your team. --team-only limits reading to the team and admins.
                                         A new page can take its team from the folder.
@@ -62,6 +63,14 @@ Use a running server:
   content get NAME | content put NAME CONTENT.json [NOTE] [--base N] [--upgrade]
                                         read a typed page's content, or give it new content as its next version;
                                         --upgrade moves a page made from a type page to the type's newest version
+  runs add NAME --at N [--output FILE] [MORE_FILES...] [--trace FILE]
+                                        [--agent NAME] [--model NAME] [--title TEXT] [--note TEXT] [--sha256 HASH]
+                                        [--prompt NAME@N | --skill NAME@N] [--output-page NAME@N]
+                                        [--shared [--share-trace]]    defaults to private. Redact secrets before uploading
+          runs ls NAME [--at N] [--limit N] [--offset N]
+          runs get ID [--file trace|N --output PATH]    outputs start at 1. PATH must be new
+          runs visibility ID private|shared [--share-trace]
+          runs rm ID                    permanently delete the run and its uploaded files
   get NAME [--output FILE] [--version N] [--json]
                                         download exact source; output files must not already exist
   trash ls | trash restore NAME        list your trash or recover a page without adding a version
@@ -118,17 +127,17 @@ Use a running server:
                                         a knowledge bundle (OKF: its index.md declares okf_version, or --okf) is read as one
   mv FROM TO                            move or rename; old links and history survive
   cp FROM TO                            copy a page you can read into a new private page of your own
-  ls [--scope shared|review] [--folder FOLDER] [--team NAME] [--sort updated|created|views|title]
+  ls [--kind KIND] [--scope shared|review] [--folder FOLDER] [--team NAME] [--sort updated|created|views|title]
                                         pages you can read, featured first. Use --scope shared for Shared with me
                                         or --scope review for Needs my review
-  search WORDS... [--scope shared|review] [--folder FOLDER] [--tag T] [--concept-type TYPE] [--owner USER] [--team NAME] [--sort S] [--any]
+  search WORDS... [--kind KIND] [--scope shared|review] [--folder FOLDER] [--tag T] [--concept-type TYPE] [--owner USER] [--team NAME] [--sort S] [--any]
          [--limit N] [--offset N] [--excerpts N] [--json]
                                         search titles, file names and text; best matches first
                                         (--sort: updated, created, views or title instead).
                                         'trip "packing list" -draft': quoted words match together, and
                                         -word leaves pages out; --any: pages with any of the words;
                                         --excerpts N: up to N longer passages from each page
-  find WORDS... [--scope shared|review]  list pages that match every search term
+  find WORDS... [--kind KIND] [--scope shared|review]  list pages that match every search term
   open NAME | review NAME               open the page, or its review page, in a browser
   diff NAME [FROM TO] [--source]        what changed (default: previous vs latest)
   diff NAME [FROM TO] --claims          compare evidence by stable claim ID
@@ -143,7 +152,7 @@ Use a running server:
   whoami
   claim-link NAME                       (admin or claims-only) a one-time link that shows NAME a new token in their browser;
                                         makes the user if needed. For CI: the guide, "Tokens from a GitHub workflow"
-  --json                                structured output for get, types, content, data, trash, share, assets, comments,
+  --json                                structured output for get, runs, types, content, data, trash, share, assets, comments,
                                         collaborators, reviewed, ls, find, search, history, tags, diff, views and whoami
   --version                             print the version
 

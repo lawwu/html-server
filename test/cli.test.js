@@ -1145,3 +1145,38 @@ test('diff --claims describes results, separates changed files, and links to Rev
   assert.notEqual((await cli([...args, '--source'], env)).code, 0);
   assert.notEqual((await cli(args)).code, 0);
 });
+
+test('runs CLI publishes instructions and exchanges versioned files without overwriting local data', async () => {
+  const owner = { HTML_SERVER_TOKEN: store.createUser('runner-cli') };
+  const run = async (...args) => {
+    const r = await cli(args, owner);
+    assert.equal(r.code, 0, r.err);
+    return r.out;
+  };
+  const md = join(dir, 'instruction.md'), output = join(dir, 'report.dat'), trace = join(dir, 'events.jsonl');
+  writeFileSync(md, '# Launch readout');
+  writeFileSync(output, Buffer.from([0, 127, 255]));
+  writeFileSync(trace, '{"action":"launch"}\n');
+  await run('put', md, '--kind', 'skill', '--name', 'cli/skill.md');
+  await run('put', md, '--kind', 'prompt', '--name', 'cli/decide.md');
+  await run('put', md, '--name', 'cli/decide.md');
+  assert.deepEqual(JSON.parse(await run('ls', '--kind', 'prompt', '--folder', 'cli', '--json')).map((p) => p.slug), ['cli/decide.md']);
+  assert.equal(JSON.parse(await run('search', 'readout', '--kind', 'skill', '--json')).results[0].kind, 'skill');
+  assert.notEqual((await cli(['runs', 'add', 'cli/decide.md', '--trace', trace], owner)).code, 0);
+  const r = JSON.parse(await run('runs', 'add', 'cli/decide.md', '--at', '1', '--trace', trace,
+    '--output', output, '--skill', 'cli/skill.md@1', '--agent', 'cli', '--json'));
+  assert.equal(r.visibility, 'private');
+  assert.equal(r.prompt.version, 1);
+  assert.equal(r.skill.version, 1);
+  assert.deepEqual(JSON.parse(await run('runs', 'ls', 'cli/decide.md', '--at', '2', '--json')), []);
+  assert.equal(JSON.parse(await run('runs', 'ls', 'cli/skill.md', '--json'))[0].id, r.id);
+  const dest = join(dir, 'result.dat');
+  await run('runs', 'get', r.id, '--file', '1', '--output', dest);
+  assert.deepEqual(readFileSync(dest), readFileSync(output));
+  assert.notEqual((await cli(['runs', 'get', r.id, '--file', 'trace', '--output', dest], owner)).code, 0);
+  assert.deepEqual(readFileSync(dest), readFileSync(output));
+  await run('runs', 'visibility', r.id, 'shared', '--share-trace');
+  assert.equal(JSON.parse(await run('runs', 'get', r.id, '--json')).trace.shared, true);
+  await run('runs', 'rm', r.id);
+  assert.deepEqual(JSON.parse(await run('runs', 'ls', 'cli/skill.md', '--json')), []);
+});

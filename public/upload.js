@@ -45,12 +45,12 @@ function describe(plan) {
 let current = null; // Drops join the queue only while the dialog is open.
 
 /** The empty library and folder listings accept exactly the same uploads and drops. */
-export function bindUpload(onUploaded) {
+export function bindUpload(onUploaded, pageKind) {
   const button = document.getElementById('upload');
   if (!button) return;
   const { folder = '', maxBytes, maxFiles } = button.dataset;
   const reserved = new Set(button.dataset.reserved?.split(' '));
-  const open = (files = [], analyze = false) => openUpload({ files, analyze, folder, reserved, maxBytes: Number(maxBytes), maxFiles: Number(maxFiles), onUploaded });
+  const open = (files = [], analyze = false) => openUpload({ files, analyze, folder, pageKind, reserved, maxBytes: Number(maxBytes), maxFiles: Number(maxFiles), onUploaded });
   button.addEventListener('click', () => open());
   document.getElementById('analyze')?.addEventListener('click', () => open([], true));
   acceptDrops(open);
@@ -62,7 +62,7 @@ export function bindUpload(onUploaded) {
  * `folder` is where pages go unless changed; `onUploaded` runs after a batch that
  * published anything, with the dialog so callers can wait for it to close.
  */
-export function openUpload({ files = [], analyze = false, folder = '', reserved = new Set(), maxBytes, maxFiles, onUploaded = () => {} } = {}) {
+export function openUpload({ files = [], analyze = false, folder = '', pageKind, reserved = new Set(), maxBytes, maxFiles, onUploaded = () => {} } = {}) {
   if (current?.dialog.open) return current.add(files);
   const explore = async (datasets) => {
     const { openAnalysis } = await import('./analysis.js');
@@ -78,7 +78,7 @@ export function openUpload({ files = [], analyze = false, folder = '', reserved 
     <div class="drop-zone">
       <p><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m5-7l-5-5l-5 5m14 7v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/></svg> Drop files here</p>
       <div><button type="button" data-choose>Choose files</button><button type="button" data-choose-folder>Publish a folder</button></div>
-      <p class="meta">Upload HTML, Markdown or a notebook. Upload the same name to add a version. Notes can embed images and PDFs by file name. CSV, JSON and Parquet files open in the local data explorer.</p>
+      <p class="meta">Upload HTML, Markdown or a notebook. Choose Prompt or Skill for Markdown files. SKILL.md and PROMPT.md are recognized automatically. Upload the same name to add a version. Notes can embed images and PDFs by file name. CSV, JSON and Parquet files open in the local data explorer.</p>
     </div>
     <div class="upload-cli">
       <div>Or use the CLI <a href="/docs#command-line" target="_blank" rel="noopener">Setup guide <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18 18 6M6 6h12v12"/></svg></a></div>
@@ -193,7 +193,7 @@ export function openUpload({ files = [], analyze = false, folder = '', reserved 
   const sync = () => {
     const busy = writing.pending;
     form.setAttribute('aria-busy', String(busy));
-    form.querySelectorAll('input, button').forEach((el) => { el.disabled = busy; });
+    form.querySelectorAll('input, button, .upload-kind').forEach((el) => { el.disabled = busy; });
     const n = pending().length;
     submit.disabled = busy || planning.pending || !n || (!!(tokenInput.value.trim() || auth.session) && pending().some((r) => !r.plan));
     submit.textContent = busy ? 'Uploading…' : n > 1 ? `Upload ${n} files` : 'Upload';
@@ -308,6 +308,15 @@ export function openUpload({ files = [], analyze = false, folder = '', reserved 
       if (kind) {
         row.name = Object.assign(document.createElement('input'), { value: cleanName(file.name), autocomplete: 'off', spellcheck: false });
         row.name.setAttribute('aria-label', `Name for ${file.name}`);
+        if (kind === 'page' && /\.(md|markdown)$/i.test(file.name)) {
+          row.type = document.createElement('select');
+          row.type.className = 'upload-kind';
+          row.type.setAttribute('aria-label', `Page type for ${file.name}`);
+          for (const [value, label] of [['', 'Automatic'], ['markdown', 'Note'], ['prompt', 'Prompt'], ['skill', 'Skill']]) {
+            row.type.add(new Option(label, value, false, pageKind === value));
+          }
+          what.replaceChildren(row.type);
+        }
         row.name.oninput = () => refresh(100);
         row.preview = Object.assign(document.createElement('span'), { className: 'upload-plan' });
         const remove = Object.assign(document.createElement('button'), { type: 'button', textContent: '×', className: 'ghost' });
@@ -337,6 +346,7 @@ export function openUpload({ files = [], analyze = false, folder = '', reserved 
     let path, body = row.file;
     if (row.kind !== 'asset') {
       const q = sharing(options);
+      if (row.type?.value) q.set('kind', row.type.value);
       q.set('summary', '1');
       if (note) q.set('note', note);
       if (row.kind === 'bundle') {
@@ -366,6 +376,7 @@ export function openUpload({ files = [], analyze = false, folder = '', reserved 
   function done(row, data) {
     row.state = 'done';
     row.name.readOnly = true;
+    if (row.type) row.type.replaceWith(row.type.selectedOptions[0].textContent);
     row.remove.remove();
     row.preview.remove();
     const link = Object.assign(document.createElement('a'), { textContent: 'open', target: '_blank', rel: 'noopener' });

@@ -621,6 +621,8 @@ dialog.access::backdrop { background: #0007; }
 .scopes { display: flex; gap: .2rem 1.4rem; flex-wrap: wrap; margin-bottom: 1rem; border-bottom: 1px solid var(--line); }
 .scopes a { color: var(--mute); padding: .45rem 0; font-size: .98rem; font-weight: 600; border-bottom: 2px solid transparent; }
 .scopes a[aria-current], .scopes a:hover { color: var(--accent); border-color: currentColor; }
+.page-kind { display: inline-block; padding: .12rem .42rem; background: var(--accent-soft); color: var(--accent);
+  border-radius: 5px; font-size: .77rem; font-weight: 600; line-height: 1.35; vertical-align: .12em; }
 .card-access { color: var(--accent); font-weight: 600; }
 #scope-signin { display: flex; flex-wrap: wrap; align-items: end; gap: .65rem; padding: 1rem; margin-bottom: 1rem;
   background: var(--card); border: 1px solid var(--line); border-radius: 10px; }

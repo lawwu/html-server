@@ -29,6 +29,9 @@ export let MAX_BODY_BYTES = 16 * 1024 * 1024; // 16 MB per version
 // /api/publish sends a separate JSON metadata line before the version bytes.
 export const MAX_PUBLISH_LINE_BYTES = 64 * 1024; // excluding the line feed
 
+export const PAGE_KINDS = ['html', 'markdown', 'notebook', 'prompt', 'skill'];
+export const isInstruction = (kind) => kind === 'prompt' || kind === 'skill';
+
 // A page's name is its uploaded file name: no slashes or spaces, starts with a letter or
 // digit (of any script: "Über-uns.md" and "日本語メモ.md" are names too), up to 100 characters.
 /** The extensions a page name may end in, which a bare name ("trip-plan") leaves off. */

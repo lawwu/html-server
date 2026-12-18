@@ -3,9 +3,9 @@
 // Output is explicitly a trusted site page, a sandboxed artifact, or a redirect.
 import { fileText } from './files.js';
 import { freshnessStrip } from '../public/freshness.js';
-import { MAX_INLINE_BYTES, TOC_MIN_HEADINGS } from './config.js';
+import { isInstruction, MAX_INLINE_BYTES, TOC_MIN_HEADINGS } from './config.js';
 import { ACTIVE } from './lifecycle.js';
-import { barPage, diffPage, exampleFramePage, historyPage, htmlFramePage, isStaticSite, notePage, remixPrompt } from './pages.js';
+import { barPage, diffPage, exampleFramePage, historyPage, htmlFramePage, isStaticSite, notePage, remixPrompt, runPage } from './pages.js';
 import { exampleHtml, examples } from './examples.js';
 import { ASSET_RE, pageHref, parseFrontmatter, publishedRoot, renderMarkdown, safeDecode } from './markdown.js';
 import { bundleInfo, concept, frontmatter } from './okf.js';
@@ -50,6 +50,10 @@ export class PageDelivery {
     if (this.#wantsFrame() && a.state === ACTIVE && !isNote(a.slug)) return this.#frame(a);
     if (this.#wantsBar() && a.state === ACTIVE && !isNote(a.slug)) return this.#bar(a);
     const r = this.#store.render(slug, this.#int('v'), this.#viewer(), this.#preview() ? null : this.#visit);
+    if (this.#tab() && a.state === ACTIVE && isInstruction(a.kind)) {
+      const body = runPage(a.slug, { title: a.title, explorer: this.#store.explorer(this.#viewer()) });
+      return this.#opened({ kind: 'site', body: this.#richLink(body, a, r.version.n, r.version.source) }, a);
+    }
     const path = encodePath(r.page.slug);
     // The trusted shell learns which bridge to attach from the authorized
     // response, never from a message or markup supplied by a frame.
