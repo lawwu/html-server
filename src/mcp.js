@@ -15,14 +15,19 @@ import {
   addRun, listRuns, getRun, runFile, setRunVisibility, deleteRun,
 } from './manage.js';
 import { ROLES, SCOPES } from './permissions.js';
-import { LIST_LIMIT, MAX_ASSET_BYTES, MAX_BODY_BYTES, PAGE_KINDS, VERSION } from './config.js';
+import { LIST_LIMIT, MAX_ASSET_BYTES, PAGE_KINDS, VERSION } from './config.js';
 import { MAX_BUNDLE_FILES, MAX_BUNDLE_NOTE_BYTES, MAX_FILE_LIST, MAX_FILE_READ } from './bundle.js';
 import { evidenceGuide, withEvidence } from './evidence.js';
-import { typeDefinition, typedContent } from './types.js';
+import { MAX_SOURCE_CHARS } from './page-source.js';
+import { patchPage, readSource } from './mcp-pages.js';
 import { encodePath } from './paths.js';
 
 const PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05']; // newest first
-const MAX_SOURCE_CHARS = 200_000; // get_page truncates past this, so one call can't flood the context
+const compactArg = { type: 'boolean', description: 'Return fewer fields for triage.' };
+const threadArg = { type: 'integer', minimum: 1, description: 'Only this root comment and its replies.' };
+// One hint for avoiding a redundant legacy name lookup. Never cache content or access.
+let lastRead;
+const sourceCheck = (name, base) => lastRead?.slug === name && lastRead.version === base ? lastRead.check : undefined;
 
 const enc = encodeURIComponent;
 const scopeArg = { type: 'string', enum: SCOPES, description: 'Filter to Shared with me (shared) or Needs my review (review). Omit for all visible pages.' };
@@ -321,6 +326,7 @@ export const TOOLS = [
     title: 'Inspect unresolved feedback',
     description: 'Read unresolved threads on one page with anchors, replies and Review links. Stale threads refer to older versions. Follow next_cursor. A continued thread repeats its parent. After verifying a fix, use add_comment to reply, then resolve_comment if can_resolve.',
     inputSchema: { type: 'object', required: ['name'], additionalProperties: false, properties: {
+      compact: compactArg, thread_id: threadArg,
       name: pageArg, version: { type: 'integer', minimum: 1, description: 'Only threads opened on this version. Omit to include older feedback.' },
       since: { type: 'string', description: 'Only threads opened or replied to after this ISO date or time.' },
       limit: { type: 'integer', minimum: 1, maximum: 50, description: 'Up to this many replies or threads without replies per batch (default 10). Long discussions can return fewer.' },
@@ -330,10 +336,11 @@ export const TOOLS = [
     async run({ name, ...options }) {
       const page = await readSnapshot(`/api/feedback/${enc(name)}${query(options)}`,
         (p) => Array.isArray(p.threads) && p.threads.every((t) => Array.isArray(t?.replies)));
-      const dated = ({ created_at, ...c }) => ({ ...c, created: iso(created_at) });
-      return { ...page, threads: page.threads.map((c) => ({
-        ...dated(c), review_url: SERVER + c.review_url, replies: c.replies.map(dated),
-      })) };
+      const dated = ({ created_at, review_url, ...c }) => options.compact ? c : {
+        ...c, created: iso(created_at), ...(review_url ? { review_url: SERVER + review_url } : {}),
+      };
+      const threads = page.threads.filter(t => !options.thread_id || t.id === options.thread_id);
+      return { ...page, threads: threads.map(c => ({ ...dated(c), replies: c.replies.map(dated) })) };
     },
   },
   {
@@ -738,7 +745,8 @@ export const TOOLS = [
       const source = files ? { files } : notebook ?? markdown ?? html;
       if (!source) throw new Error('give the page content as `html` (`markdown` for a .md note, `notebook` for an .ipynb)');
       if (kind && (markdown == null || html != null || notebook != null || files)) throw new Error('kind requires markdown only');
-      const a = await publish.page(name, source, { note, kind, public: isPublic, team, base: baseVersion, made, category });
+      const a = await publish.page(name, source, { note, kind, public: isPublic, team, base: baseVersion, made, category,
+        sourceCheck: sourceCheck(name, baseVersion) });
       return {
         name: a.slug, version: a.latest_version, kind: a.kind, sha256: a.sha256,
         published: `v${a.latest_version} of ${a.slug}`,
@@ -770,7 +778,7 @@ export const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        scope: scopeArg, kind: { type: 'string', enum: PAGE_KINDS },
+        scope: scopeArg, compact: compactArg, kind: { type: 'string', enum: PAGE_KINDS },
         query: { type: 'string', description: 'Words to search for' },
         tag: { type: 'string', description: 'Only pages with this tag' },
         concept_type: { type: 'string', description: 'Only notes whose frontmatter `type` is this (Open Knowledge Format concepts), e.g. "BigQuery Table"' },
@@ -786,13 +794,13 @@ export const TOOLS = [
       required: ['query'],
     },
     annotations: { readOnlyHint: true },
-    async run({ query, tag, concept_type, folder, owner, team, scope, kind, match, excerpts = 0, limit = 10, offset = 0, sort }) {
-      const q = new URLSearchParams({ q: query, limit: String(Math.min(Math.max(limit, 1), 50)), offset: String(Math.max(offset, 0)) });
+    async run({ compact, query, tag, concept_type, folder, owner, team, scope, kind, match, excerpts = 0, limit = 10, offset = 0, sort }) {
+      const q = new URLSearchParams({ projection: compact ? 'compact' : 'brief', q: query, limit: String(Math.min(Math.max(limit, 1), 50)), offset: String(Math.max(offset, 0)) });
       for (const [k, v] of Object.entries({ tag, concept_type, sort, owner, team, scope, kind, match })) if (v) q.set(k, v);
       if (folder != null) q.set('folder', folder);
       if (excerpts > 0) q.set('excerpts', String(Math.min(excerpts, 5)));
       const r = await api('GET', `/api/search?${q}`);
-      return { count: r.count, total: r.total, offset: r.offset, match: r.match, ...(r.expanded?.length ? { expanded: r.expanded } : {}), results: r.results.map(brief) };
+      return { count: r.count, total: r.total, offset: r.offset, match: r.match, ...(r.expanded?.length ? { expanded: r.expanded } : {}), results: r.results.map(compact ? minimal : brief) };
     },
   },
   {
@@ -802,7 +810,7 @@ export const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        scope: scopeArg, kind: { type: 'string', enum: PAGE_KINDS },
+        scope: scopeArg, compact: compactArg, kind: { type: 'string', enum: PAGE_KINDS },
         tag: { type: 'string', description: 'Only pages with this tag' },
         folder: { type: 'string', description: 'Only pages under this folder, including subfolders' },
         limit: { type: 'integer', description: 'Default 25, max 200' },
@@ -811,15 +819,15 @@ export const TOOLS = [
       },
     },
     annotations: { readOnlyHint: true },
-    async run({ tag, folder, limit = 25, offset, sort, scope, kind }) {
-      const q = new URLSearchParams({ limit: String(Math.min(Math.max(limit, 1), 200)) });
+    async run({ compact, tag, folder, limit = 25, offset, sort, scope, kind }) {
+      const q = new URLSearchParams({ projection: compact ? 'compact' : 'brief', limit: String(Math.min(Math.max(limit, 1), 200)) });
       if (scope) q.set('scope', scope);
       if (kind) q.set('kind', kind);
       if (offset != null) q.set('offset', offset);
       if (tag) q.set('category', tag);
       if (sort) q.set('sort', sort);
       if (folder != null) q.set('folder', folder);
-      return (await api('GET', `/api/artifacts?${q}`)).map(brief);
+      return (await api('GET', `/api/artifacts?${q}`)).map(compact ? minimal : brief);
     },
   },
   {
@@ -831,43 +839,32 @@ export const TOOLS = [
       offset: { type: 'integer', minimum: 0, description: 'Start at this zero-based UTF-16 offset. With find, start searching here.' },
       limit: { type: 'integer', minimum: 1, maximum: MAX_SOURCE_CHARS, description: 'Maximum source length (200000 by default, 4000 with find)' },
       find: { type: 'string', description: 'Return context around the first literal match at or after offset' },
+      if_sha256: { type: 'string', description: 'Omit source if it still matches this SHA-256. Use only on source reads.' },
       metadata_only: { type: 'boolean', description: 'Get current details and edit permissions without source or history. Omit version and markdown.' },
       markdown: { type: 'boolean', description: 'Return what a reader sees, as Markdown (`markdown`), instead of the HTML source: shorter, for reading rather than editing' },
     }, required: ['name'] },
     annotations: { readOnlyHint: true },
-    async run({ name, version, markdown, metadata_only, offset, limit, find }) {
-      if ((metadata_only || markdown) && (find != null || offset != null || limit != null)) {
-        throw new Error('find, offset and limit require a source read');
+    async run({ name, version, markdown, metadata_only, offset, limit, find, if_sha256 }) {
+      if ((metadata_only || markdown) && (find != null || offset != null || limit != null || if_sha256 != null)) {
+        throw new Error('find, offset, limit and if_sha256 require a source read');
       }
-      if (metadata_only) {
-        if (version != null || markdown) throw new Error('omit version and markdown when requesting current metadata_only');
-        const page = await api('GET', `/api/artifacts/${enc(name)}?summary=1`);
-        return { ...pageDetails(page), latest_version: page.latest_version };
-      }
-      const { page, version: n, source, markdown: formatted } = await readPage(name, version, { markdown });
+      if (metadata_only && (version != null || markdown)) throw new Error('omit version and markdown when requesting current metadata_only');
+      const { page, version: n, base_check, ...result } = markdown
+        ? await readPage(name, version, { markdown })
+        : await readSource(name, { version, offset, limit, find, if_sha256, metadata_only });
+      if (n === page.latest_version) lastRead = { slug: page.slug, version: n, check: base_check };
+      if (metadata_only) return { ...pageDetails(page), latest_version: page.latest_version, sha256: result.sha256 ?? page.sha256 };
       const info = pageDetails(page);
       if (n !== page.latest_version) delete info.freshness;
       const versionInfo = page.versions ? page.versions.find((v) => v.n === n) : page;
       if (versionInfo?.verified_at != null) info.verified_at = iso(versionInfo.verified_at);
       if (markdown) {
+        const formatted = result.markdown;
         const truncated = formatted.length > MAX_SOURCE_CHARS;
         return { ...info, version: n, latest_version: page.latest_version, truncated, markdown: formatted.slice(0, MAX_SOURCE_CHARS) };
       }
-      offset ??= 0;
-      limit ??= find == null ? MAX_SOURCE_CHARS : 4000;
-      const text = source.toString('utf8');
-      if (offset < 0 || offset > text.length || limit < 1 || limit > MAX_SOURCE_CHARS) throw new Error('offset or limit out of range');
-      let match;
-      if (find != null) {
-        if (!find || find.length > limit) throw new Error('find must be nonempty and fit within limit');
-        match = text.indexOf(find, offset);
-        if (match < 0) throw new Error('text not found');
-        offset = Math.max(0, match - Math.floor((limit - find.length) / 2));
-      }
-      const html = text.slice(offset, offset + limit), end = offset + html.length;
-      const made = versionInfo?.made; // how its publisher says this version was made
-      return { ...info, version: n, latest_version: page.latest_version, ...(made ? { made } : {}),
-        offset, end, total: text.length, match, truncated: offset > 0 || end < text.length, html };
+      const made = versionInfo?.made;
+      return { ...info, version: n, latest_version: page.latest_version, ...(made ? { made } : {}), ...result };
     },
   },
   {
@@ -884,34 +881,11 @@ export const TOOLS = [
     }, required: ['name', 'base_version', 'edits'] },
     annotations: { destructiveHint: false, idempotentHint: false },
     async run({ name, base_version: base, edits, dry_run = false, note = '' }) {
-      // Bind the source read to the destination, version and audience at publication.
-      const { results: [plan] } = await api('POST', '/api/upload-plan', {
-        auth: 'required', json: true, body: JSON.stringify({ files: [{ kind: 'page', path: name }] }),
-      });
-      if (plan.error) throw new ClientError(plan.error, plan.status);
-      if (!plan.check || plan.path !== name || !plan.base) throw new Error('use the exact name of an existing page');
-      if (plan.base !== base) throw new Error('stale base_version. Read v' + plan.base + ' before editing.');
-      const { page, source } = await readPage(name, base);
-      if (page.slug !== name) throw new Error('use the exact page name: ' + page.slug);
-      if (!page.can_edit) throw new Error('you need editor access to patch this page');
-      if (page.latest_version !== base) throw new Error('stale base_version. Read v' + page.latest_version + ' before editing.');
-      if (typedContent(source) || typeDefinition(source)) throw new Error('use update_page_content or publish_page_type for a generated page');
-      const original = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(source);
-      let text = original;
-      const preview = edits.map(({ old_str: old, new_str: replacement }, i) => {
-        const label = 'edit ' + (i + 1) + ': ';
-        if (!old || !old.isWellFormed() || !replacement.isWellFormed()) throw new Error(label + 'give nonempty old_str and valid Unicode');
-        const offset = text.indexOf(old);
-        if (offset < 0) throw new Error(label + 'no match');
-        if (text.indexOf(old, offset + 1) >= 0) throw new Error(label + 'multiple matches, include more surrounding text');
-        text = text.slice(0, offset) + replacement + text.slice(offset + old.length);
-        if (Buffer.byteLength(text) > MAX_BODY_BYTES) throw new Error(label + 'page exceeds size limit');
-        return { offset, before: old.slice(0, 500), after: replacement.slice(0, 500), shortened: Math.max(old.length, replacement.length) > 500 };
-      });
-      if (!text.trim() || text === original) throw new Error('patch would produce an empty or unchanged page');
-      if (dry_run) return { name, base_version: base, dry_run, preview, bytes: Buffer.byteLength(text) };
-      const query = new URLSearchParams({ base: String(base), note, summary: '1' });
-      const updated = await api('PUT', '/api/artifacts/' + enc(name) + '?' + query, { body: text, auth: 'required', uploadCheck: plan.check });
+      const updated = await patchPage(name, { base_version: base, base_check: sourceCheck(name, base), edits, dry_run, note });
+      if (dry_run ? updated?.dry_run !== true || !Array.isArray(updated.preview) : updated?.latest_version !== base + 1) {
+        throw new ClientError('unexpected patch response', undefined, { code: 'invalid_response' });
+      }
+      if (dry_run) return updated;
       const version = updated.latest_version;
       return { name, version, visibility: updated.visibility, applied: edits.length,
         review_url: SERVER + '/review/' + encodePath(name) + '?v=' + version, visual_url: visualUrl(name, base, version) };
@@ -974,11 +948,11 @@ export const TOOLS = [
     name: 'list_comments',
     title: 'Read comments',
     description: 'Read all comments on a page or version, oldest first, including resolved threads and replies, with can_change for the signed-in account. For outstanding work use get_open_feedback.',
-    inputSchema: { type: 'object', properties: { name: pageArg, version: { type: 'integer', description: 'Only comments on this version' } }, required: ['name'] },
+    inputSchema: { type: 'object', properties: { name: pageArg, thread_id: threadArg, version: { type: 'integer', description: 'Only comments on this version' } }, required: ['name'] },
     annotations: { readOnlyHint: true },
-    async run({ name, version }) {
-      const list = await api('GET', `/api/artifacts/${enc(name)}/comments${version != null ? `?version=${version}` : ''}`);
-      return list.map((c) => ({ id: c.id, version: c.version, reply_to: c.parent, author: c.author, at: iso(c.created_at), can_change: c.can_change, resolved: !!c.resolved_at, ...(c.anchor ? { quote: c.anchor.quote } : {}), ...(c.claim ? { claim: c.claim } : {}), body: c.body }));
+    async run({ name, version, thread_id }) {
+      const list = await api('GET', `/api/artifacts/${enc(name)}/comments${query({ version, thread_id })}`);
+      return list.filter(c => !thread_id || c.id === thread_id || c.parent === thread_id).map((c) => ({ id: c.id, version: c.version, reply_to: c.parent, author: c.author, at: iso(c.created_at), can_change: c.can_change, resolved: !!c.resolved_at, ...(c.anchor ? { quote: c.anchor.quote } : {}), ...(c.claim ? { claim: c.claim } : {}), body: c.body }));
     },
   },
   {
@@ -995,7 +969,7 @@ export const TOOLS = [
       required: ['name', 'body'],
     },
     async run({ name, body, version, reply_to: parent, quote, claim }) {
-      const c = await addComment(name, body, version, parent, quote, claim);
+      const c = await addComment(name, body, version, parent, quote, claim, { receipt: true });
       return { id: c.id, version: c.version, posted: true };
     },
   },
@@ -1052,9 +1026,12 @@ export const TOOLS = [
     inputSchema: { type: 'object', properties: { include_tags: { type: 'boolean' } } },
     annotations: { readOnlyHint: true },
     async run({ include_tags = true }) {
-      const me = token() ? await api('GET', '/api/me', { auth: 'required' }) : null;
+      const [me, tags] = await Promise.all([
+        token() ? api('GET', '/api/me', { auth: 'required' }) : null,
+        include_tags ? api('GET', '/api/tags') : null,
+      ]);
       const info = { server: SERVER, signed_in_as: me ? `${me.name}${me.is_admin ? ' (admin)' : ''}` : null, client_version: VERSION };
-      if (include_tags) info.tags = await api('GET', '/api/tags');
+      if (include_tags) info.tags = tags;
       return info;
     },
   },
@@ -1070,6 +1047,13 @@ function maintenanceResult({ freshness, pending, has_agent_key, ...page }) {
 function pageDetails(page) {
   return { ...brief(page), sha256: page.sha256, can_edit: page.can_edit, can_comment: page.can_comment,
     can_manage_collaborators: page.can_manage_collaborators };
+}
+
+function minimal(a) {
+  return { name: a.slug, kind: a.kind, run_count: a.run_count, title: a.title, version: a.latest_version, visibility: a.visibility,
+    ...(a.bundled ? { bundled: true } : {}), ...(a.role ? { role: a.role } : {}),
+    ...(a.needs_review ? { needs_review: true } : {}), ...(a.team ? { team: a.team } : {}),
+    ...(a.excerpts?.length ? { excerpts: a.excerpts } : {}) };
 }
 
 function brief(a) {
@@ -1134,8 +1118,11 @@ function toolFailure(tool, e, args) {
     recovery = tool === 'apply_bundle_changes'
       ? 'Call list_bundle_files for the latest version, then read_bundle_file for affected paths. Merge before retrying with that base_version.'
       : 'Use diff_versions and reread the current version before merging. Retry with the version you just read.';
-  } else if (details?.code === 'snapshot_conflict') recovery = 'Check server_info and list_bundle_files. Verify the page and its audience before starting a new edit.';
-  else if (status === 401) recovery = 'Sign in with html-server login or check HTML_SERVER_TOKEN.';
+  } else if (details?.code === 'snapshot_conflict') {
+    recovery = tool === 'apply_bundle_changes'
+      ? 'Check server_info and list_bundle_files. Verify the page and its audience before starting a new edit.'
+      : 'Use get_page to reread the current version and verify its audience before starting a new edit.';
+  } else if (status === 401) recovery = 'Sign in with html-server login or check HTML_SERVER_TOKEN.';
   else if (status === 403) recovery = 'Check server_info and your permissions on this page.';
   else if (status === 404 && e.message === 'no route') recovery = 'Check the page name and upgrade the HTML Server if it lacks this endpoint.';
   else if (status === 404 && e.message === 'no such artifact') recovery = 'Check the exact name with list_pages or search_pages and check your access.';
@@ -1185,7 +1172,7 @@ export async function handle(msg) {
         const out = await withClient(`mcp/${tool.name}`, () => tool.run(args)); // labelled for usage stats
         // Keep a compact JSON fallback for clients that only display text.
         const text = typeof out === 'string' ? out : JSON.stringify(out);
-        return reply({ content: [{ type: 'text', text }], ...(typeof out === 'object' && !Array.isArray(out) ? { structuredContent: out } : {}) });
+        return reply({ content: [{ type: 'text', text }], ...(process.env.HTML_SERVER_MCP_TEXT_ONLY !== '1' && typeof out === 'object' && !Array.isArray(out) ? { structuredContent: out } : {}) });
       } catch (e) {
         // Tool failures go back to the model as a result it can read and act on, not a protocol error.
         return reply(toolFailure(tool.name, e, msg.params.arguments));

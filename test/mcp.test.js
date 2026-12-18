@@ -383,8 +383,9 @@ test('returning to a page does not download earlier prompts or unrequested sourc
   const old = data(await call('get_page', { name, version: 2 }));
   assert.deepEqual([old.version, old.made.prompt], [2, prompt]);
   assert.equal(old.html, source(2));
-  const metadata = requests.find((r) => r.query.get('summary') === 'version');
-  assert.ok(metadata.received < 2 * prompt.length, 'only one attribution');
+  const read = requests.at(-1);
+  assert.equal(read.pathname, '/api/source/' + name);
+  assert.ok(read.received < Buffer.byteLength(source(2)) + 2 * prompt.length, 'source and only one attribution');
   data(await call('trash_page', { name }));
   assert.equal(data(await call('get_page', { name, metadata_only: true })).can_edit, false);
 });
@@ -418,6 +419,8 @@ test('MCP makes a page from a type, reads its content and changes it', async () 
   assert.equal((await call('create_from_type', { type: 'dashboard', name: 'mcp-dash.html', content })).isError, true); // never a second v of an existing page
   const read = data(await call('get_page_content', { name: 'mcp-dash.html' }));
   assert.deepEqual([read.type, read.version, read.content], ['dashboard', 1, content]);
+  const patch = await call('patch_page', { name: 'mcp-dash.html', base_version: 1, edits: [{ old_str: '120', new_str: '133' }] });
+  assert.match(patch.content[0].text, /update_page_content/);
   read.content.tiles[0].value = 133;
   const next = data(await call('update_page_content', { name: 'mcp-dash.html', content: read.content, base_version: read.version, note: 'week 48' }));
   assert.deepEqual([next.published, next.visibility], ['v2 of mcp-dash.html', 'private']);
@@ -1044,6 +1047,8 @@ test('MCP pins runs to the source it read and only fetches trace content on requ
   assert.doesNotMatch(JSON.stringify(added), /sensitive-step/);
   assert.deepEqual(data(await call('list_runs', { name, version: 2 })), []);
   assert.equal(data(await call('list_runs', { name, version: 1 }))[0].id, added.id);
+  assert.equal(data(await call('get_page', { name, version: 1, limit: 1 })).run_count, 1);
+  assert.equal(data(await call('get_page', { name, metadata_only: true })).run_count, 0);
   const id = added.id;
   assert.doesNotMatch(JSON.stringify(data(await call('get_run', { id }))), /sensitive-step/);
   assert.equal(data(await call('get_run', { id, file: 'trace' })).file.content, run.trace.content);
@@ -1053,4 +1058,97 @@ test('MCP pins runs to the source it read and only fetches trace content on requ
   assert.equal((await fetch(url + '/api/runs/' + id + '/trace')).status, 404);
   assert.equal(data(await call('delete_run', { id })).deleted, id);
   assert.equal((await call('get_run', { id })).isError, true);
+});
+
+test('bounded source, conditional check, preview, patch and pinned publish each make one request', async t => {
+  const name = 'bounded-edit.html', old_str = '🌱 First', new_str = 'Second';
+  const html = '<title>Progress</title>' + 'π'.repeat(220000) + old_str;
+  data(await call('publish_page', { name, html }));
+  const requests = transfers(t);
+  const read = data(await call('get_page', { name, find: old_str, limit: 40 }));
+  assert.equal(read.match, html.indexOf(old_str));
+  assert.equal(read.sha256, createHash('sha256').update(html).digest('hex'));
+  assert.equal(read.base_check, undefined);
+  const same = data(await call('get_page', { name, if_sha256: read.sha256 }));
+  assert.equal(same.unchanged, true);
+  assert.equal(same.html, undefined);
+  const patch = { name, edits: [{ old_str, new_str }], base_version: read.version };
+  assert.equal(data(await call('patch_page', { ...patch, dry_run: true })).preview[0].offset, read.match);
+  assert.equal(data(await call('patch_page', patch)).version, 2);
+  const updated = data(await call('get_page', { name, if_sha256: read.sha256, offset: read.match }));
+  assert.equal(updated.unchanged, false);
+  assert.equal(updated.html, new_str);
+  assert.equal(data(await call('publish_page', { name, html: '<p>Third</p>', base_version: updated.version })).version, 3);
+  assert.deepEqual(requests.map(r => r.method), ['POST', 'POST', 'PATCH', 'PATCH', 'POST', 'PUT']);
+  assert.ok(requests.every(r => r.sent + r.received < 4096));
+  assert.ok(requests.at(-1).query.has('base_check'));
+});
+
+test('an invitation replaced since get_page cannot be reused to publish or patch', async () => {
+  const name = 'changed-audience.html';
+  const owner = store.userForToken(store.createUser('other-owner')).id;
+  store.putVersion(owner, name, Buffer.from('First'), { visibility: 'private' });
+  store.setCollaborator(owner, name, 'agent', 'editor');
+  const page = data(await call('get_page', { name, metadata_only: true }));
+  store.revokeCollaborator(owner, name, 'agent');
+  store.setCollaborator(owner, name, 'agent', 'editor');
+  const base = { name, base_version: page.version };
+  for (const [tool, args] of [['patch_page', { edits: [{ old_str: 'First', new_str: 'Second' }] }], ['publish_page', { html: 'Second' }]]) {
+    const result = await call(tool, { ...base, ...args });
+    assert.equal(result.structuredContent.code, 'snapshot_conflict');
+  }
+  assert.equal(store.find(name).latest_version, 1);
+});
+
+test('compact discovery, targeted feedback and comment receipts keep other threads off the wire', async t => {
+  const name = 'thread-triage.html';
+  data(await call('publish_page', { name, html: '<title>Threadtriage</title>' }));
+  const root = data(await call('add_comment', { name, body: 'Fix heading' }));
+  data(await call('add_comment', { name, body: 'x'.repeat(9000) }));
+  const requests = transfers(t);
+  const pages = data(await call('list_pages', { compact: true, limit: 1 }));
+  assert.equal(pages[0].url, undefined);
+  const search = data(await call('search_pages', { compact: true, query: 'Threadtriage' }));
+  assert.equal(search.results[0].name, name);
+  assert.equal(search.results[0].snippet, undefined);
+  const scope = { name, thread_id: root.id };
+  const feedback = data(await call('get_open_feedback', { ...scope, limit: 1, compact: true }));
+  assert.equal(feedback.threads[0].body, 'Fix heading');
+  assert.equal(feedback.threads[0].review_url, undefined);
+  assert.equal(feedback.next_cursor, null);
+  const reply = data(await call('add_comment', { name, reply_to: root.id, body: 'Changed' }));
+  const comments = data(await call('list_comments', scope));
+  assert.deepEqual(comments.map(c => c.id), [root.id, reply.id]);
+  assert.equal(requests[3].query.get('projection'), 'receipt');
+  assert.ok(requests.every(r => r.received < 4096));
+});
+
+test('legacy source and guarded upload fallback requires an explicit missing route', async t => {
+  const old = process.env.HTML_SERVER_TOKEN;
+  process.env.HTML_SERVER_TOKEN = token;
+  t.after(() => { if (old === undefined) delete process.env.HTML_SERVER_TOKEN; else process.env.HTML_SERVER_TOKEN = old; });
+  const name = 'legacy-patch.html', edits = [{ old_str: '東京', new_str: '$&' }];
+  const args = { name, base_version: 1, edits };
+  const run = (name, args) => TOOLS.find(t => t.name === name).run(args);
+  const mock = t.mock.method(globalThis, 'fetch', async (path, init) => {
+    const { pathname } = new URL(path);
+    if (init.method === 'PATCH' || pathname.startsWith('/api/source/')) return Response.json({ error: 'no route' }, { status: 404 });
+    if (pathname === '/api/upload-plan') return Response.json({ results: [{ check: 'guard', path: name, base: 1 }] });
+    if (pathname.endsWith('/versions/1')) return new Response('Hello 東京!');
+    if (init.method === 'PUT') {
+      assert.equal(init.headers['X-Upload-Plan'], 'guard');
+      assert.equal(init.body, 'Hello $&!');
+      return Response.json({ latest_version: 2, visibility: 'private' });
+    }
+    return Response.json({ slug: name, latest_version: 1, can_edit: true, updated_at: 1 });
+  });
+  assert.equal((await run('get_page', { name, find: '東京', limit: 2 })).html, '東京');
+  assert.equal((await run('patch_page', args)).version, 2);
+  for (const status of [403, 404, 409, 500]) {
+    mock.mock.mockImplementation(async () => Response.json({ error: 'rejected' }, { status }));
+    const count = mock.mock.callCount();
+    await assert.rejects(run('patch_page', args), /rejected/);
+    await assert.rejects(run('get_page', { name }), /rejected/);
+    assert.equal(mock.mock.callCount(), count + 2);
+  }
 });
