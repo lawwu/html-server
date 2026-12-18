@@ -129,7 +129,7 @@ const copyButton = (label = 'Copy markdown') => `<button type="button" class="co
  * What "Make it my own" copies, to paste into an agent: where the page is, how its
  * publisher says it was made, and room for what to change.
  */
-export function remixPrompt({ url, title, made, version }) {
+export function remixPrompt({ url, title, made, version, bundled }) {
   const page = new URL(url);
   page.searchParams.set('v', version);
   const raw = new URL(page);
@@ -139,7 +139,10 @@ export function remixPrompt({ url, title, made, version }) {
     `Make me my own version of this page: "${title}"`,
     page.href,
     '',
-    `Read it first (with the html-server get_page tool and version ${version} if you have it, otherwise fetch ${raw.href}), then publish a new page of my own made from it. Leave the original as it is.`,
+    bundled
+      ? `This page has supporting files. Use the html-server list_bundle_files tool at version ${version} and read_bundle_file for the files you need. `
+        + `Make a private copy of version ${version} with all its files (duplicate_page copies the latest version only). Use apply_bundle_changes on the copy. Leave the original as it is.`
+      : `Read it first (with the html-server get_page tool and version ${version} if you have it, otherwise fetch ${raw.href}), then publish a new page of my own made from it. Leave the original as it is.`,
     ...(made?.prompt ? ['', 'It was made from this prompt:', '', made.prompt] : []),
     ...(how ? ['', `It was made with ${how}.`] : []),
     ...(made?.skills?.length ? [`Skills used: ${made.skills.join(', ')}.`] : []),
@@ -1574,10 +1577,11 @@ ${skills}
 const TOOL_SECTIONS = [
   ['Find pages and server info', ['list_pages', 'search_pages', 'get_page', 'server_info']],
   ['Publish and manage versions', ['publish_page', 'publish_trace', 'duplicate_page', 'page_history', 'diff_versions', 'restore_version']],
+  ['Edit a published folder', ['list_bundle_files', 'read_bundle_file', 'apply_bundle_changes']],
   ['Organize pages', ['move_pages', 'list_categories', 'set_page_category', 'tag_pages', 'feature_page']],
   ['Share pages', ['list_teams', 'set_page_visibility', 'get_share_link', 'rotate_share_link', 'list_share_links', 'create_share_link', 'revoke_share_link']],
   ['Manage assets', ['list_assets', 'upload_asset', 'delete_asset']],
-  ['Review comments', ['list_comments', 'list_open_comments', 'add_comment', 'resolve_comment', 'reopen_comment']],
+  ['Review comments', ['get_open_feedback', 'list_comments', 'list_open_comments', 'add_comment', 'resolve_comment', 'reopen_comment']],
   ['Maintain living artifacts', ['set_maintenance', 'list_stale_pages', 'get_maintenance', 'propose_update']],
   ['Work with page types', ['list_page_types', 'get_page_type', 'publish_page_type', 'create_from_type', 'get_page_content', 'update_page_content']],
   ['Read and write page data', ['get_page_data', 'set_page_data', 'delete_page_data']],
@@ -1588,7 +1592,7 @@ const TOOL_SECTIONS = [
 // a handler stay together.
 const ENDPOINT_SECTIONS = [
   ['Browsing and search', ['gallery', 'list', 'search', 'random', 'graphData']],
-  ['Publishing and versions', ['uploadPlan', 'put', 'publish', 'putBundle', 'describe', 'duplicate', 'setMade', 'history', 'raw', 'diff', 'restoreVersion']],
+  ['Publishing and versions', ['uploadPlan', 'put', 'publish', 'putBundle', 'readBundle', 'patchBundle', 'describe', 'duplicate', 'setMade', 'history', 'raw', 'diff', 'restoreVersion']],
   ['Viewing and sharing', ['render', 'preview', 'renderShare', 'visibility', 'rotateShare', 'shareLinks', 'createShareLink', 'revokeShareLink']],
   ['Folders, tags and pins', ['folder', 'folders', 'movePages', 'tags', 'tagPages', 'categories', 'setCategories', 'setCategory', 'pin', 'unpin']],
   ['Reading history and favorites', ['recentPage', 'recent', 'clearRecent', 'pinMine', 'unpinMine', 'hearts', 'heart', 'unheart']],
@@ -1596,7 +1600,7 @@ const ENDPOINT_SECTIONS = [
   ['Page types and content', ['types', 'type', 'putType', 'content', 'putContent']],
   ['Page data and live rooms', ['data', 'setData', 'deleteData', 'roomTicket']],
   ['Assets', ['assets', 'putAsset', 'assetFile', 'deleteAsset']],
-  ['Reviews and comments', ['review', 'reviewChanges', 'comments', 'openComments', 'addComment', 'resolveComment', 'deleteComment']],
+  ['Reviews and comments', ['review', 'reviewChanges', 'comments', 'openComments', 'openFeedback', 'addComment', 'resolveComment', 'deleteComment']],
   ['Living artifacts', ['stalePages', 'getMaintenance', 'setMaintenance', 'removeMaintenance', 'proposeUpdate', 'proposalPreview', 'decideUpdate', 'makeMaintenanceToken', 'revokeMaintenanceToken']],
   ['Stats and usage', ['stats', 'statsData', 'views', 'usageData', 'personData']],
   ['Webhooks', ['webhooks', 'addWebhook', 'testWebhook', 'deleteWebhook']],
@@ -1696,6 +1700,11 @@ Other apps take the same command in their MCP settings:
 **Only \`public: true\` publishes a new MCP page publicly.** A new page with a named or inherited
 team defaults to team visibility. Other new pages are private. With no named team, \`public: false\`
 keeps a new page owner-private in a team folder.
+
+For an existing folder, start with \`get_open_feedback\` and \`list_bundle_files\`. Read just the
+affected path with \`read_bundle_file\` at the listed version. Pass that version as \`base_version\` to
+\`apply_bundle_changes\` to publish one version with all other files intact. If another editor
+published first, reread and merge. Sending \`files\` to \`publish_page\` replaces the entire folder.
 
 **Living artifacts.** Open **Review → Maintenance** on a page you own. Save a plan and
 create a restricted key under **Agent access**. Run a separate MCP client with

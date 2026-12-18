@@ -46,6 +46,8 @@ export function publisher(client, request) {
 
   async function write(name, kind, source, { note, base, made, category }, q = new URLSearchParams(), method = 'PUT') {
     const upload = kind === 'page' || kind === 'bundle';
+    // An MCP receipt only needs the committed page, never its whole history.
+    if (isMcp) q.set('summary', '1');
     if (note) q.set('note', note);
     if (base != null) q.set('base', String(upload ? base : versionNumber(base)));
 
@@ -83,7 +85,7 @@ export function publisher(client, request) {
     },
     async updateContent(name, content, { note, base, upgrade, made } = {}) {
       // MCP reports a missing or untyped page before submitting new content.
-      if (isMcp) await request('GET', path.content(name), { auth: 'required' });
+      if (isMcp) await request('GET', path.content(name) + '?summary=1', { auth: 'required' });
       const source = { content, type_version: upgrade ? 'latest' : undefined };
       return write(name, 'content', source, { note, base, made });
     },

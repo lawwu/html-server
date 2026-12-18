@@ -41,6 +41,7 @@ contents list for each.
 
 - [Install and run](guide/install.md): install the command line, start a server, sign in from another machine.
 - [Publishing](guide/publishing.md): the four ways in: the browser, the CLI, AI apps over MCP, and curl.
+- [Maintaining a published folder over MCP](guide/mcp-maintenance.md) covers reviewing feedback and publishing a change to one file.
 - [What you can host](guide/pages.md): HTML pages, Markdown notes, Jupyter notebooks, static folders; folders and moving pages.
 
 **Using it**

@@ -92,7 +92,8 @@ export class PageDelivery {
   /** The prompt "Make it my own" copies for a page, given how its version was made. Not for a site built as files: it has no server to ask. */
   #remix(page, made, version = page.latest_version) {
     if (isStaticSite() || !this.#origin) return '';
-    return remixPrompt({ url: new URL(pageUrl(page.slug), this.#origin).href, title: page.title, made, version });
+    const bundled = version === page.latest_version ? page.bundled : this.#store.hasBundle(page, version);
+    return remixPrompt({ url: new URL(pageUrl(page.slug), this.#origin).href, title: page.title, made, version, bundled });
   }
 
   changes(slug) {

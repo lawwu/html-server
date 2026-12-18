@@ -2117,6 +2117,8 @@ test('a browser folder upload and copied embed load the selected version’s mod
   await upload();
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.goto(base + '/pages/browser-site.html?frame=1');
+  const prompt = JSON.parse(await page.locator('#remix-prompt').textContent());
+  assert.match(prompt, /list_bundle_files tool at version 1.*read_bundle_file.*apply_bundle_changes/);
   const frame = page.frameLocator('.page-frame');
   await frame.getByText('First', { exact: true }).waitFor();
   assert.equal(await frame.locator('p').evaluate((p) => getComputedStyle(p).color), 'rgb(17, 34, 51)');
@@ -2141,6 +2143,17 @@ test('a browser folder upload and copied embed load the selected version’s mod
   await page.goto(`http://127.0.0.1:${host.address().port}/report`);
   await page.frameLocator('iframe').first().getByText('First', { exact: true }).waitFor();
   await page.frameLocator('iframe').last().getByText('Second', { exact: true }).waitFor();
+  // A targeted edit has the same delivery semantics as another folder upload.
+  const response = await fetch(base + '/api/bundles/browser-site.html', {
+    method: 'PATCH', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ base_version: 2, changes: [{ op: 'edit', path: 'data.json', old_text: 'Second', new_text: 'Third' }] }),
+  });
+  assert.equal((await response.json()).version, 3);
+  await page.reload();
+  await page.frameLocator('iframe').first().getByText('First', { exact: true }).waitFor();
+  const updated = page.frameLocator('iframe').last().getByText('Third', { exact: true });
+  await updated.waitFor();
+  assert.equal(await updated.evaluate((p) => getComputedStyle(p).color), 'rgb(17, 34, 51)');
 });
 
 test('a replacement never absorbs offline typing, including after leaving the editor', async () => {

@@ -182,6 +182,28 @@ test('members add versions to their team\'s pages; the rest stays the owner\'s',
   assert.equal((await put('guide.html', '<p>x</p>', bob))[0], 409);
 });
 
+test('bundle access follows the team at read and commit, including after membership changes', async () => {
+  await docsTeam();
+  const route = '/api/bundles/folder/team.html';
+  const files = [{ path: 'index.html', base64: 'eA==' }, { path: 'a.js', base64: 'YQ==' }];
+  await req('PUT', route + '?team=docs&visibility=team', { token: alice, body: JSON.stringify({ files }) });
+  const change = (token, version) => req('PATCH', route, { token, body: JSON.stringify({
+    base_version: version, changes: [{ op: 'replace', path: 'a.js', text: `v${version + 1}` }],
+  }) });
+  assert.equal((await req('GET', route, { token: carol }))[0], 404);
+  const [, manifest] = await req('GET', route, { token: bob });
+  assert.deepEqual([manifest.team, manifest.visibility, manifest.can_edit], ['docs', 'team', true]);
+  assert.equal((await req('GET', route + '?path=a.js', { token: bob }))[1].text, 'a');
+  assert.equal((await change(admin, 1))[0], 403); // admins can read, only team members edit
+  assert.equal((await change(bob, 1))[0], 200);
+  const [, page] = await req('GET', '/api/artifacts/folder/team.html', { token: alice });
+  assert.deepEqual([page.owner, page.team, page.visibility, page.versions[1].author], ['alice', 'docs', 'team', 'bob']);
+  await req('DELETE', '/api/teams/docs/members/bob', { token: alice });
+  assert.equal((await req('GET', route + '?path=a.js&v=1', { token: bob }))[0], 404);
+  assert.equal((await change(bob, 2))[0], 404);
+  assert.equal(store.find('folder/team.html').latest_version, 2);
+});
+
 test('the owner gives a page to a team and takes it back; fewer readers means a new share link', async () => {
   await docsTeam();
   const [, made] = await put('plan.html', '<p>plan</p>', alice);
