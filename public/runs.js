@@ -3,6 +3,7 @@ import { copyText } from './clipboard.js';
 import { artifact, auth, formatSize, json, pageAddress, pathOf, readText, when } from './run-api.js';
 import { addRun, editSource, removeRun, shareRun } from './run-forms.js';
 import { download, outputs, tracePanel } from './run-files.js';
+import { skillControls } from './skill-controls.js';
 
 const $ = (id) => document.getElementById(id);
 const main = document.querySelector('.run-page'), content = $('run-content'), status = $('run-status');
@@ -22,6 +23,8 @@ const address = (v, section = 'runs', extra = {}) => pageAddress(page) + '?' + n
   v, ...(section === 'runs' ? {} : { tab: section }), ...extra,
 });
 const review = (v) => `/review/${pathOf(page.slug)}?v=${v}`;
+const versionLabel = n => [`v${n}`, n === page.latest_version && 'Latest', n === page.claude?.promoted_version && 'Promoted',
+  n === page.claude?.enabled_version && 'Enabled'].filter(Boolean).join(' · ');
 
 function heading() {
   document.title = `${page.title} · v${version} · HTML Server`;
@@ -35,7 +38,7 @@ function heading() {
     selected.note].filter(Boolean).join(' · ');
   const picker = $('run-version');
   for (const v of page.versions.toReversed()) {
-    picker.add(new Option(`v${v.n}${v.n === page.latest_version ? ' · Latest' : ''}`, v.n, false, version === v.n));
+    picker.add(new Option(versionLabel(v.n), v.n, false, version === v.n));
   }
   picker.onchange = () => location.assign(address(picker.value, ['source', 'compare'].includes(tab) ? tab : 'runs'));
   $('run-review').href = review(version);
@@ -46,6 +49,7 @@ function heading() {
   }
   $('add-run').hidden = !page.can_comment && auth.signedIn;
   $('add-run').onclick = () => addRun({ page, version, maxBytes });
+  if (page.kind === 'skill' && page.claude) skillControls($('skill-controls'), page, selected, address);
   $('run-page').hidden = false;
 }
 
@@ -72,7 +76,7 @@ function historyView() {
   for (const v of page.versions.toReversed()) {
     const item = element('li', null, 'run-row');
     const info = element('div'), links = element('div', null, 'run-actions');
-    info.append(link(`v${v.n}${v.n === page.latest_version ? ' · Latest' : ''}`, address(v.n)),
+    info.append(link(versionLabel(v.n), address(v.n)),
       element('span', v.note, 'version-note'), element('p', `${v.author} · ${when(v.created_at)} · ${formatSize(v.size)}`, 'run-hint'));
     links.append(link(`${v.run_count} run${v.run_count === 1 ? '' : 's'}`, address(v.n)), link('Source', address(v.n, 'source')));
     if (v.n > 1) links.append(link('Changes', review(v.n) + '&of=source&from=' + (v.n - 1) + '&to=' + v.n));
@@ -181,7 +185,17 @@ async function compare() {
     if (run) byId.set(run.id, run);
     return run;
   };
-  const right = await pinned(params.get('right')) ?? await example(version) ?? rows[0];
+  // The promotion and installation controls must describe the result on
+  // the right. Never substitute an unrelated output for an untested draft.
+  const skill = page.kind === 'skill';
+  const right = await pinned(params.get('right')) ?? await example(version) ?? (skill ? null : rows[0]);
+  if (skill && !right) {
+    const empty = element('div', null, 'run-empty');
+    empty.append(element('h2', `No runs for v${version} yet`), element('p', 'Select a version with runs to compare outputs.'));
+    if (rows.length) empty.append(link(`Compare runs for v${number(rows[0])}`, address(number(rows[0]), 'compare')));
+    content.append(empty);
+    return;
+  }
   const current = right && number(right);
   const other = versions.findLast((n) => n < current) ?? versions.find((n) => n > current);
   const left = await pinned(params.get('left')) ?? await example(other) ?? rows.find((r) => r.id !== right?.id);
@@ -191,7 +205,11 @@ async function compare() {
     content.append(empty);
     return;
   }
-  const url = (l, r) => address(version, 'compare', { left: l, right: r });
+  const url = (l, r) => address(skill ? number(byId.get(r)) : version, 'compare', { left: l, right: r });
+  if (skill && current !== version) {
+    location.replace(url(left.id, right.id));
+    return;
+  }
   history.replaceState(null, '', url(left.id, right.id));
   const grid = element('div', null, 'run-compare');
   const controls = [];
@@ -254,7 +272,7 @@ async function load() {
   page = await json(artifact(main.dataset.slug));
   if (!['skill', 'prompt'].includes(page.kind) || page.state !== 'active') throw new Error('This page is not an active prompt or skill.');
   path = artifact(page.slug);
-  version = params.has('v') ? Number(params.get('v')) : page.latest_version;
+  version = params.has('v') ? Number(params.get('v')) : page.claude?.promoted_version ?? page.latest_version;
   if (!page.versions.some((v) => v.n === version)) throw new Error('This version is unavailable. Check the page address.');
   heading();
   status.textContent = '';

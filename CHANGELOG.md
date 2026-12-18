@@ -8,6 +8,11 @@ couldn't be migrated would be a major version.
 
 ## Unreleased
 
+- [Enable a skill in Claude Code](guide/prompts-and-skills.md#skills-over-mcp) at the version you reviewed.
+  Owners can promote or roll back the default for readers. The MCP server includes
+  `publish-analysis` and `address-feedback`. Agents can record private runs that
+  link the exact skill and output versions when publishing.
+
 ## 0.38.0 (2026-12-18)
 
 - **Faster navigation and edits in large libraries.** On a local 10,000-page

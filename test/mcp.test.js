@@ -2,6 +2,7 @@
 // Code starts it, talking to a real server.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { parse as parseYaml } from 'yaml';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -125,6 +126,56 @@ test('MCP distinguishes unsupported reads from writes that may already have comm
     assert.equal(error.status, status);
     assert.match(error.recovery, /list_bundle_files.*page_history/);
   }
+});
+
+const protocol = '2026-07-28';
+const modern = (method, params = {}, revision = protocol) => rpc(method, { ...params, _meta: {
+  'io.modelcontextprotocol/protocolVersion': revision,
+  'io.modelcontextprotocol/clientInfo': { name: 'Test host', version: '1' },
+  'io.modelcontextprotocol/clientCapabilities': {},
+} });
+
+test('stdio discovery serves two complete built-ins without creating pages or runs and still speaks legacy MCP', async () => {
+  const { result } = await modern('server/discover');
+  assert.ok(result?.supportedVersions.includes(protocol));
+  assert.equal(result._meta['io.modelcontextprotocol/serverInfo'].name, 'html-server');
+  assert.ok(result.capabilities.resources && result.capabilities.tools);
+  assert.deepEqual(result.capabilities.extensions['io.modelcontextprotocol/skills'], {});
+  const bad = await modern('tools/list', {}, '2099-01-01');
+  assert.equal(bad.error.code, -32022);
+  assert.ok(bad.error.data.supported.includes(protocol));
+  const { result: tools } = await modern('tools/list');
+  assert.equal(tools.resultType, 'complete');
+  const recording = tools.tools.filter(tool => tool.inputSchema.properties.skill_uri?.type === 'string');
+  assert.deepEqual(recording.map(tool => tool.name).sort(), ['add_run', 'patch_page', 'publish_page']);
+  assert.equal((await modern('tools/call', { name: 'get_evidence_guide' })).result.resultType, 'complete');
+  const { result: listed } = await modern('skills/list');
+  assert.deepEqual(listed.skills.map(s => s.frontmatter.name).sort(), ['address-feedback', 'publish-analysis']);
+  assert.deepEqual((await modern('resources/list')).result.resources, []);
+  for (const skill of listed.skills) {
+    const { uri } = skill;
+    assert.ok(uri.endsWith('/' + skill.frontmatter.name + '/SKILL.md'));
+    const { result: metadata } = await modern('skills/get', { uri });
+    const { result: read } = await modern('resources/read', { uri });
+    for (const value of [result, listed, metadata, read]) {
+      assert.equal(value.resultType, 'complete');
+      assert.equal(value.cacheScope, 'private');
+      assert.equal(value.ttlMs, 0);
+    }
+    assert.deepEqual(metadata.skill, skill);
+    const [file] = read.contents;
+    assert.equal(file.uri, uri);
+    assert.ok(file.text.includes(uri), 'the recording instructions must identify the skill actually served');
+    assert.equal(file.mimeType, 'text/markdown');
+    assert.deepEqual(parseYaml(file.text.split('---')[1]), skill.frontmatter);
+    assert.deepEqual(skill.resources, [{ uri, size: Buffer.byteLength(file.text),
+      digest: 'sha256:' + createHash('sha256').update(file.text).digest('hex') }]);
+  }
+  for (const uri of ['file:///etc/hosts', listed.skills[0].uri + '/..', 'skill://other/foo/SKILL.md', undefined]) {
+    for (const method of ['resources/read', 'skills/get']) assert.equal((await modern(method, { uri })).error.code, -32602);
+  }
+  assert.deepEqual(data(await call('list_pages', { kind: 'skill' })), []);
+  assert.deepEqual((await rpc('ping')).result, {});
 });
 
 test('handshake and tool list', async () => {
@@ -946,6 +997,12 @@ test('a restricted stdio client discovers a private report, reads all its source
   const agent = (method, params) => rpc(method, params, client);
   const tool = async (name, args = {}) => (await agent('tools/call', { name, arguments: args })).result;
   assert.match((await agent('initialize', {})).result.instructions, /Never publish or approve/);
+  const discovery = (await agent('server/discover', {})).result;
+  assert.match(discovery.instructions, /Never publish or approve/);
+  assert.deepEqual(discovery.capabilities, { tools: {} });
+  for (const method of ['skills/list', 'skills/get', 'resources/read']) {
+    assert.equal((await agent(method, {})).error.code, -32601);
+  }
   assert.deepEqual((await agent('tools/list')).result.tools.map((v) => v.name), ['list_stale_pages', 'get_maintenance', 'propose_update']);
   for (const forbidden of ['publish_page', 'set_maintenance', 'approve_update', 'list_bundle_files', 'read_bundle_file', 'apply_bundle_changes', 'get_open_feedback']) {
     assert.equal((await agent('tools/call', { name: forbidden })).error.code, -32602);
@@ -1255,4 +1312,86 @@ test('legacy source and guarded upload fallback requires an explicit missing rou
     await assert.rejects(run('get_page', { name }), /rejected/);
     assert.equal(mock.mock.callCount(), count + 2);
   }
+});
+
+test('skill discovery is read-only and publication records the exact pinned skill and output once', async () => {
+  const name = 'launch/guardrails.skill.md';
+  const markdown = '---\r\nname: launch-check\r\ndescription: Check a launch decision.\r\n---\r\nCheck activation.\r\n';
+  const first = data(await call('publish_page', { name, markdown }));
+  const change = (method, suffix, payload) => fetch(url + '/api/artifacts/' + name + suffix, {
+    method, headers: { Authorization: 'Bearer ' + token }, body: payload && JSON.stringify(payload),
+  });
+  const list = async () => (await modern('skills/list')).result.skills;
+  assert.equal((await list()).length, 2);
+  assert.ok((await change('PUT', '/claude', { version: 1, sha256: first.sha256, base_version: 0 })).ok);
+  await call('publish_page', { name, markdown: markdown + 'Draft only.', base_version: 1 });
+  const entry = (await list()).find(e => e.frontmatter.name === 'launch-check');
+  const { uri } = entry;
+  assert.equal((await modern('resources/read', { uri })).result.contents[0].text, markdown);
+  assert.deepEqual((await modern('skills/get', { uri })).result.skill, entry);
+  assert.equal((await modern('resources/read', { uri: uri.replace('/v1/', '/v2/') })).error.code, -32602);
+  assert.deepEqual(data(await call('list_runs', { name })), []);
+  const output = 'launch/outcome.html';
+  const published = data(await call('publish_page', { name: output, html: '<p>Hold</p>', skill_uri: uri }));
+  assert.ok(published.run?.id);
+  const output_page = { name: output, version: 1, sha256: published.sha256 };
+  const run = data(await call('get_run', { id: published.run.id }));
+  assert.deepEqual([run.skill.slug, run.skill.version, run.output_page.slug, run.output_page.version], [name, 1, output, 1]);
+  assert.equal(run.visibility, 'private');
+  assert.equal(run.trace, undefined);
+  assert.deepEqual(run.outputs, []);
+  assert.equal(data(await call('add_run', { skill_uri: uri, output_page })).id, run.id);
+  const edit = { name: output, base_version: 1, edits: [{ old_str: 'Hold', new_str: 'Ship' }], skill_uri: uri };
+  assert.equal(data(await call('patch_page', { ...edit, dry_run: true })).run, undefined);
+  assert.equal(data(await call('list_runs', { name })).length, 1);
+  const patched = data(await call('patch_page', edit));
+  assert.equal(patched.run.output_page.version, 2);
+  assert.equal(data(await call('list_runs', { name: output, version: 2 }))[0].id, patched.run.id);
+  assert.deepEqual(data(await call('list_runs', { name, version: 2 })), []);
+  assert.ok((await change('DELETE', '/claude?base=1')).ok);
+  for (const method of ['skills/get', 'resources/read']) assert.equal((await modern(method, { uri })).error.code, -32602);
+  assert.equal((await list()).length, 2);
+  assert.ok((await call('add_run', { skill_uri: uri, output_page })).isError);
+  assert.equal(data(await call('list_runs', { name })).length, 2);
+});
+
+test('built-in workflows record private snapshots on success, reuse the source, and preserve a successful publish on recording failure', async () => {
+  const { skills } = (await modern('skills/list')).result;
+  const analysis = skills.find(s => s.frontmatter.name === 'publish-analysis');
+  const feedback = skills.find(s => s.frontmatter.name === 'address-feedback');
+  const { example } = data(await call('get_evidence_guide', {}));
+  const bad = data(await call('publish_page', { name: 'skill-no-match.html', html: '<p>Saved</p>', skill_uri: 'skill://bogus/wrong/SKILL.md' }));
+  assert.equal(bad.version, 1);
+  assert.match(bad.run_error, /Do not republish/);
+  assert.equal(data(await call('get_page', { name: 'skill-no-match.html' })).html, '<p>Saved</p>');
+  const name = 'skill-analysis.html';
+  const output = data(await call('publish_page', { ...example, name, base_version: 0, public: false, skill_uri: analysis.uri }));
+  assert.equal(output.visibility, 'private');
+  assert.equal(output.run?.visibility, 'private', output.run_error);
+  const snapshot = data(await call('get_page', { name: output.run.skill.slug, version: output.run.skill.version }));
+  assert.equal(snapshot.visibility, 'private');
+  assert.equal(snapshot.html, (await modern('resources/read', { uri: analysis.uri })).result.contents[0].text);
+  assert.equal(snapshot.sha256, analysis.resources[0].digest.slice(7));
+  assert.equal((await fetch(url + '/api/artifacts/' + snapshot.name)).status, 404);
+  const details = await fetch(url + '/api/artifacts/' + snapshot.name, { headers: { Authorization: 'Bearer ' + token } });
+  assert.equal((await details.json()).versions[0].builtin, 'publish-analysis');
+  const next = data(await call('publish_page', { ...example, name, skill_uri: analysis.uri, base_version: 1 }));
+  assert.deepEqual(next.run.skill, output.run.skill);
+  assert.equal(next.run.output_page.version, 2);
+  const root = data(await call('add_comment', { name, version: 2, body: 'Use sentence case in the title.' }));
+  const fix = data(await call('patch_page', {
+    name, base_version: 2, skill_uri: feedback.uri,
+    edits: [{ old_str: '<title>Retention pilot</title>', new_str: '<title>Retention experiment</title>' }],
+  }));
+  assert.equal(fix.run?.output_page.version, 3, fix.run_error);
+  assert.notEqual(fix.run.skill.slug, output.run.skill.slug);
+  assert.equal(data(await call('get_page', { name: fix.run.skill.slug })).sha256, feedback.resources[0].digest.slice(7));
+  const unresolved = data(await call('get_open_feedback', { name, thread_id: root.id }));
+  assert.equal(unresolved.threads[0].id, root.id);
+  const reply = data(await call('add_comment', { name, reply_to: root.id, body: 'Updated the title in v3.' }));
+  assert.equal(reply.version, 2);
+  const discussion = data(await call('list_comments', { name, version: 2, thread_id: root.id }));
+  assert.deepEqual(discussion.map(c => c.id), [root.id, reply.id]);
+  assert.equal(discussion[0].resolved, false);
+  assert.equal((await modern('skills/list')).result.skills.length, 2);
 });

@@ -6,6 +6,7 @@
 //
 // Publication defaults, including the stricter rule for traces, live in publish.js.
 import { ClientError, SERVER, api, token, withClient } from './client.js';
+import { recordPublished, recordRun, skillRequest, skillUriArg } from './mcp-skills.js';
 import { publisher } from './publish.js';
 import {
   setCategory, siteCategories, listTrash, restorePage, sharePage, shareLinks, createShareLink, revokeShareLink, readPage,
@@ -101,14 +102,21 @@ export const TOOLS = [
   {
     name: 'add_run',
     title: 'Add a run to a prompt or skill',
-    description: 'Record a real use of a prompt or skill at the exact version used. Attach outputs, a redacted text or JSON trace, or a version of your own output page. Optionally pin the other instruction page too. Do not upload secrets. Only share at the user’s request.',
+    description: 'Record a real use. Supply name and version to attach outputs, a redacted trace or your own output_page. For a loaded MCP skill, instead supply skill_uri and output_page with name, version and sha256 for one private run. Skip if already recorded on publication. Never upload secrets. Only share on request.',
     inputSchema: { type: 'object', properties: {
-      name: exactPageArg, version: runVersion, sha256: fingerprint, prompt: pinArg, skill: pinArg, output_page: pinArg,
+      name: exactPageArg, version: runVersion, sha256: fingerprint, prompt: pinArg, skill: pinArg, output_page: pinArg, skill_uri: skillUriArg,
       title: { type: 'string' }, agent: { type: 'string' }, model: { type: 'string' }, note: { type: 'string' },
       trace: uploadArg, outputs: { type: 'array', items: uploadArg, maxItems: 16 }, visibility: runVisibility, share_trace: shareTrace,
-    }, required: ['name', 'version'] },
+    } },
     annotations: { destructiveHint: false, idempotentHint: false },
-    async run({ name, ...payload }) { return addRun(name, payload); },
+    async run({ name, ...payload }) {
+      if (payload.skill_uri !== undefined) {
+        if (name !== undefined) throw new Error('Use skill_uri or a page name and version, not both.');
+        return recordRun(payload);
+      }
+      if (!name || !payload.version) throw new Error('Provide name and version, or skill_uri and output_page.');
+      return addRun(name, payload);
+    },
   },
   {
     name: 'list_runs',
@@ -707,6 +715,7 @@ export const TOOLS = [
       type: 'object',
       properties: {
         name: { type: 'string', description: 'Path to publish as (folders supported, e.g. research/report.html; in a folder, keep the file extension), which becomes the URL: lowercase-with-dashes, e.g. "q3-report.html"' },
+        skill_uri: skillUriArg,
         files: { type: 'array', minItems: 1, maxItems: MAX_BUNDLE_FILES, description: 'All files, including nonempty index.html. Use relative paths and standard base64, under a .html page name.',
           items: { type: 'object', properties: { path: { type: 'string' }, base64: { type: 'string' } }, required: ['path', 'base64'] } },
         html: { type: 'string', description: 'The complete, self-contained HTML document (for .html names)' },
@@ -734,7 +743,7 @@ export const TOOLS = [
       required: ['name'],
     },
     annotations: { destructiveHint: false, idempotentHint: false },
-    async run({ name, html, evidence, markdown, kind, notebook, files, note = '', public: isPublic, team, base_version: baseVersion, made, category }) {
+    async run({ name, skill_uri, html, evidence, markdown, kind, notebook, files, note = '', public: isPublic, team, base_version: baseVersion, made, category }) {
       if (evidence !== undefined) {
         if (files || markdown != null || notebook != null || /\.(md|markdown|ipynb)$/i.test(name)) {
           throw new Error('evidence requires a single HTML page in html');
@@ -745,10 +754,11 @@ export const TOOLS = [
       const source = files ? { files } : notebook ?? markdown ?? html;
       if (!source) throw new Error('give the page content as `html` (`markdown` for a .md note, `notebook` for an .ipynb)');
       if (kind && (markdown == null || html != null || notebook != null || files)) throw new Error('kind requires markdown only');
-      const a = await publish.page(name, source, { note, kind, public: isPublic, team, base: baseVersion, made, category,
+      const a = await publish.page(name, source, { includeDigest: skill_uri != null, note, kind, public: isPublic, team, base: baseVersion, made, category,
         sourceCheck: sourceCheck(name, baseVersion) });
       return {
         name: a.slug, version: a.latest_version, kind: a.kind, sha256: a.sha256,
+        ...await recordPublished(skill_uri, a.slug, a.latest_version, a.sha256),
         published: `v${a.latest_version} of ${a.slug}`,
         ...comparisonLink(a),
         ...(evidence ? { evidence: { claims: Object.keys(evidence.claims).length, root: evidence.root ?? Object.keys(evidence.claims)[0] } } : {}),
@@ -872,6 +882,7 @@ export const TOOLS = [
     title: 'Edit part of a page',
     description: 'Apply ordered, exact text replacements as one version. Each old_str must occur exactly once. Use get_page with find to read a small region. Pin base_version and preview with dry_run. Preserves visibility and bundled files. For generated pages use update_page_content or publish_page_type.',
     inputSchema: { type: 'object', additionalProperties: false, properties: {
+      skill_uri: skillUriArg,
       name: exactPageArg, base_version: { type: 'integer', minimum: 1, description: 'The version you read' },
       edits: { type: 'array', minItems: 1, maxItems: 50, items: { type: 'object', additionalProperties: false, properties: {
         old_str: { type: 'string', minLength: 1 }, new_str: { type: 'string' },
@@ -880,14 +891,15 @@ export const TOOLS = [
       note: { type: 'string', description: 'Version note' },
     }, required: ['name', 'base_version', 'edits'] },
     annotations: { destructiveHint: false, idempotentHint: false },
-    async run({ name, base_version: base, edits, dry_run = false, note = '' }) {
-      const updated = await patchPage(name, { base_version: base, base_check: sourceCheck(name, base), edits, dry_run, note });
+    async run({ name, base_version: base, edits, dry_run = false, note = '', skill_uri }) {
+      const updated = await patchPage(name, { base_version: base, base_check: sourceCheck(name, base), edits, dry_run, note }, skill_uri != null);
       if (dry_run ? updated?.dry_run !== true || !Array.isArray(updated.preview) : updated?.latest_version !== base + 1) {
         throw new ClientError('unexpected patch response', undefined, { code: 'invalid_response' });
       }
       if (dry_run) return updated;
       const version = updated.latest_version;
       return { name, version, visibility: updated.visibility, applied: edits.length,
+        ...await recordPublished(skill_uri, name, version, updated.sha256),
         review_url: SERVER + '/review/' + encodePath(name) + '?v=' + version, visual_url: visualUrl(name, base, version) };
     },
   },
@@ -1141,32 +1153,57 @@ function toolFailure(tool, e, args) {
 // and route independently, even if a client bypasses MCP.
 const agentTools = TOOLS.filter((t) => ['list_stale_pages', 'get_maintenance', 'propose_update'].includes(t.name));
 
+// 2026-07-28 carries the version on each request. Only the older
+// revisions negotiate through initialize, so both can use this process.
+const PROTOCOL = '2026-07-28';
+const serverInfo = { name: 'html-server', title: 'HTML Server', version: VERSION };
+const instructions = `Publish and manage versioned, searchable pages on ${SERVER}. New pages default to team visibility with a named or inherited team, `
+  + 'otherwise private. Traces never inherit team visibility. Only public: true makes a new page public. '
+  + 'Inspect unresolved threads with get_open_feedback. For bundles start with list_bundle_files, read only needed paths with read_bundle_file, '
+  + 'then apply_bundle_changes in one batch. publish_page with files replaces the entire folder. For single pages use get_page then patch_page for exact replacements or publish_page for full source, '
+  + 'or get_page_content then update_page_content for typed pages. Edit the exact name with base_version set to the version read. On conflict reread and merge. ' + agentInstructions;
+const skillMethods = new Set(['skills/list', 'skills/get', 'resources/list', 'resources/templates/list', 'resources/read']);
+const cache = { cacheScope: 'private', ttlMs: 0 };
+
 /** Handle one JSON-RPC request; returns the response object, or null for a notification. */
 export async function handle(msg) {
   if (!msg || typeof msg !== 'object' || Array.isArray(msg) || typeof msg.method !== 'string') {
     return { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'invalid request' } };
   }
-  const reply = (result) => ({ jsonrpc: '2.0', id: msg.id, result });
-  const error = (code, message) => ({ jsonrpc: '2.0', id: msg.id ?? null, error: { code, message } });
-  if (msg.id === undefined) return null; // notifications (initialized, cancelled, …) need no answer
-  const tools = token().startsWith('hm_') ? agentTools : TOOLS;
+  if (msg.id === undefined) return null; // notifications never have a reply
+  const requested = msg.params?._meta?.['io.modelcontextprotocol/protocolVersion'];
+  const modern = requested === PROTOCOL || msg.method === 'server/discover' || skillMethods.has(msg.method);
+  const reply = result => ({ jsonrpc: '2.0', id: msg.id, result: modern ? { resultType: 'complete', ...result } : result });
+  const error = (code, message, data) => ({ jsonrpc: '2.0', id: msg.id ?? null, error: { code, message, ...(data && { data }) } });
+  if (requested !== undefined && requested !== PROTOCOL && !PROTOCOL_VERSIONS.includes(requested)) {
+    return error(-32022, 'Unsupported protocol version', { requested, supported: [PROTOCOL, ...PROTOCOL_VERSIONS] });
+  }
+  const restricted = token().startsWith('hm_');
+  const tools = restricted ? agentTools : TOOLS;
+  if (!restricted && skillMethods.has(msg.method)) {
+    try { return reply({ ...cache, ...await skillRequest(msg.method, msg.params) }); }
+    catch (e) { return e.code === -32602 ? error(-32602, e.message) : error(-32603, 'Could not load skills from HTML Server'); }
+  }
   switch (msg.method) {
+    case 'server/discover':
+      return reply({
+        ...cache, supportedVersions: [PROTOCOL],
+        capabilities: restricted ? { tools: {} } : { tools: {}, resources: {}, extensions: { 'io.modelcontextprotocol/skills': {} } },
+        _meta: { 'io.modelcontextprotocol/serverInfo': serverInfo },
+        instructions: restricted ? agentInstructions : instructions + ' When an HTML Server skill produces your own page, include the exact loaded skill_uri on publish_page or patch_page to record a private run unless the user opts out. Never infer execution from a read or guess which version was used.',
+      });
     case 'initialize': {
       const asked = msg.params?.protocolVersion;
       return reply({
         protocolVersion: PROTOCOL_VERSIONS.includes(asked) ? asked : PROTOCOL_VERSIONS[0],
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: 'html-server', title: 'HTML Server', version: VERSION },
-        instructions: tools === agentTools ? agentInstructions : `Publish and manage versioned, searchable pages on ${SERVER}. New pages default to team visibility with a named or inherited team, `
-          + 'otherwise private. Traces never inherit team visibility. Only public: true makes a new page public. '
-          + 'Inspect unresolved threads with get_open_feedback. For bundles start with list_bundle_files, read only needed paths with read_bundle_file, '
-          + 'then apply_bundle_changes in one batch. publish_page with files replaces the entire folder. For single pages use get_page then patch_page for exact replacements or publish_page for full source, '
-          + 'or get_page_content then update_page_content for typed pages. Edit the exact name with base_version set to the version read. On conflict reread and merge. ' + agentInstructions,
+        serverInfo,
+        instructions: restricted ? agentInstructions : instructions,
       });
     }
     case 'ping': return reply({});
     case 'tools/list':
-      return reply({ tools: tools.map(({ name, title, description, inputSchema, annotations }) => ({ name, title, description, inputSchema, ...(annotations ? { annotations } : {}) })) });
+      return reply({ ...(modern && cache), tools: tools.map(({ name, title, description, inputSchema, annotations }) => ({ name, title, description, inputSchema, ...(annotations ? { annotations } : {}) })) });
     case 'tools/call': {
       const tool = tools.find((t) => t.name === msg.params?.name);
       if (!tool) return error(-32602, `unknown tool: ${msg.params?.name}`);

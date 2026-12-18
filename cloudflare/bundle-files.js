@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Packs the files HTML Server reads at run time (package.json, public/, gallery/, types/, and
+// Packs the files HTML Server reads at run time (package.json, public/, gallery/, types/, src/skills/, and
 // the browser libraries src/vendor.js serves from node_modules) into
 // cloudflare/files.generated.js, because a Cloudflare Worker has no disk of ours to
 // read them from (src/files.js reads them from here there). Wrangler runs this before
@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { NOT_PACKED, vendorFiles } from '../src/vendor.js';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
-const INCLUDE = ['package.json', 'public', 'gallery', 'types'];
+const INCLUDE = ['package.json', 'public', 'gallery', 'types', 'src/skills'];
 const SKIP = /(^|\/)\.|\.txt$/; // dotfiles; the font licences are shipped in the repo, not needed at run time
 
 const files = {};

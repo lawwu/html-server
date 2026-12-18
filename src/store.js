@@ -23,6 +23,7 @@ import { candidateLists, linkNames } from './link-targets.js';
 import { Version } from './version.js';
 import { ROLES, ViewerAccess, displayName } from './permissions.js';
 import { AgentRuns, RUN_SCHEMA } from './runs.js';
+import { builtinName, Skills, SKILL_SCHEMA } from './skills.js';
 import { Maintenance } from './maintenance.js';
 import {
   assetPaths, indexFolder, isMarkdown, linkCandidates, pageNameKey, noteAssets, noteLinks, noteSlug, noteTags, noteTitle, pageHref, parseFrontmatter, publishedRoot, renderMarkdown, safeDecode,
@@ -190,6 +191,7 @@ CREATE TABLE IF NOT EXISTS version_verifications (
     FOREIGN KEY (artifact_id, n) REFERENCES versions(artifact_id, n) ON DELETE CASCADE
 );
 ${RUN_SCHEMA}
+${SKILL_SCHEMA}
 
 CREATE TABLE IF NOT EXISTS views (
     artifact_id INTEGER NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
@@ -905,6 +907,7 @@ export class Store {
     this.db = typeof db === 'string' ? new (process.getBuiltinModule('node:sqlite').DatabaseSync)(db) : db;
     this.search = this.db.search ?? sqliteSearch;
     this.runs = new AgentRuns(this);
+    this.skills = new Skills(this);
     this.maintenance = new Maintenance(this);
     this.statements = new Map();
     this.db.exec(SCHEMA);
@@ -1578,6 +1581,7 @@ export class Store {
     this.tx(() => {
       const { changes } = u ? this.run('DELETE FROM team_members WHERE team_id = ? AND user_id = ?', t.id, u.id) : { changes: 0 };
       if (!changes) throw new ApiError(404, `no such member of '${t.name}'`);
+      this.skills.restrictUser(u.id);
       this.#replaceTeamShares(t.id);
     });
     this.changed({ access: 'all' });
@@ -1594,6 +1598,7 @@ export class Store {
     this.tx(() => {
       this.#replaceTeamShares(t.id);
       this.run("UPDATE artifacts SET visibility = 'private' WHERE team_id = ? AND visibility = 'team'", t.id);
+      for (const { id } of this.all("SELECT id FROM artifacts WHERE team_id = ? AND kind = 'skill'", t.id)) this.skills.restrictPage(id);
       this.run('UPDATE artifacts SET team_id = NULL WHERE team_id = ?', t.id);
       this.run('DELETE FROM team_members WHERE team_id = ?', t.id);
       this.run('DELETE FROM folder_teams WHERE team_id = ?', t.id);
@@ -2129,9 +2134,12 @@ export class Store {
   revokeCollaborator(userId, slug, name) {
     const page = this.owned(slug, userId);
     const user = this.collaboratorAccount(name);
-    if (!this.run('DELETE FROM collaborators WHERE artifact_id = ? AND user_id = ?', page.id, user.id).changes) {
-      throw new ApiError(404, 'no such collaborator');
-    }
+    this.tx(() => {
+      if (!this.run('DELETE FROM collaborators WHERE artifact_id = ? AND user_id = ?', page.id, user.id).changes) {
+        throw new ApiError(404, 'no such collaborator');
+      }
+      if (page.kind === 'skill') this.skills.restrictUser(user.id, page.id);
+    });
     this.changed({ access: page.id });
     return { revoked: user.name };
   }
@@ -2253,6 +2261,13 @@ export class Store {
     return this.#commitVersion(userId, slug, options, () => ({ page: this.#currentPage(slug), doc }));
   }
 
+  // Called inside the first run's transaction. A failed link rolls back the
+  // source, its index and its publication event along with the run.
+  archiveSkill(userId, slug, doc) {
+    const options = { visibility: 'private', team: '', create: true, kind: 'skill', note: 'Built-in HTML Server skill used for a run' };
+    return this.#commitVersion(userId, slug, options, () => ({ page: this.#currentPage(slug), doc }), true);
+  }
+
   /** A sync may rename the same page in case only. Resolve the old name and change it atomically. */
   syncVersion(userId, slug, doc, sync, options = {}) {
     return this.#commitVersion(userId, slug, options, () => {
@@ -2345,9 +2360,9 @@ export class Store {
 
   // Resolve the exact inputs under the same transaction as the write. Only the
   // operation above can supply a draft, proposal or version to inherit from.
-  #commitVersion(userId, slug, options, prepare) {
+  #commitVersion(userId, slug, options, prepare, inTransaction = false) {
     let audienceChanged, navigation;
-    const result = this.tx(() => {
+    const write = () => {
       this.#uploadAddress(slug, options);
       const { uploadCheck, bundle, made } = options;
       const change = prepare();
@@ -2388,6 +2403,7 @@ export class Store {
       const t = now();
       const { id, n, title: nextTitle } = this.#advancePage(a, userId, slug, destination, meta, title, t);
       if (a && (a.visibility !== destination.vis || a.team_id !== destination.teamId)) audienceChanged = id;
+      if (audienceChanged && a.kind === 'skill') this.skills.restrictPage(id);
       Version.append(this, id, n, { source: doc, text, note, at: t, author: userId, basePath: authoredPath, typePin, bundle, inherit, patch });
       if (a) this.maintenance.published(id, n, proposal);
       this.emit({ type: 'page.published', page: id, version: n, by: userId, created: !a, note });
@@ -2401,7 +2417,8 @@ export class Store {
       this.setSetting('links_upto', String(t));
       if (patch) return { ...patch.summary, version: n, latest_version: n, url: pageUrl(slug), visibility: destination.vis };
       return { slug, latest_version: n, visibility: destination.vis, team: destination.teamName };
-    });
+    };
+    const result = inTransaction ? write() : this.tx(write);
     if (!result.dry_run) this.changed({ access: audienceChanged, ...navigation });
     return result;
   }
@@ -2627,6 +2644,7 @@ export class Store {
     }
     this.tx(() => {
       this.run('UPDATE artifacts SET visibility = ?, team_id = ? WHERE id = ?', vis, teamId, a.id);
+      if (a.kind === 'skill') this.skills.restrictPage(a.id);
       if (fewerReaders(a, vis, teamId)) this.replaceShare(a.id);
     });
     this.changed({ access: a.id });
@@ -2729,9 +2747,12 @@ export class Store {
     }
     const guard = event === 'restore' && trashedAt != null;
     if (guard && !Number.isFinite(Number(trashedAt))) throw new ApiError(400, 'trashed_at must be a time');
-    const result = this.run('UPDATE artifacts SET state = ?, updated_at = ? WHERE id = ? AND state = ?' + (guard ? ' AND updated_at = ?' : ''),
-      next, Math.max(now(), a.updated_at + 0.001), a.id, a.state, ...(guard ? [Number(trashedAt)] : []));
-    if (!result.changes) throw new ApiError(409, 'the page changed. Refresh Trash and try again');
+    this.tx(() => {
+      const result = this.run('UPDATE artifacts SET state = ?, updated_at = ? WHERE id = ? AND state = ?' + (guard ? ' AND updated_at = ?' : ''),
+        next, Math.max(now(), a.updated_at + 0.001), a.id, a.state, ...(guard ? [Number(trashedAt)] : []));
+      if (!result.changes) throw new ApiError(409, 'the page changed. Refresh Trash and try again');
+      if (a.kind === 'skill' && next === TRASHED) this.run('DELETE FROM skill_pins WHERE artifact_id = ?', a.id);
+    });
     this.changed({ access: a.id }); // links to it are kept, and followed again once it's restored
     return this.describe(a.slug, userId);
   }
@@ -2790,11 +2811,11 @@ export class Store {
   }
 
   // --- reads -----------------------------------------------------------------------
-  publishReceipt(slug, viewerId) {
+  publishReceipt(slug, viewerId, includeDigest = false) {
     const viewer = this.access(viewerId);
     const a = this.#readable(slug, viewer);
     const { url, latest_version, visibility, team, share_url, category } = viewer.summary(a);
-    const sha256 = isInstruction(a.kind) ? this.readVersion(a).sourceInfo().sha256 : undefined;
+    const sha256 = includeDigest || isInstruction(a.kind) ? this.readVersion(a).sourceInfo().sha256 : undefined;
     return { slug: a.slug, kind: a.kind, sha256, url, latest_version, visibility, team, share_url, category };
   }
 
@@ -2867,6 +2888,7 @@ export class Store {
       + ' FROM versions v LEFT JOIN users u ON u.id = v.author_id LEFT JOIN version_verifications c ON c.artifact_id = v.artifact_id AND c.n = v.n'
       + ' WHERE v.artifact_id = ?';
     const withAuthor = ({ verified_at, bundled, ...v }) => ({
+      ...(!summaryOnly && a.kind === 'skill' && { builtin: builtinName(v.sha256) }),
       ...(instruction ? { run_count: counts.get(v.n) ?? 0 } : counts?.has(v.n) ? { produced_by_run: true } : {}),
       ...v, ...(bundled ? { bundled: true } : {}), author: v.author ? displayName(v.author, viewerId) : '(deleted user)', ...(verified_at == null ? {} : { verified_at }),
     });
@@ -2886,6 +2908,7 @@ export class Store {
     for (const v of versions) if (made.has(Number(v.n))) v.made = made.get(Number(v.n));
     return {
       ...details,
+      ...(a.kind === 'skill' && a.state === ACTIVE && { claude: this.skills.status(a, viewerId) }),
       made: made.get(Number(a.latest_version)) ?? null,
       moves: this.all('SELECT old_path, new_path, created_at FROM moves WHERE artifact_id = ? ORDER BY id', a.id),
       versions: versions.map(withAuthor),

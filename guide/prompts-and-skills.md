@@ -27,6 +27,78 @@ type automatically. You can also put `kind: prompt` or `kind: skill` in frontmat
 An explicit type takes precedence. The file stays intact, including the skill's
 `name` and `description`. Use distinct folders for multiple files named `SKILL.md`.
 
+## Skills over MCP
+
+Connect the updated CLI to the same server and account you use in the browser.
+Use an interactive [Claude Code session, v2.1.331 or later](https://code.claude.com/docs/en/mcp#use-skills-from-mcp-servers).
+Your organization may need to enable MCP skills. Check [Claude Code availability](https://code.claude.com/docs/en/mcp#mcp-skill-availability)
+for supported models and connection settings. Headless `claude -p` sessions and custom
+`ANTHROPIC_BASE_URL` endpoints don't load skills. Maintenance tokens only offer the
+[maintenance tools](living-artifacts.md).
+
+Run this once for a new connection.
+
+```sh
+claude mcp add html-server -- html-server mcp
+```
+
+For an existing connection, reconnect the server in `/mcp`. **Artifacts → Skills**
+shows the source for both commands that ship with the CLI.
+
+| Claude Code command | What it does |
+| --- | --- |
+| `/html-server:publish-analysis` | Checks calculations, links evidence to the visible report and verifies the published version. |
+| `/html-server:address-feedback` | Checks outstanding review threads, previews the fix and acknowledges each change on its original thread when authorized. |
+
+**Enable your own skill.** Publish a single Markdown file such as
+`rollout/SKILL.md` with a YAML header followed by instructions.
+
+```md
+---
+name: launch-check
+description: Check a launch recommendation against the experiment's guardrails.
+---
+
+Compare activation lift and support volume. Explain which results would change the decision.
+```
+
+Choose the version you trust, click **Enable in Claude** and review the source.
+Reconnect in `/mcp` and type `/html-server:launch-check`. If you gave the server a
+different name, use it in the command prefix. Each account makes its own choice.
+**Switch** replaces your pin. **Disable**, trashing the page or losing access
+removes it. A move keeps the pin. Reconnect after changes to refresh the command list.
+
+Use a unique name of up to 64 lowercase letters and digits separated by single
+hyphens, and a description of up to 1,024 characters. The two built-in names and
+`anthropic-skills` are reserved. Each file can be up to 1 MB. This server supports
+one file per skill. Keep the instructions self-contained. Up to 98 personal skills
+fit alongside the two built-ins, subject to the combined metadata size limit.
+
+**Recommend a version.** Owners can **Compare runs** and **Promote** the version
+that worked best. Readers opening the skill without a version see the recommendation.
+Roll back to the previous recommendation or clear it to show the latest version.
+Explicit version links, source history, runs and everyone's Claude pins stay intact.
+
+**Record a result.** Choose **Copy run prompt** for an enabled skill and append
+your request in Claude Code. The built-ins include recording instructions already.
+When the agent passes `skill_uri` to `publish_page` or `patch_page`, the CLI links
+your exact output version to the skill in a private run with no trace. Recording
+requires an output page you own and comment permission on the skill. The first run
+of each built-in version saves a private copy of its instructions under `mcp-skills/`
+or a separate folder when a team already controls that path.
+You can ask the agent to skip recording. Listing or reading a skill and previewing
+an edit never create runs.
+
+For an existing result, `add_run` accepts `skill_uri` and an `output_page` with
+`name`, `version` and `sha256`. If a write succeeds but recording fails, check
+`list_runs` and retry `add_run` with the returned `run_input`. Avoid republishing the
+page. If the original pin is gone, use the reviewed page name, version and digest
+with the [ordinary run workflow](#add-a-run).
+
+The CLI serves the [MCP Skills extension](https://modelcontextprotocol.io/extensions/skills/overview)
+over stdio. See **Docs → Skills over MCP** at `/docs#skills-over-mcp` for setup
+and **Skill versions and access** for the HTTP endpoints.
+
 ## Add a run
 
 On the page, choose the version you actually used and press **Add run**. Attach up
