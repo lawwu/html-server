@@ -8,6 +8,27 @@ couldn't be migrated would be a major version.
 
 ## Unreleased
 
+## 0.37.1 (2026-12-18)
+
+- **Search is faster.** Typing in the search box and the first search after a
+  restart do less work. On a 10,000-page test site, a cold two-letter search
+  dropped from about 65 ms to 10 ms on SQLite and from about 172 ms to 18 ms on
+  PostgreSQL. See [search performance](https://github.com/lawwu/html-server/blob/main/docs/search-performance.md). On PostgreSQL
+  the server's role now also needs to create triggers in its schema
+  ([PostgreSQL](guide/postgresql.md)).
+- **[Sync](guide/sync.md#sync-changes-and-install-hooks) protects moved pages.**
+  If another file would take a moved page's address, sync names both files and
+  stops before uploading, moving or pruning. A dry run makes the same check.
+- **`--base` is stricter.** A positive base (`put --base N`, `?base=N`, `X-Base`)
+  now requires the page to still exist at that version, so an edit can no longer
+  recreate a purged page. The server answers 409. Use `--base 0` to create a new
+  page only. See [Publishing](guide/publishing.md).
+- **Fixes.** Source ranges, search results and MCP previews no longer split emoji
+  and other characters that take two UTF-16 units. Evidence manifests and view
+  declarations written inside comments, scripts or templates are ignored, and
+  comparison and delivery read the same manifest. View keys must start with a
+  letter and use at most 40 letters, digits, underscores or dashes.
+
 ## 0.37.0 (2026-12-17)
 
 - [Prompts and skills](guide/prompts-and-skills.md) have versioned pages. Attach
