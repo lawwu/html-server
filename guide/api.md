@@ -75,8 +75,12 @@ same status and headers and no body; HEAD requests don't count as views.
 
 Pass options as headers with `curl -T`: curl only appends the file name when the URL ends
 in `/`, so `.../api/artifacts/?note=x` arrives without a name and gets a 400 that explains
-this. Query parameters work when the name is spelled out in the URL. On page, bundle,
-type and content uploads, `?summary=1` returns the committed page without its full history.
+this. Query parameters work when the name is spelled out in the URL.
+
+Use `?summary=1` on a page upload to return the current metadata without `versions`,
+`moves` or `made`. The same option works for bundles, types, typed content, publishing
+with metadata, copies, version restores and approved updates. Without it the response
+still includes the full history.
 On a typed content read, `?summary=1` returns just the page name, type and version numbers.
 
 Errors include a JSON `error` message and can include `details`. For example, a
@@ -86,10 +90,11 @@ List the current files and compare changes before editing again. Pass the manife
 optional `base_check` with `base_version` to detect a replaced page or changes to sharing.
 See [conflict recovery](mcp-maintenance.md#feedback-and-recovery).
 
-Only the owner receives a private page's `share_url`. A team page also gives
-its link to the team's members and admins. Managing invitations leaves links intact. Making a
-public page private revokes its previous share link, including access to old versions;
-fetch the new owner metadata to share it again. Owners can also rotate a private page's
+Owners receive the page's `share_url`. Only the owner receives it for a private
+page. Team members and admins also receive it for team-only pages. Managing
+invitations leaves links intact. Making a public page private revokes its previous
+share link, including access to old versions. Fetch the new owner metadata to
+share it again. Owners can also rotate a private page's
 link with `POST /api/artifacts/<name>/share`. After upgrading from an older version, rotate
 links for private pages that were previously public, since their metadata may have exposed
 the old capability.
@@ -106,7 +111,12 @@ read the page may read its Markdown, and `?v=n` asks for an old version. HTML an
 ```sh
 curl -H "Accept: text/markdown" $A/pages/trip-plan.html
 curl "$A/pages/trip-plan.html?format=md&v=2"
+curl "$A/api/artifacts/trip-plan.html/versions/2?format=md"
 ```
+
+The version API reads Markdown without counting a page view. For an earlier HTML version,
+the heading comes from that version's source and relative links use the address where it
+was written, even after a move. Omit `?format=md` to read the original bytes.
 
 `/llms.txt` ([llmstxt.org](https://llmstxt.org)) lists the pages you may read, newest
 first and up to 500, each linked as Markdown, and says where the API is. Send a token to

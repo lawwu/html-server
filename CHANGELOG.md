@@ -15,6 +15,10 @@ couldn't be migrated would be a major version.
   files on **Artifacts**. Profiles, linked charts, quality checks and searchable
   rows run locally. Preview or download a standalone report, or publish it as a
   private summary by default. Including row data requires an explicit choice.
+- Reading an older HTML version as Markdown now uses that version's title and
+  resolves links from its original address, including through MCP.
+- The CLI, MCP and browser use `?summary=1` to skip the full history when publishing,
+  copying or restoring a version. Older clients still receive the full response.
 - **Compare visually** in History or Review opens two live versions side by side.
   Switch between them or drag a slider to compare layouts at desktop, tablet and mobile sizes.
   Copy a link to the selected versions, layout and viewport. The page’s permissions still apply.

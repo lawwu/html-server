@@ -1040,10 +1040,13 @@ const deferReads = (prefixes) => page.addInitScript((prefixes) => {
 }, prefixes);
 
 test('typing invalidates the pending preview before the next debounced request', async () => {
-  await deferReads(['/api/artifacts/versions.md/preview']);
+  // This draft may autosave after the tab closes. Keep versions.md at two versions for comparison tests.
+  const slug = 'typing-preview.md';
+  store.putVersion(store.userForToken(token).id, slug, Buffer.from('# Original'));
+  await deferReads([`/api/artifacts/${slug}/preview`]);
   await page.goto(base + '/docs');
   await page.evaluate((t) => localStorage.setItem('artifact_token', t), token);
-  await page.goto(base + '/review/versions.md?edit=1');
+  await page.goto(base + '/review/' + slug + '?edit=1');
   await page.waitForFunction(() => testReads.length === 1);
   await page.locator('#source').fill('# Changed');
   await page.evaluate(() => testReads[0].respond('<p>Obsolete</p>'));
@@ -1195,7 +1198,7 @@ test('upload freezes a batch, refuses repeated submission and closing, and queue
   await dialog.getByLabel('Folder for artifacts').fill('batch');
   let release;
   const held = new Promise((r) => { release = r; });
-  await page.route('**/api/artifacts/batch/batch-one.md', async (route) => { await held; await route.continue(); });
+  await page.route('**/api/artifacts/batch/batch-one.md?summary=1', async (route) => { await held; await route.continue(); });
   await dialog.locator('[type="submit"]').click();
   await page.waitForFunction(() => document.querySelector('.upload-dialog form').getAttribute('aria-busy') === 'true');
   assert.equal(await dialog.getByLabel('Folder for artifacts').isDisabled(), true);
@@ -1217,7 +1220,7 @@ test('upload refreshes partial successes after sign-in fails and retries only un
   await page.goto(base + '/');
   await drop([['partial-one.md', '# Partial one'], ['partial-two.md', '# Partial two']]);
   let attempts = 0;
-  await page.route('**/api/artifacts/partial-two.md', (route) => ++attempts === 1
+  await page.route('**/api/artifacts/partial-two.md?summary=1', (route) => ++attempts === 1
     ? route.fulfill({ status: 401, contentType: 'application/json', body: '{"error":"expired token"}' }) : route.continue());
   const dialog = page.locator('.upload-dialog');
   await dialog.locator('[type="submit"]').click();
@@ -2209,7 +2212,7 @@ test('saving an exact recovered live copy in the classic editor retires only tha
   await page.getByRole('button', { name: 'Use this text' }).click();
   await page.locator('#save').click();
   await page.waitForURL(base + '/pages/' + slug);
-  assert.equal(store.version(store.find(slug), 2).toString(), 'Recovered');
+  assert.equal(store.readVersion(store.find(slug), 2).source.toString(), 'Recovered');
   await page.goto(base + '/docs');
   assert.deepEqual(await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('live-edit:'))
     .map((k) => JSON.parse(localStorage.getItem(k)).text)), ['Other tab']);
@@ -2632,7 +2635,7 @@ test('a change of account stops an upload batch after the current request withou
   await page.goto(base + '/');
   let release;
   const gate = new Promise((resolve) => { release = resolve; });
-  await page.route('**/api/artifacts/' + first, async (route) => {
+  await page.route('**/api/artifacts/' + first + '?summary=1', async (route) => {
     const response = await route.fetch();
     await gate;
     await route.fulfill({ response });
@@ -2640,7 +2643,7 @@ test('a change of account stops an upload batch after the current request withou
   await drop([[first, '<title>First</title>'], [second, '<title>Second</title>']]);
   const d = page.locator('.upload-dialog');
   const submit = d.locator('button[type=submit]');
-  await Promise.all([page.waitForRequest('**/api/artifacts/' + first), submit.click()]);
+  await Promise.all([page.waitForRequest('**/api/artifacts/' + first + '?summary=1'), submit.click()]);
   try {
     await change(other);
     await page.waitForFunction(() => document.querySelector('[data-session-who]').textContent === 'other-uploader');
@@ -2891,7 +2894,8 @@ test('named access in Review lets only the owner invite, change roles and revoke
 test('named reviewers see sandboxed current and older pages and only actions their role permits', async () => {
   const slug = 'team/review.html', name = 'browser-reviewer', guest = store.createUser(name);
   const owner = store.userForToken(token).id;
-  const { share_url } = store.putVersion(owner, slug, Buffer.from('<title>Progress</title><p>First round</p>'), { visibility: 'private' });
+  store.putVersion(owner, slug, Buffer.from('<title>Progress</title><p>First round</p>'), { visibility: 'private' });
+  const { share_url } = store.describe(slug, owner, { summary: true });
   store.putVersion(owner, slug, Buffer.from(`<title>Progress</title><p>Second round</p>
     <script>try{document.body.append(parent.document.title)}catch{document.body.append('Blocked parent.')}
     try{document.body.append(localStorage.artifact_token)}catch{document.body.append('Blocked storage.')}</script>`));
@@ -3018,7 +3022,8 @@ test('Shared with me shows a private SQL thumbnail without starting a worker or 
 test('private bookmarks use the browser account, clear on sign-out in another tab and never carry credentials', async () => {
   const owner = store.userForToken(token).id;
   const name = 'bookmarks-reader', slug = 'plans/Private.html', guest = store.createUser(name);
-  const pageInfo = store.putVersion(owner, slug, Buffer.from('<title>Old heading</title><p>Archived plan</p>'), { visibility: 'private' });
+  store.putVersion(owner, slug, Buffer.from('<title>Old heading</title><p>Archived plan</p>'), { visibility: 'private' });
+  const pageInfo = store.describe(slug, owner, { summary: true });
   store.putVersion(owner, slug, Buffer.from('<title>Team planning</title><p>Current plan</p>'));
   store.setCollaborator(owner, slug, name, 'viewer');
   await page.goto(base + '/docs');
@@ -3109,8 +3114,9 @@ document.querySelector('button').onclick = async () => {
 };
 document.querySelector('#data').textContent = (await data.get('entry', { scope: 'shared' })).value;`);
   store.putAsset(owner, 'plot.svg', Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="17" height="24"></svg>'));
-  const { share_url } = store.putVersion(owner, slug, html, { visibility: 'private',
+  store.putVersion(owner, slug, html, { visibility: 'private',
     bundle: new Map([['index.html', html], ['app.js', app], ['asset.txt', Buffer.from('bundle')]]) });
+  const { share_url } = store.describe(slug, owner, { summary: true });
   store.setPageData(slug, owner, 'shared', 'entry', 'owner value');
   store.setCollaborator(owner, slug, name, 'viewer');
   const files = [];
@@ -3192,7 +3198,7 @@ function publishDashboard(slug, n, visibility = 'public') {
       window.revision = ${n};`)],
     ['<img src=x onerror=bad()>.txt', Buffer.from(`<script>window.bad = ${n}</script>`)],
   ]);
-  return store.putVersion(store.userForToken(token).id, slug, entry, { visibility, bundle: files, note: `Iteration ${n}` });
+  store.putVersion(store.userForToken(token).id, slug, entry, { visibility, bundle: files, note: `Iteration ${n}` });
 }
 
 test('visual History comparison keeps the same live frames at three real viewport sizes, with a draggable keyboard slider', async () => {
@@ -3310,7 +3316,8 @@ test('a missing version never silently substitutes a newer page into a visual pa
 
 test('private review compares by token, keeps uploaded code out of the shell, and comments on the after version', async () => {
   const slug = 'private-prototype.html';
-  const pageInfo = publishDashboard(slug, 1, 'private');
+  publishDashboard(slug, 1, 'private');
+  const pageInfo = store.describe(slug, store.userForToken(token).id);
   for (const n of [2, 3]) publishDashboard(slug, n, 'private');
   const assets = [];
   page.on('request', (request) => {
@@ -3653,7 +3660,8 @@ test('switching from owner to named editor clears the pending proposal and revie
 test('named comparison readers see only published files and lose both panes when access is revoked', async () => {
   const owner = store.userForToken(token).id, slug = 'metrics/compare-private.html';
   const name = 'private-comparison-reader', guest = store.createUser(name);
-  const first = publishDashboard(slug, 1, 'private');
+  publishDashboard(slug, 1, 'private');
+  const first = store.describe(slug, owner, { summary: true });
   publishDashboard(slug, 2, 'private');
   store.setCollaborator(owner, slug, name, 'viewer');
   await page.addInitScript((value) => { if (top === window) localStorage.setItem('artifact_token', value); }, guest);

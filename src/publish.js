@@ -44,10 +44,9 @@ export function publisher(client, request) {
     }
   }
 
-  async function write(name, kind, source, { note, base, made, category }, q = new URLSearchParams(), method = 'PUT') {
+  async function write(name, kind, source, { note, base, made, category, history }, q = new URLSearchParams(), method = 'PUT') {
     const upload = kind === 'page' || kind === 'bundle';
-    // An MCP receipt only needs the committed page, never its whole history.
-    if (isMcp) q.set('summary', '1');
+    if (!history) q.set('summary', '1');
     if (note) q.set('note', note);
     if (base != null) q.set('base', String(upload ? base : versionNumber(base)));
 

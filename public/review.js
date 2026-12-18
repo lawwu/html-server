@@ -230,7 +230,7 @@ $('proposal').onclick = (e) => {
   if (!confirm(prompt)) return;
   writing.run(async () => {
     try {
-      const result = await api('/api/maintenance/decisions/' + encodeURIComponent(current.slug), {
+      const result = await api('/api/maintenance/decisions/' + encodeURIComponent(current.slug) + '?summary=1', {
         method: 'POST', body: JSON.stringify({ decision, proposal_id: id }),
       });
       if (meta !== current) return;
@@ -475,7 +475,7 @@ $('restore').onclick = () => act(async () => {
   if (!confirm(`Make v${cur} the current version? This adds a new version; nothing is deleted.`)) return;
   // By the page's exact name: the URL may say /review/plan for plan.html, and writes never guess.
   const current = meta;
-  const m = await api(`/api/artifacts/${encodeURIComponent(meta.slug)}/versions/${cur}/restore`, { method: 'POST' });
+  const m = await api(`/api/artifacts/${encodeURIComponent(meta.slug)}/versions/${cur}/restore?summary=1`, { method: 'POST' });
   if (meta === current) await load(m.latest_version);
 });
 $('manage-access').onclick = async () => {

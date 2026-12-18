@@ -353,7 +353,7 @@ const classic = {
   },
   async save() {
     src.readOnly = true;
-    const page = meta, text = src.value, q = new URLSearchParams({ base: String(this.baseVersion) });
+    const page = meta, text = src.value, q = new URLSearchParams({ base: String(this.baseVersion), summary: '1' });
     if ($('note').value.trim()) q.set('note', $('note').value.trim());
     try {
       const next = await json(await auth.request(`${api(meta.slug)}?${q}`, { method: 'PUT', body: text }));

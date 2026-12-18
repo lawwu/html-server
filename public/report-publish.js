@@ -159,6 +159,7 @@ export function openPublication(root, { run, count, filename, folder, maxBytes, 
           }
         }
         q.set('base', plan.base);
+        q.set('summary', '1');
         if (note) q.set('note', note);
         if (signedAs !== auth.token) throw new Error('Sign-in changed. Reopen Publish report to continue.');
         say('Publishing…');

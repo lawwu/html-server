@@ -18,7 +18,7 @@ export function syncRemote(api) {
     },
     putAsset: (name, body) => api('PUT', `/api/assets/${enc(name)}`, { body, auth: 'required' }),
     movePage: (from, to) => api('POST', '/api/moves', { body: JSON.stringify({ moves: [{ from, to }] }), auth: 'required', json: true }),
-    putPage: (name, body, metadata) => api('PUT', `/api/artifacts/${enc(name)}?${new URLSearchParams(metadata)}`, { body, auth: 'required' }),
+    putPage: (name, body, metadata) => api('PUT', `/api/artifacts/${enc(name)}?${new URLSearchParams({ ...metadata, summary: 1 })}`, { body, auth: 'required' }),
     trashPage: (name) => api('DELETE', `/api/artifacts/${enc(name)}`, { auth: 'required' }),
   };
 }

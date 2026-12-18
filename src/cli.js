@@ -402,7 +402,7 @@ async function putTypeCommand([name, template, file, note = '', ...extra], opts)
     fail('usage: types put NAME TEMPLATE.html TYPE.json [NOTE] [--private | [--team NAME] [--team-only]] [--base N]');
   }
   const type = { template: readFileSync(template, 'utf8'), definition: readJson(file) };
-  const a = await publish.typePage(name, type, { note, base: opts.base, ...accessOptions(opts) });
+  const a = await publish.typePage(name, type, { note, history: opts.json, base: opts.base, ...accessOptions(opts) });
   if (opts.json) return printJson(a);
   console.log(`${SERVER}${a.url} (page type, v${a.latest_version})`);
   console.log(`make a page from it: html-server new ${a.slug} NAME CONTENT.json`);
@@ -641,7 +641,7 @@ const clientCommands = {
     if (!from || !to) fail('usage: cp FROM TO (a full page path, or a folder ending in /)');
     if (to.endsWith('/')) to += from.split('/').at(-1);
     to = to.replace(/^\/+/, '');
-    const a = await api('POST', `/api/artifacts/${encodeURIComponent(from)}/duplicate`, { body: JSON.stringify({ to }), auth: 'required', json: true });
+    const a = await api('POST', `/api/artifacts/${encodeURIComponent(from)}/duplicate?summary=1`, { body: JSON.stringify({ to }), auth: 'required', json: true });
     console.log(`${from} → ${SERVER}${a.url} (your own private copy, at v1)`);
     console.log(`share link: ${SERVER}${a.share_url}`);
   },

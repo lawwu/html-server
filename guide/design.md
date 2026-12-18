@@ -3,29 +3,41 @@
 - **Stateful workflows.** [STATE-MACHINES.md](../STATE-MACHINES.md) maps browser, domain,
   server and command workflows to their states, guards and tests. Shared browser reads
   accept only the latest response; writes ignore duplicate submissions while pending.
-- **Three deep modules keep callers small.** `public/signin.js` owns browser credentials,
+- **Modules keep callers small.** `public/signin.js` owns browser credentials,
   session precedence, authenticated requests and cached identity; the top bar and forms
   use it independently. `src/sync.js` owns folder discovery, reconciliation, dry runs
   and failure-aware pruning, behind a page/asset interface implemented by
   `src/sync-remote.js`; the CLI handles arguments, output and Git hook installation.
   `src/page-delivery.js` owns display modes, version rendering, surrounding content and
   asset resolution. It returns a trusted site page, sandboxed document or redirect;
-  the HTTP layer applies the matching response headers. Store owns version creation and
-  atomic moves. Shared domain terms are in [GLOSSARY.md](../GLOSSARY.md).
-- **Lifecycle state machine.** A page is `active`, `trashed` or `purged`. Creating versions and changing lifecycle state
-  go through `transition(state, event)`, a lookup in one table, and any pair missing from
-  it returns a 409 naming the allowed events, so a trashed page can't take new versions and
-  an active one can't be purged by accident. Visibility (public, team or private) is a separate column.
-- **Page authorization** lives in `src/permissions.js`. It evaluates a page for one
-  account and supplies SQL predicates for discovery before aggregation, ranking or
-  pagination. Private [collaborator roles](collaborators.md) are keyed by page and user
-  ID. Role changes invalidate cached decisions and immediately recheck open rooms.
+  the HTTP layer applies the matching response headers. The store handles atomic moves.
+  Shared domain terms are in [GLOSSARY.md](../GLOSSARY.md).
+- **Viewer access.** Each operation gets a fresh `ViewerAccess` from
+  `src/permissions.js`. It decides who can read, edit or receive a share link.
+  Its SQL filters run before ranking, counting and pagination on both databases.
+  An admin may read team pages without joining. Editing a team-only page still
+  requires membership or ownership.
+  Private [collaborator roles](collaborators.md) are keyed by page and user ID.
+  Role changes invalidate cached decisions and immediately recheck open rooms.
   The latest version, author, review marker and current comments determine pending
   reviews. A file URL from a named render is bound to a random grant ID and the page.
   Removal invalidates the file URL even if the same user is invited again. Ordinary
   and limited links authorize renders independently.
-- **Versions are immutable** and keep a sha256, size, author and optional note. Nothing is
-  overwritten except by purge.
+- **Lifecycle state machine.** A page is `active`, `trashed` or `purged`. Creating versions and changing lifecycle state
+  go through `transition(state, event)`, a lookup in one table, and any pair missing from
+  it returns a 409 naming the allowed events, so a trashed page can't take new versions and
+  an active one can't be purged by accident. Visibility (public, team or private) lives
+  in a separate column.
+- **Versions are immutable.** After checking access, `store.readVersion(page, n)` gives
+  rendering, Markdown, comparison and restore the same source, authored path, template
+  version and bundled files. Comparing file lists reads hashes and sizes. Text diffs
+  fetch just the selected files. Each version keeps its SHA-256, size, author and
+  optional note until purge.
+- **Publishing.** Each operation prepares its inputs in the same transaction that
+  appends the version and updates the page, search index, links, tags and grants.
+  An ordinary edit keeps the current files. A restore takes the selected version's files.
+  The store returns the path, version number and audience. HTTP callers can ask for
+  current metadata or the full history.
 - **Pages run sandboxed** (see [The sandbox](#the-sandbox)): every page, note and
   notebook's JavaScript runs, but in an opaque origin, so it can't reach the API, your
   sign-in or another page. That's why notes carry their styles,
@@ -159,7 +171,9 @@ ones change:
 | `src/cli.js` | The `html-server` command (`html-server --help`); its usage text is in `src/usage.js` |
 | `src/server.js` | HTTP routes (the table that also generates the Docs page) and their handlers |
 | `src/page-delivery.js` | Display modes, version rendering, asset resolution and the boundary between trusted site pages and sandboxed documents |
-| `src/store.js` | All database access, with the schema and its in-place upgrades |
+| `src/store.js` | Database operations, schema upgrades, atomic publication and moves |
+| `src/version.js` | Version source, authored path, template pin, Markdown and bundled files |
+| `src/permissions.js` | Page permissions, visibility filters and metadata for one viewer |
 | `src/postgres.js` | Optional PostgreSQL storage: the store's SQL translated, PostgreSQL's full-text search, connection settings |
 | `src/import-sqlite.js` | `html-server import-sqlite`: a SQLite database moved into PostgreSQL, checked table by table |
 | `src/pages.js` | Server-rendered pages: the site frame, home, notes, history, stats, graph, docs, review, diffs |

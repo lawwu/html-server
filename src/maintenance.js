@@ -93,8 +93,8 @@ export class Maintenance {
   // No aliases or "did you mean" suggestions: an agent key must learn nothing
   // about pages outside its owner's active, opted-in set.
   #maintained(userId, slug) {
-    const a = this.store.one(`SELECT a.*, m.body AS spec, m.revision, m.freshness_days
-      FROM artifacts a JOIN maintenance m ON m.artifact_id = a.id
+    const a = this.store.one(`SELECT a.*, t.name AS team, m.body AS spec, m.revision, m.freshness_days
+      FROM artifacts a JOIN maintenance m ON m.artifact_id = a.id LEFT JOIN teams t ON t.id = a.team_id
       WHERE a.slug = ? AND a.owner_id = ? AND a.state = ?`, slug, userId, ACTIVE);
     if (!a) throw new ApiError(404, 'no such maintained page');
     return a;
@@ -135,7 +135,7 @@ export class Maintenance {
       spec: { ...JSON.parse(a.spec), freshness_days: a.freshness_days }, freshness: this.status(a),
       pending: p ? { id: p.id, base_version: p.base_version, summary: p.summary, submitted_at: p.submitted_at,
         checks: JSON.parse(p.checks), blocked: approvalBlock(a, p, a.freshness_days), review_url: reviewUrl(a.slug, p.id) } : null,
-      ...(includeSource ? { source: this.store.version(a).toString('utf8'),
+      ...(includeSource ? { source: this.store.readVersion(a).source.toString('utf8'),
         format: isMarkdown(a.slug) ? 'markdown' : isNotebook(a.slug) ? 'notebook' : 'html' } : {}),
     };
   }
@@ -198,8 +198,8 @@ export class Maintenance {
 
   decide(userId, slug, { proposal_id, decision }) {
     if (typeof proposal_id !== 'string' || !proposal_id) throw new ApiError(400, 'give the proposal_id you reviewed');
-    // putVersion reads the exact proposal again inside its own transaction.
-    if (decision === 'approve') return this.store.putVersion(userId, slug, null, { approve: proposal_id });
+    // approveUpdate reads the exact proposal again inside its own transaction.
+    if (decision === 'approve') return this.store.approveUpdate(userId, slug, proposal_id);
     if (decision !== 'reject') throw new ApiError(400, 'decision must be approve or reject');
     return this.store.tx(() => {
       const { page } = this.pending(userId, slug, proposal_id);

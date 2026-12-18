@@ -2,6 +2,7 @@
 // permissions and lifecycle transitions remain owned by the server.
 import { api, ClientError, SERVER, versionNumber } from './client.js';
 import { visualPath } from './paths.js';
+import { pageMarkdown } from './markdown-form.js';
 const enc = encodeURIComponent;
 export async function listTrash() {
   const pages = [];
@@ -42,14 +43,19 @@ export const shareLinks = (name) => api('GET', `/api/artifacts/${enc(name)}/link
 /** Make a limited link: {expires_in, max_views, password, version, note}, at least one limit. */
 export const createShareLink = (name, limits) => api('POST', `/api/artifacts/${enc(name)}/links`, { body: JSON.stringify(limits), json: true, auth: 'required' });
 export const revokeShareLink = (id) => api('DELETE', `/api/links/${Number(id)}`, { auth: 'required' });
-export async function readPage(name, version) {
+export async function readPage(name, version, { markdown = false } = {}) {
   if (version != null) version = versionNumber(version);
   // Only one version's attribution. Older servers ignore this summary mode
   // and return their ordinary description with the complete version list.
   const page = await api('GET', `/api/artifacts/${enc(name)}?summary=version${version == null ? '' : '&v=' + version}`);
   const n = version ?? page.latest_version;
-  const source = await api('GET', `/api/artifacts/${enc(page.slug)}/versions/${n}`, { bytes: true });
-  return { page, version: n, source };
+  const path = `/api/artifacts/${enc(page.slug)}/versions/${n}`;
+  const { bytes: source, type } = await api('GET', path + (markdown ? '?format=md' : ''), { download: true });
+  if (!markdown) return { page, version: n, source };
+  // Older servers ignore format on this route and return the original source.
+  const formatted = type?.startsWith('text/markdown')
+    ? source.toString('utf8') : pageMarkdown(page, source, { url: SERVER + page.url, version: n });
+  return { page, version: n, markdown: formatted };
 }
 /** A page's data in one scope ('shared' | 'each' | 'mine'), optionally one key's. */
 export async function pageData(name, { scope = 'shared', key } = {}) {
@@ -92,7 +98,7 @@ export async function diffVersions(name, { from, to, source, files, file }) {
   if (!Array.isArray(result.files)) throw new ClientError('this server does not support changed-file summaries');
   return { name, ...result, visual_url: visualUrl(name, result.from, result.to) };
 }
-export const restoreVersion = (name, version) => api('POST', `/api/artifacts/${enc(name)}/versions/${versionNumber(version)}/restore`, { auth: 'required' });
+export const restoreVersion = (name, version) => api('POST', `/api/artifacts/${enc(name)}/versions/${versionNumber(version)}/restore?summary=1`, { auth: 'required' });
 export const listAssets = () => api('GET', '/api/assets', { auth: 'required' });
 export const putAsset = (name, body) => api('PUT', `/api/assets/${enc(name)}`, { body, auth: 'required' });
 export const deleteAsset = (name) => api('DELETE', `/api/assets/${enc(name)}`, { auth: 'required' });

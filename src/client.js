@@ -46,10 +46,10 @@ export function versionNumber(value) {
 }
 
 /**
- * Call the API. Returns parsed JSON or text, or a Buffer when bytes are requested.
+ * Call the API. Returns parsed JSON or text, or a download with the exact bytes and media type.
  * `auth: 'required'` fails early, with a hint, when there's no token.
  */
-export async function api(method, path, { body, auth = 'optional', json = false, bytes = false } = {}) {
+export async function api(method, path, { body, auth = 'optional', json = false, download = false } = {}) {
   const t = token();
   if (auth === 'required' && !t) throw new ClientError('not signed in: run `html-server login` (or set HTML_SERVER_TOKEN)');
   let r;
@@ -66,7 +66,7 @@ export async function api(method, path, { body, auth = 'optional', json = false,
   }
   let text, data;
   try {
-    if (r.ok && bytes) return Buffer.from(await r.arrayBuffer());
+    if (r.ok && download) return { bytes: Buffer.from(await r.arrayBuffer()), type: r.headers.get('content-type') };
     text = await r.text();
     data = r.headers.get('content-type')?.includes('json') ? JSON.parse(text) : null;
   } catch {

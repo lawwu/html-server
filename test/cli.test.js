@@ -106,7 +106,7 @@ test('client commands: put, ls, find, diff, restore, views, rm, whoami', async (
   writeFileSync(first, Buffer.from([60, 112, 62, 255, 0, 97]));
   const userId = store.userForToken(token).id;
   const afterWrite = (req, res) => {
-    if (req.method === 'PUT' && req.url === '/api/publish/first.html') {
+    if (req.method === 'PUT' && req.url === '/api/publish/first.html?summary=1') {
       res.once('finish', () => store.putVersion(userId, 'first.html', Buffer.from('second publisher')));
     }
   };
@@ -116,7 +116,7 @@ test('client commands: put, ls, find, diff, restore, views, rm, whoami', async (
     assert.equal(result.code, 0, result.err);
   } finally { server.off('request', afterWrite); }
   assert.deepEqual(store.describe('first.html', userId).versions.map((v) => v.made?.prompt), ['first publisher', undefined]);
-  assert.deepEqual(store.version(store.find('first.html'), 1), readFileSync(first));
+  assert.deepEqual(store.readVersion(store.find('first.html'), 1).source, readFileSync(first));
 
   // The site's categories: an admin keeps the list; anyone puts their own page in one.
   assert.match((await cli(['categories'], env)).out, /no categories listed/);
@@ -392,7 +392,7 @@ test('backup: a checked, private snapshot, safe while the server is serving', { 
   assert.match(r.out, /^backed up 1 pages, 1 versions → .*\/backups\/artifacts-\d{4}-\d{2}-\d{2}T\d{6}\.db/);
   assert.equal(statSync(file).mode & 0o777, 0o600);
   const copy = new Store(file);
-  assert.match(copy.versionHtml('a.html', 1, null).toString(), /<p>a<\/p>/); // real, readable data
+  assert.match(copy.versionFor('a.html', 1, null).source.toString(), /<p>a<\/p>/); // real, readable data
   copy.close();
 
   const explicit = join(dir, 'elsewhere', 'snap.db');
@@ -547,7 +547,7 @@ test('sync --prune finds every page from the folder, past the 500 one request li
   mkdirSync(folder);
   writeFileSync(join(folder, 'kept.md'), '# Kept');
   // 510 pages synced from this folder earlier whose files are gone (made here directly: quicker than syncing them).
-  for (let i = 0; i < 510; i++) store.putVersion(me, `gone-${i}.md`, Buffer.from(`# Gone ${i}`), { source: folder, path: `gone-${i}.md` });
+  for (let i = 0; i < 510; i++) store.syncVersion(me, `gone-${i}.md`, Buffer.from(`# Gone ${i}`), { source: folder, path: `gone-${i}.md` });
   const r = await cli(['sync', folder, '--prune'], env);
   assert.equal(r.code, 0, r.err);
   assert.match(r.out, /1 new, 510 trashed/);
@@ -560,8 +560,8 @@ test('sync refuses colliding asset names before uploading, moving or pruning any
   const owner = store.userForToken(token).id;
   const root = join(dir, 'asset-collisions');
   for (const part of ['a', 'b']) mkdirSync(join(root, part), { recursive: true });
-  store.putVersion(owner, 'collision-kept.md', Buffer.from('# Keep me'), { source: root, path: 'gone.md' });
-  store.putVersion(owner, 'a-note.md', Buffer.from('# Before migration'), { source: root, path: 'a/note.md' });
+  store.syncVersion(owner, 'collision-kept.md', Buffer.from('# Keep me'), { source: root, path: 'gone.md' });
+  store.syncVersion(owner, 'a-note.md', Buffer.from('# Before migration'), { source: root, path: 'a/note.md' });
   const original = Buffer.from('original asset');
   store.putAsset(owner, 'collision-chart.png', original);
   writeFileSync(join(root, '0-new.md'), '# New page');
@@ -654,14 +654,14 @@ test('folder publishing, mv, sync after moving, and explicit legacy path migrati
   r = await cli(['sync', root, '--prune'], env);
   assert.equal(r.code, 0, r.err);
   assert.equal(store.find('destination/note.md').latest_version, 2);
-  assert.equal(store.versionBase(store.find('destination/note.md')), 'source/note.md');
+  assert.equal(store.readVersion(store.find('destination/note.md')).basePath, 'source/note.md');
   assert.equal(store.all('SELECT id FROM artifacts WHERE id = ?', id).length, 1);
   const html = await (await fetch(url + '/destination/note.md')).text();
   assert.match(html, /href="\/source\/sibling.md"/);
 
   // Seed a page as an older version of sync would, with a flat URL and source provenance.
   writeFileSync(join(root, 'source', 'legacy.md'), '# Legacy');
-  store.putVersion(user, 'source-legacy.md', Buffer.from('# Legacy'), { source: root, path: 'source/legacy.md' });
+  store.syncVersion(user, 'source-legacy.md', Buffer.from('# Legacy'), { source: root, path: 'source/legacy.md' });
   const oldId = store.find('source-legacy.md').id;
   r = await cli(['sync', root], env);
   assert.equal(r.code, 0, r.err);
@@ -700,12 +700,12 @@ test("sync from another checkout of a vault keeps the pages a sync before folder
     for (const f of ['notes/plan.md', 'notes/stranger.md', 'notes/theirs.md', 'topics/index.md']) writeFileSync(join(root, f), `# ${f}`);
   }
   // As sync named them before folders, from the first checkout: flat names, each with its file's path.
-  store.putVersion(user, 'notes-plan.md', Buffer.from('# notes/plan.md'), { source: first, path: 'notes/plan.md' });
-  store.putVersion(user, 'topics.md', Buffer.from('# topics/index.md'), { source: first, path: 'topics/index.md' });
+  store.syncVersion(user, 'notes-plan.md', Buffer.from('# notes/plan.md'), { source: first, path: 'notes/plan.md' });
+  store.syncVersion(user, 'topics.md', Buffer.from('# topics/index.md'), { source: first, path: 'topics/index.md' });
   const ids = ['notes-plan.md', 'topics.md'].map((n) => store.find(n).id);
   // Pages with a name like that which aren't: made from another file, or someone else's.
-  store.putVersion(user, 'notes-stranger.md', Buffer.from('# Stranger'), { source: first, path: 'elsewhere/stranger.md' });
-  store.putVersion(store.userForToken(store.createUser('someone-else')).id, 'notes-theirs.md', Buffer.from('# Theirs'), { source: first, path: 'notes/theirs.md' });
+  store.syncVersion(user, 'notes-stranger.md', Buffer.from('# Stranger'), { source: first, path: 'elsewhere/stranger.md' });
+  store.syncVersion(store.userForToken(store.createUser('someone-else')).id, 'notes-theirs.md', Buffer.from('# Theirs'), { source: first, path: 'notes/theirs.md' });
 
   let r = await cli(['sync', second], env);
   assert.equal(r.code, 0, r.err);

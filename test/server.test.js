@@ -1897,10 +1897,10 @@ test('page types of your own: a type page, pages made from it pinned to its vers
   const editor = store.userForToken(bob).id;
   store.duplicate(editor, 'bob/w50.html', 'bob/copy.html');
   const copy = store.find('bob/copy.html');
-  assert.deepEqual({ ...store.typePin(copy, 1) }, { ...store.typePin(store.find('bob/w50.html'), 1) });
-  const original = store.version(copy, 1);
+  assert.deepEqual({ ...store.readVersion(copy, 1).typePin }, { ...store.readVersion(store.find('bob/w50.html'), 1).typePin });
+  const original = store.readVersion(copy, 1).source;
   store.putVersion(editor, copy.slug, original);
-  assert.equal(store.typePin(copy, 2), null);
+  assert.equal(store.readVersion(store.find(copy.slug), 2).typePin, null);
   assert.equal((await send(copy.slug, { content: { title: 'copy', items: [] } }, bob))[0], 404);
   store.restoreVersion(editor, copy.slug, 1);
   assert.equal((await send(copy.slug, { content: { title: 'restored', items: [] } }, bob))[0], 200);
@@ -2211,7 +2211,8 @@ test('rendering an untrusted note never lends it the viewer\'s private data, eve
   store.putAsset(viewer, 'secret.svg', secret);
   store.putAsset(owner, 'allowed.svg', allowed);
   const source = Buffer.from('# Untrusted\n\n[[secret]] ![[secret.svg]] ![[allowed.svg]]');
-  const shared = store.putVersion(owner, 'untrusted.md', source, { visibility: 'private' });
+  store.putVersion(owner, 'untrusted.md', source, { visibility: 'private' });
+  const shared = store.describe('untrusted.md', owner);
   store.putVersion(owner, 'untrusted.md', Buffer.concat([source, Buffer.from('\n\nVersion two')]));
   const leaked = /Private title canary|Private preview canary/;
   for (const token of [undefined, admin]) {
@@ -2654,7 +2655,7 @@ test('move aliases and version link bases survive reopening the database', async
   try {
     const page = second.find('persist/note.md');
     assert.equal(page.slug, 'else/note.md');
-    assert.equal(second.versionBase(page), 'persist/note.md');
+    assert.equal(second.readVersion(page).basePath, 'persist/note.md');
     assert.equal(second.describe('else/note.md', null).moves.length, 1);
   } finally { second.close(); }
 });
@@ -2956,16 +2957,16 @@ test('another database connection invalidates cached visibility, titles, and voc
 
     const reader = store.userForToken(store.createUser('reader')).id;
     const page = store.find('cached.md');
-    assert.equal(store.sees(page, reader), false);
+    assert.equal(store.access(reader).page(page).read, false);
     writer.setCollaborator(owner, page.slug, 'reader', 'editor');
-    assert.equal(store.canEdit(page, reader), true);
+    assert.equal(store.access(reader).page(page).edit, true);
     assert.equal(store.graph(reader).nodes.length, 1);
     assert.equal(store.explorer(reader).length, 1);
     writer.setCollaborator(owner, page.slug, 'reader', 'viewer');
-    assert.equal(store.canEdit(page, reader), false);
-    assert.equal(store.sees(page, reader), true);
+    assert.equal(store.access(reader).page(page).edit, false);
+    assert.equal(store.access(reader).page(page).read, true);
     writer.revokeCollaborator(owner, page.slug, 'reader');
-    assert.equal(store.sees(page, reader), false);
+    assert.equal(store.access(reader).page(page).read, false);
     assert.equal(store.graph(reader).nodes.length, 0);
     assert.equal(store.explorer(reader).length, 0);
 
@@ -3185,6 +3186,26 @@ test('bundle reads are versioned, byte-bounded and subject to page access', asyn
   await req('POST', '/api/artifacts/reports/forecast.html/visibility?to=public', { token: admin });
   assert.equal((await req('GET', route))[1].can_edit, false);
   assert.equal((await req('GET', route + '?path=index.html&v=1'))[1].text, entry);
+});
+
+test('bundle listings, comparison summaries and edit previews avoid reading unrelated bytes', (t) => {
+  const owner = store.userForToken(admin).id, slug = 'bounded.html';
+  const entry = Buffer.from('<title>Site</title>' + 'x'.repeat(65536));
+  const bundle = new Map([['index.html', entry], ['image.png', Buffer.alloc(65536)], ['main.css', Buffer.from('red')]]);
+  store.putVersion(owner, slug, entry, { bundle });
+  store.putVersion(owner, slug, entry, { bundle: new Map(bundle).set('main.css', Buffer.from('blue')) });
+  const reads = [t.mock.method(store, 'one'), t.mock.method(store, 'all')];
+  // Count byte arrays returned by either database, independent of the SQL used.
+  const bytes = () => reads.flatMap((read) => read.mock.calls.flatMap(({ result }) => [result].flat()))
+    .flatMap((row) => Object.values(row ?? {})).filter(ArrayBuffer.isView).map((v) => v.byteLength);
+  assert.equal(store.listBundleFiles(slug, owner).file_count, 3);
+  assert.deepEqual(store.diff(slug, owner, 1, 2, 'files').files.map((f) => f.path), ['main.css']);
+  const changes = [{ op: 'replace', path: 'main.css', text: 'green' }];
+  assert.ok(store.patchBundle(owner, slug, { base: 2, changes, dryRun: true }).dry_run);
+  assert.deepEqual(bytes(), []);
+  assert.equal(store.readBundleFile(slug, owner, { path: 'index.html', limit: 8 }).text, '<title>S');
+  assert.equal(store.readBundleFile(slug, owner, { path: 'image.png', limit: 8 }).size, 65536);
+  assert.ok(bytes().every((n) => n <= 9), 'a slice needs at most one extra byte for a UTF-8 boundary');
 });
 
 test('a multi-file edit and its metadata commit together or roll back together', async () => {
@@ -3697,6 +3718,49 @@ test('how a page was made: its publisher says, readers see it, and "Make it my o
 
 });
 
+test('publishing and summary responses skip history, even when every version names a trace', async (t) => {
+  const owner = store.userForToken(admin).id, slug = 'weekly.html', trace = 'trace.html';
+  const doc = Buffer.from('<title>Weekly</title>');
+  store.putVersion(owner, trace, doc, { visibility: 'private' });
+  for (let i = 0; i < 100; i++) store.putVersion(owner, slug, doc, { made: { trace } });
+  const find = t.mock.method(store, 'find');
+  const traceReads = () => find.mock.calls.filter((c) => c.arguments[0] === trace).length;
+  const receipt = store.putVersion(owner, slug, doc);
+  assert.equal(traceReads(), 0);
+  assert.deepEqual(receipt, { slug, latest_version: 101, visibility: 'public', team: null });
+  const [status, page] = await put(slug, doc, admin, '?base=101&summary=1');
+  assert.equal(status, 200);
+  assert.equal(page.latest_version, 102);
+  assert.deepEqual(page, (await req('GET', '/api/artifacts/' + slug + '?summary=1', { token: admin }))[1]);
+  const [, restored] = await req('POST', '/api/artifacts/' + slug + '/versions/1/restore?summary=1', { token: admin });
+  assert.equal(restored.latest_version, 103);
+  assert.equal(restored.versions, undefined);
+  assert.equal(traceReads(), 0);
+  const [, full] = await put(slug, doc);
+  assert.equal(full.versions.length, 104);
+  assert.deepEqual(full.moves, []);
+  assert.equal(full.versions[0].made.trace, trace);
+  assert.equal(traceReads(), 1, 'a full history resolves the same trace only once');
+  assert.equal((await req('GET', '/api/artifacts/' + slug))[1].versions[0].made, undefined, 'another reader cannot see that trace');
+});
+
+test('a failed sync rename rolls back the address, version, files and publish event together', async () => {
+  const user = store.userForToken(admin).id, slug = 'Home.html', doc = Buffer.from('<title>Home</title>');
+  const bundle = new Map([['index.html', doc], ['style.css', Buffer.from('body{}')]]);
+  store.putVersion(user, slug, doc, { bundle });
+  const before = store.describe(slug, user);
+  await Promise.resolve();
+  const events = [];
+  store.notify = (batch) => events.push(...batch);
+  assert.throws(() => store.syncVersion(user, 'home.html', Buffer.from('after'), {
+    source: '/docs', path: 'home.html', renameFrom: slug,
+  }, { made: { unknown: 'fails after writing the version' } }), /unknown field/);
+  await Promise.resolve();
+  assert.deepEqual(store.describe(slug, user), before);
+  assert.deepEqual(events, []);
+  assert.deepEqual(store.readVersion(store.find(slug)).supportingPaths(), ['style.css']);
+});
+
 test('publishing limits the metadata line separately from the exact bytes of the page', async (t) => {
   const original = MAX_BODY_BYTES;
   t.after(() => setUploadLimits({ body: original }));
@@ -3710,7 +3774,7 @@ test('publishing limits the metadata line separately from the exact bytes of the
   assert.equal((await put('plain.html', page + 'x'))[0], 413);
   const saved = store.find('boundary.html');
   assert.equal(saved.latest_version, 1);
-  assert.equal(store.version(saved, 1).toString(), page);
+  assert.equal(store.readVersion(saved, 1).source.toString(), page);
 });
 
 test('upgrades preserve shared boards, untouched layouts and older category choices', async () => {
@@ -4200,6 +4264,35 @@ test('markdown form: a page as Markdown when asked, by format or Accept, for tho
   assert.ok(!index.includes('md-secret'));
   const [, mine] = await req('GET', '/llms.txt', { token: owner, raw: true });
   assert.ok(String(mine).includes('md-secret.html?format=md'));
+});
+
+test('Markdown keeps the selected version’s title and authored links after a move, a new version and a restore', async () => {
+  const owner = store.userForToken(admin).id;
+  const first = 'source/quarter.html', moved = 'archive/quarter.html';
+  const html = '<title>Q1 &amp; outlook</title><p>First quarter. <a href="details.html">Details</a></p>';
+  await put('source/details.html', '<p>Breakdown</p>');
+  await put(first, html);
+  store.movePages(owner, [{ from: first, to: moved }]);
+  await put(moved, '<title>Q2</title><p>Second quarter.</p>');
+  const expected = `# Q1 & outlook\n\nFirst quarter. [Details](${base}/source/details.html)\n`;
+  const [status, md, headers] = await req('GET', '/' + moved + '?format=md&v=1');
+  assert.equal(status, 200);
+  assert.equal(md, expected);
+  assert.equal(headers.get('x-html-server-version'), '1');
+  assert.equal((await req('GET', '/' + moved + '?format=md'))[1], '# Q2\n\nSecond quarter.\n');
+  const pinned = store.createShareLink(owner, moved, { version: 1 });
+  assert.equal((await req('GET', pinned.url + '?format=md&v=2'))[1], expected);
+  const before = store.views(owner, moved).views;
+  const raw = '/api/artifacts/' + moved + '/versions/1';
+  assert.equal((await req('GET', raw + '?format=md'))[1], expected);
+  assert.equal((await req('GET', raw))[1], html);
+  assert.equal((await req('GET', raw + '?download=1&format=md'))[1], html);
+  assert.equal(store.views(owner, moved).views, before);
+  store.restoreVersion(owner, moved, 1);
+  assert.equal((await req('GET', '/' + moved + '?format=md'))[1], expected);
+  store.setVisibility(owner, moved, 'private');
+  assert.equal((await req('GET', raw + '?format=md'))[0], 404);
+  assert.equal((await req('GET', raw + '?format=md', { token: admin }))[1], expected);
 });
 
 test('comparison previews and changed-file reads authorize the page and pin the same immutable versions', async () => {

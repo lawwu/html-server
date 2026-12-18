@@ -207,6 +207,7 @@ test('publication defaults to a private, self-contained summary with no labels, 
   const html = await reportSource('work/survey-report.html');
   assert.match(writes[0].headers()['content-type'], /^text\/html/);
   assert.equal(new URL(writes[0].url()).pathname, '/api/artifacts/work/survey-report.html');
+  assert.equal(new URL(writes[0].url()).searchParams.get('summary'), '1');
   assert.equal(html.includes(token), false);
   assert.doesNotMatch(html, /Secret Harbor|Secret Lake|Excluded Town|SECRET|<script[^>]+src=|<link[^>]*stylesheet/);
   const response = await page.goto(base + path);
@@ -389,7 +390,8 @@ test('adding a report version requires confirmation, checks visibility and rejec
 test('private report publication checks the current invitation and keeps the share link with the owner', async () => {
   const slug = 'invited-report.html', owner = store.userForToken(token).id;
   const editor = store.createUser('invited-analyst');
-  const original = store.putVersion(owner, slug, Buffer.from('Original'), { visibility: 'private' });
+  store.putVersion(owner, slug, Buffer.from('Original'), { visibility: 'private' });
+  const original = store.describe(slug, owner, { summary: true });
   store.setCollaborator(owner, slug, 'invited-analyst', 'commenter');
   await page.evaluate((value) => localStorage.setItem('artifact_token', value), editor);
   await drop([['invited.csv', trips]]);

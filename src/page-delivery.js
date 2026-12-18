@@ -50,11 +50,11 @@ export class PageDelivery {
     if (this.#wantsFrame() && a.state === ACTIVE && !isNote(a.slug)) return this.#frame(a);
     if (this.#wantsBar() && a.state === ACTIVE && !isNote(a.slug)) return this.#bar(a);
     const r = this.#store.render(slug, this.#int('v'), this.#viewer(), this.#preview() ? null : this.#visit);
-    const path = encodePath(r.slug);
+    const path = encodePath(r.page.slug);
     // The trusted shell learns which bridge to attach from the authorized
     // response, never from a message or markup supplied by a frame.
     const srcdoc = this.#query.has('srcdoc') && !isNote(a.slug);
-    const bridge = srcdoc && this.#query.get('embed') === '1' && !this.#preview() ? live(r.body) : null;
+    const bridge = srcdoc && this.#query.get('embed') === '1' && !this.#preview() ? live(r.version.source) : null;
     let body = this.#decorate(r, { current: `/pages/${path}`, history: `/history/${path}` }, slug, bridge);
     if (srcdoc) {
       // An about:srcdoc frame loses location.search. Keep gallery thumbnails
@@ -63,7 +63,7 @@ export class PageDelivery {
       const thumbnail = this.#preview() && !this.#query.has('compare');
       body = Buffer.from(afterBundleBase(thumbnail ? inHead(html, '<meta name="html-server-thumbnail">') : html));
     }
-    const result = this.#artifact(this.#richLink(body, a, r.n, r.body));
+    const result = this.#artifact(this.#richLink(body, a, r.version.n, r.version.source));
     if (bridge?.data) result.bridge = bridge.room ? 'room' : 'data';
     return this.#opened(result, a);
   }
@@ -94,7 +94,7 @@ export class PageDelivery {
   preview(slug, source) {
     const page = this.#store.editable(slug, this.#viewer());
     if (isNotebook(page.slug) || !isNote(page.slug)) throw new ApiError(400, 'only Markdown notes are edited here');
-    return this.#artifact(this.#note(page, Buffer.from(source), page.latest_version, { chrome: false }));
+    return this.#artifact(this.#note(page, this.#store.readVersion(page), { source, chrome: false }));
   }
 
   history(slug) {
@@ -105,7 +105,7 @@ export class PageDelivery {
   /** The prompt "Make it my own" copies for a page, given how its version was made. Not for a site built as files: it has no server to ask. */
   #remix(page, made, version = page.latest_version) {
     if (isStaticSite() || !this.#origin) return '';
-    const bundled = version === page.latest_version ? page.bundled : this.#store.hasBundle(page, version);
+    const bundled = version === page.latest_version ? page.bundled : this.#store.readVersion(page, version).bundled;
     return remixPrompt({ url: new URL(pageUrl(page.slug), this.#origin).href, title: page.title, made, version, bundled });
   }
 
@@ -128,7 +128,7 @@ export class PageDelivery {
   // controls, credentials, data bridge, or access to the owner's other pages.
   proposalPreview(slug, id) {
     const { page, source } = this.#store.maintenance.pending(this.#viewer(), slug, id);
-    return isNote(slug) ? this.#note(page, source, page.latest_version, { chrome: false }).toString('utf8') : source.toString('utf8');
+    return isNote(slug) ? this.#note(page, this.#store.readVersion(page), { source, chrome: false }).toString('utf8') : source.toString('utf8');
   }
 
   // A sandbox has no account credentials. Give it file URLs scoped to
@@ -139,7 +139,7 @@ export class PageDelivery {
       assetKey: this.#sso || page.visibility === 'team' ? via ?? page.share_id : null, move: true, edit: true,
     };
     if (via) return { assetKey: via, move: false, edit: false };
-    const { read, grantId, move, edit } = this.#store.access(page, viewer);
+    const { read, grantId, move, edit } = this.#store.access(viewer).page(page);
     if (!read) throw new ApiError(404, 'no such artifact');
     return { grantId, move, edit, fileOnly: true, assetKey: this.#store.assetKey(page, grantId, this.#sso) };
   }
@@ -189,13 +189,13 @@ export class PageDelivery {
    * (missing ones shown as such), and "Linked from" backlinks. Title and tags come from
    * the version being shown, so an old version reads as it did.
    */
-  #note(page, source, n, { chrome: wanted = true, shared = false } = {}) {
+  #note(page, version, { source = version.source, chrome: wanted = true, shared = false } = {}) {
     // The caller already authorized opening this page. Its scripts can read everything
     // in this document, including navigation and preview JSON: never add private data
     // from the viewer's account. The page's own authorized assets still resolve below.
     const viewer = null;
     const text = source.toString('utf8');
-    const basePath = this.#store.versionBase(page, n);
+    const { n, basePath } = version;
     const root = publishedRoot(basePath, page.path);
     const meta = pageMeta(page.slug, text, { path: basePath, root });
     const nb = isNotebook(page.slug) ? parseNotebook(text) : null;
@@ -272,9 +272,10 @@ export class PageDelivery {
    * private note's links carry only the file credentials for this render.
    */
   #resolvers(viewer, { inline = true, page, assetKey } = {}) {
+    const access = this.#store.access(viewer);
     return {
       resolve: (name) => {
-        const a = this.#store.linkTarget(name, viewer);
+        const a = access.linkTarget(name);
         return a ? { exists: true, url: pageUrl(a.slug) } : null;
       },
       asset: (name) => {
@@ -300,8 +301,8 @@ export class PageDelivery {
       const html = this.#store.cached(`preview:${this.#sso}:${viewer ?? ''}:${slug}`, () => {
         try {
           const a = this.#store.readable(slug, viewer);
-          const text = this.#store.version(a, a.latest_version).toString('utf8');
-          const path = this.#store.versionBase(a);
+          const { source, basePath: path } = this.#store.readVersion(a);
+          const text = source.toString('utf8');
           const access = this.#renderAccess(a, viewer);
           const opts = { ...this.#resolvers(viewer, { inline: false, page: a, assetKey: access.assetKey }), title: out[slug].title, path, root: publishedRoot(path, a.path) };
           const full = noteContent(text, isNotebook(slug) ? parseNotebook(text) : null, opts, access);
@@ -339,12 +340,11 @@ export class PageDelivery {
    */
   #frame(a) {
     const viewer = this.#viewer();
-    const n = this.#int('v') ?? a.latest_version;
-    const source = this.#store.version(a, n);
+    const { n, source } = this.#store.readVersion(a, this.#int('v'));
     const backlinks = this.#store.backlinks(a, viewer);
     const frame = htmlFramePage({
       freshness: this.#store.maintenance.status(a, n),
-      page: this.#store.summarize(a, viewer), n, backlinks, query: this.#query, pinned: this.#query.has('v'), canEmbed: a.visibility === 'public' && !this.#sso, ...live(source),
+      page: this.#store.access(viewer).summary(a), n, backlinks, query: this.#query, pinned: this.#query.has('v'), canEmbed: a.visibility === 'public' && !this.#sso, ...live(source),
       explorer: this.#store.explorer(viewer), graph: this.#store.graph(viewer, { views: false }),
       previews: this.#previews(backlinks.map((b) => b.slug), viewer),
       remix: this.#remix(a, this.#store.madeFor(a, n, viewer), n),
@@ -360,10 +360,9 @@ export class PageDelivery {
    */
   #bar(a) {
     const viewer = this.#viewer();
-    const n = this.#int('v') ?? a.latest_version;
-    const source = this.#store.version(a, n);
+    const { n, source } = this.#store.readVersion(a, this.#int('v'));
     const made = this.#store.madeFor(a, n, viewer);
-    const bar = barPage({ page: this.#store.summarize(a, viewer), n, freshness: this.#store.maintenance.status(a, n), query: this.#query, ...live(source), made, remix: this.#remix(a, made, n) });
+    const bar = barPage({ page: this.#store.access(viewer).summary(a), n, freshness: this.#store.maintenance.status(a, n), query: this.#query, ...live(source), made, remix: this.#remix(a, made, n) });
     return this.#opened({ kind: 'site', body: this.#richLink(bar, a, n, source) }, a);
   }
 
@@ -374,17 +373,18 @@ export class PageDelivery {
    * What we add to a page at display time: the contents sidebar, and on an old version a
    * badge. `at`: the path the page was asked for (/pages/<at> or /<at>); none for a share link.
    */
-  #decorate({ body, n, latest, page }, links, at = null, bridge = null) {
+  #decorate({ version, body = version.source, latest, page }, links, at = null, bridge = null) {
+    const n = version?.n;
     const note = page && isNote(page.slug);
     const comparing = at != null && this.#preview() && this.#query.get('compare') === '1';
     let based = false;
-    if (note) body = this.#note(page, body, n, { shared: at == null });
+    if (note) body = this.#note(page, version, { shared: at == null });
     else if (page) {
       // Relative links go where they went when this version was written. Shown from
       // another folder (moved since, or a share link), the page gets a <base> there.
-      const written = this.#store.versionBase(page, n);
+      const written = version.basePath;
       const access = this.#renderAccess(page, at == null ? null : this.#viewer());
-      const bundle = this.#store.bundleBase(page, n, this.#sso, access.grantId);
+      const bundle = version.bundleBase(this.#sso, access.grantId);
       if (bundle) {
         body = withBundleBase(body, bundle);
         based = true;

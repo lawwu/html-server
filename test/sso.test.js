@@ -687,7 +687,7 @@ test('an SSO-protected bundle issues version file links only from an authorized 
   const owner = store.userForToken(admin).id;
   store.putVersion(owner, 'internal.html', entry, { bundle: new Map([['index.html', entry], ['data.json', Buffer.from('[42]')]]) });
   const page = store.find('internal.html');
-  const old = store.bundleBase(page, 1, false);
+  const old = store.readVersion(page, 1).bundleBase(false);
   assert.equal((await fetch(base + old + 'data.json')).status, 404);
   assert.equal((await fetch(base + '/pages/internal.html')).status, 401);
   const gated = await (await fetch(base + '/pages/internal.html', { headers: { Authorization: 'Bearer ' + admin } })).text();
@@ -711,8 +711,9 @@ test('SSO named grants follow the account through email changes and never author
   const ownerId = store.one('SELECT id FROM users WHERE name = ?', 'owner@example.com').id;
   store.putAsset(ownerId, 'data.svg', Buffer.from('graphic'));
   const entry = Buffer.from('<title>Signed report</title><img src="/assets/data.svg">');
-  const { share_url } = store.putVersion(ownerId, slug, entry, { visibility: 'private',
+  store.putVersion(ownerId, slug, entry, { visibility: 'private',
     bundle: new Map([['index.html', entry], ['chart.json', Buffer.from('[2]')]]) });
+  const { share_url } = store.describe(slug, ownerId, { summary: true });
   const invite = JSON.stringify({ name: email, role: 'commenter' });
   assert.equal((await send('PUT', base + roster, { ...owner, Origin: 'null' }, invite)).status, 401);
   assert.equal((await send('PUT', base + roster, owner, invite)).status, 200);

@@ -152,7 +152,8 @@ for (const kind of process.env.TEST_WRANGLER ? ['workerd'] : [backend, 'durable'
       }
       for (const url of [page.url, '/pages/' + slug + '?v=1', page.url + '?preview=1', page.url + '?embed=1',
         page.url + '?format=md', page.url + '?format=md&v=1',
-        '/history/' + slug, '/review/' + slug + '/changes', path + '/diff', path + '/versions/1', path + '/comments']) {
+        '/history/' + slug, '/review/' + slug + '/changes', path + '/diff', path + '/versions/1',
+        path + '/versions/1?format=md', path + '?summary=version&v=1', path + '/comments']) {
         const body = await get(user, url, read ? 200 : 404);
         if (!own) assert.ok(!JSON.stringify(body).includes(page.share_url.slice(3)), url);
       }
@@ -443,7 +444,12 @@ for (const kind of process.env.TEST_WRANGLER ? ['workerd'] : [backend, 'durable'
     await pending('commenter', false);
     await pending('editor', true);
     assert.equal((await get('commenter', '/api/artifacts?scope=shared')).length, 1);
-    await request('editor', 'PUT', path, '# Lunar notes 2');
+    const published = await request('editor', 'PUT', path + '?summary=1', '# Lunar notes 2');
+    assert.equal(published.role, 'editor');
+    assert.equal(published.can_edit, true);
+    assert.equal(published.needs_review, false);
+    assert.equal(published.versions, undefined);
+    assert.equal(published.share_url, undefined);
     await pending('editor', false);
     await pending('commenter', true);
     await mark('commenter', 1, 409); // stale UI cannot clear a new version
@@ -464,6 +470,8 @@ for (const kind of process.env.TEST_WRANGLER ? ['workerd'] : [backend, 'durable'
     await pending('commenter', false);
     await revoke('editor');
     assert.deepEqual(await get('editor', '/api/artifacts?scope=review'), []);
+    await get('editor', path + '/versions/1?format=md', 404);
+    await get('editor', path + '?summary=version&v=1', 404);
   });
 
   test(kind + ' • grants follow identity, pause in trash and on public pages, and disappear on account deletion or purge', async (t) => {
@@ -753,7 +761,8 @@ for (const kind of process.env.TEST_WRANGLER ? ['workerd'] : [backend, 'durable'
     const owner = store.userForToken(store.createUser('writer')).id;
     const reader = store.userForToken(store.createUser('reader')).id;
     const slug = 'old.md';
-    const { share_url } = store.putVersion(owner, slug, Buffer.from('# Before'), { visibility: 'private' });
+    store.putVersion(owner, slug, Buffer.from('# Before'), { visibility: 'private' });
+    const { share_url } = store.describe(slug, owner, { summary: true });
     store.addComment(owner, slug, 'Initial feedback');
     store.db.exec('DROP TABLE collaborators');
     await store.close();
@@ -768,7 +777,7 @@ for (const kind of process.env.TEST_WRANGLER ? ['workerd'] : [backend, 'durable'
     assert.deepEqual(store.list(reader, { scope: 'review' }), []);
     assert.equal(store.list(reader, { scope: 'shared' })[0].role, 'commenter');
     assert.equal(store.comments(slug, reader)[0].body, 'Initial feedback');
-    assert.equal(store.renderShare(share_url.slice(3), 1).body.toString(), '# Before');
+    assert.equal(store.renderShare(share_url.slice(3), 1).version.source.toString(), '# Before');
     store.putVersion(owner, slug, Buffer.from('# After'));
     assert.equal(store.describe(slug, reader).needs_review, true);
   });

@@ -221,7 +221,8 @@ test('SSO: note and notebook scripts never receive another viewer\'s private pre
   ] })));
   const sharedAsset = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><text>SHARED_ASSET_CANARY</text></svg>');
   store.putAsset(owner, 'shared-only.svg', sharedAsset);
-  const shared = store.putVersion(owner, 'untrusted-private.md', Buffer.from(`${markdown}\n\n![[shared-only.svg]]\n\n${script}`), { visibility: 'private' });
+  store.putVersion(owner, 'untrusted-private.md', Buffer.from(`${markdown}\n\n![[shared-only.svg]]\n\n${script}`), { visibility: 'private' });
+  const shared = store.describe('untrusted-private.md', owner);
   for (const path of ['/pages/untrusted-note.md', '/pages/untrusted-note.md?v=1', '/pages/untrusted-note.md?preview=1',
     '/pages/untrusted-note.md?embed=1', '/pages/untrusted-notebook.ipynb', shared.share_url]) {
     await page.goto(base + path);
@@ -266,7 +267,8 @@ test('SSO: an owner invites an existing account, the recipient reviews the lates
   const { page: writer, user: owner } = await signIn('invite-author');
   const { page: reader, user: reviewer } = await signIn('invite-reader');
   const slug = 'reports/changes.md';
-  const { share_url } = store.putVersion(owner.id, slug, Buffer.from('# Project timeline'), { visibility: 'private' });
+  store.putVersion(owner.id, slug, Buffer.from('# Project timeline'), { visibility: 'private' });
+  const { share_url } = store.describe(slug, owner.id, { summary: true });
   await writer.goto(base + '/review/' + slug);
   await writer.getByRole('button', { name: 'Manage access' }).click();
   const dialog = writer.getByRole('dialog', { name: 'Manage access' });

@@ -30,7 +30,7 @@ import { attachRooms, roomHub } from './rooms.js';
 import { SearchLog } from './search-log.js';
 import { vendorFile } from './vendor.js';
 import { Webhooks, webhook, webhookInfo } from './webhooks.js';
-import { wantsMarkdown, pageMarkdown, llmsTxt } from './markdown-form.js';
+import { wantsMarkdown, llmsTxt } from './markdown-form.js';
 import { buildTypePage, renderTemplate, typeDefinition, typeInfo, typeNamed, typedContent, types } from './types.js';
 
 const FILE = '(?<slug>[\\p{L}\\p{N}][\\p{L}\\p{N}\\p{M}_.-]*)'; // a page or asset name (see SLUG_RE)
@@ -213,11 +213,11 @@ export const ROUTES = [
     + ' `X-Title`, `X-Visibility: private` (or `team`), `?team=` / `X-Team` (a team you are in: its members may add versions; a new page in a team\'s folder is that team\'s unless you say otherwise, and only its members make one there); use `?new_visibility=team-or-private` or `private` in place of `visibility` to set access only on creation. The former uses team visibility when the new page has a team, otherwise private. `?base=n` refuses if the page has moved past version n. The name is exact: a'
     + ' new name that another page already answers to (`report` while `report.html` exists) is refused, naming that page.'
     + ' `?rename_from=` your page whose name differs only in case renames it (what `sync` does when a file is renamed so).'
-    + ' Use `?summary=1` for a receipt without history on page, bundle, content and type uploads'],
+    + ' Use `?summary=1` for current metadata without history on uploads, copies, version restores and approvals'],
   ['PUT', '/api/artifacts/?', 'putNoName', 'token', null],
   ['POST', `/api/artifacts/${SLUG}`, 'put', 'token', 'Upload a page or add a version with the same options as `PUT /api/artifacts/<slug>`'],
   ['GET', `/api/artifacts/${SLUG}`, 'describe', 'anyone*', 'Metadata and version history, including `role`, `needs_review`, `can_comment`, `can_edit`, `can_move` and `can_manage_collaborators`. Use `?summary=1` for metadata alone, `?summary=version&v=n` to include one version’s attribution or `?summary=history&limit=10&before=20` for recent history without moves or attribution'],
-  ['GET', `/api/artifacts/${SLUG}/versions/(?<n>\\d+)`, 'raw', 'anyone*', 'The source of version n as text: HTML, or a note\'s Markdown. `?download=1` saves it as a file under the page\'s name'],
+  ['GET', `/api/artifacts/${SLUG}/versions/(?<n>\\d+)`, 'raw', 'anyone*', 'The source of version n as text. `?format=md` reads it as Markdown without recording a view. `?download=1` saves it as a file under the page\'s name'],
   ['POST', `/api/artifacts/${SLUG}/duplicate`, 'duplicate', 'token',
     'Copy a page you can read into a new private page of your own: body `{"to": "my-copy.html"}`. The copy starts at v1 from the latest version, with its bundled files, and keeps the file extension'],
   ['GET', `/api/artifacts/${SLUG}/diff`, 'diff', 'anyone*',
@@ -374,14 +374,14 @@ function resolveType(c, name, viewerId, { version, pin, upgrade = false } = {}) 
     const source = pin.id == null ? null : c.store.artifactById(pin.id);
     if (!source) throw new ApiError(409, `this page was made with v${pin.version} of the '${name}' type, which is gone: upload the page's HTML instead`);
     if (upgrade) return resolveType(c, source.slug, viewerId);
-    const definition = typeDefinition(c.store.version(source, pin.version));
+    const definition = typeDefinition(c.store.readVersion(source, pin.version).source);
     if (!definition) throw lost();
     return { ...definition, name, version: pin.version, pin, category: definition.title };
   }
   let a;
   try { a = c.store.readable(name, viewerId); } catch (e) { if (e.status === 404) throw lost(); throw e; }
   const n = version ?? a.latest_version;
-  const d = typeDefinition(c.store.version(a, n));
+  const d = typeDefinition(c.store.readVersion(a, n).source);
   if (!d) throw a.is_type ? new ApiError(404, `v${n} of '${a.slug}' is not a page type`) : lost();
   return { ...typeSummary(a, n, d), template: d.template, category: d.title, pin: { id: a.id, version: n } };
 }
@@ -573,6 +573,12 @@ class Ctx {
     return `${proto === 'https' ? 'https' : 'http'}://${this.req.headers.host || 'localhost'}`;
   }
 
+  // Reads and completed writes offer the same summary. Keep full history
+  // by default for existing HTTP clients that use versions, moves or made.
+  pageDetails(slug, viewerId) {
+    return this.store.describe(slug, viewerId, { summary: this.query.get('summary') === '1' });
+  }
+
   uploadAccess() {
     const newVisibility = this.query.get('new_visibility');
     return {
@@ -711,10 +717,10 @@ function pageAsMarkdown(c, slug, share) {
     if (old?.artifact_id === a.id && a.state === ACTIVE) return c.send(302, 'text/plain', '', { Location: asciiLocation(pageUrl(a.slug) + c.url.search), 'Cache-Control': 'no-store' });
   }
   const r = share ? c.store.renderShare(share, n, c.visit(), viewer, { password: c.req.headers['x-share-password'] }) : c.store.render(slug, n, viewer, c.visit());
-  const url = c.origin() + (share ? `/v/${encodeURIComponent(share)}` : pageUrl(r.slug));
-  c.send(200, 'text/markdown; charset=utf-8', pageMarkdown(r.page, r.body, { url }), {
+  const url = c.origin() + (share ? `/v/${encodeURIComponent(share)}` : pageUrl(r.page.slug));
+  c.send(200, 'text/markdown; charset=utf-8', r.version.markdown(c.origin()), {
     'X-Content-Type-Options': 'nosniff', Vary: 'Accept-Encoding, Accept', 'Cache-Control': 'private, no-cache',
-    'Content-Location': `${url}?format=md${n ? `&v=${n}` : ''}`, 'X-HTML-Server-Version': String(r.n),
+    'Content-Location': `${url}?format=md${n ? `&v=${n}` : ''}`, 'X-HTML-Server-Version': String(r.version.n),
   });
 }
 
@@ -1005,7 +1011,9 @@ const handlers = {
   },
   async decideUpdate(c, { slug }) {
     const body = await c.jsonBody();
-    c.json(200, c.store.maintenance.decide(c.user().id, slug, body), PRIVATE_JSON);
+    const user = c.user();
+    const result = c.store.maintenance.decide(user.id, slug, body);
+    c.json(200, body.decision === 'approve' ? c.pageDetails(result.slug, user.id) : result, PRIVATE_JSON);
   },
   makeMaintenanceToken(c) { c.json(201, c.store.maintenanceToken(c.user().id), PRIVATE_JSON); },
   revokeMaintenanceToken(c) { c.json(200, c.store.maintenanceToken(c.user().id, true), PRIVATE_JSON); },
@@ -1163,11 +1171,14 @@ const handlers = {
     c.json(200, c.store.describe(slug, c.viewerId(), options));
   },
   raw(c, { slug, n }) {
-    const body = c.store.versionHtml(slug, Number(n), c.viewerId());
-    if (!['1', 'true'].includes(c.query.get('download'))) return c.text(body);
+    const version = c.store.versionFor(slug, Number(n), c.viewerId());
+    if (!['1', 'true'].includes(c.query.get('download'))) {
+      if (c.query.get('format') === 'md') return c.send(200, 'text/markdown; charset=utf-8', version.markdown(c.origin()));
+      return c.text(version.source);
+    }
     // Saved under the page's own file name; the plain name for clients that read only that.
     const name = slug.split('/').at(-1);
-    c.send(200, 'text/plain; charset=utf-8', body, {
+    c.send(200, 'text/plain; charset=utf-8', version.source, {
       'Content-Disposition': `attachment; filename="${name.replace(/[^\x20-\x7e]|["\\]/g, '_')}"; filename*=UTF-8''${encodeURIComponent(name)}`,
     });
   },
@@ -1385,7 +1396,7 @@ const handlers = {
       throw new ApiError(400, `note must be text up to ${MAX_BUNDLE_NOTE_BYTES} UTF-8 bytes`);
     }
     if (typeof dryRun !== 'boolean') throw new ApiError(400, 'dry_run must be a boolean');
-    c.json(200, c.store.putVersion(u.id, slug, null, { base, bundlePatch: { check, changes, dryRun }, note, made, category }));
+    c.json(200, c.store.patchBundle(u.id, slug, { base, check, changes, dryRun, note, made, category }));
   },
   async put(c, { slug }, folder = false, bytes, metadata) {
     const u = c.user();
@@ -1395,22 +1406,26 @@ const handlers = {
     const doc = bundle ? bundle.get('index.html') : bytes;
     if (!doc.length) throw new ApiError(400, 'empty body; send HTML with -T file.html or --data-binary @file.html');
     const h = c.req.headers;
-    const res = c.store.putVersion(u.id, slug, doc, {
+    const options = {
       bundle,
-      summary: c.query.get('summary') === '1',
       uploadCheck: h['x-upload-plan'],
       ...metadata,
       title: c.query.get('title') || h['x-title'],
       note: c.query.get('note') || h['x-note'] || '',
       ...c.uploadAccess(),
-      source: c.query.get('source') ?? undefined, // set by `sync`, so `--prune` only touches its own pages
-      nameKey: c.query.get('name') ?? undefined, //  set by `sync`: the note's bare file name, for [[wikilinks]]
-      path: c.query.get('path') ?? undefined, //     set by `sync`: where the note lives in its folder, for the explorer
-      renameFrom: c.query.get('rename_from') ?? undefined, // set by `sync`: the file was renamed, in case only
-      okf: c.query.has('okf') ? c.query.get('okf') === '1' : undefined, // set by `sync`: the folder is a knowledge bundle (OKF)
       base: c.int('base') ?? (h['x-base'] && /^\d+$/.test(h['x-base']) ? Number(h['x-base']) : null),
-    });
-    c.json(res.latest_version === 1 ? 201 : 200, res);
+    };
+    const sync = {
+      source: c.query.get('source') ?? undefined, // the folder --prune may touch
+      nameKey: c.query.get('name') ?? undefined, // bare filename for [[wikilinks]]
+      path: c.query.get('path') ?? undefined,
+      renameFrom: c.query.get('rename_from') ?? undefined,
+      okf: c.query.has('okf') ? c.query.get('okf') === '1' : undefined,
+    };
+    const res = Object.values(sync).some((value) => value !== undefined)
+      ? c.store.syncVersion(u.id, slug, doc, sync, options)
+      : c.store.putVersion(u.id, slug, doc, options);
+    c.json(res.latest_version === 1 ? 201 : 200, c.pageDetails(res.slug, u.id));
   },
   putNoName() {
     // curl -T only appends the file name when the URL ends in "/", so a query
@@ -1441,7 +1456,7 @@ const handlers = {
   types(c) {
     const viewer = c.viewerId();
     const own = c.store.typePages(viewer).flatMap((a) => {
-      const d = typeDefinition(c.store.version(a, a.latest_version));
+      const d = typeDefinition(c.store.readVersion(a).source);
       return d ? [typeSummary(a, a.latest_version, d)] : [];
     });
     c.json(200, [...types().map((t) => ({ ...typeInfo(t), builtin: true })), ...own]);
@@ -1457,23 +1472,23 @@ const handlers = {
     let a = null;
     try { a = c.store.exact(slug, u.id); } catch (e) { if (e.status !== 404) throw e; }
     // A page that isn't a type page is someone's work: a type isn't published over it.
-    if (a && !typeDefinition(c.store.version(a, a.latest_version))) throw new ApiError(409, `'${slug}' is a page already, not a page type; pick another name`);
+    if (a && !typeDefinition(c.store.readVersion(a).source)) throw new ApiError(409, `'${slug}' is a page already, not a page type; pick another name`);
     const res = c.store.putVersion(u.id, slug, buildTypePage(body), {
-      summary: c.query.get('summary') === '1',
       note: c.query.get('note') || c.req.headers['x-note'] || '',
       ...c.uploadAccess(),
       base: c.int('base'),
     });
-    c.json(res.latest_version === 1 ? 201 : 200, { ...res, type: res.slug, type_version: res.latest_version });
+    c.json(res.latest_version === 1 ? 201 : 200, { ...c.pageDetails(res.slug, u.id), type: res.slug, type_version: res.latest_version });
   },
   content(c, { slug }) {
     const a = c.store.readable(slug, c.viewerId());
-    const n = c.int('v') ?? a.latest_version;
-    const typed = typedContent(c.store.version(a, n));
+    const version = c.store.readVersion(a, c.int('v'));
+    const { n, source } = version;
+    const typed = typedContent(source);
     if (!typed) throw new ApiError(404, `'${a.slug}' was not made from a page type; its source is at /api/artifacts/<name>/versions/${n}`);
     const info = { name: a.slug, version: n, latest_version: a.latest_version, type: typed.type, type_version: typed.type_version };
     if (c.query.get('summary') === '1') return c.json(200, info);
-    const files = c.store.bundlePaths(a, n).filter((f) => f !== 'index.html');
+    const files = version.supportingPaths();
     c.json(200, { ...info, content: typed.content, ...(files.length ? { files } : {}) });
   },
   async putContent(c, { slug }, bytes, metadata) {
@@ -1486,19 +1501,18 @@ const handlers = {
     let type;
     if (a) {
       // New content for a page keeps its type: the old versions were written for it.
-      const now = typedContent(c.store.version(a, a.latest_version));
+      const { source, typePin } = c.store.readVersion(a);
+      const now = typedContent(source);
       if (!now) throw new ApiError(409, `'${slug}' was not made from a page type; upload its HTML instead`);
       if (body.type != null && body.type !== now.type) throw new ApiError(409, `'${slug}' is a ${now.type} page; make a new page for another type`);
       // And the version of a type page it was made with, until asked to move: someone else's
       // change to a template shouldn't redraw this page, or refuse its content, unasked.
       const upgrade = body.type_version === 'latest';
-      type = resolveType(c, now.type, u.id, { pin: c.store.typePin(a, a.latest_version), upgrade, version: upgrade ? undefined : now.type_version });
+      type = resolveType(c, now.type, u.id, { pin: typePin, upgrade, version: upgrade ? undefined : now.type_version });
     } else if (typeof body.type !== 'string') throw new ApiError(400, `say which type the new page is: {"type": "${types()[0]?.name}", "content": {...}} (GET /api/types lists them)`);
     else type = resolveType(c, body.type, u.id);
     const doc = renderTemplate(type, body.content);
-    const res = c.store.putVersion(u.id, slug, doc, {
-      typePin: type.pin,
-      summary: c.query.get('summary') === '1',
+    const res = c.store.putTypedVersion(u.id, slug, { doc, typePin: type.pin }, {
       ...metadata,
       bundle: typedFiles(body.files, doc),
       create: c.req.method === 'POST',
@@ -1506,15 +1520,20 @@ const handlers = {
       ...c.uploadAccess(),
       base: c.int('base'),
     });
-    c.json(res.latest_version === 1 ? 201 : 200, { ...res, type: type.name, type_version: type.version });
+    c.json(res.latest_version === 1 ? 201 : 200, { ...c.pageDetails(res.slug, u.id), type: type.name, type_version: type.version });
   },
   async duplicate(c, { slug }) {
     const u = c.user();
     const { to } = await c.jsonBody();
     if (typeof to !== 'string' || !to.trim()) throw new ApiError(400, 'say what to call the copy: {"to": "my-copy.html"}');
-    c.json(201, c.store.duplicate(u.id, slug, to.trim()));
+    const copy = c.store.duplicate(u.id, slug, to.trim());
+    c.json(201, c.pageDetails(copy.slug, u.id));
   },
-  restoreVersion(c, { slug, n }) { c.json(200, c.store.restoreVersion(c.user().id, slug, Number(n))); },
+  restoreVersion(c, { slug, n }) {
+    const u = c.user();
+    const restored = c.store.restoreVersion(u.id, slug, Number(n));
+    c.json(200, c.pageDetails(restored.slug, u.id));
+  },
   visibility(c, { slug }) { c.json(200, c.store.setVisibility(c.user().id, slug, c.query.get('to') || '', c.query.get('team') ?? undefined)); },
   pageTeam(c, { slug }) {
     if (!c.query.has('to')) throw new ApiError(400, 'say which team: ?to=NAME, or ?to= for none');
