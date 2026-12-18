@@ -58,6 +58,23 @@ test('the store runs on a Durable Object-shaped database', () => {
   assert.equal(store.one('SELECT COUNT(*) AS n FROM versions WHERE artifact_id NOT IN (SELECT id FROM artifacts)').n, 0);
 });
 
+test('a pending proposal survives reopening Worker storage and publishes through the normal version path', () => {
+  const storage = fakeStorage();
+  const env = { ADMIN_NAME: 'ann', ADMIN_TOKEN: 'ak_given' };
+  let store = openWorkerStore(storage, env);
+  const owner = store.userForToken('ak_given').id, name = 'weekly.md';
+  store.putVersion(owner, name, Buffer.from('# Week one'));
+  const plan = store.maintenance.configure(owner, name, { purpose: 'Weekly metrics', instructions: 'Update totals',
+    data_sources: ['Export'], freshness_days: 7, validation_criteria: ['Totals match'] });
+  const { proposal_id } = store.maintenance.propose(owner, name, { ...plan, source: '# Week two',
+    summary: 'New totals', checks: [{ passed: true, evidence: '123 rows' }] });
+  store = openWorkerStore(storage, env);
+  assert.equal(store.maintenance.stale(owner).pages[0].pending, true);
+  store.maintenance.decide(owner, name, { proposal_id, decision: 'approve' });
+  assert.equal(store.version(store.find(name)).toString(), '# Week two');
+  assert.equal(store.describe(name, owner).freshness.status, 'fresh');
+});
+
 test('Worker team creation policy applies to existing users and survives a restart', () => {
   const storage = fakeStorage();
   const initial = openWorkerStore(storage, {});

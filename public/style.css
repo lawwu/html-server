@@ -595,3 +595,20 @@ body.edit-body { display: flex; flex-direction: column; height: 100vh; height: 1
   .grid .thumb:hover iframe { scale: none; }
   .site-nav a::after { transition: none; }
 }
+
+/* Maintained pages carry their check outside the uploaded HTML. */
+.freshness { display: flex; align-items: center; flex-wrap: wrap; gap: .25rem 1rem; padding: .65rem 1rem;
+  margin: 1rem 0; background: var(--surface); border-block: 1px solid var(--line); font-size: .875rem;
+  line-height: 1.4; overflow-wrap: anywhere; color: var(--text); }
+.freshness strong { display: inline-flex; align-items: center; gap: .4rem; white-space: nowrap; font-weight: 600; color: var(--accent); }
+.freshness strong::before { content: ''; display: inline-block; width: .52rem; height: .52rem; border-radius: 50%; background: currentColor; }
+.freshness[data-status="overdue"] strong, .freshness[data-status="unverified"] strong { color: light-dark(#904008, #ffbe86); }
+.freshness[data-status="historical"] strong { color: var(--mute); }
+.freshness-note { flex: 1 1 18rem; min-width: 0; }
+.freshness a { text-decoration: underline; white-space: nowrap; }
+.bar-page > .freshness, .review-body main > .freshness { flex: none; margin: 0; border-top: 0; }
+.bar-page > .freshness { max-height: 24dvh; overflow: auto; }
+@media (max-width: 650px) {
+  .freshness { padding: .55rem .8rem; font-size: .825rem; gap: .25rem .75rem; }
+  .freshness-note { flex-basis: 100%; }
+}

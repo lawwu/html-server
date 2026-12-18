@@ -141,7 +141,24 @@ export const ROUTES = [
   ['GET', `/history/${SLUG}`, 'history', 'anyone*',
     'Every version of a page with its date, author and note; view any version, or compare any two'],
   ['GET', `/review/${SLUG}/changes`, 'reviewChanges', 'anyone*',
-    'Side-by-side changes page. `?from=1&to=3` (default: previous vs latest), `?of=source` for HTML'],
+    'Side-by-side changes page. `?from=1&to=3` (default previous vs latest), `?of=source` for HTML, `?proposal=ID` to compare a pending update with its base (owner only)'],
+  ['GET', '/api/maintenance', 'stalePages', 'owner or agent key',
+    'Overdue or unverified pages you own. Includes pending reviews. Use `?limit=50&offset=0` (up to 200) and follow `next_offset`'],
+  ['GET', `/api/maintenance/pages/${SLUG}`, 'getMaintenance', 'owner or agent key',
+    'Get a maintenance spec, its revision, freshness and pending review. Add `?source=1` for the complete current source'],
+  ['PUT', `/api/maintenance/pages/${SLUG}`, 'setMaintenance', 'owner',
+    'Set a plan with `{"spec":{"purpose":"…","data_sources":["…"],"instructions":"…","freshness_days":7,"validation_criteria":["…"]}}`. Include the current `spec_revision` when replacing it'],
+  ['DELETE', `/api/maintenance/pages/${SLUG}`, 'removeMaintenance', 'owner',
+    'Remove the plan and any pending proposal. Requires `?revision=SPEC_REVISION`'],
+  ['POST', `/api/maintenance/proposals/${SLUG}`, 'proposeUpdate', 'owner or agent key',
+    'Submit `{base_version, spec_revision, source, summary, checks}` for review. Give one `{"passed":true,"evidence":"…"}` per criterion. The published version stays unchanged'],
+  ['GET', `/api/maintenance/preview/${SLUG}`, 'proposalPreview', 'owner',
+    'Preview a pending update by `?proposal=ID` in an isolated frame with scripts disabled'],
+  ['POST', `/api/maintenance/decisions/${SLUG}`, 'decideUpdate', 'owner',
+    'Decide the proposal you reviewed with `{"proposal_id":"…","decision":"approve"}` or `"reject"`. Approval adds a verified version'],
+  ['POST', '/api/maintenance/token', 'makeMaintenanceToken', 'owner',
+    'Make or replace your maintenance key. It can discover, read and propose updates for all your active maintained pages, including private ones'],
+  ['DELETE', '/api/maintenance/token', 'revokeMaintenanceToken', 'owner', 'Revoke your maintenance key'],
   ['GET', '/api/artifacts/?', 'list', 'anyone*',
     'List pages, featured first, then recently updated. `?sort=updated|created|views|title`, `?q=` search, `?category=`, `?concept_type=` (the `type` in a note\'s frontmatter), `?owner=`, `?team=`, `?limit=` (up to 500) and `?offset=` for the next ones, `?state=trashed` (your own trash, token required)'],
   ['GET', '/api/recent', 'recent', 'anyone*',
@@ -268,6 +285,9 @@ function routePriority(r) {
 
 // Handlers a claims-only token may call (see Ctx.user's `claims`).
 const CLAIMS_OK = new Set(['me', 'rotateOwnToken', 'claimLink']);
+// A maintenance key is never a login or a general publishing credential.
+const MAINTENANCE_OK = new Set(['stalePages', 'getMaintenance', 'proposeUpdate']);
+const PRIVATE_JSON = { 'Cache-Control': 'private, no-store' };
 
 // With SSO on, what can be reached without signing in: signing in itself, health checks,
 // the files the sign-in pages need, claim links (they carry their own proof), and the
@@ -374,7 +394,7 @@ class Ctx {
     this.res.end(this.head ? undefined : buf); // HEAD: the same status and headers, no body
   }
 
-  json(status, obj) { this.send(status, 'application/json', JSON.stringify(obj, null, 2) + '\n'); }
+  json(status, obj, headers) { this.send(status, 'application/json', JSON.stringify(obj, null, 2) + '\n', headers); }
   /** A page of the site's own. Signed in through SSO, its <body> says as whom, for its scripts (the top bar, Upload, comments). */
   html(body, headers = {}) {
     const u = this.sessionUser();
@@ -402,6 +422,7 @@ class Ctx {
       Location: asciiLocation(result.location), ...(result.noStore ? { 'Cache-Control': 'no-store' } : {}),
     });
     const headers = { 'Content-Security-Policy': result.preview ? PREVIEW_CSP : this.csp, 'X-Content-Type-Options': 'nosniff', ...seen };
+    if (kind === 'changes' && this.query.has('proposal')) Object.assign(headers, PRIVATE_JSON);
     if (kind === 'named' || kind === 'shared') {
       // The same address answers with Markdown when that is asked for (pageAsMarkdown): say so, and where.
       headers.Vary = 'Accept-Encoding, Accept';
@@ -561,7 +582,9 @@ class Ctx {
     const auth = this.req.headers.authorization || '';
     let u;
     if (auth.startsWith('Bearer ')) {
-      u = this.store.userForToken(auth.slice(7).trim());
+      const token = auth.slice(7).trim();
+      u = this.store.userForToken(token);
+      if (!u && MAINTENANCE_OK.has(this.route?.handler)) u = this.store.userForMaintenanceToken(token);
       if (!u) throw new ApiError(401, 'bad token');
       const s = sso();
       if (s?.tokenIdleDays && u.oidc_sub != null && (u.last_sso_at ?? 0) < Date.now() / 1000 - s.tokenIdleDays * 86400) {
@@ -894,6 +917,37 @@ const handlers = {
   },
   history(c, { slug }) { c.deliver('history', slug); },
   reviewChanges(c, { slug }) { c.deliver('changes', slug); },
+  stalePages(c) {
+    c.json(200, c.store.maintenance.stale(c.user().id, c.int('limit') ?? 50, c.int('offset') ?? 0), PRIVATE_JSON);
+  },
+  getMaintenance(c, { slug }) {
+    const user = c.user();
+    const plan = c.store.maintenance.read(user.id, slug, c.query.get('source') === '1');
+    c.json(200, { ...plan, has_agent_key: !!user.maintenance_hash }, PRIVATE_JSON);
+  },
+  async setMaintenance(c, { slug }) {
+    const user = c.user();
+    const { spec, spec_revision } = await c.jsonBody();
+    if (!spec) throw new ApiError(400, 'give a maintenance spec');
+    c.json(200, c.store.maintenance.configure(user.id, slug, spec, spec_revision), PRIVATE_JSON);
+  },
+  removeMaintenance(c, { slug }) {
+    c.json(200, c.store.maintenance.configure(c.user().id, slug, null, c.query.get('revision')), PRIVATE_JSON);
+  },
+  async proposeUpdate(c, { slug }) {
+    const body = await c.jsonBody();
+    c.json(201, c.store.maintenance.propose(c.user().id, slug, body), PRIVATE_JSON);
+  },
+  proposalPreview(c, { slug }) {
+    const delivery = new PageDelivery(c.store, { viewer: c.user().id });
+    c.json(200, { html: delivery.proposalPreview(slug, c.query.get('proposal')) }, PRIVATE_JSON);
+  },
+  async decideUpdate(c, { slug }) {
+    const body = await c.jsonBody();
+    c.json(200, c.store.maintenance.decide(c.user().id, slug, body), PRIVATE_JSON);
+  },
+  makeMaintenanceToken(c) { c.json(201, c.store.maintenanceToken(c.user().id), PRIVATE_JSON); },
+  revokeMaintenanceToken(c) { c.json(200, c.store.maintenanceToken(c.user().id, true), PRIVATE_JSON); },
   list(c) {
     const viewer = c.viewerId();
     const state = c.query.get('state') || ACTIVE;

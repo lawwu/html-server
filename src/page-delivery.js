@@ -2,6 +2,7 @@
 // Input supplies viewer lookup and display preferences, never req/res.
 // Output is explicitly a trusted site page, a sandboxed artifact, or a redirect.
 import { fileText } from './files.js';
+import { freshnessStrip } from '../public/freshness.js';
 import { MAX_INLINE_BYTES, TOC_MIN_HEADINGS } from './config.js';
 import { ACTIVE } from './lifecycle.js';
 import { barPage, diffPage, exampleFramePage, historyPage, htmlFramePage, isStaticSite, notePage, remixPrompt } from './pages.js';
@@ -95,8 +96,16 @@ export class PageDelivery {
   }
 
   changes(slug) {
-    const [from, to, a, b] = this.#store.diff(slug, this.#viewer(), this.#int('from'), this.#int('to'), this.#query.get('of') || 'text');
-    return this.#artifact(diffPage(from, to, a, b, { back: this.#query.get('back') ? `/history/${encodePath(slug)}` : null }));
+    const proposal = this.#query.get('proposal');
+    const [from, to, a, b] = this.#store.diff(slug, this.#viewer(), this.#int('from'), this.#int('to'), this.#query.get('of') || 'text', proposal);
+    return this.#artifact(diffPage(from, to, a, b, { proposed: proposal != null, back: this.#query.get('back') ? `/history/${encodePath(slug)}` : null }));
+  }
+
+  // Untrusted source for an owner-only, scriptless srcdoc. No visit, page
+  // controls, credentials, data bridge, or access to the owner's other pages.
+  proposalPreview(slug, id) {
+    const { page, source } = this.#store.maintenance.pending(this.#viewer(), slug, id);
+    return isNote(slug) ? this.#note(page, source, page.latest_version, { chrome: false }).toString('utf8') : source.toString('utf8');
   }
 
   /** What a page's file links carry (?from=) so they load without a sign-in: its share id, or the limited link it was opened by. */
@@ -147,7 +156,7 @@ export class PageDelivery {
    * (missing ones shown as such), and "Linked from" backlinks. Title and tags come from
    * the version being shown, so an old version reads as it did.
    */
-  #note(page, source, n, { chrome: wanted = true } = {}) {
+  #note(page, source, n, { chrome: wanted = true, shared = false } = {}) {
     // The caller already authorized opening this page. Its scripts can read everything
     // in this document, including navigation and preview JSON: never add private data
     // from the viewer's account. The page's own authorized assets still resolve below.
@@ -165,6 +174,7 @@ export class PageDelivery {
     const linked = [...html.matchAll(/href="\/(?:pages\/)?([^"?#]+)/g)].map((m) => safeDecode(m[1])).concat(backlinks.map((b) => b.slug), okf?.linked ?? []);
     return Buffer.from(notePage({
       okf, inFrame: this.#query.get('embed') === '1',
+      freshness: chrome && !this.#query.get('embed') ? this.#store.maintenance.status(page, n) : null, shared,
       slug: page.slug, chrome, latest: page.latest_version, embedPinned: this.#query.has('v'), hearts: Number(page.hearts ?? 0),
       canEmbed: page.visibility === 'public' && !this.#sso,
       title: meta.title, description: meta.description, tags: meta.tags, version: n,
@@ -297,6 +307,7 @@ export class PageDelivery {
     const source = this.#store.version(a, n);
     const backlinks = this.#store.backlinks(a, viewer);
     const frame = htmlFramePage({
+      freshness: this.#store.maintenance.status(a, n),
       page: this.#store.summarize(a, viewer), n, backlinks, query: this.#query, pinned: this.#query.has('v'), canEmbed: a.visibility === 'public' && !this.#sso, ...live(source),
       explorer: this.#store.explorer(viewer), graph: this.#store.graph(viewer, { views: false }),
       previews: this.#previews(backlinks.map((b) => b.slug), viewer),
@@ -316,7 +327,7 @@ export class PageDelivery {
     const n = this.#int('v') ?? a.latest_version;
     const source = this.#store.version(a, n);
     const made = this.#store.madeFor(a, n, viewer);
-    const bar = barPage({ page: this.#store.summarize(a, viewer), n, query: this.#query, ...live(source), made, remix: this.#remix(a, made, n) });
+    const bar = barPage({ page: this.#store.summarize(a, viewer), n, freshness: this.#store.maintenance.status(a, n), query: this.#query, ...live(source), made, remix: this.#remix(a, made, n) });
     return this.#opened({ kind: 'site', body: this.#richLink(bar, a, n, source) }, a);
   }
 
@@ -330,7 +341,7 @@ export class PageDelivery {
   #decorate({ body, n, latest, page }, links, at = null) {
     const note = page && isNote(page.slug);
     let based = false;
-    if (note) body = this.#note(page, body, n);
+    if (note) body = this.#note(page, body, n, { shared: at == null });
     else if (page) {
       // Relative links go where they went when this version was written. Shown from
       // another folder (moved since, or a share link), the page gets a <base> there.
@@ -365,6 +376,12 @@ export class PageDelivery {
     if (this.#query.get('embed')) return withInFrame(withInPageLinks(note ? body : withEmbedSizing(body)));
     // Notes carry their contents in the right sidebar already.
     let doc = note || this.#query.get('toc') === '0' ? body : withToc(body);
+    // A share link has no trusted outer page. Include only the same safe
+    // publication details, in the sandbox. Leave raw sources and embeds alone.
+    if (page && !note && !this.#query.get('raw')) {
+      const strip = freshnessStrip(this.#store.maintenance.status(page, n), page.slug, n, { historical: n < latest, shared: at == null });
+      if (strip) doc = withFreshness(doc, strip);
+    }
     if (based) doc = withInPageLinks(doc);
     if (n < latest) doc = withVersionBadge(doc, { n, latest, ...links });
     return doc;
@@ -385,6 +402,16 @@ function injectScript(html, attrs, code) {
   const tag = `<script ${attrs}>${code.replace(/<\/script/gi, '<\\/script')}</script>`;
   const at = html.search(/<\/body\s*>(?![\s\S]*<\/body\s*>)/i);
   return at === -1 ? html + tag : html.slice(0, at) + tag + html.slice(at);
+}
+
+function withFreshness(doc, strip) {
+  const attrs = `data-freshness="${escapeHtml(strip)}"`;
+  return Buffer.from(injectScript(doc.toString('utf8'), attrs, `(() => {
+    const host = document.createElement('div');
+    host.attachShadow({mode: 'open'}).innerHTML = '<style>:host{all:initial}section{display:flex;align-items:center;flex-wrap:wrap;gap:4px 16px;background:#f7f8f5;color:#363932;padding:10px 16px;border-bottom:1px solid #dedfd9;font:14px/1.4 system-ui;overflow-wrap:anywhere}strong{color:#385a14}section:not([data-status=fresh]) strong{color:#904008}</style>' + document.currentScript.dataset.freshness;
+    if (document.body) document.body.prepend(host);
+    else addEventListener('DOMContentLoaded', () => document.body.prepend(host));
+  })();`));
 }
 
 /** Add the contents sidebar to a page with enough headings (see TOC_MIN_HEADINGS). */
