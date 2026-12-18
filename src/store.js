@@ -18,6 +18,7 @@ import { checkPath, MAX_FILE_LIST, MAX_FILE_READ } from './bundle.js';
 import { ACTIVE, NONE, PURGED, TRASHED, transition } from './lifecycle.js';
 import { compareEntry, compareVersions } from './comparison.js';
 import { typeDefinition } from './types.js';
+import { graphIndex } from './graph.js';
 import { candidateLists, linkNames } from './link-targets.js';
 import { Version } from './version.js';
 import { ROLES, ViewerAccess, displayName } from './permissions.js';
@@ -621,6 +622,8 @@ function recentIds(views) {
 }
 const VIEWS = '(SELECT COUNT(*) FROM views v WHERE v.artifact_id = a.id) AS views';
 const TAGS = "(SELECT group_concat(t.tag, ',') FROM tags t WHERE t.artifact_id = a.id) AS tags_csv";
+const RELINK_BATCH = 90; // pending source IDs per reader, below the Worker binding limit
+const MAX_VIEW_COUNTS = 20000;
 const PREVIEW_CHARS = 420; // how much of a page a hover preview shows
 const TEAM = '(SELECT tm.name FROM teams tm WHERE tm.id = a.team_id) AS team';
 const HEARTS = '(SELECT COUNT(*) FROM hearts h WHERE h.artifact_id = a.id) AS hearts';
@@ -1158,6 +1161,46 @@ export class Store {
     return this.memo.get(key);
   }
 
+  // A viewer's explorer and graph can hold the entire catalog. Evict whole
+  // snapshots in least-recently-used order, budgeting by rows and edges as
+  // well as readers. Keep the current reader even for a single larger site.
+  catalog(viewerId, section, build) {
+    const cache = this.cached('catalogs', () => ({ readers: new Map(), rows: 0 }));
+    const touch = id => {
+      const reader = cache.readers.get(id) ?? { rows: 0 };
+      cache.readers.delete(id);
+      cache.readers.set(id, reader);
+      return reader;
+    };
+    let id = viewerId ?? null;
+    let reader = touch(id);
+    if (id != null && (section === 'graph' || section === 'explorer')) {
+      // Apply the same policy as the real query. This covers team members,
+      // admins, private owners and named grants. Even if a signed-in user
+      // arrives first, build a shared entry only with anonymous SQL.
+      if (reader.publicOnly == null) {
+        const [visible, args] = this.access(id).pageFilter();
+        reader.publicOnly = !this.one(`SELECT 1 AS found FROM artifacts a WHERE ${visible} AND a.visibility <> 'public' LIMIT 1`, ...args);
+      }
+      if (reader.publicOnly) { id = null; reader = touch(null); }
+    }
+    const previous = reader[section];
+    if (!previous || (section === 'graph' && previous.relink)) {
+      const value = reader[section] = build(id, reader.graph);
+      // Count the previous graph until its replacement succeeds.
+      const size = section === 'graph' ? value.nodes.length + value.edges.length : value.length;
+      const rows = size - (previous ? previous.nodes.length + previous.edges.length : 0);
+      reader.rows += rows;
+      cache.rows += rows;
+    }
+    while (cache.readers.size > 1 && (cache.rows > 100_000 || cache.readers.size > 64)) {
+      const oldest = cache.readers.keys().next().value;
+      cache.rows -= cache.readers.get(oldest).rows;
+      cache.readers.delete(oldest);
+    }
+    return reader[section];
+  }
+
   refreshCaches() {
     // Durable Objects serialize their one Store; on PostgreSQL one server process per
     // database is assumed (see src/postgres.js), so neither has data_version to watch.
@@ -1170,10 +1213,26 @@ export class Store {
     }
   }
 
-  /** Pages, their links, names, visibility, tags or assets changed: forget what was worked out from them. */
-  changed({ access } = {}) {
+  // Default to dropping every snapshot, including on any visibility, grant
+  // or address change. A pin or body-only edit can retain the same reader's
+  // navigation and public compression blocks (always checked byte for byte).
+  // Never retain a rendered page, search results or previews across an edit.
+  changed({ access, keepCatalog = false, relink } = {}) {
+    if (access) keepCatalog = false;
+    const catalog = keepCatalog && this.memo.get('catalogs');
+    const blocks = keepCatalog && this.memo.get('gzip-blocks');
     this.revision++;
     this.memo.clear();
+    if (catalog && relink != null) {
+      for (const { graph } of catalog.readers.values()) if (graph) {
+        // One extra ID requests a full scan. Do not accumulate an
+        // unbounded edit history for a reader who never returns.
+        const pending = graph.relink ??= new Set();
+        if (pending.size <= RELINK_BATCH) pending.add(relink);
+      }
+    }
+    if (catalog) this.memo.set('catalogs', catalog);
+    if (blocks) this.memo.set('gzip-blocks', blocks);
     // Access changes have to reach open rooms before another edit or page
     // data broadcast. Other changes (e.g. tag updates) can be coalesced.
     for (const fn of this.changeListeners ?? []) fn(access);
@@ -1953,10 +2012,10 @@ export class Store {
 
   /** Pages (visible to this viewer) whose links go to page `a`: links resolved as for the graph. */
   backlinks(a, viewerId) {
-    const { pages, edges } = this.linkGraph(viewerId);
-    const from = new Set(edges.filter((e) => e.target === a.id).map((e) => e.source));
-    return pages.filter((p) => from.has(p.id)).sort((x, y) => (x.title < y.title ? -1 : x.title > y.title ? 1 : 0))
-      .map((r) => ({ slug: r.slug, title: r.title, url: pageUrl(r.slug) }));
+    const { nodes, edges } = this.graph(viewerId, { views: false });
+    return graphIndex(nodes, edges).incoming(a.id)
+      .sort((x, y) => (x.title < y.title ? -1 : x.title > y.title ? 1 : x.id - y.id))
+      .map(({ slug, title, url }) => ({ slug, title, url }));
   }
 
   /** A page by its exact name that this user owns (see exact). */
@@ -2215,7 +2274,7 @@ export class Store {
   // Resolve the exact inputs under the same transaction as the write. Only the
   // operation above can supply a draft, proposal or version to inherit from.
   #commitVersion(userId, slug, options, prepare) {
-    let audienceChanged;
+    let audienceChanged, navigation;
     const result = this.tx(() => {
       this.#uploadAddress(slug, options);
       const { uploadCheck, bundle, made } = options;
@@ -2255,21 +2314,23 @@ export class Store {
       const grants = this.#versionGrants(a, access, meta.assets, !!proposal);
       const namesBefore = a ? this.namesOf(a.id) : [];
       const t = now();
-      const { id, n } = this.#advancePage(a, userId, slug, destination, meta, title, t);
+      const { id, n, title: nextTitle } = this.#advancePage(a, userId, slug, destination, meta, title, t);
       if (a && (a.visibility !== destination.vis || a.team_id !== destination.teamId)) audienceChanged = id;
       Version.append(this, id, n, { source: doc, text, note, at: t, author: userId, basePath: authoredPath, typePin, bundle, inherit, patch });
       if (a) this.maintenance.published(id, n, proposal);
       this.emit({ type: 'page.published', page: id, version: n, by: userId, created: !a, note });
       if (draft) this.saveLiveDraft(id, { ...draft, base: n, unsaved: false, by: userId });
-      this.#indexVersion(a, id, slug, text, meta, {
+      const index = this.#indexVersion(a, id, slug, text, meta, {
         previous, original: content.original, authoredPath, sync, grants, namesBefore, choice: options.category,
       });
+      if (a && !audienceChanged && !change.sync && a.slug === slug && a.title === nextTitle
+          && a.state === destination.state && a.kind === meta.kind) navigation = index;
       if (made !== undefined) this.#writeMade(id, n, made);
       this.setSetting('links_upto', String(t));
       if (patch) return { ...patch.summary, version: n, latest_version: n, url: pageUrl(slug), visibility: destination.vis };
       return { slug, latest_version: n, visibility: destination.vis, team: destination.teamName };
     });
-    if (!result.dry_run) this.changed({ access: audienceChanged });
+    if (!result.dry_run) this.changed({ access: audienceChanged, ...navigation });
     return result;
   }
 
@@ -2311,7 +2372,7 @@ export class Store {
       if (!updated.changes) throw this.#versionConflict(slug, a.latest_version, this.editable(slug, userId).latest_version);
       if (fewerReaders(a, vis, teamId)) this.replaceShare(id);
     }
-    return { id, n };
+    return { id, n, title };
   }
 
   #indexVersion(a, id, slug, text, meta, { previous, original, authoredPath, sync, grants, namesBefore, choice }) {
@@ -2330,7 +2391,7 @@ export class Store {
     if (sync.nameKey || !a) this.run('UPDATE artifacts SET name_key = ? WHERE id = ?', (sync.nameKey || pageNameKey(slug)).toLowerCase(), id);
     const names = this.namesOf(id);
     const changedNames = !a || sync.renameFrom != null || JSON.stringify(namesBefore.sort()) !== JSON.stringify([...names].sort());
-    this.setLinks(id, meta.links, !changedNames);
+    const linksChanged = this.setLinks(id, meta.links, !changedNames);
     this.setAssetRefs(id, meta.assets);
     for (const name of grants) this.run('INSERT OR IGNORE INTO asset_grants VALUES (?, ?)', id, name);
     // A new page, or one answering to other names now, may be what other pages' links mean.
@@ -2349,8 +2410,11 @@ export class Store {
     const remove = before?.tags.filter((t) => !meta.tags.includes(t)) ?? [];
     const listed = this.siteCategories().map((c) => c.name);
     if (choice === undefined) this.#oneCategory(meta.tags, listed);
-    this.#writeTags(a ?? { id }, listed, { add, remove, choice, source: category === before?.category ? a.category : category, stored: category });
+    const next = this.#writeTags(a ?? { id }, listed, { add, remove, choice, source: category === before?.category ? a.category : category, stored: category });
     this.index(id, `${description} ${body}`); // last: its aliases and tags are searchable
+    const keepCatalog = !changedNames && a.category === next.category && a.okf === okfRole
+      && a.concept_type === (meta.conceptType ?? '') && (a.tags_csv || '').split(',').sort().join(',') === next.tags.join(',');
+    return { keepCatalog, relink: linksChanged ? id : undefined };
   }
 
   /** All moves are atomic, including a bulk selection. Old addresses remain reserved. */
@@ -3078,62 +3142,114 @@ export class Store {
    * that isn't a concept is a way to get around, not a relationship, so it makes no edge.
    */
   linkGraph(viewerId) {
-    return this.cached(`links:${viewerId ?? ''}`, () => {
-      const [where, args] = this.access(viewerId).pageFilter();
-      const all = this.all(`SELECT a.id, a.slug, a.title, a.category, a.concept_type, a.okf, ${TAGS} FROM artifacts a`
-        + ` WHERE ${where} ORDER BY a.id`, ...args);
-      const pages = all.filter((p) => !p.okf || p.okf === 'concept');
-      const ids = new Set(pages.map((p) => p.id));
-      const best = new Map(); // "from_id link" → [rank, from_id, target_id]
-      for (const r of this.all('SELECT from_id, to_slug, target_id, rank FROM link_targets')) {
-        if (!ids.has(r.from_id) || !ids.has(r.target_id)) continue;
-        const k = `${r.from_id} ${r.to_slug}`, b = best.get(k);
-        if (!b || r.rank < b[0]) best.set(k, [r.rank, r.from_id, r.target_id]);
+    // Only graph() retains this snapshot. Its nodes already contain the page metadata.
+    const [where, args] = this.access(viewerId).pageFilter();
+    const pages = this.all(`SELECT a.id, a.slug, a.title, a.category, a.concept_type, a.okf, ${TAGS} FROM artifacts a`
+      + ` WHERE ${where} ORDER BY a.id`, ...args).filter(p => !p.okf || p.okf === 'concept');
+    return { pages, edges: this.#visibleEdges(pages) };
+  }
+
+  #visibleEdges(pages, previous) {
+    const ids = new Set(pages.map((p) => p.id));
+    // Only a body edit that leaves all names, membership and access
+    // unchanged can reach this path with a previous graph. Re-read every
+    // candidate of the edited pages, including competing private targets.
+    const pending = previous?.relink;
+    const sources = pending?.size <= RELINK_BATCH ? [...pending] : null;
+    // Only a page with competing targets needs the written link to
+    // distinguish one choice from another. Keep the first visible slot
+    // for each link even when a better candidate occurs later in the scan.
+    const rows = sources ? this.all(`SELECT from_id, target_id, rank, to_slug AS name
+      FROM link_targets WHERE from_id IN (${sources.map(() => '?').join(',')})`, ...sources)
+      : this.all(`SELECT from_id, target_id, rank,
+      CASE WHEN from_id IN (SELECT from_id FROM link_targets WHERE rank > 0) THEN to_slug END AS name
+      FROM link_targets`);
+    const chosen = [], choices = new Map();
+    for (const row of rows) {
+      if (!ids.has(row.from_id) || !ids.has(row.target_id)) continue;
+      if (row.name != null) {
+        let from = choices.get(row.from_id);
+        if (!from) choices.set(row.from_id, from = new Map());
+        const winner = from.get(row.name);
+        if (winner) {
+          if (row.rank < winner.rank) { winner.target_id = row.target_id; winner.rank = row.rank; }
+          continue;
+        }
+        from.set(row.name, row);
       }
-      const edges = [], seen = new Set();
-      for (const [, source, target] of best.values()) {
-        if (source !== target && !seen.has(`${source} ${target}`)) { seen.add(`${source} ${target}`); edges.push({ source, target }); }
-      }
-      return { pages, edges };
-    });
+      chosen.push(row);
+    }
+    const edges = sources ? previous.edges.filter(e => !pending.has(e.source)) : [];
+    const seen = new Map();
+    for (const { from_id: source, target_id: target } of chosen) {
+      if (source === target) continue;
+      let targets = seen.get(source);
+      if (!targets) seen.set(source, targets = new Set());
+      if (targets.has(target)) continue;
+      targets.add(target);
+      edges.push({ source, target });
+    }
+
+    return edges;
   }
 
   /**
-   * Pages as nodes and the links between them as edges, for /graph. Only pages this
+   * Pages as nodes and the links between them as edges, for the graph overlay and API. Only pages this
    * viewer can see, and only links whose target exists and is visible too. `views`:
    * also count each page's views (the global graph shows them; a page's own box doesn't).
    */
   graph(viewerId, { focus, depth = 1, views = true } = {}) {
-    let { nodes, edges } = this.cached(`graph:${viewerId ?? ''}`, () => {
-      const { pages, edges: all } = this.linkGraph(viewerId);
+    let { nodes, edges } = this.catalog(viewerId, 'graph', (reader, previous) => {
+      const { pages, edges: all } = previous
+        ? { pages: previous.nodes, edges: this.#visibleEdges(previous.nodes, previous) }
+        : this.linkGraph(reader);
       const linksIn = new Map(), linksOut = new Map();
       for (const { source, target } of all) {
         linksOut.set(source, (linksOut.get(source) || 0) + 1);
         linksIn.set(target, (linksIn.get(target) || 0) + 1);
       }
-      return { edges: all, nodes: pages.map((n) => ({ id: n.id, slug: n.slug, title: n.title, category: n.category, type: n.concept_type || undefined, url: pageUrl(n.slug),
-        links_in: linksIn.get(n.id) || 0, links_out: linksOut.get(n.id) || 0, tags: n.tags_csv ? n.tags_csv.split(',').sort() : [] })) };
+      return { edges: all, nodes: pages.map(n => {
+        const incoming = linksIn.get(n.id) || 0, outgoing = linksOut.get(n.id) || 0;
+        if (previous) {
+          if (n.links_in === incoming && n.links_out === outgoing) return n;
+          return { ...n, links_in: incoming, links_out: outgoing };
+        }
+        return { id: n.id, slug: n.slug, title: n.title, category: n.category, type: n.concept_type || undefined, url: pageUrl(n.slug),
+          links_in: incoming, links_out: outgoing, tags: n.tags_csv ? n.tags_csv.split(',').sort() : [] };
+      }) };
     });
     let focusId = null;
     if (focus) {
       // A local graph: the page plus everything within `depth` links of it, either direction.
       const page = this.readable(focus, viewerId);
       focusId = page.id;
-      // A bundle's index.md or log.md has no links of its own: it stands alone in its graph.
-      if (!nodes.some((n) => n.id === focusId)) nodes = [...nodes, { id: page.id, slug: page.slug, title: page.title, category: page.category, url: pageUrl(page.slug), links_in: 0, links_out: 0, tags: [] }];
-      const near = new Map();
-      for (const { source, target } of edges) for (const [x, y] of [[source, target], [target, source]]) (near.get(x) ?? near.set(x, []).get(x)).push(y);
-      const keep = new Set([focusId]);
-      for (let d = 0, frontier = [focusId]; d < depth && frontier.length; d++) {
-        const next = [];
-        for (const id of frontier) for (const y of near.get(id) || []) if (!keep.has(y)) { keep.add(y); next.push(y); }
-        frontier = next;
+      const index = graphIndex(nodes, edges);
+      if (index.bySlug.has(page.slug)) {
+        nodes = index.around(focusId, depth);
+        edges = index.within(new Set(nodes.map(n => n.id)));
+      } else {
+        // A bundle index or log has no edges and stands alone when focused.
+        nodes = [{ id: page.id, slug: page.slug, title: page.title, category: page.category, url: pageUrl(page.slug), links_in: 0, links_out: 0, tags: [] }];
+        edges = [];
       }
-      nodes = nodes.filter((n) => keep.has(n.id));
-      edges = edges.filter((e) => keep.has(e.source) && keep.has(e.target));
     }
-    if (views) {
-      const counts = new Map(this.all('SELECT artifact_id AS id, COUNT(*) AS n FROM views GROUP BY artifact_id').map((r) => [r.id, r.n]));
+    if (views && nodes.length) {
+      // Counts change on every visit. For small neighborhoods only read
+      // those pages' views, within the Durable Object parameter limit.
+      const ids = focus && nodes.length <= 90 ? nodes.map(n => n.id) : [];
+      const where = ids.length ? ` WHERE artifact_id IN (${ids.map(() => '?').join(',')})` : '';
+      // On Node SQLite, data_version covers other connections. The local
+      // change count must also match exactly, including API log inserts.
+      // Never read or retain a tally from an uncommitted transaction.
+      const reuse = !focus && nodes.length > 256 && this.dataVersion != null && this.db.isTransaction === false;
+      const changes = reuse && this.one('SELECT total_changes() AS n').n;
+      const previous = reuse && this.memo.get('view-counts');
+      let counts = previous && previous.changes === changes && previous.counts;
+      if (!counts) {
+        counts = new Map(this.all(`SELECT artifact_id AS id, COUNT(*) AS n FROM views${where} GROUP BY artifact_id`, ...ids).map((r) => [r.id, r.n]));
+        if (reuse && counts.size <= MAX_VIEW_COUNTS) this.memo.set('view-counts', { changes, counts });
+        else if (reuse) this.memo.delete('view-counts');
+      }
       nodes = nodes.map((n) => ({ ...n, views: counts.get(n.id) || 0 }));
     }
     return { focus: focusId, edges, nodes };
@@ -3185,10 +3301,19 @@ export class Store {
 
   /** Every page this viewer can see, lightly: what the explorer sidebar lists. */
   explorer(viewerId) {
-    const [where, args] = this.access(viewerId).pageFilter();
-    return this.cached(`explorer:${viewerId ?? ''}`, () => this.all("SELECT a.slug, a.title, a.path, a.okf, EXISTS (SELECT 1 FROM moves m WHERE m.artifact_id = a.id) AS moved FROM artifacts a"
-      + ` WHERE ${where} ORDER BY lower(a.title)`, ...args)
-      .map((r) => ({ slug: r.slug, title: r.title, path: this.presentationPath(r), url: pageUrl(r.slug), ...(r.okf ? { okf: r.okf } : {}) })));
+    return this.catalog(viewerId, 'explorer', (reader, graph) => {
+      const [where, args] = this.access(reader).pageFilter();
+      // The graph often reaches the same reader first. Share its strings,
+      // retaining the explorer's own permissions, order and paths.
+      const pages = graph && new Map(graph.nodes.map(n => [n.slug, n]));
+      return this.all('SELECT a.slug, a.title, a.path, a.okf, EXISTS (SELECT 1 FROM moves m WHERE m.artifact_id = a.id) AS moved FROM artifacts a'
+        + ` WHERE ${where} ORDER BY lower(a.title)`, ...args)
+        .map(r => {
+          const n = pages?.get(r.slug);
+          if (n) r.slug = n.slug;
+          return { slug: r.slug, title: n?.title === r.title ? n.title : r.title, path: this.presentationPath(r), url: n?.url ?? pageUrl(r.slug), ...(r.okf ? { okf: r.okf } : {}) };
+        });
+    });
   }
 
   /**
@@ -3689,7 +3814,7 @@ export class Store {
     this.#requireFeature(this.access(user.id).page(a));
     if (on && a.pinned_at == null) this.run('UPDATE artifacts SET pinned_at = ? WHERE id = ?', now(), a.id);
     if (!on) this.run('UPDATE artifacts SET pinned_at = NULL WHERE id = ?', a.id);
-    this.changed();
+    this.changed({ keepCatalog: true });
     return this.describe(a.slug, user.id);
   }
 
@@ -3707,7 +3832,7 @@ export class Store {
       this.updateById('artifacts', 'id', 'pinned_at', [...changed].map((id, i) => [id, pinned ? at + i / 1e6 : null]));
       return out;
     });
-    this.changed();
+    this.changed({ keepCatalog: true });
     return results;
   }
 
@@ -3811,8 +3936,9 @@ export class Store {
    */
   recordApiCall({ client, name = '', method, route, status, userId = null }) {
     const t = now();
-    this.run('INSERT INTO api_calls (at, client, name, method, route, status, user_id) VALUES (?,?,?,?,?,?,?)',
+    const insert = this.run('INSERT INTO api_calls (at, client, name, method, route, status, user_id) VALUES (?,?,?,?,?,?,?)',
       t, client, name, method, route, status, userId);
+    this.#trackViewCounts(insert);
     if (!this.lastPrune || t - this.lastPrune > 3600) {
       this.lastPrune = t;
       this.rollUpApiCalls(t - API_CALL_RETENTION_DAYS * 86400);
@@ -4072,14 +4198,30 @@ export class Store {
     };
   }
 
+  // Account for exactly one known write. Any other local changes force a
+  // fresh aggregate at the next read. A rollback can include inserts too.
+  #trackViewCounts(insert, pageId) {
+    const tally = this.memo.get('view-counts');
+    if (!tally) return;
+    if (this.db.isTransaction || insert?.changes !== 1) {
+      this.memo.delete('view-counts');
+      return;
+    }
+    tally.changes++;
+    if (pageId == null) return;
+    tally.counts.set(pageId, (tally.counts.get(pageId) ?? 0) + 1);
+    if (tally.counts.size > MAX_VIEW_COUNTS) this.memo.delete('view-counts');
+  }
+
   countView(a, n, visit, via, viewerId = null) {
     if (!visit) return;
     const [ip, ua] = visit;
     if (BOT_UA_RE.test(ua || '')) return;
     const t = now();
     const visitor = sha256(`${this.visitorSecret}|${localDay(t)}|${ip}|${ua}`).slice(0, 16);
-    this.run('INSERT INTO views (artifact_id, n, at, visitor, via, viewer_id) VALUES (?,?,?,?,?,?)',
+    const insert = this.run('INSERT INTO views (artifact_id, n, at, visitor, via, viewer_id) VALUES (?,?,?,?,?,?)',
       a.id, n ?? a.latest_version, t, visitor, via, viewerId != null && this.trackPeople ? viewerId : null);
+    this.#trackViewCounts(insert, a.id);
   }
 
   /** Owner-only traffic report for one page (a read: found by name as pages are). */

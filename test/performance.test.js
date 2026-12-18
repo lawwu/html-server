@@ -165,6 +165,68 @@ async function statements(store, request) {
   finally { store.statement = original; }
 }
 
+test('SQLite graph visit counts follow logs, transactions and other connections', async t => {
+  const { Store } = await import('../src/store.js');
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { tmpdir } = await import('node:os');
+  const dir = mkdtempSync(join(tmpdir(), 'visits-'));
+  const file = join(dir, 'views.db');
+  const store = new Store(file), writer = new Store(file);
+  t.after(() => { store.close(); writer.close(); rmSync(dir, { recursive: true, force: true }); });
+  const owner = store.userForToken(store.createUser('owner')).id;
+  for (let i = 0; i < 260; i++) store.putVersion(owner, i + '.md', '# City ' + i);
+  const note = store.find('42.md');
+  const log = () => store.recordApiCall({ client: 'other', method: 'GET', route: '/api/graph', status: 200 });
+  const visit = s => s.countView(note, 1, ['loopback', 'Mozilla/5.0'], 'url');
+  const read = () => store.graph(null).nodes.find(n => n.id === note.id)?.views;
+  let scans = 0;
+  const all = store.all;
+  store.all = function(sql, ...args) {
+    if (sql.includes('FROM views GROUP BY artifact_id')) scans++;
+    return all.call(this, sql, ...args);
+  };
+  log();
+  assert.equal(read(), 0);
+  for (let i = 1; i <= 4; i++) {
+    visit(store);
+    log();
+    assert.equal(read(), i);
+  }
+  assert.equal(scans, 1);
+  assert.throws(() => store.tx(() => {
+    visit(store);
+    assert.equal(read(), 5);
+    throw new Error('roll back');
+  }), /roll back/);
+  assert.equal(read(), 4);
+  visit(writer);
+  assert.equal(read(), 5);
+  store.run('DELETE FROM views WHERE artifact_id = ?', note.id);
+  assert.equal(read(), 0);
+  store.tx(() => visit(store));
+  assert.equal(read(), 1);
+  writer.setVisibility(owner, note.slug, 'private');
+  assert.equal(read(), undefined);
+  assert.equal(store.graph(owner).nodes.find(n => n.id === note.id).views, 1);
+});
+
+test('catalog snapshots evict old readers and invalidate a revoked grant in every view', async t => {
+  const { store, tokens, invite, revoke } = await fixture(t, 'durable');
+  const id = name => store.userForToken(tokens[name]).id;
+  store.putVersion(id('owner'), 'draft.md', '# Private', { visibility: 'private' });
+  await invite('viewer');
+  const viewer = id('viewer'), first = store.explorer(viewer);
+  assert.equal(first.length, 1);
+  assert.equal(store.explorer(viewer), first);
+  for (let n = 0; n < 150; n++) assert.equal(store.explorer(1000 + n).length, 0);
+  assert.notEqual(store.explorer(viewer), first);
+  assert.equal(store.graph(viewer).nodes.length, 1);
+  await revoke('viewer');
+  assert.deepEqual(store.explorer(viewer), []);
+  assert.deepEqual(store.graph(viewer).nodes, []);
+});
+
 for (const backend of ['node', 'durable']) {
 
   test(backend + ' exact active names need one read without shortcutting permissions or alternative targets', async t => {
@@ -471,5 +533,226 @@ for (const backend of ['node', 'durable']) {
     assert.ok(open.result.results.every(r => r.tags.includes('public')));
     store.setEditing('owner');
     assert.ok((await apply('closed')).result.results.every(r => /belongs to owner/.test(r.error)));
+  });
+
+  test(backend + ' readers without private access use only anonymous navigation, even after a grant is revoked', async t => {
+    const { store, tokens, get, invite, revoke } = await fixture(t, backend);
+    const id = name => store.userForToken(tokens[name]).id;
+    const viewer = id('viewer'), owner = id('owner'), other = id('other');
+    store.putVersion(owner, 'index.md', '# Index\n\n[[draft]] [[secret]]');
+    store.putVersion(owner, 'draft.md', '# Draft', { visibility: 'private' });
+    store.putVersion(other, 'secret.md', '# Hidden', { visibility: 'private' });
+    const graph = who => store.graph(who, { views: false });
+    const pages = who => graph(who).nodes.map(n => n.slug).sort();
+    const shared = () => {
+      assert.equal(graph(viewer).nodes, graph(null).nodes);
+      assert.equal(store.explorer(viewer), store.explorer(null));
+      assert.deepEqual(pages(viewer), ['index.md']);
+      assert.deepEqual(graph(viewer).edges, []);
+      assert.deepEqual(pages(owner), ['draft.md', 'index.md']);
+      assert.deepEqual(pages(other), ['index.md', 'secret.md']);
+    };
+    shared();
+    await invite('viewer');
+    assert.deepEqual(pages(viewer), ['draft.md', 'index.md']);
+    assert.equal(graph(viewer).edges.length, 1);
+    assert.deepEqual(pages(null), ['index.md']);
+    await get('viewer', '/api/graph?page=secret.md', 404);
+    await revoke('viewer');
+    shared();
+    store.putVersion(viewer, 'mine.md', '# Personal', { visibility: 'private' });
+    assert.deepEqual(pages(viewer), ['index.md', 'mine.md']);
+    assert.deepEqual(pages(null), ['index.md']);
+    store.apply(viewer, 'mine.md', 'trash');
+    shared();
+    store.apply(viewer, 'mine.md', 'restore');
+    assert.deepEqual(pages(viewer), ['index.md', 'mine.md']);
+    assert.deepEqual(pages(null), ['index.md']);
+  });
+
+  test(backend + ' changing only links refreshes each graph without losing the explorer', async t => {
+    const { store, tokens, invite, revoke } = await fixture(t, backend);
+    const owner = store.userForToken(tokens.owner).id, viewer = store.userForToken(tokens.viewer).id;
+    const put = target => store.putVersion(owner, 'index.md', '# Index\n\n[[' + target + ']]');
+    store.putVersion(owner, 'guide.md', '# Guide');
+    store.putVersion(owner, 'draft.md', '# Private', { visibility: 'private' });
+    store.putVersion(owner, 'unrelated.md', '# Unchanged');
+    await invite('viewer');
+    put('guide');
+    const index = store.find('index.md').id, draft = store.find('draft.md').id;
+    const tree = store.explorer(viewer);
+    const edges = user => store.graph(user, { views: false }).edges;
+    for (const id of [null, viewer]) assert.equal(edges(id)[0].target, store.find('guide.md').id);
+    const graph = () => store.graph(viewer, { views: false });
+    const previous = graph();
+    const unchanged = g => g.nodes.find(n => n.slug === 'unrelated.md');
+    put('draft');
+    assert.deepEqual(edges(null), []);
+    assert.deepEqual(edges(viewer), [{ source: index, target: draft }]);
+    assert.equal(store.explorer(viewer), tree);
+    assert.equal(unchanged(graph()), unchanged(previous));
+    const incoming = g => g.nodes.find(n => n.id === draft).links_in;
+    assert.equal(incoming(graph()), 1);
+    assert.equal(incoming(previous), 0);
+    put('guide');
+    put('draft');
+    assert.equal(incoming(graph()), 1);
+    await revoke('viewer');
+    assert.deepEqual(edges(viewer), []);
+    assert.ok(!store.explorer(viewer).some(n => n.slug === 'draft.md'));
+  });
+
+  test(backend + ' graph refresh reads only changed sources and falls back for a large batch', async t => {
+    const { store, tokens } = await fixture(t, backend);
+    const owner = store.userForToken(tokens.owner).id;
+    const put = (i, body) => store.putVersion(owner, 'p' + i + '.md', '# Page ' + i + '\n\n' + body);
+    for (let i = 0; i < 94; i++) put(i, i ? '[[p0]]' : '');
+    const read = () => store.graph(null, { views: false });
+    const old = read();
+    const checkFresh = cached => {
+      store.changed();
+      const fresh = read();
+      const pairs = g => g.edges.map(e => [e.source, e.target]).sort();
+      assert.deepEqual(cached.nodes, fresh.nodes);
+      assert.deepEqual(pairs(cached), pairs(fresh));
+    };
+    const refresh = () => {
+      const load = store.all;
+      let rows = 0;
+      store.all = function(sql, ...args) {
+        const result = load.call(this, sql, ...args);
+        if (sql.includes('FROM link_targets')) rows += result.length;
+        return result;
+      };
+      let cached;
+      try { cached = read(); } finally { store.all = load; }
+      checkFresh(cached);
+      return rows;
+    };
+    put(1, '[[p2]]');
+    put(1, '[[p3]] [[p3.md]] [[p1]]'); // Two spellings and a self-link.
+    put(2, '');
+    assert.equal(refresh(), 3);
+    assert.equal(old.edges.length, 93);
+    assert.equal(old.nodes[0].links_in, 93);
+    for (let i = 1; i <= 90; i++) put(i, '[[p93]]');
+    assert.equal(refresh(), 90);
+    for (let i = 1; i <= 91; i++) put(i, '[[p0]] [[p92]]');
+    assert.equal(refresh(), 184);
+  });
+
+  test(backend + ' pin changes update the gallery without reloading the graph', async t => {
+    const { store, tokens, get, request } = await fixture(t, backend);
+    const owner = store.userForToken(tokens.owner);
+    store.putVersion(owner.id, 'plan.md', '---\ntags: [blue]\n---\n# Plan');
+    store.putVersion(owner.id, 'updates.md', '# Updates');
+    const read = () => get('owner', '/?fragment=1&filters=1');
+    const isPinned = async () => /class="card[^"]* pinned" data-slug="plan.md"/.test(await read());
+    assert.equal(await isPinned(), false);
+    const edges = store.graph(owner.id).edges;
+    await request('admin', 'POST', '/api/pins', { pages: ['plan.md'], pinned: true });
+    assert.equal(await isPinned(), true);
+    assert.equal(store.graph(owner.id).edges, edges);
+    store.pin(store.userForToken(tokens.admin), 'plan.md', false);
+    assert.equal(await isPinned(), false);
+    assert.equal(store.graph(owner.id).edges, edges);
+  });
+
+  test(backend + ' prose edits reuse navigation but always refresh the source, previews and search', async t => {
+    const { store, tokens, get } = await fixture(t, backend);
+    const owner = store.userForToken(tokens.owner).id;
+    const write = (word, tags = 'blue', options) => store.putVersion(owner, 'plan.md',
+      `---\ntags: [${tags}]\n---\n# Plan\n\n${word} [[index]]`, options);
+    store.putVersion(owner, 'index.md', '# Index\n\n[[plan]]');
+    write('blueberry');
+    const plan = () => get(null, '/pages/plan.md');
+    const preview = () => get(null, '/pages/index.md');
+    assert.match(await plan(), /blueberry/);
+    assert.match(await preview(), /blueberry/);
+    const before = store.graph(null, { views: false });
+    const tree = store.explorer(null);
+    write('peach');
+    assert.match(await plan(), /peach/);
+    assert.doesNotMatch(await preview(), /blueberry/);
+    assert.match(await preview(), /peach/);
+    assert.equal(store.list(null, { q: 'peach' })[0].slug, 'plan.md');
+    assert.equal(store.explorer(null), tree);
+    assert.equal(store.graph(null, { views: false }).nodes, before.nodes);
+    write('peach', 'orange');
+    const graph = () => store.graph(null, { views: false });
+    assert.deepEqual(graph().nodes.find(n => n.slug === 'plan.md').tags, ['orange']);
+    write('plum', 'orange', { title: 'Revised' });
+    assert.equal(store.explorer(null).find(n => n.slug === 'plan.md').title, 'Revised');
+    write('plum', 'orange', { title: 'Revised', visibility: 'private' });
+    assert.ok(!graph().nodes.some(n => n.slug === 'plan.md'));
+    assert.ok(!store.explorer(null).some(n => n.slug === 'plan.md'));
+    await get(null, '/pages/plan.md', 404);
+    assert.doesNotMatch(await preview(), /plum|Revised/);
+  });
+
+  test(backend + ' graph chooses visible alternatives before deduplication and excludes self links', async t => {
+    const { store, tokens, invite, revoke } = await fixture(t, backend);
+    const owner = store.userForToken(tokens.owner).id, viewer = store.userForToken(tokens.viewer).id;
+    store.putVersion(owner, 'draft.md', '---\naliases: [Roadmap]\n---\n# Private', { visibility: 'private' });
+    store.putVersion(owner, 'second.md', '---\naliases: [Roadmap]\n---\n# Fallback');
+    store.putVersion(owner, 'self.md', '# Self\n\n[[self]] [[Roadmap]] [[second]]');
+    store.putVersion(owner, 'another.md', '# Another\n\n[[Roadmap]]');
+    const names = id => store.backlinks(store.find(id), viewer).map(r => r.title);
+    assert.deepEqual(names('second.md'), ['Another', 'Self']);
+    assert.deepEqual(names('draft.md'), []);
+    await invite('viewer');
+    assert.deepEqual(names('draft.md'), ['Another', 'Self']);
+    assert.deepEqual(names('second.md'), ['Self']);
+    assert.deepEqual(names('self.md'), []);
+    await revoke('viewer');
+    assert.deepEqual(names('draft.md'), []);
+    assert.deepEqual(names('second.md'), ['Another', 'Self']);
+  });
+
+  test(backend + ' focused graph reads live view counts for its own neighborhood only', async t => {
+    const { store, tokens, get } = await fixture(t, backend);
+    const owner = store.userForToken(tokens.owner).id;
+    for (let i = 0; i < 12; i++) store.putVersion(owner, `page-${i}.md`, `# Page ${i}\n\n[[page-${i + 1}]]`);
+    const read = () => get(null, '/api/graph?page=page-4.md&depth=2');
+    const first = await read();
+    assert.deepEqual(first.nodes.map(n => n.slug), [2, 3, 4, 5, 6].map(i => `page-${i}.md`));
+    assert.equal(first.edges.length, 4);
+    store.render('page-4.md', 1, null, ['local', 'Mozilla/5.0']);
+    const all = store.all;
+    const counts = [];
+    store.all = function (sql, ...args) {
+      if (/FROM views GROUP BY artifact_id/.test(sql)) counts.push(sql);
+      return all.call(this, sql, ...args);
+    };
+    const next = await read();
+    assert.equal(next.nodes[2].views, first.nodes[2].views + 1);
+    assert.deepEqual(next.edges, first.edges);
+    assert.deepEqual(counts, []);
+  });
+
+  test(backend + ' sharing a public catalog never hides or exposes team pages across membership changes', async t => {
+    const { store, tokens, request } = await fixture(t, backend);
+    const user = name => store.userForToken(tokens[name]);
+    const admin = user('admin');
+    store.createTeam(admin, 'docs');
+    store.setTeamMember(admin, 'docs', 'owner');
+    store.putVersion(user('owner').id, 'finance.md', '# Budget', { team: 'docs', visibility: 'team' });
+    const check = (id, visible) => {
+      const want = visible ? ['finance.md'] : [];
+      assert.deepEqual(store.explorer(id).map(n => n.slug), want);
+      assert.deepEqual(store.graph(id).nodes.map(n => n.slug), want);
+    };
+    const viewer = user('viewer').id;
+    check(viewer, false);
+    check(null, false);
+    check(admin.id, true);
+    store.setTeamMember(admin, 'docs', 'viewer');
+    check(viewer, true);
+    check(null, false);
+    assert.equal((await request('admin', 'POST', '/api/pins', { pages: ['finance.md'], pinned: true })).results[0].pinned, true);
+    check(null, false);
+    store.removeTeamMember(admin, 'docs', 'viewer');
+    check(viewer, false);
+    check(admin.id, true);
   });
 }
