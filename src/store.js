@@ -2903,8 +2903,9 @@ export class Store {
       this.memo.delete(`teams:${viewerId}`);
       this.memo.delete(`collaborators:${viewerId}`);
     }
+    const pending = viewer.pendingFor(rows, scope);
     return rows.map((r) => {
-      const item = viewer.summary(r);
+      const item = viewer.summary(r, viewer.page(r), pending);
       if (isInstruction(r.kind)) item.run_count = counts.get(r.id).get(r.latest_version) ?? 0;
       if (!q) return item;
       const text = r.search_body ?? texts?.get(r.id);
@@ -2960,7 +2961,10 @@ export class Store {
     const [where, args] = viewer.pageFilter();
     const rows = this.all(`${SELECT} WHERE a.id IN (${ids.map(() => '?').join(',')}) AND ${where}`, ...ids, ...args);
     const found = new Map(rows.map((r) => [Number(r.id), r]));
-    return ids.map((id) => found.get(id)).filter(Boolean).map((r) => ({ ...viewer.summary(r), viewed_at: at.get(Number(r.id)) }));
+    const pending = viewer.pendingFor(rows);
+    return ids.map((id) => found.get(id)).filter(Boolean).map((r) => ({
+      ...viewer.summary(r, viewer.page(r), pending), viewed_at: at.get(Number(r.id)),
+    }));
   }
 
   /**
@@ -3045,9 +3049,10 @@ export class Store {
     if (userId == null) return [];
     const viewer = this.access(userId);
     const [where, args] = viewer.pageFilter();
-    return this.all(`SELECT ${PAGE_COLS}, x.at AS x_at FROM ${table} x JOIN artifacts a ON a.id = x.artifact_id JOIN users u ON u.id = a.owner_id`
-      + ` WHERE x.user_id = ? AND ${where} ORDER BY x.at DESC, a.id DESC LIMIT ?`, userId, ...args, limit)
-      .map((r) => ({ ...viewer.summary(r), [as]: r.x_at }));
+    const rows = this.all(`SELECT ${PAGE_COLS}, x.at AS x_at FROM ${table} x JOIN artifacts a ON a.id = x.artifact_id JOIN users u ON u.id = a.owner_id`
+      + ` WHERE x.user_id = ? AND ${where} ORDER BY x.at DESC, a.id DESC LIMIT ?`, userId, ...args, limit);
+    const pending = viewer.pendingFor(rows);
+    return rows.map((r) => ({ ...viewer.summary(r, viewer.page(r), pending), [as]: r.x_at }));
   }
 
   /**

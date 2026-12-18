@@ -894,4 +894,59 @@ for (const backend of ['node', 'durable']) {
     assert.deepEqual(names(reader), ['guide', 'latest']);
     if (backend === 'durable' || store.db.backend === 'postgres') assert.equal(count, 0);
   });
+
+  test(backend + ' detail, history and pins check just the current review badges together', async t => {
+    const { store, tokens } = await fixture(t, backend);
+    const owner = store.userForToken(tokens.owner).id, reader = store.userForToken(tokens.commenter).id;
+    const views = [];
+    for (let i = 0; i < 12; i++) {
+      const slug = `proposal-${i}.md`;
+      store.putVersion(owner, slug, '# Under review', { visibility: 'private' });
+      store.setCollaborator(owner, slug, 'commenter', 'commenter');
+      store.pinFor(reader, slug, true);
+      views.push({ id: store.find(slug).id, at: 100 - i });
+    }
+    store.noteViewed(reader, views);
+    const detail = () => store.describe('proposal-0.md', reader);
+    assert.equal(detail().needs_review, true);
+    store.addComment(reader, 'proposal-0.md', 'Looks good.', 1);
+    assert.equal(detail().needs_review, false);
+    for (const read of [() => store.pagesViewed(reader, views), () => store.recentlyViewed(reader, 12), () => store.pinsOf(reader, 12)]) {
+      const { result, count } = await statements(store, read);
+      assert.equal(result.length, views.length);
+      assert.deepEqual(result.filter(row => !row.needs_review).map(row => row.slug), ['proposal-0.md']);
+      assert.ok(count < 8, `history lookup took ${count} statements`);
+    }
+  });
+
+  test(backend + ' review counts, search and tags follow the current version, role and author', async t => {
+    const { store, tokens, invite, revoke } = await fixture(t, backend);
+    const owner = store.userForToken(tokens.owner).id, editor = store.userForToken(tokens.editor).id;
+    const update = id => store.putVersion(id, 'draft.md', '---\ntags: [launch]\n---\n# Pilot evidence', { visibility: 'private' });
+    const check = pending => {
+      for (const q of ['', 'evidence']) {
+        const opts = { scope: 'review', category: 'launch', q };
+        assert.equal(store.count(editor, opts), Number(pending));
+        assert.deepEqual(store.list(editor, opts).map(r => [r.slug, r.needs_review]), pending ? [['draft.md', true]] : []);
+        assert.equal(store.list(editor, { q, scope: 'shared' }).some(r => r.needs_review), pending);
+      }
+      assert.deepEqual(store.tags(editor, [], 'review'), pending ? [{ tag: 'launch', count: 1 }] : []);
+      assert.deepEqual(store.tags(editor, [], 'review', 'html'), []);
+    };
+    update(owner);
+    await invite('editor', 'viewer');
+    check(false);
+    await invite('editor', 'editor');
+    check(true);
+    store.addComment(editor, 'draft.md', 'Checked', 1);
+    check(false);
+    update(owner);
+    check(true);
+    update(editor);
+    check(false);
+    update(owner);
+    check(true);
+    await revoke('editor');
+    check(false);
+  });
 }
