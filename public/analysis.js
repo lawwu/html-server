@@ -140,14 +140,14 @@ export function openAnalysis({ files, folder, maxBytes, onUploaded, cleanName })
       const report = document.createElement('div');
       canvas.append(report);
       let count = profile.count;
-      mountReport(report, { name: file.name, profile, run: owner.run, onBusy(busy, rows) {
+      const selectedFinding = mountReport(report, { name: file.name, profile, run: owner.run, onBusy(busy, rows) {
         if (owner !== session) return;
         if (!busy) count = rows;
         publish.disabled = busy || !count;
       } });
       publish.hidden = false;
       publish.disabled = false;
-      publish.onclick = () => openPublication(root, { run: owner.run, count, folder, maxBytes, onUploaded: () => onUploaded(dialog),
+      publish.onclick = () => openPublication(root, { run: owner.run, finding: selectedFinding(), count, folder, maxBytes, onUploaded: () => onUploaded(dialog),
         filename: cleanName(file.name.replace(DATA_FILE, '-report.html')) });
     } catch (e) {
       if (owner && owner !== session) return;

@@ -886,4 +886,19 @@ export function mountReport(root, { name, profile, mode = 'local', run, onBusy =
   });
 
   render();
+  // Export only facts available in the summary. Never pass a source row,
+  // category label, search term or filter rule to the evidence generator.
+  return function selectedFinding() {
+    const column = p.columns[selected];
+    if (tab === 'columns') {
+      return { measure: 'missing', columns: [column.name], n: p.count, result: column.missing };
+    }
+    const pair = tab === 'relationships'
+      ? p.pairs.find(v => v.x === Math.min(x, y) && v.y === Math.max(x, y))
+      : bestPair(p);
+    if (tab !== 'quality' && tab !== 'preview' && pair && Number.isFinite(pair.r)) {
+      return { measure: 'pearson', columns: [p.columns[pair.x].name, p.columns[pair.y].name].sort(), n: pair.n, result: pair.r };
+    }
+    return { measure: 'duplicates', columns: [], n: p.count, result: p.duplicates.extra };
+  };
 }
