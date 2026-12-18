@@ -6,12 +6,16 @@
 // its page again, so new results never replace the cards on show: those stay where
 // they are, take the new highlights, and are reordered (CSS order) or hidden.
 import { galleryHref, galleryParams } from './gallery-links.js';
+import { privateFrame } from './private-frame.js';
 import { openMove } from './move.js';
 import { browserSignIn } from './signin.js';
 import { bindUpload } from './upload.js';
 import './copy.js';
 import { latestRequest, singleAction } from './async-state.js';
+const auth = browserSignIn();
 const box = document.getElementById('q');
+const scope = box.form.elements.namedItem('scope')?.value;
+const prompt = document.getElementById('scope-signin');
 const results = document.getElementById('results');
 const count = document.getElementById('count');
 const toggles = [...document.querySelectorAll('.vt')];
@@ -38,22 +42,21 @@ let view = [url.get('view'), pref()].find((v) => v === 'grid' || v === 'list') |
 
 /** The URL for the current state; grid is the default, so it stays implicit. */
 function stateParams(q = box.value.trim(), over = {}) {
-  return galleryParams({ q, category, conceptType, team, view, sort, recursive, page }, over);
+  return galleryParams({ q, category, conceptType, team, scope, view, sort, recursive, page }, over);
 }
 const href = (params) => galleryHref(BASE, params);
 
 // Keep normal, middle and modified clicks identical. Navigation is the browser's job.
 const filters = document.getElementById('filters');
-for (const menu of document.querySelectorAll('details.filters')) {
-  const outside = (e) => { if (!menu.contains(e.target)) menu.open = false; };
-  document.addEventListener('click', outside);
-  document.addEventListener('focusin', outside);
-  menu.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape' || !menu.open) return;
-    menu.open = false;
-    menu.querySelector('summary').focus();
-  });
-}
+for (const event of ['click', 'focusin']) document.addEventListener(event, (e) => {
+  for (const menu of document.querySelectorAll('details.filters[open]')) if (!menu.contains(e.target)) menu.open = false;
+});
+document.addEventListener('keydown', (e) => {
+  const menu = e.target.closest('details.filters[open]');
+  if (e.key !== 'Escape' || !menu) return;
+  menu.open = false;
+  menu.querySelector('summary').focus();
+});
 const depth = document.querySelector('[data-folder-depth]');
 function syncLinks(q = box.value.trim()) {
   if (depth) {
@@ -97,6 +100,7 @@ function setView(v) {
 /** Where the cards for a query come from: just the results area of the page. */
 function fragmentUrl(q = box.value.trim()) {
   const params = new URLSearchParams({ fragment: '1' });
+  if (scope) params.set('filters', '1');
   for (const [k, v] of stateParams(q)) params.set(k, v);
   return `${BASE}?${params}`;
 }
@@ -106,6 +110,7 @@ const cache = new Map();
 let cached = 0;
 function clearCache() { cache.clear(); cached = 0; }
 function remember(key, html) {
+  if (scope || team || auth.session) return;
   // Keep lightweight version information with the bounded HTML cache. Moves
   // and republishes must still invalidate a query after its frames are evicted.
   const previews = new Map([...results.querySelectorAll('.card:not([hidden]) iframe[data-created]')].map((frame) =>
@@ -121,11 +126,50 @@ function remember(key, html) {
 }
 
 /** Lay out a results fragment over the cards on show; returns the line for above them ("812 matches · showing the first 500"). */
+// Personal results include account-specific controls, tags and file access.
+// Never keep a previous account's cards, or leave hidden previews running.
+const previews = latestRequest();
+let observer;
+function clearPersonal() {
+  previews.cancel();
+  observer?.disconnect();
+  results.replaceChildren();
+  for (const filter of document.querySelectorAll('.library-tools details.filters')) filter.remove();
+  count.textContent = '';
+}
+function showPersonal(fragment) {
+  clearPersonal();
+  const menus = fragment.querySelector('template[data-filters]');
+  if (menus) {
+    sortSel.form.before(menus.content);
+    menus.remove();
+  }
+  results.append(fragment);
+  const request = previews.start();
+  observer = new IntersectionObserver((entries, io) => {
+    if (!request.current) return;
+    for (const { isIntersecting, target } of entries) if (isIntersecting) {
+      io.unobserve(target);
+      privateFrame(target, target.dataset.privateSrc, { auth, signal: request.signal }).catch(() => {
+        if (request.current) target.title = 'Preview unavailable';
+      });
+    }
+  }, { rootMargin: '200px' });
+  for (const f of results.querySelectorAll('[data-private-src]')) observer.observe(f);
+  if (prompt) prompt.hidden = true;
+  count.hidden = false;
+  syncLinks();
+}
+
 function show(html) {
   const next = document.createElement('template');
   next.innerHTML = html;
   const cardCount = next.content.querySelectorAll('.card').length;
   const label = next.content.querySelector('[data-count]')?.dataset.count;
+  if (scope) {
+    showPersonal(next.content);
+    return label;
+  }
   let grid = results.querySelector('.cards');
   if (!grid) results.prepend(grid = Object.assign(document.createElement('div'), { className: 'cards' }));
   const key = (el) => el.dataset.slug || el.dataset.section || '';
@@ -178,6 +222,12 @@ function show(html) {
 /** Show the cards for what's typed; `fresh` after a change to the pages themselves. */
 async function search({ fresh = false, keepPage = false } = {}) {
   clearTimeout(timer);
+  if (scope && !auth.signedIn) {
+    clearPersonal();
+    if (prompt) prompt.hidden = false;
+    results.setAttribute('aria-busy', 'false');
+    return;
+  }
   const request = reading.start();
   const q = box.value.trim();
   if (!keepPage) page = '';
@@ -189,15 +239,21 @@ async function search({ fresh = false, keepPage = false } = {}) {
   try {
     let html = cache.get(key)?.html;
     if (html == null) {
-      const r = await fetch(key, { signal: request.signal });
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const r = await (scope ? auth.request : fetch)(key, { signal: request.signal });
+      if (!r.ok || r.redirected) throw Object.assign(new Error(), { status: r.status });
       html = await r.text();
       if (!request.current) return;
     }
     count.textContent = show(html);
     if (!cache.has(key)) remember(key, html);
-  } catch {
-    if (request.current) count.textContent = 'Search failed. Showing previous results. Press Enter to retry.';
+  } catch (e) {
+    if (!request.current) return;
+    if (scope) {
+      clearPersonal();
+      count.hidden = false;
+      count.textContent = e.status === 401 ? 'Sign in again to view these pages.' : 'Could not load these pages. Press Enter to retry.';
+      if (prompt) prompt.hidden = e.status !== 401;
+    } else count.textContent = 'Search failed. Showing previous results. Press Enter to retry.';
   } finally {
     if (request.current) results.setAttribute('aria-busy', 'false');
     request.finish();
@@ -250,7 +306,6 @@ if (selectBtn && bulk) {
   const tagBox = document.getElementById('bulk-tag');
   const signIn = document.getElementById('bulk-signin');
   const tokenInput = signIn.querySelector('input');
-  const auth = browserSignIn();
   const roleRead = latestRequest();
   const pinButtons = bulk.querySelectorAll('[data-act="pin"], [data-act="unpin"]');
   const showPinButtons = (show) => { for (const button of pinButtons) button.hidden = !show; };
@@ -262,6 +317,11 @@ if (selectBtn && bulk) {
 
   const say = (text, isError = false) => { msg.textContent = text; msg.classList.toggle('err', isError); };
   const sync = () => {
+    if (scope) {
+      for (const card of results.querySelectorAll('.card:not([data-role="editor"])')) picked.delete(card.dataset.slug);
+      selectBtn.hidden = bulk.hidden && !results.querySelector('.pick');
+      bulk.querySelector('[data-act="move"]').hidden = true;
+    }
     document.getElementById('bulk-count').textContent = `${picked.size} selected`;
     for (const card of results.querySelectorAll('.card[data-slug]')) {
       const on = picked.has(card.dataset.slug);
@@ -295,7 +355,7 @@ if (selectBtn && bulk) {
     roleRead.cancel();
     showPinButtons(false);
     signIn.hidden = auth.signedIn;
-    if (bulk.hidden || !auth.signedIn) return;
+    if (scope || bulk.hidden || !auth.signedIn) return;
     const request = roleRead.start();
     try {
       const r = await auth.request('/api/me', { signal: request.signal });
@@ -306,7 +366,8 @@ if (selectBtn && bulk) {
     } catch { /* other actions still work if the role check fails */ }
     finally { request.finish(); }
   }
-  auth.subscribe(refreshActions);
+  auth.subscribe(() => scope ? setSelecting(false) : refreshActions());
+  if (scope) sync();
 
   async function call(method, path, body) {
     const r = await auth.request(path, {
@@ -369,6 +430,24 @@ if (selectBtn && bulk) {
       } finally { await search({ fresh: true, keepPage: true }); } // include partial successes before a 401
     });
   });
+}
+
+if (scope) {
+  function refresh() {
+    reading.cancel();
+    clearPersonal();
+    search({ fresh: true, keepPage: true });
+  }
+  prompt?.querySelector('button').addEventListener('click', (event) => {
+    event.stopPropagation();
+    if (auth.token) auth.save(''); // the server rejected this token
+    const menu = document.querySelector('[data-user-menu]');
+    if (menu.querySelector('.user-menu-panel').hidden) menu.querySelector('.user-menu-btn').click();
+    menu.querySelector('[data-token-form] input').focus();
+  });
+  auth.subscribe(refresh);
+  addEventListener('pageshow', (event) => { if (event.persisted) refresh(); });
+  if (auth.token) refresh();
 }
 
 // --- upload: the Upload button, or files dropped anywhere on the page -----------------

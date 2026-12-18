@@ -6,9 +6,11 @@ from the route table. A summary, with `A=http://127.0.0.1:8765` and
 
 ## Access and page names
 
-**Everything is public by default.** Anyone can browse, open pages, list and search without
-a token. Writes need a token, and only the owner can change or delete a page (unless
-[open editing](versions.md#open-editing) is on).
+Public pages are readable by everyone allowed into the server. Authenticated reads
+also include your own pages, [team pages](teams.md) you may read and private pages
+[shared with you by name](collaborators.md). See the [permission matrix](collaborators.md#permission-matrix)
+for writes. Use `?scope=shared` or `?scope=review` on lists and search to narrow results
+before counts and pagination.
 
 **The URL is the file name.** `curl -T trip-plan.html $A/api/artifacts/` serves the page at
 `$A/pages/trip-plan.html`; `$A/pages/trip-plan` works too, and so does the short alias
@@ -49,7 +51,11 @@ that says `did you mean 'trip-plan.html'?`, and uploading a new `trip-plan` whil
 | Compare visually in the browser | `/review/dashboard.html?of=visual&from=1&to=3&mode=slider&viewport=mobile` |
 | Make an old version current | `curl -X POST -H "$H" $A/api/artifacts/trip-plan.html/versions/2/restore` |
 | Make private or public | `curl -X POST -H "$H" "$A/api/artifacts/trip-plan.html/visibility?to=private"` |
-| Share a private page | send the owner-only `share_url` (`/v/<random id>`); `?v=n` works there too |
+| List named collaborators | `GET /api/artifacts/trip-plan.html/collaborators` |
+| Invite or change a role | `PUT /api/artifacts/trip-plan.html/collaborators` with `{"name":"bob","role":"commenter"}` |
+| Remove one account | `DELETE /api/artifacts/trip-plan.html/collaborators?name=bob` |
+| Mark the current version reviewed | `POST /api/artifacts/trip-plan.html/reviewed` with `{"version":2}` |
+| Share by link | send the owner-only `share_url` (`/v/<random id>`); `?v=n` works there too |
 | Revoke a share link | `curl -X POST -H "$H" $A/api/artifacts/trip-plan.html/share` returns a replacement; the old link stops working |
 | Tag | `POST /api/tags` with `{"pages": [...], "add": [...], "remove": [...]}` |
 | Feature or unfeature (admin) | `POST /api/artifacts/<name>/pin` to pin a page · `DELETE /api/artifacts/<name>/pin` to unpin it |
@@ -80,7 +86,8 @@ List the current files and compare changes before editing again. Pass the manife
 optional `base_check` with `base_version` to detect a replaced page or changes to sharing.
 See [conflict recovery](mcp-maintenance.md#feedback-and-recovery).
 
-Share capabilities appear only in responses authenticated as the page's owner. Making a
+Only the owner receives a private page's `share_url`. A team page also gives
+its link to the team's members and admins. Managing invitations leaves links intact. Making a
 public page private revokes its previous share link, including access to old versions;
 fetch the new owner metadata to share it again. Owners can also rotate a private page's
 link with `POST /api/artifacts/<name>/share`. After upgrading from an older version, rotate

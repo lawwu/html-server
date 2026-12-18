@@ -5,6 +5,11 @@ separately published pages from [sync](sync.md) has a different history for each
 page. For setup see [Publishing](publishing.md). The server and the MCP command
 both need the bundle tools.
 
+On a private page, the owner and [named editors](collaborators.md) can preview
+and publish changes. Viewers and commenters may inspect files and feedback.
+Include `base_check` so that a removed and reissued invitation requires a
+fresh manifest, even when the page version has stayed the same.
+
 Use a regular account with edit access for direct publication. A restricted
 [maintenance key](living-artifacts.md) can only discover due pages, read plans
 and submit proposals for owner review. Like any direct upload, publishing a

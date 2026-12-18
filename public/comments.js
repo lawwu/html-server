@@ -66,7 +66,7 @@ export function commentForms(auth, api, act, { frame = () => null } = {}) {
   addEventListener('message', (e) => {
     const f = frame(), d = e.data;
     if (!f || e.source !== f.contentWindow || typeof d?.htmlServer !== 'string') return;
-    if (d.htmlServer === 'selection' && quoting) {
+    if (d.htmlServer === 'selection' && quoting && !form.hidden) {
       const q = text(d.quote, 1000);
       if (q.trim()) quote({ quote: q, prefix: text(d.prefix, 64), suffix: text(d.suffix, 64) });
     } else if (d.htmlServer === 'quotes-ready') toFrame({ htmlServer: 'quotes', list: marked });
@@ -110,6 +110,7 @@ export function commentForms(auth, api, act, { frame = () => null } = {}) {
     }
   }
   function context(page, version) {
+    if (auth.signedIn && !page?.can_comment) page = null;
     const prefix = page && 'comment:' + (page.draft_key || 'guest') + ':' + version + ':';
     if (scope?.prefix === prefix) return;
     // A replacement frame may announce itself before the new comments arrive.

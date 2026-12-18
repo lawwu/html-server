@@ -1,6 +1,7 @@
 // Trusted controls around two independent, opaque live previews. Keep the frames
 // mounted through layout, viewport and reveal changes so a prototype stays interactive.
 import { latestRequest } from './async-state.js';
+import { privateFrame } from './private-frame.js';
 import './copy.js';
 
 const presets = { desktop: [1440, 900], tablet: [768, 1024], mobile: [390, 844] };
@@ -168,16 +169,8 @@ export function visualComparison(root, { auth, onPair, onDiff, onReload }) {
     // only the server's rendered preview, with its version-specific base URL.
     if (page.visibility !== 'public') {
       try {
-        const address = new URL(url, location.origin);
-        if (address.origin !== location.origin) throw new Error();
-        address.searchParams.set('srcdoc', '1');
-        const r = await auth.request(address.href, { signal: request.signal, cache: 'no-store', redirect: 'error' });
-        // srcdoc does not carry the response's CSP. Require a preview and
-        // keep the matching sandbox on the frame, including under SSO.
-        if (!r.ok || r.headers.get('Content-Security-Policy') !== 'sandbox allow-scripts') throw new Error();
-        const html = await r.text();
+        await privateFrame(frame, url, { auth, signal: request.signal });
         if (!request.current) return;
-        frame.srcdoc = html;
       } catch {
         if (request.current) pane.textContent = `Couldn’t load v${n}. Check your access and reload.`;
         return;

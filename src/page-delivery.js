@@ -11,7 +11,7 @@ import { ASSET_RE, pageHref, parseFrontmatter, publishedRoot, renderMarkdown, sa
 import { bundleInfo, concept, frontmatter } from './okf.js';
 import { encodePath, isPagePath, pageUrl, parentPath } from './paths.js';
 import { isNote, isNotebook, parseNotebook, renderNotebook } from './notebook.js';
-import { asksViewer, keepsData, keepsRoom, pageMeta, summary } from './store.js';
+import { asksViewer, keepsData, keepsRoom, pageMeta } from './store.js';
 import { ApiError, decodeEntities, escapeHtml, extractText, metaContent } from './text.js';
 
 export class PageDelivery {
@@ -51,8 +51,21 @@ export class PageDelivery {
     if (this.#wantsBar() && a.state === ACTIVE && !isNote(a.slug)) return this.#bar(a);
     const r = this.#store.render(slug, this.#int('v'), this.#viewer(), this.#preview() ? null : this.#visit);
     const path = encodePath(r.slug);
-    const body = this.#decorate(r, { current: `/pages/${path}`, history: `/history/${path}` }, slug);
-    return this.#opened(this.#artifact(this.#richLink(body, a, r.n, r.body)), a);
+    // The trusted shell learns which bridge to attach from the authorized
+    // response, never from a message or markup supplied by a frame.
+    const srcdoc = this.#query.has('srcdoc') && !isNote(a.slug);
+    const bridge = srcdoc && this.#query.get('embed') === '1' && !this.#preview() ? live(r.body) : null;
+    let body = this.#decorate(r, { current: `/pages/${path}`, history: `/history/${path}` }, slug, bridge);
+    if (srcdoc) {
+      // An about:srcdoc frame loses location.search. Keep gallery thumbnails
+      // distinct from full renders and interactive comparisons for page types.
+      const html = body.toString('utf8');
+      const thumbnail = this.#preview() && !this.#query.has('compare');
+      body = Buffer.from(afterBundleBase(thumbnail ? inHead(html, '<meta name="html-server-thumbnail">') : html));
+    }
+    const result = this.#artifact(this.#richLink(body, a, r.n, r.body));
+    if (bridge?.data) result.bridge = bridge.room ? 'room' : 'data';
+    return this.#opened(result, a);
   }
 
   shared(share) {
@@ -61,7 +74,7 @@ export class PageDelivery {
     try { viewer = this.#viewer(); } catch { /* invalid credentials don't invalidate a share */ }
     const r = this.#store.renderShare(share, this.#int('v'), this.#preview() ? null : this.#visit, viewer, { password: this.#password });
     // Opened by a limited link: the page's files are asked for by that link, never by the page's own.
-    if (r.via) this.#via = { page: r.page.id, key: r.via };
+    this.#via = { page: r.page.id, key: r.via ?? r.page.share_id };
     // A share link may be private, whose history requires signing in.
     return this.#opened(this.#artifact(this.#decorate(r, { current: `/v/${encodeURIComponent(share)}` })), r.page);
   }
@@ -118,8 +131,18 @@ export class PageDelivery {
     return isNote(slug) ? this.#note(page, source, page.latest_version, { chrome: false }).toString('utf8') : source.toString('utf8');
   }
 
-  /** What a page's file links carry (?from=) so they load without a sign-in: its share id, or the limited link it was opened by. */
-  #from(page) { return this.#via?.page === page.id ? this.#via.key : page.share_id; }
+  // A sandbox has no account credentials. Give it file URLs scoped to
+  // the invitation that opened the page. Existing links keep their own keys.
+  #renderAccess(page, viewer) {
+    const via = this.#via?.page === page.id ? this.#via.key : null;
+    if (page.visibility !== 'private') return {
+      assetKey: this.#sso || page.visibility === 'team' ? via ?? page.share_id : null, move: true, edit: true,
+    };
+    if (via) return { assetKey: via, move: false, edit: false };
+    const { read, grantId, move, edit } = this.#store.access(page, viewer);
+    if (!read) throw new ApiError(404, 'no such artifact');
+    return { grantId, move, edit, fileOnly: true, assetKey: this.#store.assetKey(page, grantId, this.#sso) };
+  }
 
   // Resolve only when needed: a standalone example needs no viewer, and malformed
   // page paths fail before authentication. HTTP remains responsible for credentials.
@@ -176,8 +199,10 @@ export class PageDelivery {
     const root = publishedRoot(basePath, page.path);
     const meta = pageMeta(page.slug, text, { path: basePath, root });
     const nb = isNotebook(page.slug) ? parseNotebook(text) : null;
-    const opts = { ...this.#resolvers(viewer, { page }), title: meta.title, path: basePath, root };
-    const html = nb ? renderNotebook(nb, opts) : renderMarkdown(text, opts);
+    const access = this.#renderAccess(page, this.#via ? null : this.#viewer());
+    const { assetKey, move, edit } = access;
+    const opts = { ...this.#resolvers(viewer, { page, assetKey }), title: meta.title, path: basePath, root };
+    const html = noteContent(text, nb, opts, access);
     const chrome = wanted && !this.#preview() && this.#query.get('embed') !== 'external';
     const backlinks = chrome ? this.#store.backlinks(page, viewer) : [];
     const okf = nb ? null : this.#concept(page, text, { path: basePath, root, resolve: opts.resolve });
@@ -191,7 +216,7 @@ export class PageDelivery {
       updated: n === page.latest_version ? page.updated_at : null,
       html, backlinks, previews: chrome ? this.#previews(linked, viewer) : {}, source: text,
       copyLabel: nb ? 'Copy notebook' : 'Copy markdown',
-      editable: !nb && !page.source && n === page.latest_version, // a notebook is edited in Jupyter, a synced note in its folder
+      showMove: move, editable: edit && !nb && !page.source && n === page.latest_version, // a notebook is edited in Jupyter, a synced note in its folder
       extra: nb ? [nb.kernel, `${nb.cells.filter((c) => c.type === 'code').length} code cells`].filter(Boolean).join(' · ') : '',
       theme: this.#theme,
       sidebar: this.#sidebar,
@@ -244,9 +269,9 @@ export class PageDelivery {
    * an image or PDF that the note may show them: the note owner's own, or one that's readable
    * anyway (Store.canReadAsset). Images go in as data: URIs (a sandboxed note may not load
    * files) unless big, or `inline` is off (hover previews, which link to them instead). A
-   * private note's links to files carry its share id, which is what lets them load.
+   * private note's links carry only the file credentials for this render.
    */
-  #resolvers(viewer, { inline = true, page } = {}) {
+  #resolvers(viewer, { inline = true, page, assetKey } = {}) {
     return {
       resolve: (name) => {
         const a = this.#store.linkTarget(name, viewer);
@@ -256,7 +281,7 @@ export class PageDelivery {
         const a = this.#store.asset(name);
         if (!a || !this.#store.canReadAsset(a, null, { via: page?.share_id })) return null;
         // With SSO a note's own requests carry no sign-in (it's sandboxed), so its files go by the page's link too.
-        const url = `/assets/${encodeURIComponent(a.name)}${page && (page.visibility !== 'public' || this.#sso) ? `?from=${encodeURIComponent(this.#from(page))}` : ''}`;
+        const url = `/assets/${encodeURIComponent(a.name)}${assetKey ? `?from=${encodeURIComponent(assetKey)}` : ''}`;
         const small = inline && a.mime.startsWith('image/') && a.size <= MAX_INLINE_BYTES;
         return { mime: a.mime, url, src: small ? `data:${a.mime};base64,${Buffer.from(a.data).toString('base64')}` : url };
       },
@@ -272,13 +297,14 @@ export class PageDelivery {
     const out = this.#store.previews(slugs, viewer);
     for (const slug of Object.keys(out).filter(isNote).slice(0, PREVIEW_NOTES)) {
       // Each note's preview is rendered once per change to the site, not on every page that links to it.
-      const html = this.#store.cached(`preview:${viewer ?? ''}:${slug}`, () => {
+      const html = this.#store.cached(`preview:${this.#sso}:${viewer ?? ''}:${slug}`, () => {
         try {
           const a = this.#store.readable(slug, viewer);
           const text = this.#store.version(a, a.latest_version).toString('utf8');
           const path = this.#store.versionBase(a);
-          const opts = { ...this.#resolvers(viewer, { inline: false, page: a }), title: out[slug].title, path, root: publishedRoot(path, a.path) };
-          const full = isNotebook(slug) ? renderNotebook(parseNotebook(text), opts) : renderMarkdown(text, opts);
+          const access = this.#renderAccess(a, viewer);
+          const opts = { ...this.#resolvers(viewer, { inline: false, page: a, assetKey: access.assetKey }), title: out[slug].title, path, root: publishedRoot(path, a.path) };
+          const full = noteContent(text, isNotebook(slug) ? parseNotebook(text) : null, opts, access);
           return full.length > PREVIEW_HTML_CHARS ? full.slice(0, full.lastIndexOf('>', PREVIEW_HTML_CHARS) + 1) : full;
         } catch { return null; } // text preview only
       });
@@ -348,7 +374,7 @@ export class PageDelivery {
    * What we add to a page at display time: the contents sidebar, and on an old version a
    * badge. `at`: the path the page was asked for (/pages/<at> or /<at>); none for a share link.
    */
-  #decorate({ body, n, latest, page }, links, at = null) {
+  #decorate({ body, n, latest, page }, links, at = null, bridge = null) {
     const note = page && isNote(page.slug);
     const comparing = at != null && this.#preview() && this.#query.get('compare') === '1';
     let based = false;
@@ -357,29 +383,28 @@ export class PageDelivery {
       // Relative links go where they went when this version was written. Shown from
       // another folder (moved since, or a share link), the page gets a <base> there.
       const written = this.#store.versionBase(page, n);
-      const bundle = this.#store.bundleBase(page, n, this.#sso);
+      const access = this.#renderAccess(page, at == null ? null : this.#viewer());
+      const bundle = this.#store.bundleBase(page, n, this.#sso, access.grantId);
       if (bundle) {
         body = withBundleBase(body, bundle);
         based = true;
-      } else if (at == null || comparing || parentPath(at).toLowerCase() !== parentPath(written).toLowerCase()) {
-        // A restricted comparison can be shown as srcdoc, outside the original folder.
+      } else if (at == null || comparing || this.#query.has('srcdoc') || parentPath(at).toLowerCase() !== parentPath(written).toLowerCase()) {
+        // A restricted page may be shown as srcdoc outside its original folder.
         const doc = withBase(body, `/pages/${encodePath(written)}${comparing || n < latest ? `?v=${n}` : ''}`);
         if (doc) { body = doc; based = true; }
       }
-      // A private page or a team's own, too: it's opened by its share link, in a tab that sends no token.
-      if (this.#sso || page.visibility !== 'public') body = withAssetLinks(body, this.#from(page));
+      if (access.assetKey) body = Buffer.from(withAssetLinks(body.toString('utf8'), access));
     }
     // A page that keeps data gets the script it asks through, wherever it's shown (its own
     // scripts count on it). Only under the page bar or in the site's frame is there anyone
     // to ask: the trusted page around it (data-bridge.js).
     if (page && !note) {
-      const { data, room, viewerOnly } = live(body);
+      const { data, room, viewerOnly } = bridge ?? live(body);
       if (data || room) body = withPageData(body, !this.#preview() && ['1', 'bar'].includes(this.#query.get('embed')), room, viewerOnly);
     }
     if (comparing) {
       if (based) body = withInPageLinks(body);
-      const html = injectScript(body.toString('utf8'), 'data-html-server-compare', COMPARE_SCROLL_SCRIPT);
-      return Buffer.from(this.#query.has('srcdoc') ? afterBundleBase(html) : html);
+      return Buffer.from(injectScript(body.toString('utf8'), 'data-html-server-compare', COMPARE_SCROLL_SCRIPT));
     }
     if (this.#preview()) return body;
     if (this.#query.get('embed') === 'external') return based ? withInPageLinks(body) : body;
@@ -493,22 +518,24 @@ function withBase(doc, href) {
   return /<base\b/i.test(html) ? null : Buffer.from(inHead(html, `<base href="${href}">`));
 }
 
-/**
- * With single sign-on, or on a page that isn't public, a page's own requests carry no sign-in
- * (it's sandboxed, so the browser sends no cookie with them, and never a token): its links to this server's files (/assets/NAME) go by the page's
- * share link (?from=), as a note's do, which is what lets them load. Only addresses on this
- * server, so a share id never goes to another site; one that has a query of its own is left.
- */
-function withAssetLinks(doc, shareId) {
-  const html = doc.toString('utf8');
-  const from = `from=${encodeURIComponent(shareId)}`;
-  let changed = false;
-  const out = html.replace(/(?<=["'(\s=,])\/assets\/[^"'\s?#)<>,]+/g, (m, at, all) => {
-    if (all[at + m.length] === '?' || !ASSET_RE.test(safeDecode(m))) return m;
-    changed = true;
-    return `${m}?${from}`;
+// Raw HTML and Markdown links can bypass the wikilink/image resolver. Only
+// rewrite rendered attributes, leaving source, examples and site chrome alone.
+function noteContent(text, nb, opts, access) {
+  const html = nb ? renderNotebook(nb, opts) : renderMarkdown(text, opts);
+  return access.fileOnly ? withAssetLinks(html, access, true) : html;
+}
+
+// Append a key to an authored query only when the key grants file access alone.
+// Keep public, team and link renders unchanged, including existing ?from=.
+function withAssetLinks(html, { assetKey, fileOnly }, attributesOnly = false) {
+  const from = `from=${encodeURIComponent(assetKey)}`;
+  const pattern = attributesOnly ? /(?<=\b(?:src|href)\s*=\s*["']?)\/assets\/[^"'\s?#)<>,]+(\?)?/gi
+    : /(?<=["'(\s=,])\/assets\/[^"'\s?#)<>,]+(\?)?/g;
+  return html.replace(pattern, (match, query, at, all) => {
+    const path = query ? match.slice(0, -1) : match;
+    if (!ASSET_RE.test(safeDecode(path)) || (query && (!fileOnly || all.startsWith('from=', at + match.length)))) return match;
+    return `${path}?${from}${query ? '&' : ''}`;
   });
-  return changed ? Buffer.from(out) : doc;
 }
 
 /**

@@ -6,8 +6,8 @@ hover previews, backlinks and a graph inspired by [Quartz](https://quartz.jzhao.
 
 Push a file and it becomes a page, and every push is a new version you can view, diff and
 restore. Publish from the command line, from Claude and other AI apps over MCP, or with
-curl, or sync a whole notes repo on every git commit. Everything is public unless you mark
-it private, and a page's URL is its file name.
+curl, or sync a whole notes repo on every git commit. Pages can be public, team-only or
+private. Invite individual readers, commenters and editors to a private page.
 
 It runs on Node.js 24 or newer, on Node's built-in SQLite, with three runtime dependencies
 (`marked` for Markdown, `yaml` for sync exclusions and `openid-client` for single sign-on);
@@ -61,6 +61,7 @@ contents list for each.
 
 **People and access**
 
+- [Named collaborators](guide/collaborators.md) covers invitations, Shared with me, Needs my review and the [permission matrix](guide/collaborators.md#permission-matrix).
 - [Users and admins](guide/users.md): tokens, roles, and handing out tokens from a GitHub workflow.
 - [Teams](guide/teams.md): groups of users who edit a page together, pages only a team reads, and team folders.
 - [Single sign-on](guide/sso.md): sign in through your identity provider (OIDC), with Microsoft Entra walked through.

@@ -73,9 +73,14 @@ Use a running server:
                                         list a page's limited links, or end one
   assets ls | assets put FILE [--name NAME] | assets rm NAME
                                         manage uploaded images and PDFs (rm deletes permanently)
+  collaborators ls NAME | collaborators set NAME USER viewer|commenter|editor | collaborators rm NAME USER
+                                        list, invite, change or remove a private page collaborator (owner only)
+  reviewed NAME N                       mark the latest version N reviewed for yourself
   comments open [NAME] | comments ls NAME | comments resolve ID | comments reopen ID
+           | comments add NAME TEXT [--at N] [--quote TEXT | --reply-to ID]
                                         open: the comments waiting on your pages (or on NAME), with replies;
-                                        ls: all of a page's; resolve, reopen: author or page owner
+                                        ls: all comments on a page. Add a comment or reply with add.
+                                        resolve, reopen: author with comment access or page owner
   history NAME                          every version, with date, author and note
   visibility NAME public|team|private [--team NAME]
                                         change who reads a page without uploading a version (owner only); team: only
@@ -113,16 +118,17 @@ Use a running server:
                                         a knowledge bundle (OKF: its index.md declares okf_version, or --okf) is read as one
   mv FROM TO                            move or rename; old links and history survive
   cp FROM TO                            copy a page you can read into a new private page of your own
-  ls [--folder FOLDER] [--team NAME] [--sort updated|created|views|title]
-                                        your pages, your teams' and everyone's public ones, featured first
-  search WORDS... [--folder FOLDER] [--tag T] [--concept-type TYPE] [--owner USER] [--team NAME] [--sort S] [--any]
+  ls [--scope shared|review] [--folder FOLDER] [--team NAME] [--sort updated|created|views|title]
+                                        pages you can read, featured first. Use --scope shared for Shared with me
+                                        or --scope review for Needs my review
+  search WORDS... [--scope shared|review] [--folder FOLDER] [--tag T] [--concept-type TYPE] [--owner USER] [--team NAME] [--sort S] [--any]
          [--limit N] [--offset N] [--excerpts N] [--json]
                                         search titles, file names and text; best matches first
                                         (--sort: updated, created, views or title instead).
                                         'trip "packing list" -draft': quoted words match together, and
                                         -word leaves pages out; --any: pages with any of the words;
                                         --excerpts N: up to N longer passages from each page
-  find WORDS...                         list pages that match every search term
+  find WORDS... [--scope shared|review]  list pages that match every search term
   open NAME | review NAME               open the page, or its review page, in a browser
   diff NAME [FROM TO] [--source]        what changed (default: previous vs latest)
   diff NAME [FROM TO] --files           list changed files and a visual comparison link
@@ -137,7 +143,7 @@ Use a running server:
   claim-link NAME                       (admin or claims-only) a one-time link that shows NAME a new token in their browser;
                                         makes the user if needed. For CI: the guide, "Tokens from a GitHub workflow"
   --json                                structured output for get, types, content, data, trash, share, assets, comments,
-                                        ls, find, search, history, tags, diff, views and whoami
+                                        collaborators, reviewed, ls, find, search, history, tags, diff, views and whoami
   --version                             print the version
 
 Data lives in ${homeDir} (HTML_SERVER_HOME moves it), or in PostgreSQL when

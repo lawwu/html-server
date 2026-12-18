@@ -10,13 +10,20 @@
   `src/sync-remote.js`; the CLI handles arguments, output and Git hook installation.
   `src/page-delivery.js` owns display modes, version rendering, surrounding content and
   asset resolution. It returns a trusted site page, sandboxed document or redirect;
-  the HTTP layer applies the matching response headers. Store still owns authorization,
-  version creation and atomic moves. Shared domain terms are in [GLOSSARY.md](../GLOSSARY.md).
+  the HTTP layer applies the matching response headers. Store owns version creation and
+  atomic moves. Shared domain terms are in [GLOSSARY.md](../GLOSSARY.md).
 - **Lifecycle state machine.** A page is `active`, `trashed` or `purged`. Creating versions and changing lifecycle state
   go through `transition(state, event)`, a lookup in one table, and any pair missing from
   it returns a 409 naming the allowed events, so a trashed page can't take new versions and
-  an active one can't be purged by accident. Visibility (public or private) is a separate
-  column, not a state.
+  an active one can't be purged by accident. Visibility (public, team or private) is a separate column.
+- **Page authorization** lives in `src/permissions.js`. It evaluates a page for one
+  account and supplies SQL predicates for discovery before aggregation, ranking or
+  pagination. Private [collaborator roles](collaborators.md) are keyed by page and user
+  ID. Role changes invalidate cached decisions and immediately recheck open rooms.
+  The latest version, author, review marker and current comments determine pending
+  reviews. A file URL from a named render is bound to a random grant ID and the page.
+  Removal invalidates the file URL even if the same user is invited again. Ordinary
+  and limited links authorize renders independently.
 - **Versions are immutable** and keep a sha256, size, author and optional note. Nothing is
   overwritten except by purge.
 - **Pages run sandboxed** (see [The sandbox](#the-sandbox)): every page, note and

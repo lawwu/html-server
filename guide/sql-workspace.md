@@ -68,6 +68,10 @@ saved queries and chart settings. Opening `/pages/reports/shop.html?v=1` brings
 back the original. Deleting a column from a later version leaves older copies
 intact. The [page type](page-types.md) also works over HTTP and MCP.
 
+On a private workspace, [named collaborators](collaborators.md) can run queries
+locally and read every included dataset, including those in older versions.
+Only the owner and invited editors can publish another version.
+
 ### Write the content by hand
 
 This example runs a join on open. `files` belongs **inside** the type's content,

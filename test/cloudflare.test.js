@@ -4,35 +4,11 @@
 // BEGIN refused, transactionSync for transactions. The real thing is exercised with
 // `npx wrangler dev` (guide/cloudflare.md).
 import assert from 'node:assert/strict';
-import { DatabaseSync } from 'node:sqlite';
+import { fakeStorage } from './durable-storage.js';
 import test from 'node:test';
 import { readBody } from '../cloudflare/body.js';
 import { openWorkerStore } from '../cloudflare/sqlite.js';
 import { secretNames } from '../src/deploy.js';
-
-function fakeStorage() {
-  const db = new DatabaseSync(':memory:');
-  db.exec('PRAGMA foreign_keys = ON');
-  const toAB = (v) => (v instanceof Uint8Array ? v.buffer.slice(v.byteOffset, v.byteOffset + v.byteLength) : v);
-  const sql = {
-    exec(query, ...args) {
-      if (/^\s*(BEGIN|COMMIT|ROLLBACK|SAVEPOINT)\b/i.test(query)) throw new Error('use transactionSync');
-      if (!args.length && query.includes(';')) { db.exec(query); return { toArray: () => [], one: () => undefined, rowsWritten: 0 }; }
-      const st = db.prepare(query);
-      let rows = [], written = 0;
-      if (st.columns().length) rows = st.all(...args).map((r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, toAB(v)])));
-      else written = Number(st.run(...args).changes);
-      return { toArray: () => rows, one: () => rows[0], rowsWritten: written };
-    },
-  };
-  return {
-    sql,
-    transactionSync(fn) {
-      db.exec('BEGIN');
-      try { const out = fn(); db.exec('COMMIT'); return out; } catch (e) { db.exec('ROLLBACK'); throw e; }
-    },
-  };
-}
 
 test('the store runs on a Durable Object-shaped database', () => {
   const store = openWorkerStore(fakeStorage(), { ADMIN_NAME: 'ann', ADMIN_TOKEN: 'ak_given' });
