@@ -767,7 +767,9 @@ export const sqliteSearch = {
       return term;
     });
   },
-  pageTerms(s, id) {
+  retag(s, names) { s.updateById('artifacts_fts', 'rowid', 'name', names); },
+  pageTerms(s, id) { return this.batchTerms(s, [id], true); },
+  batchTerms(s, ids, single = false) {
     // fts5vocab has no index by document. Tokenize just this row with the
     // identical native tokenizer (JS accent folding differs from unicode61).
     // Only membership matters, so omit positions and column sizes. Durable
@@ -776,11 +778,17 @@ export const sqliteSearch = {
     const schema = s.db.transaction ? '' : 'temp.';
     s.db.exec(`CREATE VIRTUAL TABLE IF NOT EXISTS ${schema}search_page USING fts5(title, name, body, content='', detail=none, columnsize=0);`
       + ` CREATE VIRTUAL TABLE IF NOT EXISTS ${schema}search_words USING fts5vocab(search_page, 'row');`);
-    s.run('INSERT INTO search_page(rowid, title, name, body) SELECT 1, title, name, body FROM artifacts_fts WHERE rowid = ?', id);
-    const terms = s.db.transaction ? s.all('SELECT term FROM search_words').map((r) => r.term)
-      : s.one('SELECT group_concat(term, char(10)) AS words FROM search_words').words?.split('\n');
+    s.run(`INSERT INTO search_page(rowid, title, name, body) SELECT rowid, title, name, body
+      FROM artifacts_fts WHERE rowid IN (${ids.map(() => '?').join(',')})`, ...ids);
+    let terms;
+    if (single) {
+      terms = new Set(s.db.transaction ? s.all('SELECT term FROM search_words').map((r) => r.term)
+        : s.one('SELECT group_concat(term, char(10)) AS words FROM search_words').words?.split('\n'));
+    } else {
+      terms = new Map(s.all('SELECT term, doc FROM search_words').map(r => [r.term, r.doc]));
+    }
     s.run("INSERT INTO search_page(search_page) VALUES ('delete-all')");
-    return new Set(terms);
+    return terms;
   },
   has: (s, term) => !!s.one('SELECT 1 FROM artifacts_vocab WHERE term = ? LIMIT 1', term),
   /**
@@ -3315,7 +3323,17 @@ export class Store {
 
   // Shared by publishing, bulk tags and category assignment. A single newly added
   // category replaces an old one. An explicit choice takes precedence over source tags.
-  #writeTags(a, listed, { add = [], remove = [], choice, source, stored = a.category }) {
+  #writeTags(a, listed, options) {
+    const { tags, category } = this.#nextTags(a, listed, options);
+    const current = a.tags_csv ? a.tags_csv.split(',') : [];
+    for (const t of current) if (!tags.includes(t)) this.run('DELETE FROM tags WHERE artifact_id = ? AND tag = ?', a.id, t);
+    for (const t of tags) if (!current.includes(t)) this.run('INSERT OR IGNORE INTO tags (artifact_id, tag) VALUES (?, ?)', a.id, t);
+    const stored = options.stored === undefined ? a.category : options.stored;
+    if (stored !== category) this.run('UPDATE artifacts SET category = ? WHERE id = ?', category ?? '', a.id);
+    return { category, tags };
+  }
+
+  #nextTags(a, listed, { add = [], remove = [], choice, source }) {
     const current = a.tags_csv ? a.tags_csv.split(',') : [];
     let tags = [...new Set([...current.filter((t) => !remove.includes(t)), ...add])];
     let category = source ?? (remove.includes(a.category) ? '' : a.category);
@@ -3333,9 +3351,6 @@ export class Store {
     if ((source === undefined || choice !== undefined) && tags.length > MAX_TAGS_PER_PAGE) {
       throw new ApiError(400, `at most ${MAX_TAGS_PER_PAGE} tags per page`);
     }
-    for (const t of current) if (!tags.includes(t)) this.run('DELETE FROM tags WHERE artifact_id = ? AND tag = ?', a.id, t);
-    for (const t of tags) if (!current.includes(t)) this.run('INSERT OR IGNORE INTO tags (artifact_id, tag) VALUES (?, ?)', a.id, t);
-    if (stored !== category) this.run('UPDATE artifacts SET category = ? WHERE id = ?', category ?? '', a.id);
     return { category, tags: tags.sort() };
   }
 
@@ -3438,19 +3453,67 @@ export class Store {
     if (!slugs.length || (!add.length && !remove.length)) throw new ApiError(400, 'give pages and tags to add or remove');
     const listed = this.siteCategories().map((c) => c.name);
     this.#oneCategory(add, listed);
-    const out = this.tx(() => slugs.map((slug) => {
-      try {
-        const a = this.editable(slug, userId);
-        const { tags } = this.#writeTags(a, listed, { add, remove });
-        this.index(a.id); // tags are searchable
-        return { slug: a.slug, tags };
-      } catch (e) {
-        if (!e.status) throw e;
-        return { slug, error: e.message };
+    let dirty = false;
+    const out = this.tx(() => {
+      const results = [];
+      for (let i = 0; i < slugs.length; i += 90) {
+        const insert = [], del = [], categories = new Map(), changes = new Map();
+        results.push(...this.#selection(userId, slugs.slice(i, i + 90), (a, access) => {
+          if (!access.edit) throw new ApiError(403, `'${a.slug}' belongs to ${a.owner}`);
+          const current = a.tags_csv ? a.tags_csv.split(',') : [];
+          const { tags, category } = this.#nextTags(a, listed, { add, remove });
+          if (a.category !== category) categories.set(a.id, category ?? '');
+          if (!changes.has(a.id) && (current.length !== tags.length || current.some(t => !tags.includes(t)))) {
+            changes.set(a.id, { ...a, tags });
+            for (const t of current) if (!tags.includes(t)) del.push([a.id, t]);
+            for (const t of tags) if (!current.includes(t)) insert.push([a.id, t]);
+          }
+          return { slug: a.slug, tags };
+        }, true));
+        if (categories.size) {
+          dirty = true;
+          this.updateById('artifacts', 'id', 'category', [...categories]);
+        }
+        if (!changes.size) continue;
+        dirty = true;
+        for (let j = 0; j < del.length; j += 45) {
+          const part = del.slice(j, j + 45);
+          this.run('DELETE FROM tags WHERE ' + part.map(() => '(artifact_id = ? AND tag = ?)').join(' OR '), ...part.flat());
+        }
+        this.insertPairs('INSERT OR IGNORE INTO tags (artifact_id, tag)', insert);
+        this.#indexTags(changes);
       }
-    }));
-    this.changed();
+      return results;
+    });
+    if (dirty) this.changed();
     return out;
+  }
+
+  // Only the searchable name changes. Keep titles and bodies inside the
+  // database. A warm vocabulary needs the per-term document count delta
+  // across the batch, including words also present in the unchanged body.
+  #indexTags(changes) {
+    this.memo.delete('rankings');
+    if (this.vocab) this.refreshCaches();
+    const ids = [...changes.keys()];
+    const aliases = new Map(ids.map(id => [id, []]));
+    for (const row of this.all(`SELECT artifact_id, alias FROM aliases WHERE artifact_id IN (${ids.map(() => '?').join(',')})`, ...ids)) {
+      aliases.get(row.artifact_id).push(row.alias);
+    }
+    const before = this.vocab && this.search.batchTerms(this, ids);
+    this.search.retag(this, ids.map(id => {
+      const a = changes.get(id);
+      return [id, searchName(a.slug, a.title, [...aliases.get(id), ...a.tags])];
+    }));
+    if (!before) return;
+    const after = this.search.batchTerms(this, ids);
+    const revision = this.search.revision?.(this);
+    if (this.search.revision && revision !== this.searchRevision + ids.length) {
+      this.vocab = null;
+      return;
+    }
+    this.searchRevision = revision;
+    this.vocab.replaceCounts(before, after);
   }
 
   // --- assets: images and PDFs that notes embed ---------------------------------------

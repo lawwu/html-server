@@ -110,6 +110,51 @@ test('Durable Object writes return new page and comment IDs without separate row
   assert.equal(lookups, 0);
 });
 
+// The in-memory adapter cannot emulate workerd's SQL expression and binding limits.
+if (process.env.TEST_WRANGLER) test('workerd handles bulk edits, search and analytics at real storage limits', async t => {
+  const { request, get } = await fixture(t, 'workerd');
+  const pages = Array.from({ length: 96 }, (_, i) => `plans/${i}.md`);
+  for (const slug of pages) {
+    await request('owner', 'PUT', '/api/artifacts/' + slug, '---\ntags: [legacy]\n---\n# Existing evidence', 201);
+  }
+  await request('viewer', 'PUT', '/api/artifacts/hidden.md?visibility=private', '# Hidden', 201);
+  const pin = await request('admin', 'POST', '/api/pins', { pages: [...pages, 'hidden.md'], pinned: true });
+  assert.deepEqual(pin.results.slice(0, -1), pages.map(slug => ({ slug, pinned: true })));
+  assert.equal(pin.results.at(-1).error, 'no such artifact');
+  const stats = await get('owner', '/api/stats');
+  assert.equal(stats.totals.featured, pages.length);
+  assert.equal(stats.uploads_by_week.reduce((sum, week) => sum + week.versions, 0), pages.length);
+  assert.equal(stats.views_by_day.length, 30);
+  assert.ok((await get('admin', '/api/stats/usage')).retention);
+  const hits = async q => (await get(null, '/api/artifacts?limit=100&q=' + q)).length;
+  assert.equal(await hits('legacy'), pages.length);
+  for (const [add, remove] of [['verified', 'legacy'], ['reviewed', 'verified']]) {
+    const batch = await request('owner', 'POST', '/api/tags', { pages, add: [add], remove: [remove] });
+    assert.deepEqual(batch.results, pages.map(slug => ({ slug, tags: [add] })));
+    assert.equal(await hits(remove), 0);
+    assert.equal(await hits(add), pages.length);
+    assert.equal(await hits('evidence'), pages.length);
+  }
+  const queue = () => get('editor', '/?fragment=1&scope=review&filters=1');
+  assert.doesNotMatch(await queue(), /hidden\.md/);
+  await request('viewer', 'PUT', '/api/artifacts/hidden.md/collaborators', { name: 'editor', role: 'editor' });
+  assert.match(await queue(), /hidden\.md/);
+  await request('editor', 'POST', '/api/artifacts/hidden.md/reviewed', { version: 1 });
+  assert.doesNotMatch(await queue(), /hidden\.md/);
+  await request('owner', 'PUT', '/api/assets/plot.svg', '<svg/>');
+  const graph = () => get(null, '/api/graph');
+  assert.equal((await graph()).edges.length, 0);
+  for (const slug of pages.slice(0, 90)) {
+    await request('owner', 'PUT', '/api/artifacts/' + slug, '---\ntags: [legacy]\n---\n# Existing evidence\n\n[[95]] ![[plot.svg]]');
+  }
+  const { nodes, edges } = await graph();
+  assert.equal(edges.length, 90);
+  assert.equal(nodes.find(n => n.slug === pages[95]).links_in, 90);
+  const previews = previewData(await get(null, '/plans/95.md'));
+  assert.equal(Object.keys(previews).length, 90);
+  assert.equal(Object.values(previews).filter(p => p.html?.includes('/assets/plot.svg')).length, 40);
+});
+
 const previewData = html => JSON.parse(html.match(/<script id="page-previews"[^>]*>(.*?)<\/script>/s)[1]);
 
 async function statements(store, request) {
@@ -370,5 +415,61 @@ for (const backend of ['node', 'durable']) {
     const { count } = await statements(store, () => pin('admin', pages, false));
     assert.ok(count < 10, `unpin took ${count} statements`);
     assert.ok(store.list(null).every(r => !r.pinned));
+  });
+
+  test(backend + ' bulk tags update only changed pages, retaining aliases, access checks and indexed text', async t => {
+    const { store, tokens, request, invite } = await fixture(t, backend);
+    const owner = store.userForToken(tokens.owner).id;
+    const pages = Array.from({ length: 46 }, (_, i) => `plans/${i}.md`);
+    for (const slug of pages) store.putVersion(owner, slug, '---\naliases: [Budget]\ntags: [work]\n---\n# Quarter\n\nExisting evidence.');
+    store.putVersion(owner, 'draft.md', '# Private', { visibility: 'private' });
+    await invite('editor');
+    const tag = (user, pages, add, remove) => request(user, 'POST', '/api/tags', { pages, add, remove });
+    const apply = () => tag('owner', [...pages, pages[0]], ['endorsed'], ['work', 'endorsed']);
+    const changed = await statements(store, apply);
+    assert.deepEqual(changed.result.results, [...pages, pages[0]].map(slug => ({ slug, tags: ['endorsed'] })));
+    const repeated = await statements(store, apply);
+    assert.deepEqual(repeated.result, changed.result);
+    assert.ok(repeated.count < 10, `unchanged tags took ${repeated.count} statements`);
+    assert.ok(changed.count < 25, `batch took ${changed.count} statements`);
+    const hits = q => store.list(null, { q }).length;
+    for (const q of ['existing', 'budget', 'endorsed']) assert.equal(hits(q), pages.length);
+    assert.equal(hits('work'), 0);
+    const mixed = (await tag('editor', ['draft.md', pages[0], 'draft'], ['secretlabel'])).results;
+    assert.deepEqual(mixed[0], { slug: 'draft.md', tags: ['secretlabel'] });
+    assert.match(mixed[1].error, /belongs to owner/);
+    assert.match(mixed[2].error, /did you mean 'draft.md'/);
+    assert.equal(hits('secretlabel'), 0);
+    assert.equal(store.list(owner, { q: 'secretlabel' }).length, 1);
+    await tag('owner', pages, [], ['endorsed']);
+    assert.equal(hits('endorsed'), 0);
+    assert.equal(hits('budget'), pages.length);
+  });
+
+  test(backend + ' bulk editing loads grants once per selection and rechecks them on the next request', async t => {
+    const { store, tokens, request, invite, revoke } = await fixture(t, backend);
+    const owner = store.userForToken(tokens.owner).id;
+    const pages = Array.from({ length: 40 }, (_, i) => `reports/${i}.md`);
+    for (const slug of pages) {
+      store.putVersion(owner, slug, '# Plan', { visibility: 'private' });
+      await invite('editor', 'editor', slug);
+    }
+    const apply = tag => statements(store, () => request('editor', 'POST', '/api/tags', { pages, add: [tag] }));
+    const first = await apply('read');
+    assert.ok(first.count < 20, `editor tagging took ${first.count} calls`);
+    assert.ok(first.result.results.every(r => r.tags.includes('read')));
+    await revoke('editor', pages[0]);
+    await invite('editor', 'commenter', pages[1]);
+    const second = await apply('checked');
+    assert.equal(second.result.results[0].error, 'no such artifact');
+    assert.match(second.result.results[1].error, /belongs to owner/);
+    assert.ok(second.result.results.slice(2).every(r => r.tags.includes('checked')));
+    for (const slug of pages) store.setVisibility(owner, slug, 'public');
+    store.setEditing('open');
+    const open = await apply('public');
+    assert.ok(open.count < 20, `open tagging took ${open.count} calls`);
+    assert.ok(open.result.results.every(r => r.tags.includes('public')));
+    store.setEditing('owner');
+    assert.ok((await apply('closed')).result.results.every(r => /belongs to owner/.test(r.error)));
   });
 }

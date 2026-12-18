@@ -583,6 +583,14 @@ export const postgresSearch = {
     s.db.raw('INSERT INTO artifacts_fts (id, title, name, body) VALUES ' + values.join(','),
       rows.flatMap(([id, ...text]) => [id, ...text.map(t => String(t ?? '').replace(/\0/g, ' '))]));
   },
+  retag(s, names) {
+    s.updateById('artifacts_fts', 'id', 'name', names.map(([id, name]) => [id, name.replace(/\0/g, ' ')]));
+  },
+  batchTerms(s, ids) {
+    const rows = s.db.raw(`SELECT word, count(*)::integer AS docs FROM artifacts_fts,
+      unnest(tsvector_to_array(doc)) word WHERE id = ANY($1::integer[]) GROUP BY word`, ['{' + ids.join(',') + '}']);
+    return new Map(rows.map(r => [r.word, r.docs]));
+  },
   put(s, id, { title, name, body }, track) {
     const clean = (t) => String(t ?? '').replace(/\0/g, ' '); // derived text: a NUL may become a space
     return writeDocument(s, 'INSERT INTO artifacts_fts (id, title, name, body) VALUES ($1, $2, $3, $4)'
