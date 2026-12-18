@@ -309,4 +309,36 @@ for (const backend of ['node', 'durable']) {
     assert.match(old, /href="\/other\/renamed.md">A/);
     assert.ok(count < 35, `one linked document used ${count} SQL calls`);
   });
+
+  test(backend + ' rebuilds bound document reads and keep owner history across batch boundaries', async t => {
+    const { store, tokens } = await fixture(t, backend);
+    const owner = store.userForToken(tokens.owner).id;
+    store.putAsset(owner, 'chart.svg', Buffer.from('<svg/>'));
+    for (let i = 0; i < 68; i++) {
+      const large = i === 32 ? 'x '.repeat(40000) : '';
+      store.putVersion(owner, `note-${i}.md`, `# Note ${i}\n\n[[note-0]]\n\nsample${i} ${large}`);
+    }
+    for (let i = 0; i < 35; i++) {
+      store.putVersion(owner, 'note-0.md', `# Revisions\n\n${i}${i === 32 ? '\n![[chart.svg]]' : ''}`);
+    }
+    const all = store.all;
+    let max = 0;
+    store.all = function (sql, ...args) {
+      const rows = all.call(this, sql, ...args);
+      if (/\bhtml\b/i.test(sql)) max = Math.max(max, rows.filter(r => r.html != null).length);
+      return rows;
+    };
+    const search = await statements(store, () => store.ensureSearchIndex({ force: true }));
+    const { count } = await statements(store, () => store.ensureLinks({ force: true }));
+    store.run('DELETE FROM asset_grants');
+    store.setSetting('asset_grants', '0');
+    store.ensureAssetGrants();
+    const page = store.find('note-0.md');
+    assert.equal(store.backlinks(page, null).length, 67);
+    assert.equal(store.one('SELECT COUNT(*) AS n FROM asset_grants WHERE artifact_id = ?', page.id).n, 1);
+    assert.equal(store.list(null, { q: 'sample32' })[0].slug, 'note-32.md');
+    assert.ok(max > 0 && max <= 20, `read up to ${max} bodies at once`);
+    assert.ok(count < 68, `repeated links took ${count} statements`);
+    assert.ok(search.count < 100, `indexing took ${search.count} statements`);
+  });
 }

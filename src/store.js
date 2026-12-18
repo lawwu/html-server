@@ -884,14 +884,32 @@ export class Store {
    * The passes below read every page's content; all of it in one query is all of it in
    * memory, which on a large site is more than the server is given.
    */
-  eachVersion(columns, { latest = true, where = '' } = {}, fn) {
+  eachVersion(columns, { latest = true, where = '', source = false, search = false } = {}, fn) {
+    // A batch holds at most 20 small bodies. Stream larger ones one by one.
+    if (source) columns += ', CASE WHEN v.size <= 65536 THEN v.html END AS html';
     let id = 0, n = 0;
     for (;;) {
       const rows = this.all(`SELECT ${columns}, v.artifact_id AS batch_id, v.n AS batch_n FROM artifacts a`
         + ` JOIN versions v ON v.artifact_id = a.id${latest ? ' AND v.n = a.latest_version' : ''}`
-        + ` WHERE (v.artifact_id > ? OR (v.artifact_id = ? AND v.n > ?))${where ? ` AND (${where})` : ''}`
-        + ` ORDER BY v.artifact_id, v.n LIMIT ${STARTUP_BATCH}`, id, id, n);
-      for (const r of rows) fn(r);
+        + ` WHERE (v.artifact_id, v.n) > (?, ?)${where ? ` AND (${where})` : ''}`
+        + ` ORDER BY v.artifact_id, v.n LIMIT ${STARTUP_BATCH}`, id, n);
+      if (search && rows.length) {
+        const ids = rows.map(r => r.id), marks = ids.map(() => '?').join(',');
+        const names = new Map(rows.map(r => [r.id, []]));
+        for (const { artifact_id, alias } of this.all(`SELECT artifact_id, alias FROM aliases WHERE artifact_id IN (${marks})`, ...ids)) {
+          names.get(artifact_id).push(alias);
+        }
+        for (const { artifact_id, tag } of this.all(`SELECT artifact_id, tag FROM tags WHERE artifact_id IN (${marks})`, ...ids)) {
+          names.get(artifact_id).push(tag);
+        }
+        for (const row of rows) row.names = names.get(row.id);
+      }
+      for (const r of rows) {
+        if (source && r.html == null) {
+          const { html } = this.one('SELECT html FROM versions WHERE artifact_id = ? AND n = ?', r.batch_id, r.batch_n);
+          fn({ ...r, html });
+        } else fn(r);
+      }
       if (rows.length < STARTUP_BATCH) return;
       ({ batch_id: id, batch_n: n } = rows.at(-1));
     }
@@ -907,7 +925,21 @@ export class Store {
     this.memo.delete('rankings');
     this.tx(() => {
       this.search.create(this);
-      this.eachVersion('a.id, a.slug, a.description, v.html', {}, (r) => this.index(r.id, `${r.description} ${pageMeta(r.slug, Buffer.from(r.html).toString('utf8')).body}`));
+      // The index is empty. Insert up to 96 bindings at once, flushing a
+      // large body immediately so an upgrade can't accumulate many of them.
+      const batch = [];
+      const flush = () => {
+        if (!batch.length) return;
+        if (this.search.fill) this.search.fill(this, batch);
+        else for (const [id, title, name, body] of batch) this.search.put(this, id, { title, name, body });
+        batch.length = 0;
+      };
+      this.eachVersion('a.id, a.slug, a.title, a.description', { source: true, search: true }, (r) => {
+        const body = `${r.description} ${searchBody(r.slug, Buffer.from(r.html).toString('utf8'))}`.trim();
+        batch.push([r.id, r.title, searchName(r.slug, r.title, r.names), body]);
+        if (batch.length === 24 || body.length > 65536) flush();
+      });
+      flush();
       this.search.watch?.(this);
       this.setSetting('search_index', this.search.version);
     });
@@ -925,12 +957,31 @@ export class Store {
     if (!force && this.setting('links_resolved') === LINKS_VERSION && Number(this.setting('links_upto', '0')) >= newest) return;
     this.tx(() => {
       this.db.exec('DELETE FROM links; DELETE FROM link_targets; DELETE FROM link_names; DELETE FROM asset_refs;');
-      this.eachVersion('a.id, a.slug, a.path, v.base_path, v.html', {}, (r) => {
-        const path = r.base_path || r.path || r.slug;
-        const meta = pageMeta(r.slug, Buffer.from(r.html).toString('utf8'), { path, root: publishedRoot(path, r.path) });
-        this.setLinks(r.id, meta.links);
-        this.setAssetRefs(r.id, meta.assets);
+      // The tables are already empty. Combine inserts and resolve a repeated
+      // destination once per batch, independent of the page linking to it.
+      const links = [], names = [], refs = [], sources = new Map();
+      const flush = () => {
+        this.insertPairs('INSERT INTO links (from_id, to_slug)', links);
+        this.insertPairs('INSERT INTO link_names (from_id, name)', names);
+        this.insertPairs('INSERT OR IGNORE INTO asset_refs (artifact_id, name)', refs);
+        this.insertTargets(sources);
+        links.length = names.length = refs.length = 0;
+        sources.clear();
+      };
+      this.eachVersion('a.id, a.slug, a.path, v.base_path', { source: true }, r => {
+        const text = Buffer.from(r.html).toString('utf8');
+        const md = linkText(r.slug, text), path = r.base_path || r.path || r.slug;
+        const out = new Set(linkedPages(text, md, path, publishedRoot(path, r.path)));
+        for (const to of out) {
+          links.push([r.id, to]);
+          if (!sources.has(to)) sources.set(to, []);
+          sources.get(to).push(r.id);
+        }
+        for (const name of linkNames(out)) names.push([r.id, name]);
+        for (const name of linkedAssets(text, md)) refs.push([r.id, name]);
+        if (links.length + names.length + refs.length >= 450) flush();
       });
+      flush();
       for (const [k, v] of [['links_resolved', LINKS_VERSION], ['links_index', '1'], ['links_upto', String(newest)]]) this.setSetting(k, v);
     });
   }
@@ -939,7 +990,7 @@ export class Store {
   ensureConceptTypes() {
     if (this.setting('concept_types') === '1') return;
     this.tx(() => {
-      this.eachVersion('a.id, a.slug, v.base_path, v.html', { where: "a.slug LIKE '%.md' OR a.slug LIKE '%.markdown'" }, (r) => {
+      this.eachVersion('a.id, a.slug, v.base_path', { source: true, where: "a.slug LIKE '%.md' OR a.slug LIKE '%.markdown'" }, (r) => {
         const text = Buffer.from(r.html).toString('utf8');
         const type = conceptType(frontmatter(text) ?? parseFrontmatter(text).data, r.base_path || r.slug);
         if (type) this.run('UPDATE artifacts SET concept_type = ? WHERE id = ?', type, r.id);
@@ -958,10 +1009,10 @@ export class Store {
     if (this.setting('asset_grants') === '1') return;
     this.tx(() => {
       // Do not turn pre-upgrade edits by other users into owner-authorized grants.
-      this.eachVersion('a.id, a.slug, v.base_path, v.html', { latest: false, where: 'v.author_id = a.owner_id' }, (r) => {
-        for (const name of pageMeta(r.slug, Buffer.from(r.html).toString('utf8'), { path: r.base_path || r.slug }).assets) {
-          this.run('INSERT OR IGNORE INTO asset_grants VALUES (?, ?)', r.id, name);
-        }
+      this.eachVersion('a.id, a.slug', { source: true, latest: false, where: 'v.author_id = a.owner_id' }, (r) => {
+        const text = Buffer.from(r.html).toString('utf8');
+        const names = linkedAssets(text, linkText(r.slug, text));
+        this.insertPairs('INSERT OR IGNORE INTO asset_grants (artifact_id, name)', Array.from(names, name => [r.id, name]));
       });
       this.setSetting('asset_grants', '1');
     });

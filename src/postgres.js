@@ -577,6 +577,12 @@ export const postgresSearch = {
       doc tsvector GENERATED ALWAYS AS (${field('title', 'A')} || ${field('name', 'B')} || ${field('body', 'C')}) STORED)`);
     s.db.raw('CREATE INDEX artifacts_fts_doc ON artifacts_fts USING gin (doc)');
   },
+  fill(s, rows) {
+    let n = 0;
+    const values = rows.map(row => '(' + row.map(() => '$' + ++n).join(',') + ')');
+    s.db.raw('INSERT INTO artifacts_fts (id, title, name, body) VALUES ' + values.join(','),
+      rows.flatMap(([id, ...text]) => [id, ...text.map(t => String(t ?? '').replace(/\0/g, ' '))]));
+  },
   put(s, id, { title, name, body }, track) {
     const clean = (t) => String(t ?? '').replace(/\0/g, ' '); // derived text: a NUL may become a space
     return writeDocument(s, 'INSERT INTO artifacts_fts (id, title, name, body) VALUES ($1, $2, $3, $4)'
