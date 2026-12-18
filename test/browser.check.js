@@ -3691,3 +3691,96 @@ test('named comparison readers see only published files and lose both panes when
   assert.equal(await page.locator('#compare-files').textContent(), '');
   assert.doesNotMatch(await page.locator('main').textContent(), /Prototype|Iteration 2|ui\.js/);
 });
+
+test('Copy this view restores an opted-in anchor on first load, reload, Back and authorized private reads', async () => {
+  const { exampleHtml } = await import('../src/examples.js');
+  const owner = store.userForToken(token).id;
+  const rules = exampleHtml('rules-of-ml.html');
+  store.putVersion(owner, 'rules.html', rules);
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.goto(base + '/pages/rules.html?frame=1&v=1&extra=secret#rule-7');
+  const child = page.frameLocator('.page-frame');
+  await child.locator('#rule-7.flash').waitFor();
+  assert.equal(await child.locator('body').evaluate(() => location.hash), '#rule-7');
+  assert.equal(await child.locator('body').evaluate(() => location.search), '?v=1&embed=1');
+  await page.reload();
+  await child.locator('#rule-7.flash').waitFor();
+  await page.evaluate(() => { location.hash = 'rule-9'; });
+  await child.locator('#rule-9.flash').waitFor();
+  await page.goBack();
+  await child.locator('#rule-7.flash').waitFor();
+  await child.locator('#rule-8 .num').click();
+  await page.locator('#copy-view').click();
+  await page.getByText('Copied', { exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), base + '/pages/rules.html?v=1#rule-8');
+
+  store.putVersion(owner, 'private-rules.html', rules, { visibility: 'private' });
+  await page.evaluate(t => localStorage.setItem('artifact_token', t), token);
+  await page.goto(base + '/review/private-rules.html');
+  await page.frameLocator('#frame').locator('#rule-7 .num').click();
+  await page.locator('#copy-view').click();
+  await page.getByText('Copied', { exact: true }).waitFor();
+  const url = await page.evaluate(() => navigator.clipboard.readText());
+  assert.equal(url, base + '/pages/private-rules.html?v=1#rule-7');
+  await page.goto(url);
+  await page.frameLocator('#frame').locator('#rule-7.flash').waitFor();
+});
+
+test('Copy this view keeps the selected threshold and costs on the displayed version only', async () => {
+  const { exampleHtml } = await import('../src/examples.js');
+  const owner = store.userForToken(token).id;
+  store.putVersion(owner, 'spam.html', exampleHtml('precision-recall-threshold.html'));
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.goto(base + '/pages/spam.html#secret=hidden&threshold=0.65&cost=3');
+  const child = page.frameLocator('.page-frame');
+  await child.locator('#plot[aria-valuenow="0.65"]').waitFor();
+  assert.equal(await child.locator('body').evaluate(() => location.hash), '#threshold=0.65&cost=3');
+  await child.locator('#plot').press('ArrowRight');
+  await child.locator('#ratio').press('ArrowLeft');
+  store.putVersion(owner, 'spam.html', Buffer.from('<p>v2</p>'));
+  await page.locator('#page-menu-btn').click();
+  await page.locator('#copy-view').click();
+  await page.getByText('Copied', { exact: true }).waitFor();
+  const url = await page.evaluate(() => navigator.clipboard.readText());
+  assert.equal(url, base + '/pages/spam.html?v=1#threshold=0.70&cost=2');
+  await page.goto(url);
+  await child.locator('#plot[aria-valuenow="0.70"]').waitFor();
+  assert.equal(await child.locator('#ratio').inputValue(), '2');
+  assert.equal(await child.locator('#pv').textContent(), '75%');
+  assert.equal(await child.locator('#rv').textContent(), '60%');
+  await page.goto(base + '/pages/spam.html#secret=hidden');
+  assert.equal(await page.locator('#copy-view').count(), 0);
+  assert.equal(await child.locator('body').evaluate(() => location.hash), '#secret=hidden'); // Ordinary pages keep their own hash handling.
+});
+
+test('Remix previews only on request, preserves the source and saves a new private page with provenance', async () => {
+  const { exampleHtml } = await import('../src/examples.js');
+  const { createHash } = await import('node:crypto');
+  const source = exampleHtml('rules-of-ml.html');
+  await page.goto(base + '/gallery/rules-of-ml.html?frame=1');
+  await page.evaluate(t => localStorage.setItem('artifact_token', t), token);
+  await page.locator('#remix').click();
+  const dialog = page.getByRole('dialog', { name: 'Remix HTML' });
+  await dialog.locator('form').waitFor();
+  assert.equal(await dialog.getByLabel('HTML', { exact: true }).inputValue(), source.toString());
+  assert.equal(await dialog.locator('iframe').count(), 0);
+  const changed = '<title>Private copy</title><p>Hello</p><script>try { document.body.append(parent.localStorage.artifact_token) } catch { document.body.append("blocked") }</script>';
+  await dialog.locator('textarea').fill(changed);
+  await dialog.getByText('Preview HTML').click();
+  await dialog.frameLocator('iframe').getByText('blocked').waitFor();
+  await dialog.getByLabel('New page name').fill('links.html');
+  await dialog.getByText('Save private copy').click();
+  await dialog.getByText(/name is taken/).waitFor();
+  assert.equal(store.find('links.html').latest_version, 1);
+  await dialog.getByLabel('New page name').fill('drafts/first.html');
+  await dialog.getByText('Save private copy').click();
+  await dialog.getByText('Open private copy').click();
+  const copy = store.describe('drafts/first.html', store.userForToken(token).id);
+  assert.equal(copy.visibility, 'private');
+  assert.equal(copy.versions[0].note, 'Remixed from gallery/rules-of-ml.html · sha256:' + createHash('sha256').update(source).digest('hex'));
+  assert.equal(store.readVersion(store.find(copy.slug), 1).source.toString(), changed);
+  await page.locator('#remix').click();
+  await page.locator('.remix-dialog form').waitFor();
+  assert.equal(await page.locator('.remix-dialog textarea').inputValue(), changed);
+  assert.match(await page.locator('.remix-dialog .meta').first().textContent(), /drafts\/first.html v1/);
+});

@@ -18,7 +18,7 @@ import { cliPackage } from './package.js';
 import { SESSION_COOKIE, clearLoginCookie, clearSessionCookie, finishLogin, logoutUrl, sessionCookie, startLogin } from './sso.js';
 import { logSignInFailure } from './sso-log.js';
 import { VIEWS, aboutMarkdown, accountPage, claimPage, claimProblemPage, claimedPage, sharedLinkPage, countLabel, docsMarkdown, editPage, galleryMenus, galleryPage, landingPage, markdownPage, pagerNav, personSection, recentPage, resultsBody, reviewPage, statsPage, trashPage, usageSection } from './pages.js';
-import { exampleCategories, findExamples } from './examples.js';
+import { exampleCategories, exampleHtml, findExamples } from './examples.js';
 import { encodePath, pageUrl, parentPath, validatePath } from './paths.js';
 import { Store } from './store.js';
 import { TOOLS as MCP_TOOLS } from './mcp.js';
@@ -873,7 +873,14 @@ const handlers = {
     c.listing(found, { q, category, section: 'gallery', total: q ? findExamples({ category }).length : found.length, found: found.length },
       () => ({ categories: exampleCategories() }));
   },
-  example(c, { file }) { c.deliver('example', file); },
+  example(c, { file }) {
+    if (!c.query.has('source')) return c.deliver('example', file);
+    const bytes = exampleHtml(file);
+    if (!bytes) throw new ApiError(404, 'no such example');
+    c.send(200, 'text/plain; charset=utf-8', bytes, {
+      'X-Content-Type-Options': 'nosniff', 'X-Source-SHA256': createHash('sha256').update(bytes).digest('hex'),
+    });
+  },
   docs(c) { c.html(markdownPage({ title: 'Docs', md: c.docs(), active: 'docs', sourceUrl: '/docs.md', explorer: c.explorer() })); },
   docsSource(c) { c.send(200, 'text/markdown; charset=utf-8', c.docs()); },
   about(c) { c.html(markdownPage({ title: 'About', md: aboutMarkdown(), active: 'about', sourceUrl: '/about.md', explorer: c.explorer() })); },

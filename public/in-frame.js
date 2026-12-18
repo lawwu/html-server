@@ -10,6 +10,24 @@
 // links to a new window, downloads and other kinds of link (mailto:) are the browser's.
 (() => {
   const tell = (type, data) => parent.postMessage({ htmlServer: type, ...data }, '*');
+  // The toolbar asks the current document each time, including after a version switch.
+  addEventListener('message', (e) => {
+    if (e.source !== parent) return;
+    if (e.data?.htmlServer === 'read-view' || e.data?.htmlServer === 'set-view') {
+      const spec = document.querySelector('meta[name="html-server-view"]')?.content.trim();
+      if (!spec) return;
+      if (e.data.htmlServer === 'read-view') {
+        e.ports[0]?.postMessage({ spec, hash: location.hash });
+      } else if (e.data.hash !== location.hash && (e.data.hash === '' || /^#[\w.&=-]{1,2047}$/.test(e.data.hash))) {
+        const oldURL = location.href;
+        try {
+          history.replaceState(history.state, '', oldURL.split('#')[0] + e.data.hash);
+          document.getElementById(location.hash.slice(1))?.scrollIntoView();
+          dispatchEvent(new HashChangeEvent('hashchange', { oldURL, newURL: location.href }));
+        } catch { location.hash = e.data.hash; }
+      }
+    }
+  });
   addEventListener('keydown', (e) => {
     if (e.defaultPrevented || e.key !== 'k' || !(e.metaKey || e.ctrlKey)) return;
     e.preventDefault();

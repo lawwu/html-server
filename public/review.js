@@ -1,6 +1,8 @@
 // The review page: the artifact full width on top, its comments underneath.
 // The commenting token lives in this origin's localStorage; artifacts can't read
 // it because they render sandboxed (opaque origin).
+import { openRemix } from './remix.js';
+import { reviewView } from './page-view.js';
 import { visualComparison } from './compare.js';
 import { sortableTables } from './tables.js';
 import { privateFrame } from './private-frame.js';
@@ -34,7 +36,7 @@ function syncControls() {
   const busy = loading.pending || writing.pending;
   $('ver').disabled = writing.pending;
   $('save').disabled = $('tok').disabled = writing.pending;
-  for (const id of ['move-page', 'manage-access', 'share-links', 'mark-reviewed', 'maintain', 'hist']) $(id).disabled = busy || !meta;
+  for (const id of ['copy-view', 'remix', 'move-page', 'manage-access', 'share-links', 'mark-reviewed', 'maintain', 'hist']) $(id).disabled = busy || !meta;
   $('mark-reviewed').hidden = !meta?.needs_review || cur !== meta.latest_version;
   for (const el of document.querySelectorAll('#proposal button, #update-banner button')) el.disabled = busy || !meta;
   $('restore').disabled = $('show-feedback').disabled = busy || !meta;
@@ -74,6 +76,7 @@ function setFrame({ url, html, title = 'Page' }) {
   const f = document.createElement('iframe');
   f.id = 'frame';
   f.title = title;
+  if (url) reviewView(f, meta.url + '?v=' + cur, standalone);
   if (html != null) {
     f.setAttribute('sandbox', '');
     f.srcdoc = html;
@@ -108,6 +111,7 @@ function setView(next, versions, anchor = '') {
   $('compare-notice').hidden = true;
   if (view === 'visual' && next !== 'visual') comparison.close();
   const switching = !!pair !== !!versions;
+  $('copy-view').hidden = true;
   view = next;
   pair = versions;
   $('changes').textContent = pair ? 'Show page' : 'Show changes';
@@ -302,7 +306,7 @@ async function load(n, { diff = false, visual = false, from, message = '' } = {}
     }
   }
   if (!request.current) return;
-  const anchor = (!meta || n === cur) && /^#comment-\d+$/.test(location.hash) ? location.hash : '';
+  const anchor = standalone ? location.hash : (!meta || n === cur) && /^#comment-\d+$/.test(location.hash) ? location.hash : '';
   meta = next;
   plan = nextPlan;
   pair = null;
@@ -329,6 +333,12 @@ async function load(n, { diff = false, visual = false, from, message = '' } = {}
 
 function showVersionDetails() {
   discussion.context(meta, cur);
+  const version = meta.versions.find(v => v.n === cur);
+  $('remix').hidden = meta.role !== 'owner' || !/\.html?$/i.test(meta.slug) || !version || version.bundled;
+  $('remix').onclick = () => openRemix({
+    source: '/api/artifacts/' + S + '/versions/' + version.n, name: meta.slug,
+    origin: meta.slug + ' v' + version.n, digest: version.sha256,
+  });
   $('signin').querySelector('summary').textContent = 'Sign in to comment';
   document.title = `Review: ${meta.title}`;
   $('title').textContent = meta.title;
@@ -490,6 +500,9 @@ function clearPage() {
   meta = cur = pair = plan = proposal = null;
   view = 'page';
   comparison.close();
+  $('copy-view').hidden = $('remix').hidden = true;
+  $('remix').onclick = null;
+  document.querySelector('.remix-dialog')?.close();
   $('maintain').onclick = null;
   document.querySelector('.maintenance-dialog')?.close();
   $('maintain').hidden = $('proposal').hidden = true;

@@ -59,6 +59,7 @@ export function examples() {
       category: metaContent(html, 'category').toLowerCase(),
       updated_at: fileMtime(type ? `types/${type.name}.html` : `gallery/${f}`) / 1000,
       example: true,
+      view: metaContent(html, 'html-server-view'),
       text: `${title} ${f.replace(/\.html$/, '').replace(/[-_.]+/g, ' ')} ${metaContent(html, 'description')} ${body} ${scriptText(html)}`.toLowerCase(),
     };
   }).sort((a, b) => rank(a.category) - rank(b.category) || a.title.localeCompare(b.title));

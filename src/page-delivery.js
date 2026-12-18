@@ -340,11 +340,11 @@ export class PageDelivery {
    */
   #frame(a) {
     const viewer = this.#viewer();
-    const { n, source } = this.#store.readVersion(a, this.#int('v'));
+    const { n, source, bundled } = this.#store.readVersion(a, this.#int('v'));
     const backlinks = this.#store.backlinks(a, viewer);
     const frame = htmlFramePage({
       freshness: this.#store.maintenance.status(a, n),
-      page: this.#store.access(viewer).summary(a), n, backlinks, query: this.#query, pinned: this.#query.has('v'), canEmbed: a.visibility === 'public' && !this.#sso, ...live(source),
+      page: this.#store.access(viewer).summary(a), n, backlinks, query: this.#query, bundled, pinned: this.#query.has('v'), canEmbed: a.visibility === 'public' && !this.#sso, ...live(source),
       explorer: this.#store.explorer(viewer), graph: this.#store.graph(viewer, { views: false }),
       previews: this.#previews(backlinks.map((b) => b.slug), viewer),
       remix: this.#remix(a, this.#store.madeFor(a, n, viewer), n),
@@ -360,9 +360,9 @@ export class PageDelivery {
    */
   #bar(a) {
     const viewer = this.#viewer();
-    const { n, source } = this.#store.readVersion(a, this.#int('v'));
+    const { n, source, bundled } = this.#store.readVersion(a, this.#int('v'));
     const made = this.#store.madeFor(a, n, viewer);
-    const bar = barPage({ page: this.#store.access(viewer).summary(a), n, freshness: this.#store.maintenance.status(a, n), query: this.#query, ...live(source), made, remix: this.#remix(a, made, n) });
+    const bar = barPage({ page: this.#store.access(viewer).summary(a), n, freshness: this.#store.maintenance.status(a, n), query: this.#query, bundled, ...live(source), made, remix: this.#remix(a, made, n) });
     return this.#opened({ kind: 'site', body: this.#richLink(bar, a, n, source) }, a);
   }
 
@@ -553,7 +553,7 @@ function withPageData(doc, bridge, room = false, viewerOnly = false) {
  */
 function live(source) {
   const html = source.toString('utf8'), room = keepsRoom(html), kept = keepsData(html) || room;
-  return { data: kept || asksViewer(html), room, viewerOnly: !kept && asksViewer(html) };
+  return { view: metaContent(html, 'html-server-view'), data: kept || asksViewer(html), room, viewerOnly: !kept && asksViewer(html) };
 }
 
 /** Keep links to a place on the page (#section) on the page: public/in-page-links.js. */

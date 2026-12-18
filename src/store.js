@@ -2393,10 +2393,11 @@ export class Store {
       return { ...details, version: selected.n, made, ...check };
     }
     const sql = 'SELECT v.n, v.sha256, v.size, v.note, v.created_at, u.name AS author, c.verified_at'
+      + " , EXISTS (SELECT 1 FROM bundle_files b WHERE b.artifact_id = v.artifact_id AND b.n = v.n AND b.path = 'index.html') AS bundled"
       + ' FROM versions v LEFT JOIN users u ON u.id = v.author_id LEFT JOIN version_verifications c ON c.artifact_id = v.artifact_id AND c.n = v.n'
       + ' WHERE v.artifact_id = ?';
-    const withAuthor = ({ verified_at, ...v }) => ({
-      ...v, author: v.author ? displayName(v.author, viewerId) : '(deleted user)', ...(verified_at == null ? {} : { verified_at }),
+    const withAuthor = ({ verified_at, bundled, ...v }) => ({
+      ...v, ...(bundled ? { bundled: true } : {}), author: v.author ? displayName(v.author, viewerId) : '(deleted user)', ...(verified_at == null ? {} : { verified_at }),
     });
     if (summaryOnly === 'history') {
       if (limit != null && (limit < 1 || limit > LIST_LIMIT)) throw new ApiError(400, `limit must be 1–${LIST_LIMIT} versions`);
