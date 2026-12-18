@@ -1,0 +1,108 @@
+/* Live version review. Toolbar sizes stay fixed when the pages scale. */
+/* Give both layouts the full canvas. Keep the discussion beneath the pair. */
+.review:has(#frame-slot[hidden]) { display: block; }
+#frame-slot[hidden] ~ :is(#comments, #history) { position: static; max-height: none; margin-inline: auto; max-width: 60rem; }
+#compare-notice { margin: 0; padding: .75rem 1rem; background: var(--accent-soft); }
+main:has(#comparison:not([hidden])) > .bar h1 { overflow-wrap: anywhere; }
+#comparison { font-size: 14px; border-bottom: 1px solid var(--line); }
+#comparison svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; stroke-linecap: round; }
+#comparison button { display: inline-flex; align-items: center; justify-content: center; gap: .4rem; font-weight: 600; }
+#comparison :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.compare-bar, .compare-pair, .compare-tools, .compare-info, .compare-links, .compare-labels, .compare-bar label, .compare-info label {
+  display: flex; flex-wrap: wrap; gap: .5rem; align-items: center;
+}
+.compare-bar { gap: .7rem 1.35rem; padding: .75rem 1rem; background: var(--card); border-bottom: 1px solid var(--line); }
+.compare-bar label { color: var(--mute); gap: .4rem; }
+.compare-bar select { color: var(--fg); font-weight: 600; padding-inline: .45rem; }
+.compare-tools, .compare-links { margin-left: auto; }
+#swap-versions, #reload-comparison { width: 2.1rem; height: 2.1rem; border: 0; padding: 0; color: var(--accent); }
+#swap-versions:hover, #reload-comparison:hover { background: var(--accent-soft); }
+.segments { display: inline-flex; align-items: center; padding: 3px; border-radius: 9px; background: var(--accent-soft); }
+.segments button { border: 0; padding: .26rem .65rem; background: transparent; border-radius: 6px; }
+.segments button:hover { color: var(--accent); background: var(--card); }
+.segments button[aria-pressed=true] { color: var(--bg); background: var(--accent); }
+.compare-canvas { background: color-mix(in srgb, var(--accent) 5%, var(--bg)); }
+.compare-info { padding: .55rem 1rem 0; gap: .6rem 1rem; font-size: 13px; }
+.compare-info select { padding: .15rem .4rem; font-size: 13px; }
+.compare-info label { cursor: pointer; gap: .25rem; }
+.compare-info input { accent-color: var(--accent); }
+#viewport-size { font-variant-numeric: tabular-nums; }
+.compare-links { gap: 1rem; }
+#compare-scroll { overflow: auto; margin-inline: 1rem; padding: .5rem 0 1.25rem; }
+#compare-board { --w: calc(var(--frame-w) * var(--zoom)); --h: calc(var(--frame-h) * var(--zoom));
+  width: var(--w); margin-inline: auto; }
+#comparison[data-mode=side] #compare-board { width: calc(2 * var(--w) + 16px); }
+.compare-labels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; min-height: 2.5rem; }
+.compare-labels > div:not(.segments) { display: flex; align-items: baseline; gap: .65rem; color: var(--fg); font-weight: 600; white-space: nowrap; }
+.compare-labels span { overflow: hidden; text-overflow: ellipsis; font-size: 13px; color: var(--mute); font-weight: 400; }
+#comparison[data-mode=slider] #after-label { flex-direction: row-reverse; }
+#comparison:not([data-mode=toggle]) #flip, #comparison[data-mode=toggle] .compare-labels > div:not(#flip) { display: none; }
+#flip { grid-column: 1/-1; justify-self: center; margin-bottom: .6rem; background: var(--card); }
+#compare-stage { position: relative; display: grid; grid-template-columns: var(--w); column-gap: 16px; isolation: isolate; }
+#comparison[data-mode=side] #compare-stage { grid-template-columns: repeat(2, var(--w)); }
+.compare-pane { grid-area: 1 / 1; position: relative; display: grid; place-items: center; height: var(--h); overflow: clip;
+  background: #fff; color: #555; box-shadow: 0 0 0 1px #80808038, 0 4px 12px #0000000a; }
+#comparison[data-mode=side] #after-pane { grid-column: 2; }
+.compare-pane iframe { position: absolute; top: 0; left: 0; width: var(--frame-w); height: var(--frame-h); border: 0;
+  transform-origin: 0 0; transform: scale(var(--zoom)); }
+.compare-pane[inert] { visibility: hidden; }
+#comparison[data-mode=slider] #compare-stage { overflow: clip; }
+#comparison[data-mode=slider] #before-pane { clip-path: inset(0 calc(100% - var(--split)) 0 0); }
+#comparison[data-mode=slider] #after-pane { clip-path: inset(0 0 0 var(--split)); }
+
+/* Only the thumb intercepts input. Either side of the divider stays scrollable.
+   Extend the track by a thumb width to put its center exactly at 0% and 100%. */
+#comparison:not([data-mode=slider]) :is(#reveal, .compare-grip) { display: none; }
+#reveal { position: absolute; inset: 0 auto 0 -20px; width: calc(100% + 40px); height: var(--h); z-index: 1;
+  appearance: none; margin: 0; border: 0; padding: 0; opacity: 0; pointer-events: none; touch-action: none; }
+#reveal::-webkit-slider-thumb { appearance: none; width: 40px; height: var(--h); cursor: ew-resize; pointer-events: auto; }
+#reveal::-moz-range-thumb { width: 40px; height: var(--h); border: 0; cursor: ew-resize; pointer-events: auto; }
+.compare-grip { position: absolute; inset: 0 auto 0 var(--split); width: 3px; transform: translateX(-50%);
+  background: #fff; box-shadow: 0 0 0 1px #0004, 0 0 5px #0005; display: grid; place-content: center; pointer-events: none; }
+.compare-grip span { display: grid; place-items: center; width: 36px; height: 36px; border: 2px solid #fff; border-radius: 50%;
+  background: var(--action); color: var(--action-ink); box-shadow: 0 2px 8px #0004; }
+#comparison .compare-grip svg { width: 22px; height: 22px; }
+#reveal:focus-visible + .compare-grip span { outline: 3px solid var(--accent); outline-offset: 3px; }
+#compare-files { border-top: 1px solid var(--line); max-width: 80rem; margin: auto; padding: 1rem; scroll-margin-top: 5rem; }
+#compare-files header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; margin-bottom: .7rem; }
+#compare-files h2 { font-size: 1rem; margin: 0; }
+#compare-files input { max-width: 100%; }
+#compare-files h2 span { font: 400 .9rem var(--body-font); color: var(--mute); margin-left: 1rem; }
+#compare-files details { border-top: 1px solid var(--line); }
+#compare-files summary { cursor: pointer; padding: .55rem .25rem; overflow-wrap: anywhere; }
+#compare-files summary:hover { background: var(--accent-soft); }
+#compare-files summary span { display: inline-block; min-width: 5rem; font-weight: 600; text-transform: capitalize; color: var(--accent); }
+#compare-files .added { color: light-dark(#186642, #86efac); }
+#compare-files .removed { color: light-dark(#9b1c1c, #fca5a5); }
+#compare-files summary small { float: right; color: var(--mute); font-variant-numeric: tabular-nums; padding-top: .15rem; }
+#compare-files details > div { margin-block: .25rem .75rem; }
+#compare-files iframe { display: block; width: 100%; border: 1px solid var(--line); height: min(42vh, 24rem); resize: vertical; }
+@media (max-width: 750px) {
+  body:has(#comparison:not([hidden])) .bar { padding: .45rem .65rem; font-size: 14px; gap: .45rem; }
+  body:has(#comparison:not([hidden])) .bar :is(#move-page, #share-links, #restore, #open) { display: none; }
+  body:has(#comparison:not([hidden])) .bar h1 { flex: 1 0 100%; font-size: 14px; }
+  .compare-bar, .compare-info { gap: .6rem; padding-inline: .65rem; }
+  .compare-bar { display: grid; grid-template-columns: 1fr auto; justify-items: center; padding-block: .55rem; }
+  .compare-bar .segments { grid-column: 1 / -1; width: min(100%, 28rem); }
+  .compare-bar .segments button { flex: 1 0 auto; }
+  .compare-tools { grid-area: 1 / 2; }
+  .compare-pair { justify-content: center; }
+  #copy-comparison { position: relative; padding: .45rem; }
+  #copy-comparison span { position: absolute; }
+  #copy-comparison:not([data-feedback]) span { clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  #copy-comparison[data-feedback] span { bottom: calc(100% + .25rem); right: 0; white-space: nowrap; padding: .25rem .5rem;
+    background: var(--accent); color: var(--bg); border-radius: .35rem; z-index: 2; }
+  #compare-scroll { margin-inline: .65rem; }
+  .compare-tools { margin-left: 0; }
+  #comparison button { gap: .25rem; }
+  .segments button { padding: .45rem .55rem; }
+  .compare-links { margin-left: 0; flex-basis: 100%; }
+  #compare-files h2 span { display: block; margin: .3rem 0 0; }
+  #compare-files summary small { float: none; display: block; margin-left: 1rem; }
+}
+@media (max-width: 330px) {
+  .compare-bar .compare-pair { gap: .1rem; }
+  .compare-bar select { padding-inline: .25rem; }
+  #comparison .segments svg { display: none; }
+  .compare-labels > div:not(.segments) { font-size: 13px; }
+}

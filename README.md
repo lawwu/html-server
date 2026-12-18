@@ -41,7 +41,7 @@ contents list for each.
 **Using it**
 
 - [The site](guide/site.md): the explorer, search, your menu and recent pages, hover previews, backlinks, stats and the page bar.
-- [Versions, history and review](guide/versions.md): every upload is a version; diff, restore, comment, and open editing.
+- [Versions, history and review](guide/versions.md) covers visual comparison, bundled file changes, comments, restore and open editing.
 - [Page types](guide/page-types.md): slide decks and dashboards published as a small JSON document.
 - [Page data](guide/page-data.md): pages that keep what their readers do: votes, sign-ups, checklists.
 - [Agent traces](guide/traces.md): a coding agent's session, from its transcript, as a page to read and share.

@@ -979,6 +979,16 @@ test('put publishes a directory under one page name and skips hidden files and s
   const page = store.find('reports/sample-site.html');
   assert.equal(page.visibility, 'private');
   assert.deepEqual(store.all('SELECT path FROM bundle_files WHERE artifact_id = ? ORDER BY path', page.id).map((x) => x.path), ['assets/style.css', 'index.html']);
+  writeFileSync(join(folder, 'assets', 'style.css'), 'body { color: blue; }');
+  assert.equal((await cli(['put', folder, '--folder', 'reports'], auth)).code, 0);
+  const diff = ['diff', 'reports/sample-site.html', '1', '2'];
+  const summary = JSON.parse((await cli([...diff, '--files', '--json'], auth)).out);
+  assert.equal(summary.visual_url, url + '/review/reports/sample-site.html?of=visual&from=1&to=2');
+  assert.deepEqual(summary.files.map((f) => [f.status, f.path]), [['modified', 'assets/style.css']]);
+  assert.match((await cli([...diff, '--files'], auth)).out, /modified +assets\/style.css/);
+  assert.match((await cli([...diff, '--file', 'assets/style.css'], auth)).out, /-body { color: green; }\n\+body { color: blue; }/);
+  assert.notEqual((await cli([...diff, '--files'])).code, 0);
+  assert.notEqual((await cli([...diff, '--files', '--file', 'index.html'], auth)).code, 0);
 });
 
 test('team: make one, add members, publish to it', async () => {

@@ -3,6 +3,7 @@ import { ApiError } from './text.js';
 
 export const encodePath = (path) => path.split('/').map(encodeURIComponent).join('/');
 export const pageUrl = (path) => path.includes('/') ? `/${encodePath(path)}` : `/pages/${path}`;
+export const visualPath = (path, from, to) => `/review/${encodePath(path)}?of=visual&from=${from}&to=${to}`;
 export const parentPath = (path) => path.split('/').slice(0, -1).join('/');
 
 /** Could this be a page's or a folder's path here: file-name segments, under no reserved top-level name? */

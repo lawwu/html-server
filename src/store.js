@@ -15,14 +15,15 @@ import {
 } from './config.js';
 import { encodePath, isPagePath, pageUrl, parentPath, validatePath } from './paths.js';
 import { ACTIVE, NONE, PURGED, TRASHED, transition } from './lifecycle.js';
-import { typeDefinition, typedContent } from './types.js';
+import { compareVersions } from './comparison.js';
+import { typeDefinition } from './types.js';
 import {
-  assetPaths, indexFolder, isMarkdown, linkCandidates, pageNameKey, noteAssets, noteLines, noteLinks, noteSlug, noteTags, noteTitle, pageHref, parseFrontmatter, publishedRoot, renderMarkdown, safeDecode,
+  assetPaths, indexFolder, isMarkdown, linkCandidates, pageNameKey, noteAssets, noteLinks, noteSlug, noteTags, noteTitle, pageHref, parseFrontmatter, publishedRoot, renderMarkdown, safeDecode,
 } from './markdown.js';
 import { bundleInfo, bundleRole, conceptType, frontmatter, indexSections } from './okf.js';
 import { isNotebook, markdownCells, notebookMarkdown, parseNotebook } from './notebook.js';
 import {
-  ApiError, HIT, Vocabulary, bracketHits, excerpts, expansions, extractLines, extractLinks, extractText, ftsMatch, ftsNear, metaContent, queryWords, requiredTerms, scriptText,
+  ApiError, HIT, Vocabulary, bracketHits, excerpts, expansions, extractLinks, extractText, ftsMatch, ftsNear, metaContent, queryWords, requiredTerms, scriptText,
   searchName, snippet,
 } from './text.js';
 
@@ -3340,29 +3341,12 @@ export class Store {
     };
   }
 
-  /** [fromN, toN, oldLines, newLines]. Default: previous version vs latest. */
-  diff(slug, viewerId, fromN, toN, of = 'text') {
-    if (!['text', 'source'].includes(of)) throw new ApiError(400, 'of must be text or source');
-    const a = this.readable(slug, viewerId);
-    toN ??= a.latest_version;
-    fromN ??= Math.max(toN - 1, 1);
-    const [oldDoc, newDoc] = [this.version(a, fromN), this.version(a, toN)].map((b) => b.toString('utf8'));
-    // "Visible text" for a note is its Markdown source, which already reads as text.
-    const lines = of === 'source' ? (d) => d.split(/\r?\n/) : isMarkdown(a.slug) ? noteLines
-      : isNotebook(a.slug) ? (d) => noteLines(notebookMarkdown(parseNotebook(d)))  // a notebook: its cells, read as Markdown
-      // A page made from a type draws its content with a script: what changed is its content, as JSON, a value to a line.
-      // A type page: what changed is what it asks of content and how it draws it, not its example as drawn.
-      : (d) => {
-        const typed = typedContent(d), type = typed ? null : typeDefinition(d);
-        if (type) { const { template, ...definition } = type; return [...JSON.stringify(definition, null, 2).split('\n'), ...template.split(/\r?\n/)]; }
-        return typed ? JSON.stringify(typed.content, null, 2).split('\n') : extractLines(d);
-      };
-    const documents = [oldDoc, newDoc].map(lines);
-    for (const [i, version] of [fromN, toN].entries()) {
-      const files = this.all("SELECT path, sha256 FROM bundle_files WHERE artifact_id = ? AND n = ? AND path != 'index.html' ORDER BY path", a.id, version);
-      if (files.length) documents[i].push('', 'Bundled files', ...files.map((f) => `${f.path}  ${f.sha256}`));
-    }
-    return [fromN, toN, ...documents];
+  /** Resolve access once for the entry, file list and any requested file contents. */
+  diff(slug, viewerId, from, to, of = 'text', file = null) {
+    const page = this.readable(slug, viewerId);
+    if (!['text', 'source', 'files'].includes(of)) throw new ApiError(400, 'of must be text, source or files');
+    if (of === 'files' && file != null) throw new ApiError(400, 'choose a file or request the file list');
+    return compareVersions(this, page, from, to, of, file);
   }
 
   // --- page data -------------------------------------------------------------------

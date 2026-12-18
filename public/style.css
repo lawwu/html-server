@@ -291,7 +291,7 @@ details[open] > summary > .chev, .sort .chev { rotate: 90deg; }
   .user-menu-links a, .user-menu-links button { min-height: 2.75rem; }
 }
 
-#upload, .move-buttons [type=submit], .claim button.primary, .compare > button, .review form > p > button:not(#quote-clear) {
+#upload, .move-buttons [type=submit], .claim button.primary, #visual, .compare > button[value=visual], .review form > p > button:not(#quote-clear) {
   border-color: var(--action); background: var(--action); color: var(--action-ink); }
 
 /* The heart: an outline until the reader gives theirs. */

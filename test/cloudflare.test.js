@@ -142,3 +142,18 @@ test('rooms on a Durable Object: a live note survives the object hibernating', a
   Y.applyUpdate(back, binary(ws, SYNC2)[0]);
   assert.equal(back.getText('source').toString(), 'hello world');
 });
+
+test('bundled comparisons on Durable Objects return source lines from versioned blobs', () => {
+  const store = openWorkerStore(fakeStorage(), {});
+  const owner = store.userForToken(store.createUser('ann')).id;
+  const entry = Buffer.from('<link rel="stylesheet" href="site.css">');
+  for (const color of ['red', 'blue']) {
+    const bundle = new Map([['index.html', entry], ['site.css', Buffer.from(`main{color:${color}}`)]]);
+    store.putVersion(owner, 'demo.html', entry, { visibility: 'private', bundle });
+  }
+  assert.throws(() => store.diff('demo.html', null, 1, 2, 'files'), { status: 404 });
+  const { files } = store.diff('demo.html', owner, 1, 2);
+  assert.deepEqual(files, [{ path: 'site.css', status: 'modified', before: 15, after: 16,
+    kind: 'text', lines: [['main{color:red}'], ['main{color:blue}']] }]);
+  store.close();
+});

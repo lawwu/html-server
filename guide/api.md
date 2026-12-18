@@ -41,6 +41,8 @@ that says `did you mean 'trip-plan.html'?`, and uploading a new `trip-plan` whil
 | Metadata and version history | `curl $A/api/artifacts/trip-plan.html` · `?summary=1` omits history, moves and attribution |
 | Source of version n | `curl $A/api/artifacts/trip-plan.html/versions/2` |
 | What changed | `curl $A/api/artifacts/trip-plan.html/diff` (previous vs latest) · `?from=1&to=3` · `?of=source` |
+| Changed files | `curl -H "$H" "$A/api/artifacts/dashboard.html/diff?from=1&to=3&of=files"` · `?file=css/site.css` for one changed file |
+| Compare visually in the browser | `/review/dashboard.html?of=visual&from=1&to=3&mode=slider&viewport=mobile` |
 | Make an old version current | `curl -X POST -H "$H" $A/api/artifacts/trip-plan.html/versions/2/restore` |
 | Make private or public | `curl -X POST -H "$H" "$A/api/artifacts/trip-plan.html/visibility?to=private"` |
 | Share a private page | send the owner-only `share_url` (`/v/<random id>`); `?v=n` works there too |

@@ -125,6 +125,8 @@ Use a running server:
   find WORDS...                         list pages that match every search term
   open NAME | review NAME               open the page, or its review page, in a browser
   diff NAME [FROM TO] [--source]        what changed (default: previous vs latest)
+  diff NAME [FROM TO] --files           list changed files and a visual comparison link
+  diff NAME [FROM TO] --file PATH       show one bundled file's changes
   restore NAME N                        make version N current again (adds a copy)
   views NAME                            page views report
   data ls NAME | data get NAME KEY | data set NAME KEY JSON | data rm NAME [KEY]   [--scope shared|each|mine]
