@@ -57,3 +57,40 @@ export function graphIndex(nodes, edges) {
   indexes.set(nodes, index);
   return index;
 }
+
+// A complete public catalog has its own edge array. A change to visibility,
+// metadata or links replaces that array, even when the graph has no edges.
+// Only the view counts are live. Compare them with the Store's current counts.
+const responses = new WeakMap();
+export function encodePublicGraph(graph) {
+  const { edges, nodes } = graph;
+  if (graph.focus != null || !nodes.length) return Buffer.from(JSON.stringify(graph) + '\n');
+  const last = responses.get(edges);
+  const parts = [last?.parts[0] ?? Buffer.from('{"focus":null,"edges":' + JSON.stringify(edges) + ',"nodes":[')];
+  let changed = false;
+  for (let i = 0; i < nodes.length; i += 128) {
+    const end = Math.min(i + 128, nodes.length);
+    let same = !!last;
+    for (let j = i; same && j < end; j++) same = last.views[j] === nodes[j].views;
+    if (same) parts.push(last.parts[parts.length]);
+    else {
+      const rows = JSON.stringify(nodes.slice(i, end)).slice(1, -1);
+      parts.push(Buffer.from(rows + (end === nodes.length ? ']}\n' : ',')));
+      changed = true;
+    }
+  }
+  if (!changed) return last.body;
+  const body = Buffer.concat(parts);
+  if (body.length <= 3 * 1024 * 1024) {
+    // All slices must point into the new body. Otherwise each unchanged
+    // group could keep a different previous response alive.
+    let offset = 0;
+    for (let i = 0; i < parts.length; i++) {
+      const end = offset + parts[i].length;
+      parts[i] = body.subarray(offset, end);
+      offset = end;
+    }
+    responses.set(edges, { body, parts, views: nodes.map(n => n.views) });
+  } else responses.delete(edges);
+  return body;
+}

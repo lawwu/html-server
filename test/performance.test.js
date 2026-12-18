@@ -2,6 +2,7 @@
 // of the CI runner. Allow for auth, usage logging and per-backend differences.
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { explorerNav } from '../src/pages.js';
 import { fixture } from './page-fixture.js';
 
 test('concurrent large gzip responses preserve HEAD lengths, private content and access checks', async t => {
@@ -225,6 +226,26 @@ test('catalog snapshots evict old readers and invalidate a revoked grant in ever
   await revoke('viewer');
   assert.deepEqual(store.explorer(viewer), []);
   assert.deepEqual(store.graph(viewer).nodes, []);
+});
+
+test('a reused explorer highlights only the current path without reading every title again', () => {
+  let reads = 0;
+  const items = ['Guide/Part/one.md', 'Guide/Part/two.md', 'Old/index.md', 'Outside.md'].map((path, i) => {
+    const slug = i === 2 ? 'legacy.md' : path;
+    return { slug, path, url: '/pages/' + slug, get title() { reads++; return 'Title <' + i + '>'; } };
+  });
+  const neutral = explorerNav(items, null);
+  assert.doesNotMatch(neutral, /aria-current|<details open>/);
+  reads = 0;
+  for (const [i, count] of [2, 2, 1, 0].entries()) {
+    const html = explorerNav(items, items[i].slug);
+    assert.equal(html.match(/<details open>/g)?.length ?? 0, count);
+    assert.equal(html.match(/aria-current/g)?.length, 1);
+    assert.ok(html.includes(`Title &lt;${i}&gt;`));
+  }
+  assert.equal(explorerNav(items, 'missing'), neutral);
+  assert.equal(reads, 0);
+  assert.doesNotMatch(explorerNav(items.slice(1), items[0].slug), /one\.md|aria-current/);
 });
 
 for (const backend of ['node', 'durable']) {
@@ -754,5 +775,27 @@ for (const backend of ['node', 'durable']) {
     store.removeTeamMember(admin, 'docs', 'viewer');
     check(viewer, false);
     check(admin.id, true);
+  });
+
+  test(backend + ' public graph bytes reflect visits, title changes and revoked visibility', async t => {
+    const { base, store, tokens, get } = await fixture(t, backend);
+    const owner = store.userForToken(tokens.owner).id;
+    for (let i = 0; i < 260; i++) store.putVersion(owner, i + '.md', '# Report ' + i);
+    const read = async () => {
+      const response = await fetch(base + '/api/graph', { headers: { 'Accept-Encoding': 'gzip' } });
+      assert.equal(response.status, 200);
+      const text = await response.text();
+      assert.equal(text, JSON.stringify(store.graph(null)) + '\n');
+      return JSON.parse(text).nodes.find(n => n.slug === '129.md');
+    };
+    assert.equal((await read()).views, 0);
+    await get(null, '/pages/129.md', 200, { 'User-Agent': 'Mozilla/5.0' });
+    assert.equal((await read()).views, 1);
+    store.putVersion(owner, '129.md', '# Revised – Montréal\n\n[[12]]');
+    assert.equal((await read()).title, 'Revised – Montréal');
+    store.setVisibility(owner, '129.md', 'private');
+    assert.equal(await read(), undefined);
+    assert.ok((await get('owner', '/api/graph')).nodes.some(n => n.slug === '129.md'));
+    assert.equal(await read(), undefined);
   });
 }

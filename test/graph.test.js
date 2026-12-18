@@ -2,7 +2,26 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { repel } from '../public/repulsion.js';
 import { graphBounds } from '../public/graph-paths.js';
+import { encodePublicGraph } from '../src/graph.js';
+
 const node = (x, y = 0) => ({ x, y, vx: 0, vy: 0, r: 5 });
+
+test('graph encoding follows live counts and never mutates in-flight responses', () => {
+  const nodes = Array.from({ length: 384 }, (_, id) => ({ id, title: '📈 "Paris" ]}\n', views: 0 }));
+  const graph = { focus: null, edges: [{ source: 7, target: 2 }], nodes };
+  const text = () => JSON.stringify(graph) + '\n';
+  for (const other of [{ ...graph, focus: 1 }, { focus: null, edges: [], nodes: [] }]) {
+    assert.equal(encodePublicGraph(other).toString(), JSON.stringify(other) + '\n');
+  }
+  const initial = text(), first = encodePublicGraph(graph);
+  assert.equal(first.toString(), initial);
+  assert.equal(encodePublicGraph(graph), first);
+  for (const i of [0, 127, 128, 383]) {
+    nodes[i].views = 10000000 + i;
+    assert.equal(encodePublicGraph(graph).toString(), text());
+    assert.equal(first.toString(), initial);
+  }
+});
 
 test('fit uses all graph positions even past the argument limit of Math.max', () => {
   const nodes = Array(160_000).fill(node(-2, 3));

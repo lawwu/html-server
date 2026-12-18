@@ -8,6 +8,7 @@ import { fileBytes, fileText } from './files.js';
 import { barList, cohortChart, columnChart, heroTile, sparkline, stackedColumnChart } from './charts.js';
 import { HIT, escapeHtml as esc, groupedOpcodes, markHits } from './text.js';
 import { headingId, renderMarkdown } from './markdown.js';
+import { graphIndex } from './graph.js';
 import { isNote } from './notebook.js';
 import { SKILLS, SKILLS_REPO, findExamples } from './examples.js';
 import { encodePath, pageUrl, visualPath } from './paths.js';
@@ -311,36 +312,91 @@ ${explorerNav(explorer, current)}
  * folder's index note is the folder's own link.
  */
 export function explorerNav(items, current) {
-  const root = { folders: new Map(), files: [], index: null };
+  const { html, slots } = explorerLayout(items);
+  const here = slots.get(current);
+  if (!here) return html;
+  // Only these attributes differ between pages. Offsets refer to our own
+  // markup, never to a search for a title or URL in user-supplied text.
+  const edits = here.open.map(at => [at, ' open']);
+  if (here.link != null) edits.push([here.link, ' class="on" aria-current="page"']);
+  let out = '', last = 0;
+  for (const [at, text] of edits.sort(([a], [b]) => a - b)) {
+    out += html.slice(last, at) + text;
+    last = at;
+  }
+  return out + html.slice(last);
+}
+
+// Store.explorer gives each viewer a new list whenever visibility or content
+// changes. Key by that exact snapshot so the derived markup has the same lifetime.
+const layouts = new WeakMap();
+function explorerLayout(items) {
+  if (layouts.has(items)) return layouts.get(items);
+  const byPath = new Map(), directories = new Set(), slots = new Map();
+  const tree = () => ({ folders: new Map(), files: [], index: null });
+  const root = tree();
   for (const it of items) {
     const parts = it.path ? it.path.split('/') : [it.slug];
+    // Breadcrumbs only look up a legacy folder's index note.
+    if (it.path && /\/index\.md$/i.test(it.path)) byPath.set(it.path.toLowerCase(), it);
+    for (let i = it.slug.indexOf('/'); i >= 0; i = it.slug.indexOf('/', i + 1)) directories.add(it.slug.slice(0, i + 1));
     let node = root;
     for (const dir of parts.slice(0, -1)) {
-      if (!node.folders.has(dir)) node.folders.set(dir, { folders: new Map(), files: [], index: null });
+      if (!node.folders.has(dir)) node.folders.set(dir, tree());
       node = node.folders.get(dir);
     }
-    // A folder's index note is the folder's own link: a flat page synced before folders, or a
-    // knowledge bundle's index.md, which its folder page shows.
     if ((!it.slug.includes('/') || it.okf === 'index') && parts.length > 1 && /^index\.(md|markdown)$/i.test(parts.at(-1))) node.index = it;
     else node.files.push(it);
   }
-  const holds = (node) => node.index?.slug === current || node.files.some((f) => f.slug === current) || [...node.folders.values()].some(holds);
-  const link = (it, label, icon = '') => `<a href="${esc(it.url)}" target="_top"${it.slug && it.slug === current ? ' class="on" aria-current="page"' : ''}>${icon}${esc(label)}</a>`;
+
+  // Join the markup once. Otherwise cached layouts can retain a tree
+  // of many thousands of intermediate strings until a link is selected.
+  const parts = [];
+  let length = 0;
+  function append(text) { parts.push(text); length += text.length; }
+  append(`<details class="explorer" open><summary><span>Explorer</span>${ICONS.chevron}</summary><ul class="tree">`);
   const fileIcon = (slug) => /\.html?$/i.test(slug) ? ICONS.code : /\.ipynb$/i.test(slug) ? ICONS.book : ICONS.file;
-  const render = (node, prefix = '') => {
-    const folders = [...node.folders].sort(([a], [b]) => a.localeCompare(b)).map(([name, f]) => {
-      const path = prefix + name + '/', label = f.index?.title || name;
-      const target = items.some((it) => it.slug.startsWith(path)) ? { url: `/${encodePath(prefix + name)}/` } : f.index;
-      // The folder's link and its disclosure are separate keyboard targets.
-      const heading = target ? link(target, label, ICONS.folder) : '';
-      const summary = target ? `<summary aria-label="Contents of ${esc(label)}">${ICONS.chevron}</summary>`
-        : `<summary>${ICONS.folder}${esc(label)}${ICONS.chevron}</summary>`;
-      return `<li class="folder">${heading}<details${holds(f) ? ' open' : ''}>${summary}<ul>${render(f, path)}</ul></details></li>`;
-    }).join('');
-    const files = node.files.slice().sort((a, b) => a.title.localeCompare(b.title)).map((f) => `<li>${link(f, f.title, fileIcon(f.slug))}</li>`).join('');
-    return folders + files;
-  };
-  return `<details class="explorer" open><summary><span>Explorer</span>${ICONS.chevron}</summary><ul class="tree">${render(root)}</ul></details>`;
+  function link(it, label, icon) {
+    append(`<a href="${esc(it.url)}" target="_top"`);
+    const at = length;
+    append(`>${icon}${esc(label)}</a>`);
+    return at;
+  }
+  function render(node, prefix, open) {
+    for (const [name, f] of [...node.folders].sort(([a], [b]) => a.localeCompare(b))) {
+      const child = prefix + name + '/', title = f.index?.title || name;
+      const folder = directories.has(child);
+      // Folder navigation and expansion are separate keyboard targets.
+      append('<li class="folder">');
+      let at;
+      if (folder) link({ url: `/${encodePath(prefix + name)}/` }, title, ICONS.folder);
+      else if (f.index) at = link(f.index, title, ICONS.folder);
+      append('<details');
+      const path = [...open, length];
+      if (f.index) slots.set(f.index.slug, { link: at, open: path });
+      const summary = folder || f.index ? `<summary aria-label="Contents of ${esc(title)}">${ICONS.chevron}</summary>`
+        : `<summary>${ICONS.folder}${esc(title)}${ICONS.chevron}</summary>`;
+      append(`>${summary}<ul>`);
+      render(f, child, path);
+      append('</ul></details></li>');
+    }
+    // Let the browser skip offscreen groups of loose pages. Keep all links
+    // in source order for keyboard navigation, find-in-page and local search.
+    const grouped = node === root && node.files.length > 128;
+    const files = node.files.sort((a, b) => a.title.localeCompare(b.title));
+    for (let i = 0; i < files.length; i++) {
+      const f = files[i];
+      if (grouped && i && i % 64 === 0) append('</ul><ul class="tree">');
+      append('<li>');
+      slots.set(f.slug, { link: link(f, f.title, fileIcon(f.slug)), open });
+      append('</li>');
+    }
+  }
+  render(root, '', []);
+  append('</ul></details>');
+  const layout = { html: parts.join(''), slots, byPath, directories };
+  layouts.set(items, layout);
+  return layout;
 }
 
 const PIN = '<svg class="pin" viewBox="0 0 16 16" aria-hidden="true"><path d="M9.8 1.5 14.5 6.2l-1.4.4-2.5 2.5.3 3.3-1.4 1.4-2.7-2.7-3.5 3.5-.7-.7 3.5-3.5L3.4 7.7l1.4-1.4 3.3.3 2.5-2.5z"/></svg>';
@@ -1178,17 +1234,28 @@ if(!native&&f.classList.contains('auto')&&d.height>=40)f.style.height=Math.min(d
 function crumbs(path, title, explorer, folderPage = false) {
   const parts = path ? path.split('/').slice(0, -1) : [];
   const isIndex = /(^|\/)index\.(md|markdown)$/i.test(path);
-  const byPath = new Map(explorer.map((e) => [e.path.toLowerCase(), e]));
+  const { byPath, directories } = explorerLayout(explorer);
   const out = ['<a href="/" target="_top">Home</a>'];
   parts.forEach((dir, i) => {
     if ((isIndex || folderPage) && i === parts.length - 1) return; // a folder's own index note: the folder is the page itself
     const idx = byPath.get(`${parts.slice(0, i + 1).join('/')}/index.md`.toLowerCase());
     const dirPath = parts.slice(0, i + 1).join('/');
-    if (explorer.some((e) => e.slug.startsWith(dirPath + '/'))) { out.push(`<a href="/${encodePath(dirPath)}/" target="_top">${esc(dir)}</a>`); return; }
+    if (directories.has(dirPath + '/')) { out.push(`<a href="/${encodePath(dirPath)}/" target="_top">${esc(dir)}</a>`); return; }
     out.push(idx ? `<a href="${esc(idx.url)}" target="_top">${esc(idx.title)}</a>` : `<span>${esc(dir)}</span>`);
   });
   out.push(`<span aria-current="page">${esc(title)}</span>`);
   return out.join('<span class="sep" aria-hidden="true">❯</span>');
+}
+
+// A sandboxed note needs its own copy of the overlay data. Only the current
+// ID changes across notes with the same visible graph.
+const overlays = new WeakMap();
+function graphData(index, nodes, current) {
+  if (!overlays.has(index)) {
+    const data = { nodes: nodes.map(n => [n.id, n.title, n.url]), edges: index.edges.map(e => [e.source, e.target]) };
+    overlays.set(index, JSON.stringify(data).slice(1).replace(/</g, '\\u003c'));
+  }
+  return `{"current":${JSON.stringify(current).replace(/</g, '\\u003c')},${overlays.get(index)}`;
 }
 
 /**
@@ -1198,10 +1265,10 @@ function crumbs(path, title, explorer, folderPage = false) {
  */
 export function localGraph(data, slug) {
   const W = 280, H = 190, cx = W / 2, cy = H / 2;
-  const me = data.nodes.find((n) => n.slug === slug);
+  const index = graphIndex(data.nodes, data.edges);
+  const me = index.bySlug.get(slug);
   if (!me) return '';
-  const near = new Set(data.edges.flatMap((e) => (e.source === me.id ? [e.target] : e.target === me.id ? [e.source] : [])));
-  const others = data.nodes.filter((n) => near.has(n.id)).sort((a, b) => a.title.localeCompare(b.title)).slice(0, 30);
+  const others = index.around(me.id, 1).filter(n => n !== me).sort((a, b) => a.title.localeCompare(b.title)).slice(0, 30);
   const pos = new Map([[me.id, [cx, cy]]]);
   // One ring, or two when crowded (alternating, so neighbours' labels don't collide).
   const two = others.length > 10;
@@ -1210,7 +1277,7 @@ export function localGraph(data, slug) {
     const r = two ? (i % 2 ? 78 : 50) : 62;
     pos.set(n.id, [cx + Math.cos(a) * r * 1.35, cy + Math.sin(a) * r]);
   });
-  const edges = data.edges.filter((e) => pos.has(e.source) && pos.has(e.target)).map((e) => {
+  const edges = index.within(pos).map((e) => {
     const [x1, y1] = pos.get(e.source), [x2, y2] = pos.get(e.target);
     return `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}"/>`;
   }).join('');
@@ -1226,8 +1293,7 @@ export function localGraph(data, slug) {
 ${expand}
 <svg viewBox="0 0 ${W} ${H}" role="group" aria-label="Pages linked to or from this one"><g class="edges">${edges}</g><g class="nodes">${others.map(node).join('')}${node(me)}</g></svg>
 </div></section>
-<script id="site-graph" type="application/json">${JSON.stringify({ current: me.id, nodes: data.nodes.map((n) => [n.id, n.title, n.url]),
-    edges: data.edges.map((e) => [e.source, e.target]) }).replace(/</g, '\\u003c')}</script>${inlined().graph}`;
+<script id="site-graph" type="application/json">${graphData(index, data.nodes, me.id)}</script>${inlined().graph}`;
 }
 
 /** Every version, newest first: view it, see what it changed, or compare any two. */

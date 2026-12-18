@@ -1562,3 +1562,24 @@ test('a delayed upload preview cannot replace a new name and an unavailable chec
   assert.equal(store.find('earlier.html'), undefined);
   assert.equal(store.find('later.html').latest_version, 1);
 });
+
+test('long explorers keep link order and keyboard navigation across offscreen lists', async () => {
+  const owner = store.userForToken(token).id;
+  for (let i = 100; i < 356; i++) store.putVersion(owner, `catalog-${i}.md`, `# Catalog ${i}`);
+  await page.goto(base + '/pages/catalog-299.md');
+  const links = page.locator('.tree a[href^="/pages/catalog-"]');
+  assert.deepEqual(await links.allTextContents(), Array.from({ length: 256 }, (_, i) => 'Catalog ' + (i + 100)));
+  assert.equal(await page.locator('.tree [aria-current="page"]').textContent(), 'Catalog 299');
+  const lists = page.locator('.explorer > ul.tree');
+  assert.ok(await lists.count() >= 3);
+  await lists.first().locator('a').last().focus();
+  await page.keyboard.press('Tab');
+  assert.equal(await lists.nth(1).locator('a').first().evaluate(a => a === document.activeElement), true);
+  await links.last().focus();
+  assert.equal(await links.last().evaluate(a => {
+    const { top, bottom } = a.getBoundingClientRect();
+    return top >= 0 && bottom <= innerHeight;
+  }), true);
+  await page.keyboard.press('Enter');
+  await page.waitForURL(base + '/pages/catalog-355.md');
+});

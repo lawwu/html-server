@@ -1,6 +1,7 @@
 // The HTTP server: the route table (which also generates the /api docs page) and
 // its handlers. The command line (serve, create-user, put, ls, ...) is src/cli.js.
 import { createServer } from 'node:http';
+import { encodePublicGraph } from './graph.js';
 import { compress } from './compression.js';
 import { createHash } from 'node:crypto';
 import { fileBytes, fileRevision } from './files.js';
@@ -413,6 +414,9 @@ const STATIC_TYPES = { css: 'text/css; charset=utf-8', js: 'text/javascript; cha
 // This cache is only for the package's public scripts, styles and fonts.
 // Verify the file still exists on every request, including a revalidation.
 const staticFiles = new Map();
+// A public graph buffer is immutable. Its identity changes on any graph
+// or view-count change, so its compressed representation can expire with it.
+const graphEncodings = new WeakMap();
 function sendStatic(c, rel, type, policy) {
   let file = staticFiles.get(rel);
   try {
@@ -439,7 +443,7 @@ class Ctx {
     Object.assign(this, { store, req, res, url, query: url.searchParams, csp });
   }
 
-  send(status, type, body, headers = {}, staticFile) {
+  send(status, type, body, headers = {}, encodingCache) {
     let buf = Buffer.isBuffer(body) ? body : Buffer.from(body);
     // Text goes gzipped to clients that take it: notes carry their styles and fonts inline.
     // Vary on every response, gzipped or not, so a cache never hands a gzipped copy to a
@@ -459,14 +463,14 @@ class Ctx {
         || (route === 'render' && this.req.headers['sec-fetch-dest'] === 'document'
           && !this.query.has('raw') && !this.query.has('embed') && !this.query.has('preview')));
       const shared = navigation && status === 200 && !this.req.headers.authorization && !sso();
-      buf = staticFile?.gzip ?? compress(buf, shared && this.store, route === 'graphData');
-      if (staticFile) staticFile.gzip = buf;
+      buf = encodingCache?.gzip ?? compress(buf, shared && this.store, route === 'graphData');
+      if (encodingCache) encodingCache.gzip = buf;
       if (buf instanceof Promise) {
         this.pending = buf.then(bytes => {
-          if (staticFile) staticFile.gzip = bytes;
+          if (encodingCache) encodingCache.gzip = bytes;
           finish(bytes);
         }, error => {
-          if (staticFile) delete staticFile.gzip;
+          if (encodingCache) delete encodingCache.gzip;
           console.error(error);
           this.json(500, { error: 'internal error' });
         });
@@ -477,7 +481,8 @@ class Ctx {
   }
 
   json(status, obj, headers) {
-    const compact = this.query.has('projection') || this.route?.handler === 'source';
+    const compact = this.query.has('projection') || this.route?.handler === 'source'
+      || (this.route?.handler === 'graphData' && obj.nodes?.length > 256);
     this.send(status, 'application/json', JSON.stringify(obj, null, compact ? undefined : 2) + '\n', headers);
   }
 
@@ -957,7 +962,15 @@ const handlers = {
   usage(c) { c.user({ admin: true }); countSearches(c.store, (log) => log.settled()); c.html(usageSection(c.store.usage({ days: c.usageDays() }))); },
   personData(c, { name }) { const u = c.user({ admin: true }); c.json(200, c.store.personActivity(name, { days: c.usageDays() }, u.id)); },
   person(c, { name }) { const u = c.user({ admin: true }); c.html(personSection(c.store.personActivity(name, { days: c.usageDays() }, u.id))); },
-  graphData(c) { c.json(200, c.store.graph(c.viewerId(), c.graphScope())); },
+  graphData(c) {
+    const viewer = c.viewerId(), graph = c.store.graph(viewer, c.graphScope());
+    if (viewer == null && graph.focus == null && graph.nodes.length > 256 && !sso() && !c.req.headers.authorization) {
+      const body = encodePublicGraph(graph);
+      if (!graphEncodings.has(body)) graphEncodings.set(body, {});
+      return c.send(200, 'application/json', body, {}, graphEncodings.get(body));
+    }
+    c.json(200, graph);
+  },
   examples(c) {
     const q = (c.query.get('q') || '').trim();
     const category = c.query.get('category') || '';
