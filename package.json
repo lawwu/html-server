@@ -32,7 +32,7 @@
     "site": "node scripts/build-site.js _site",
     "cf:dev": "npx --yes wrangler@4.147.0 dev",
     "cf:deploy": "node src/cli.js deploy cloudflare",
-    "test:browser": "node --test test/browser.check.js test/sso.check.js test/analysis.check.js"
+    "test:browser": "node --test test/browser.check.js test/library.check.js test/sso.check.js test/analysis.check.js"
   },
   "dependencies": {
     "@excalidraw/excalidraw": "0.17.6",

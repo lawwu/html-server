@@ -33,10 +33,12 @@ any other page of the site: fine for this repo's own pages, not for anyone else'
 
 Run `npm ci && npm test` for the Node suite. For real-browser isolation, navigation, focus
 and 375px accessibility checks, run `npx playwright install chromium` followed by
-`npm run test:browser`. Browser tests create their own temporary home, database and loopback
-server and stop them afterward. `PLAYWRIGHT_EXECUTABLE_PATH` optionally selects an installed
-Chromium executable. Example metadata and bytes are a single process snapshot; restart a
-development server after editing the bundled gallery.
+`npm run test:browser`. Page editing and review (`test/browser.check.js`) run alongside
+library navigation and uploads (`test/library.check.js`), single sign-on and data analysis.
+Each file starts and cleans up its own Chromium instance, temporary home, database and
+loopback server. `PLAYWRIGHT_EXECUTABLE_PATH` optionally selects an installed Chromium
+executable. Restart the development server after editing the bundled gallery because
+each process takes a snapshot of example metadata and content at startup.
 
 The [permission matrix](collaborators.md#permission-matrix) runs through the HTTP
 server on SQLite or PostgreSQL and the Durable Object SQLite adapter. To also exercise

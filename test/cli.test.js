@@ -540,18 +540,25 @@ test('sync: a Quartz repo — content/, ignorePatterns, Quartz paths, index page
   assert.equal((await fetch(url + '/pages/scratch.tmp.md')).status, 404);
 });
 
-test('sync --prune finds every page from the folder, past the 500 one request lists', async () => {
+test('sync --prune and trash ls find every page past the first 500', async () => {
   const env = { HTML_SERVER_TOKEN: store.createUser('pruner') };
   const me = store.userForToken(env.HTML_SERVER_TOKEN).id;
   const folder = join(dir, 'big-folder');
   mkdirSync(folder);
   writeFileSync(join(folder, 'kept.md'), '# Kept');
-  // 510 pages synced from this folder earlier whose files are gone (made here directly: quicker than syncing them).
-  for (let i = 0; i < 510; i++) store.syncVersion(me, `gone-${i}.md`, Buffer.from(`# Gone ${i}`), { source: folder, path: `gone-${i}.md` });
+  // Seed more than one API batch of previously synced pages whose files are gone.
+  const missing = Array.from({ length: 510 }, (_, i) => `gone-${i}.md`);
+  for (const [i, slug] of missing.entries()) {
+    store.syncVersion(me, slug, Buffer.from(`# Gone ${i}`), { source: folder, path: slug });
+  }
   const r = await cli(['sync', folder, '--prune'], env);
   assert.equal(r.code, 0, r.err);
   assert.match(r.out, /1 new, 510 trashed/);
   assert.equal(store.one("SELECT COUNT(*) AS n FROM artifacts WHERE source = ? AND state = 'active'", folder).n, 1);
+
+  const trash = await cli(['trash', 'ls', '--json'], env);
+  assert.equal(trash.code, 0, trash.err);
+  assert.deepEqual(JSON.parse(trash.out).map((p) => p.slug).sort(), missing.sort());
 });
 
 test('sync refuses colliding asset names before uploading, moving or pruning anything, including dry runs', async () => {
@@ -948,21 +955,6 @@ test('get preserves source bytes in file and stdout for a legacy-encoded HTML pa
   const saved = await cli(['get', name, '--output', output, '--json'], { HTML_SERVER_TOKEN: token });
   assert.equal(saved.code, 0, saved.err);
   assert.deepEqual(readFileSync(output), bytes);
-});
-
-test('trash ls includes every owned page beyond one API batch', async () => {
-  const token = store.createUser('trash-pagination');
-  const owner = store.userForToken(token).id;
-  for (let i = 0; i < 501; i++) {
-    const name = `trash-batch-${i}.html`;
-    store.putVersion(owner, name, Buffer.from('<p>Archived</p>'));
-    store.apply(owner, name, 'trash');
-  }
-  const r = await cli(['trash', 'ls', '--json'], { HTML_SERVER_TOKEN: token });
-  assert.equal(r.code, 0, r.err);
-  const pages = JSON.parse(r.out);
-  assert.equal(pages.length, 501);
-  assert.equal(new Set(pages.map((p) => p.slug)).size, 501);
 });
 
 test('put publishes a directory under one page name and skips hidden files and symlinks', async () => {
