@@ -1,6 +1,6 @@
 # Artifact benchmarks
 
-These scripts exercise the real Store, HTTP handlers, browser code and SQL adapters.
+These scripts exercise the real Store, HTTP handlers, browser code and SQL adapters. See the [performance audit](../docs/performance.md) for ranked results, remaining bottlenecks and tradeoffs.
 
 ## Quick start
 
