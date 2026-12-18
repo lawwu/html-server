@@ -43,6 +43,13 @@ the browser workflow, network requests, sandbox and report contents. After updat
 Parquet dependencies, run `node scripts/build-parquet.js` to rebuild `public/parquet-reader.js`.
 The reader and its notices ship with the site, so serving reports needs no build step or CDN.
 
+For the [SQL workspace](sql-workspace.md), `node --test test/sql-workspace.check.js`
+uses a real browser and a temporary server to import files, run queries and publish two
+versions. This separate check downloads the pinned runtime from `cdn.jsdelivr.net`
+and extensions from `extensions.duckdb.org`. It defaults to Chromium. Set
+`SQL_WORKSPACE_BROWSER=firefox` or `SQL_WORKSPACE_BROWSER=webkit` to check
+another installed Playwright browser.
+
 **The workflows** (`.github/workflows/`) name exact action versions, and
 `.github/workflows/actions.lock` records each one's commit, so a release tag moved to other
 code later can't change what runs. After changing a workflow, relock with GitHub's

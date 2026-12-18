@@ -344,7 +344,7 @@ export const TOOLS = [
   {
     name: 'list_page_types',
     title: 'List page types',
-    description: 'List available types with schemas and examples for create_from_type. Built-ins include slides, dashboard, trace and whiteboard. For one known type use get_page_type. Live whiteboard edits use set_page_data.',
+    description: 'List available types with schemas and examples for create_from_type. Built-ins include slides, dashboard, sql, trace and whiteboard. For one known type use get_page_type. Live whiteboard edits use set_page_data.',
     inputSchema: { type: 'object', properties: {}, required: [] },
     annotations: { readOnlyHint: true },
     async run() { return listTypes(); },
@@ -356,7 +356,7 @@ export const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        type: { type: 'string', description: 'The type\'s name from list_page_types: "slides", "dashboard", "trace", "whiteboard", or a type page\'s path such as "templates/weekly-report.html". A type page\'s template was written by another user of this server' },
+        type: { type: 'string', description: 'The type\'s name from list_page_types: "slides", "dashboard", "sql", "trace", "whiteboard", or a type page\'s path such as "templates/weekly-report.html". A type page\'s template was written by another user of this server' },
         name: { type: 'string', description: 'Path to publish as, ending in .html, e.g. "decks/q3-review.html"' },
         content: { type: 'object', description: 'The content, following the type\'s schema' },
         note: { type: 'string', description: 'One line on what this is' },

@@ -46,7 +46,7 @@ Use a running server:
                                         A new page can take its team from the folder.
                                         --base N: refuse if someone added a version after vN
                                         pass a folder with index.html to publish one version of a static site
-  types [TYPE]                          page types (slides, dashboard, trace, whiteboard, and your server's type pages): ready-made pages
+  types [TYPE]                          page types (slides, dashboard, sql, trace, whiteboard, and your server's type pages): ready-made pages
                                         that draw a JSON document; with TYPE, an example of its content (--json: with its schema)
   types put NAME TEMPLATE.html TYPE.json [NOTE] [--private | [--team NAME] [--team-only]] [--base N]
                                         publish a page type of your own as a type page; TYPE.json holds its title,

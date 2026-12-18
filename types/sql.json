@@ -1,0 +1,130 @@
+{
+  "title": "SQL workspace",
+  "description": "A SQL workspace with DuckDB-WASM in the browser. Publish a dataset with saved queries, then explore joins, tables and charts.",
+  "version": 1,
+  "schema": {
+    "type": "object",
+    "required": ["title", "queries"],
+    "properties": {
+      "title": { "type": "string", "maxLength": 200 },
+      "description": { "type": "string", "maxLength": 400 },
+      "category": { "type": "string", "maxLength": 60 },
+      "sample": { "type": "boolean" },
+      "files": {
+        "type": "array",
+        "items": {
+          "type": "object", "required": ["name", "format", "data"],
+          "properties": {
+            "name": { "type": "string" },
+            "format": { "type": "string", "enum": ["csv", "json", "parquet"] },
+            "encoding": { "type": "string", "enum": ["text", "base64", "gzip-base64"] },
+            "data": { "type": "string" }
+          }
+        }
+      },
+      "queries": {
+        "type": "array", "minItems": 1,
+        "items": {
+          "type": "object", "required": ["name", "sql"],
+          "properties": {
+            "name": { "type": "string" },
+            "sql": { "type": "string" },
+            "usd": { "type": "array", "items": { "type": "string" } },
+            "chart": {
+              "type": "object", "required": ["x", "y", "type"],
+              "properties": {
+                "type": { "type": "string", "enum": ["area", "line", "bar", "scatter"] },
+                "x": { "type": ["string", "null"] },
+                "y": { "type": "string" },
+                "view": { "type": "string", "enum": ["chart", "table", "split"] }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "example": {
+    "title": "Summit Supply",
+    "description": "A synthetic year of US orders for an outdoor retailer. Prices are in USD, after discounts and before tax. Refunded orders have a matching full refund. Cancelled orders never shipped.",
+    "sample": true,
+    "files": [],
+    "queries": [
+      {
+        "name": "Monthly revenue",
+        "usd": [
+          "revenue",
+          "avg_order"
+        ],
+        "sql": "SELECT strftime(order_date, '%Y-%m') AS month,\n       count(*) AS orders,\n       count(DISTINCT customer_id) AS customers,\n       round(sum(total), 2) AS revenue,\n       round(avg(total), 2) AS avg_order\nFROM orders\nWHERE status NOT IN ('cancelled', 'refunded')\nGROUP BY month ORDER BY month;",
+        "chart": {
+          "type": "area",
+          "x": "month",
+          "y": "revenue",
+          "view": "split"
+        }
+      },
+      {
+        "name": "Top products",
+        "usd": [
+          "revenue"
+        ],
+        "sql": "SELECT p.product_name, p.category, sum(i.quantity) AS units,\n       round(sum(i.quantity * i.unit_price * (1 - o.discount_pct / 100)), 2) AS revenue\nFROM order_items i\nJOIN products p USING (product_id)\nJOIN orders o USING (order_id)\nWHERE o.status NOT IN ('cancelled', 'refunded')\nGROUP BY p.product_name, p.category\nORDER BY revenue DESC LIMIT 10;",
+        "chart": {
+          "type": "bar",
+          "x": "product_name",
+          "y": "revenue",
+          "view": "split"
+        }
+      },
+      {
+        "name": "Acquisition channels",
+        "usd": [
+          "revenue",
+          "per_buyer"
+        ],
+        "sql": "SELECT c.channel, count(DISTINCT c.customer_id) AS buyers,\n       count(*) AS orders, round(sum(o.total), 2) AS revenue,\n       round(sum(o.total) / count(DISTINCT c.customer_id), 2) AS per_buyer\nFROM customers c\nJOIN orders o USING (customer_id)\nWHERE o.status NOT IN ('cancelled', 'refunded')\nGROUP BY c.channel ORDER BY revenue DESC;",
+        "chart": {
+          "type": "bar",
+          "x": "channel",
+          "y": "revenue",
+          "view": "split"
+        }
+      },
+      {
+        "name": "Repeat customers",
+        "usd": [
+          "lifetime_value"
+        ],
+        "sql": "WITH buyers AS (\n  SELECT customer_id, count(*) AS orders, sum(total) AS spend\n  FROM orders WHERE status NOT IN ('cancelled', 'refunded')\n  GROUP BY customer_id HAVING count(*) > 1\n)\nSELECT c.customer_id, c.state, c.channel, b.orders, round(b.spend, 2) AS lifetime_value\nFROM buyers b JOIN customers c USING (customer_id)\nORDER BY lifetime_value DESC;",
+        "chart": {
+          "type": "scatter",
+          "x": "orders",
+          "y": "lifetime_value",
+          "view": "table"
+        }
+      },
+      {
+        "name": "Refund reasons",
+        "usd": [
+          "refunded_usd"
+        ],
+        "sql": "SELECT r.reason, count(*) AS refunds,\n       round(sum(r.amount), 2) AS refunded_usd,\n       round(avg(r.refund_date - o.order_date), 1) AS days_to_refund\nFROM refunds r\nJOIN orders o USING (order_id)\nGROUP BY r.reason\nORDER BY refunded_usd DESC;",
+        "chart": {
+          "type": "bar",
+          "x": "reason",
+          "y": "refunded_usd",
+          "view": "split"
+        }
+      },
+      {
+        "name": "Order details",
+        "usd": [
+          "unit_price"
+        ],
+        "sql": "SELECT o.order_id, o.order_date, c.state, p.product_name,\n       i.quantity, i.unit_price, o.discount_pct, o.status\nFROM orders o\nJOIN customers c USING (customer_id)\nJOIN order_items i USING (order_id)\nJOIN products p USING (product_id)\nORDER BY order_date DESC, order_id, p.product_name;"
+      }
+    ],
+    "category": "data-science"
+  }
+}
