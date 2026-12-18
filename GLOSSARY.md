@@ -48,6 +48,6 @@ HTML Server publishes pages, keeps their versions, and links them into a shared 
 
 **Page delivery**: Preparing a page for a viewer, including its version, presentation mode and permitted surrounding content. Trusted site chrome remains distinct from sandboxed page content.
 
-**Page type**: A ready-made page (slides, dashboard, trace, whiteboard, or a **type page**) that draws a JSON document, the page's **content**. Publishing sends the content; the server writes the HTML page from the type's template, and that page is versioned like any other.
+**Page type**: A ready-made page (slides, dashboard, sql, trace, whiteboard, or a **type page**) that draws a JSON document, the page's **content**. Publishing sends the content; the server writes the HTML page from the type's template, and that page is versioned like any other.
 
 **Type page**: A user's own page type, stored as an HTML page that shows its example and holds its template and definition (title, description, schema, example). Named by its path; a page made from it records the version it was made with, and keeps it until upgraded.

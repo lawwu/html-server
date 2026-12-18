@@ -1,11 +1,11 @@
 # Page types
 
-## Slides, dashboards, traces and whiteboards
+## Slides, dashboards, SQL workspaces, traces and whiteboards
 
 A page type is a ready-made page that draws a small JSON document, its **content**. You
 (or an agent) write only the content; the server writes the page from the type's template.
 A deck or a dashboard is then a few kilobytes of JSON instead of a whole HTML page, every
-one looks the same, and changing it sends only the new content. Four ship with HTML Server,
+one looks the same, and changing it sends only the new content. Five ship with HTML Server,
 and you can [make your own](#make-your-own-type):
 
 - **`slides`**: a deck shown one slide at a time, scaled to the window. ← → (or space, or a
@@ -16,6 +16,9 @@ and you can [make your own](#make-your-own-type):
 - **`dashboard`**: headline `tiles` (a value, its change, and whether that's good), bar and
   line `charts` (up to four series, each with a table of its values underneath), sortable
   `tables`, `notes`, and the `sources` behind the numbers.
+- **`sql`** runs DuckDB-WASM in the reader's tab. Publish a dataset with saved queries,
+  or import local CSV, JSON and Parquet files to join, filter and chart.
+  See [SQL workspaces](sql-workspace.md).
 - **`trace`**: a coding agent's session: the person's messages, the agent's replies and
   `thinking`, and `tool` calls that open to their input and result, with times, tokens and
   cost. `html-server new trace NAME --from SESSION.jsonl` makes one from a Claude Code
@@ -55,8 +58,9 @@ The page reads them by relative URL, as in `fetch('details/0.json')`. A version 
 
 The whole upload is at most 16 MB. A [trace](traces.md) keeps its long output this way.
 
-Each type's example is in the gallery
-(`/gallery/type-slides.html`, `/gallery/type-dashboard.html`, `/gallery/type-trace.html`).
+Each type's example is in the gallery, including `/gallery/type-slides.html`,
+`/gallery/type-dashboard.html`, `/gallery/type-sql.html`, `/gallery/type-trace.html`
+and `/gallery/type-whiteboard.html`.
 
 ## Make your own type
 

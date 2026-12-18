@@ -14,6 +14,9 @@ couldn't be migrated would be a major version.
 - **Changed files** lists added, modified and removed files in a published folder.
   Review a stylesheet, script, JSON file or other text file in the browser, through
   the API, with `html-server diff --file` or with the `diff_versions` MCP tool.
+- [SQL workspaces](guide/sql-workspace.md) run DuckDB-WASM in the reader's browser.
+  Publish a dataset with saved queries and charts, or join local CSV, JSON and Parquet
+  files. The gallery includes a year of synthetic sales at Summit Supply.
 
 ## 0.36.0 (2026-12-16)
 
