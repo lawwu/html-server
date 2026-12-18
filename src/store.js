@@ -18,6 +18,7 @@ import { checkPath, MAX_FILE_LIST, MAX_FILE_READ } from './bundle.js';
 import { ACTIVE, NONE, PURGED, TRASHED, transition } from './lifecycle.js';
 import { compareEntry, compareVersions } from './comparison.js';
 import { typeDefinition } from './types.js';
+import { candidateLists, linkNames } from './link-targets.js';
 import { Version } from './version.js';
 import { ROLES, ViewerAccess, displayName } from './permissions.js';
 import { AgentRuns, RUN_SCHEMA } from './runs.js';
@@ -953,7 +954,7 @@ export class Store {
   /** The images and PDFs a page's latest version shows (see canReadAsset). */
   setAssetRefs(id, names) {
     this.run('DELETE FROM asset_refs WHERE artifact_id = ?', id);
-    for (const n of names) this.run('INSERT OR IGNORE INTO asset_refs (artifact_id, name) VALUES (?, ?)', id, n);
+    this.insertPairs('INSERT OR IGNORE INTO asset_refs (artifact_id, name)', Array.from(names, name => [id, name]));
   }
 
   ensureAssetGrants() {
@@ -969,20 +970,64 @@ export class Store {
     });
   }
 
-  /** A page's links, as pageMeta gives them: kept, and what each may mean worked out. */
-  setLinks(id, links) {
-    for (const t of ['links', 'link_targets', 'link_names']) this.run(`DELETE FROM ${t} WHERE from_id = ?`, id);
-    for (const to of new Set(links)) {
-      this.run('INSERT INTO links (from_id, to_slug) VALUES (?, ?)', id, to);
-      for (const n of linkCandidates(to)) this.run('INSERT OR IGNORE INTO link_names (from_id, name) VALUES (?, ?)', id, n.toLowerCase());
-      this.resolveLink(id, to);
+  // Two bindings per row, within the Durable Object limit.
+  insertPairs(sql, rows) {
+    for (let i = 0; i < rows.length; i += 45) {
+      const part = rows.slice(i, i + 45);
+      this.run(`${sql} VALUES ${part.map(() => '(?,?)').join(',')}`, ...part.flat());
     }
   }
 
-  /** Work out what one link may mean (link_targets), best first. */
-  resolveLink(id, to) {
-    this.run('DELETE FROM link_targets WHERE from_id = ? AND to_slug = ?', id, to);
-    this.candidates(to).forEach((a, rank) => this.run('INSERT INTO link_targets (from_id, to_slug, target_id, rank) VALUES (?,?,?,?)', id, to, a.id, rank));
+  /** Store links and their possible targets. Return false when all targets can be kept. */
+  setLinks(id, links, reuse = false) {
+    const next = new Set(links);
+    const previous = new Set(reuse ? this.all('SELECT to_slug FROM links WHERE from_id = ?', id).map(r => r.to_slug) : []);
+    const added = [...next].filter(to => !previous.has(to));
+    const removed = [...previous].filter(to => !next.has(to));
+    if (reuse && !removed.length && !added.length) return false;
+
+    // Different links can share a fallback name. Compare their unions so
+    // removing one link doesn't orphan the others or rewrite a whole index.
+    const before = linkNames(previous), after = linkNames(next);
+    const remove = (table, column, values) => {
+      for (let i = 0; i < values.length; i += 90) {
+        const part = values.slice(i, i + 90);
+        this.run(`DELETE FROM ${table} WHERE from_id = ? AND ${column} IN (${part.map(() => '?').join(',')})`, id, ...part);
+      }
+    };
+    if (reuse) {
+      for (const table of ['links', 'link_targets']) remove(table, 'to_slug', removed);
+      remove('link_names', 'name', [...before].filter(name => !after.has(name)));
+    } else {
+      for (const table of ['links', 'link_targets', 'link_names']) this.run(`DELETE FROM ${table} WHERE from_id = ?`, id);
+    }
+
+    this.insertPairs('INSERT INTO links (from_id, to_slug)', added.map(to => [id, to]));
+    this.insertPairs('INSERT INTO link_names (from_id, name)', [...after].filter(name => !before.has(name)).map(name => [id, name]));
+    this.insertTargets(new Map(added.map(to => [to, [id]])));
+    return true;
+  }
+
+  /** Rank links in batches and insert up to 24 targets (96 bindings) at a time. */
+  insertTargets(sources) {
+    const links = [...sources.keys()];
+    let rows = [];
+    const flush = () => {
+      if (rows.length) this.run('INSERT INTO link_targets (from_id, to_slug, target_id, rank) VALUES '
+        + rows.map(() => '(?,?,?,?)').join(','), ...rows.flat());
+      rows = [];
+    };
+    for (let i = 0; i < links.length; i += 45) {
+      const part = links.slice(i, i + 45);
+      candidateLists(this, part).forEach((targets, j) => {
+        const to = part[j];
+        for (const id of sources.get(to)) targets.forEach((a, rank) => {
+          rows.push([id, to, a.id, rank]);
+          if (rows.length === 24) flush();
+        });
+      });
+    }
+    flush();
   }
 
   /**
@@ -992,10 +1037,20 @@ export class Store {
    */
   resolveLinks(ids, names) {
     const wanted = new Set(names.filter(Boolean).map(nameKey));
-    for (const id of ids) {
-      for (const { to_slug: to } of this.all('SELECT to_slug FROM links WHERE from_id = ?', id)) {
-        if (linkCandidates(to).some((n) => wanted.has(nameKey(n)))) this.resolveLink(id, to);
+    for (let i = 0; i < ids.length; i += 90) {
+      const part = ids.slice(i, i + 90), sources = new Map();
+      const rows = this.all(`SELECT from_id, to_slug FROM links WHERE from_id IN (${part.map(() => '?').join(',')})`, ...part);
+      for (const { from_id, to_slug: to } of rows) {
+        if (!linkCandidates(to).some((n) => wanted.has(nameKey(n)))) continue;
+        if (!sources.has(to)) sources.set(to, []);
+        sources.get(to).push(from_id);
       }
+      // One alias may have hundreds of incoming links. Its target ranking
+      // is the same for each occurrence of the same name.
+      for (const [to, from] of sources) {
+        this.run(`DELETE FROM link_targets WHERE to_slug = ? AND from_id IN (${from.map(() => '?').join(',')})`, to, ...from);
+      }
+      this.insertTargets(sources);
     }
   }
 
@@ -1734,25 +1789,7 @@ export class Store {
    * features/index.md, as when sync named it features.md). Rows are light (id, slug,
    * owner_id, state, visibility): which of them a viewer gets is up to the caller.
    */
-  candidates(name) {
-    const out = new Map();
-    for (const n of linkCandidates(name)) {
-      const forms = [n, `${n}.html`, `${n}.md`, `${n}.ipynb`, ...(PAGE_EXT_RE.test(n) ? [] : [`${n}/index.md`, `${n}/index.markdown`])];
-      const lower = forms.map((f) => f.toLowerCase()), marks = forms.map(() => '?').join(', ');
-      const rows = this.all(`${CANDIDATE} WHERE a.slug COLLATE NOCASE IN (${marks})`, ...forms);
-      for (const old of this.all(`${CANDIDATE} JOIN page_addresses pa ON pa.artifact_id = a.id WHERE pa.path IN (${marks})`, ...forms)) if (!rows.some((a) => a.id === old.id)) rows.push(old);
-      const place = (a) => { const i = forms.indexOf(a.slug); return i === -1 ? forms.length + lower.indexOf(a.slug.toLowerCase()) : i; };
-      for (const a of rows.sort((x, y) => place(x) - place(y) || x.id - y.id)) if (!out.has(a.id)) out.set(a.id, a);
-      if (!PAGE_EXT_RE.test(n)) {
-        for (const a of this.all(`${CANDIDATE} WHERE a.name_key = ? ORDER BY length(a.slug), a.id`, n.toLowerCase())) if (!out.has(a.id)) out.set(a.id, a);
-      }
-      const spaced = n.replace(/-/g, ' ');
-      for (const a of this.all(`${CANDIDATE} JOIN aliases al ON al.artifact_id = a.id WHERE al.alias IN (?, ?) ORDER BY al.alias = ? DESC, a.id`, spaced, n, spaced)) {
-        if (!out.has(a.id)) out.set(a.id, a);
-      }
-    }
-    return [...out.values()];
-  }
+  candidates(name) { return candidateLists(this, [name])[0]; }
 
   /**
    * The best of the pages a name may mean that `ok` allows, preferring pages that aren't
@@ -1773,6 +1810,13 @@ export class Store {
   readable(name, viewerId) { return this.#readable(name, this.access(viewerId)); }
 
   #readable(name, viewer) {
+    // A visible exact active address wins before aliases. A miss must still
+    // try old addresses, differently cased names and visible alternatives.
+    if (PAGE_EXT_RE.test(name)) {
+      const [visible, args] = viewer.pageFilter();
+      const exact = this.one(`${SELECT} WHERE a.slug = ? AND ${visible}`, name, ...args);
+      if (exact) return exact;
+    }
     const a = name.includes('/') ? this.address(name) : this.pick(name, (x) => viewer.page(x).read);
     if (!a || !viewer.page(a).read) throw new ApiError(404, 'no such artifact');
     return this.one(`${SELECT} WHERE a.id = ?`, a.id);
@@ -2199,12 +2243,13 @@ export class Store {
     // The bare name [[wikilinks]] find it by: what sync says, else the name without its
     // extension. Kept when not given, so a version from `put` or a restore keeps sync's.
     if (sync.nameKey || !a) this.run('UPDATE artifacts SET name_key = ? WHERE id = ?', (sync.nameKey || pageNameKey(slug)).toLowerCase(), id);
-    this.setLinks(id, meta.links);
+    const names = this.namesOf(id);
+    const changedNames = !a || sync.renameFrom != null || JSON.stringify(namesBefore.sort()) !== JSON.stringify([...names].sort());
+    this.setLinks(id, meta.links, !changedNames);
     this.setAssetRefs(id, meta.assets);
     for (const name of grants) this.run('INSERT OR IGNORE INTO asset_grants VALUES (?, ?)', id, name);
     // A new page, or one answering to other names now, may be what other pages' links mean.
-    const names = this.namesOf(id);
-    if (!a || [...namesBefore].sort().join('\n') !== [...names].sort().join('\n')) {
+    if (changedNames) {
       const changed = [...namesBefore, ...names];
       this.resolveLinks(this.linkersOf(changed).filter((x) => x !== id), changed);
     }

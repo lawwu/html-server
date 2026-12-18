@@ -109,3 +109,73 @@ test('Durable Object writes return new page and comment IDs without separate row
   }
   assert.equal(lookups, 0);
 });
+
+async function statements(store, request) {
+  let count = 0;
+  const original = store.statement;
+  store.statement = function (sql) { count++; return original.call(this, sql); };
+  try { return { result: await request(), count }; }
+  finally { store.statement = original; }
+}
+
+for (const backend of ['node', 'durable']) {
+
+  test(backend + ' exact active names need one read without shortcutting permissions or alternative targets', async t => {
+    const { store, tokens, invite, revoke } = await fixture(t, backend);
+    const owner = store.userForToken(tokens.owner).id, viewer = store.userForToken(tokens.viewer).id;
+    store.putVersion(owner, 'draft.md', '# Restricted', { visibility: 'private' });
+    store.putVersion(owner, 'public.md', '---\naliases: [draft.md]\n---\n# Public');
+    const read = id => store.readable('draft.md', id);
+    assert.equal(read(null).slug, 'public.md');
+    assert.equal(read(viewer).slug, 'public.md');
+    await invite('viewer');
+    for (const id of [owner, viewer]) {
+      const { result, count } = await statements(store, () => read(id));
+      assert.equal(result.title, 'Restricted');
+      assert.equal(count, 1);
+    }
+    await revoke('viewer');
+    assert.equal(read(viewer).slug, 'public.md');
+    store.apply(owner, 'draft.md', 'trash');
+    assert.equal(read(owner).slug, 'public.md');
+    store.apply(owner, 'public.md', 'trash');
+    assert.equal(read(owner).slug, 'draft.md');
+    assert.throws(() => read(viewer), { status: 404 });
+  });
+
+  test(backend + ' adding or dropping one alias updates many inbound links in batches', async t => {
+    const { store, tokens } = await fixture(t, backend);
+    const owner = store.userForToken(tokens.owner).id;
+    for (let i = 0; i < 101; i++) store.putVersion(owner, `note-${i}.md`, '[[Weekly brief]] [[Missing]]');
+    const put = text => store.putVersion(owner, 'brief.md', text);
+    const edit = await statements(store, () => put('---\naliases: [Weekly brief]\n---\n# Brief'));
+    const page = store.find('brief.md');
+    assert.equal(store.backlinks(page, null).length, 101);
+    put('# Brief');
+    assert.equal(store.backlinks(page, null).length, 0);
+    assert.ok(edit.count < 100, `adding an alias took ${edit.count} statements`);
+  });
+
+  test(backend + ' editing prose and one link preserves other targets and later alias resolution', async t => {
+    const { store, tokens, get } = await fixture(t, backend);
+    const owner = store.userForToken(tokens.owner).id;
+    const put = text => store.putVersion(owner, 'hub.md', text);
+    const links = Array.from({ length: 48 }, (_, i) => `[[item-${i}]]`).join(' ');
+    store.putVersion(owner, 'item-0.md', '# First');
+    const initial = await statements(store, () => put('# Hub\n\n' + links));
+    const prose = await statements(store, () => put('# Edited\n\n' + links));
+    const edit = await statements(store, () => put('# Edited\n\n' + links.replace('item-0', 'later')));
+    store.putVersion(owner, 'second.md', '---\naliases: [later, item-1]\n---\n# Second');
+    const read = () => get(null, '/pages/hub.md?preview=1');
+    assert.equal((await read()).match(/href="\/pages\/second.md"/g)?.length, 2);
+    assert.doesNotMatch(await read(), /href="\/pages\/item-0.md"/);
+    store.putVersion(owner, 'second.md', '# No more aliases');
+    assert.doesNotMatch(await read(), /href="\/pages\/second.md"/);
+    const self = '---\naliases: [later]\n---\n' + links.replace('item-0', 'later');
+    put(self);
+    assert.match(await read(), /href="\/pages\/hub.md">later/);
+    assert.ok(initial.count < 90, `new linked note used ${initial.count} statements`);
+    assert.ok(prose.count < 60, `prose edit used ${prose.count} statements`);
+    assert.ok(edit.count < 90, `one link edit used ${edit.count} statements`);
+  });
+}
