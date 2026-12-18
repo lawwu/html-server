@@ -9,9 +9,10 @@ import { latestRequest } from './async-state.js';
 const auth = browserSignIn();
 let releaseFocus;
 const trigger = document.querySelector('[data-quick-search]');
-let modal, input, list, status, items = [], at = -1, timer;
+let modal, input, list, status, items = [], at = -1, timer, pending = '', lastRead = -Infinity;
 const reading = latestRequest();
-const cache = new Map(); // query → results, for this visit: going back to an earlier query is instant
+const cache = new Map(); // anonymous results while the dialog is open
+const LIMIT = 12;
 
 const go = (url) => { try { window.top.location.href = url; } catch { location.href = url; } };
 // An HTML page alone; a note has no view but the site's, so it opens as it is.
@@ -23,6 +24,7 @@ const alone = (url) => {
 const goAlone = (url) => window.open(alone(url), '_blank', 'noopener');
 const marked = (s) => {
   // The API brackets matched words: "the [graph] view" → mark them.
+  if (!s.includes('[')) return s;
   const frag = document.createDocumentFragment();
   s.split(/(\[[^\]]+\])/).forEach((part) => {
     if (/^\[[^\]]+\]$/.test(part)) { const m = document.createElement('mark'); m.textContent = part.slice(1, -1); frag.append(m); }
@@ -33,6 +35,7 @@ const marked = (s) => {
 
 function forget() {
   clearTimeout(timer);
+  pending = '';
   reading.cancel(); cache.clear();
   if (modal) { input.value = ''; show([], ''); }
 }
@@ -55,12 +58,7 @@ function open() {
     status = modal.querySelector('.search-status');
     modal.querySelector('button').addEventListener('click', close);
     modal.addEventListener('mousedown', (e) => { if (e.target === modal) close(); });
-    // Known results show at once; otherwise wait for a pause in typing, but only a short one.
-    input.addEventListener('input', () => {
-      clearTimeout(timer); reading.cancel();
-      show([], input.value.trim() ? 'Searching…' : '');
-      if (cache.has(input.value.trim()) || !input.value.trim()) run(); else timer = setTimeout(run, 60);
-    });
+    input.addEventListener('input', search);
     input.addEventListener('keydown', (e) => {
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault();
@@ -88,7 +86,7 @@ function open() {
 
 function close() {
   if (!modal || modal.hidden) return;
-  clearTimeout(timer); reading.cancel();
+  forget();
   modal.hidden = true;
   document.documentElement.classList.remove('searching');
   releaseFocus?.();
@@ -96,23 +94,28 @@ function close() {
 }
 
 function select(i) {
+  list.children[at]?.firstElementChild.setAttribute('aria-selected', 'false');
   at = i;
-  input.setAttribute('aria-expanded', String(items.length > 0));
-  const options = list.querySelectorAll('[role="option"]');
-  options.forEach((option, k) => option.setAttribute('aria-selected', String(k === i)));
-  if (options[i]) {
-    input.setAttribute('aria-activedescendant', options[i].id);
-    options[i].scrollIntoView({ block: 'nearest' });
+  const option = list.children[i]?.firstElementChild;
+  if (option) {
+    option.setAttribute('aria-selected', 'true');
+    input.setAttribute('aria-activedescendant', option.id);
+    option.scrollIntoView({ block: 'nearest' });
   } else input.removeAttribute('aria-activedescendant');
 }
 
 function show(results, message, selectFirst = true) {
+  if (status.textContent !== message) status.textContent = message;
+  if (!results.length && !items.length) return;
   items = results;
+  at = -1;
+  input.setAttribute('aria-expanded', String(items.length > 0));
   list.replaceChildren(...results.map((r, i) => {
     const li = document.createElement('li');
     li.setAttribute('role', 'none');
     const a = document.createElement('a');
     a.setAttribute('role', 'option');
+    a.setAttribute('aria-selected', 'false');
     a.id = `global-result-${i}`;
     a.tabIndex = -1;
     a.href = r.url;
@@ -145,59 +148,76 @@ function show(results, message, selectFirst = true) {
     if (selectFirst) li.addEventListener('mousemove', () => { if (at !== i) select(i); });
     return li;
   }));
-  status.textContent = message;
   select(selectFirst && results.length ? 0 : -1);
 }
 
 // What the line under the box says of an answer: nothing, unless it isn't what was asked for.
 const said = (data) => (!data.results?.length ? 'No matches.' : data.match === 'any' ? 'No page has all of these words. These have some of them.' : '');
 
-async function run() {
-  clearTimeout(timer);
+function search() {
   if (modal.hidden) return;
   const q = input.value.trim();
-  reading.cancel();
+  if (q && q === pending) return;
+  clearTimeout(timer); reading.cancel();
+  pending = '';
   if (!q) return show([], '');
-  if (cache.has(q)) return show(cache.get(q).results, said(cache.get(q)));
-  const request = reading.start();
+  const cached = cache.get(q);
+  if (cached) return show(cached.results, said(cached));
+  pending = q;
   show([], 'Searching…');
+  // Dispatch immediately after a pause. Coalesce bursts without delaying
+  // each keystroke another 60 ms or leaving stale results selectable.
+  const delay = 60 - (performance.now() - lastRead);
+  if (delay > 0) timer = setTimeout(() => run(q), delay);
+  else run(q);
+}
+
+async function run(q) {
+  const request = reading.start();
+  lastRead = performance.now();
   try {
-    const path = `/api/search?q=${encodeURIComponent(q)}&limit=12`;
+    const path = `/api/search?q=${encodeURIComponent(q)}&limit=${LIMIT}&projection=brief`;
     let r = await (auth?.request ?? fetch)(path, { signal: request.signal });
+    if (!request.current) return;
     if (r.status === 401 && auth?.token) r = await fetch(path, { signal: request.signal });
     if (!r.ok) throw Object.assign(new Error(), { status: r.status, retry: Number(r.headers.get('Retry-After')) });
     const data = await r.json();
     if (!request.current) return;
-    if (!auth?.signedIn) cache.set(q, data);
+    if (!auth?.signedIn && data.results?.every((hit) => hit.visibility === 'public')) {
+      cache.set(q, data);
+      if (cache.size > 200) cache.delete(cache.keys().next().value);
+    }
     if (auth?.token) for (const page of data.results) {
       if (page.visibility === 'private' || page.visibility === 'team') {
         page.url = '/review/' + page.slug.split('/').map(encodeURIComponent).join('/');
         if (page.kind === 'skill' || page.kind === 'prompt') page.url += '/runs';
       }
     }
-    if (cache.size > 200) cache.delete(cache.keys().next().value);
     show(data.results || [], said(data));
   } catch (e) {
     if (!request.current) return;
     const hits = titleMatches(q);
     const limit = e.status === 429 ? (e.retry > 0 ? `Search limited. Retry in ${e.retry}s. ` : 'Search limited. ') : '';
     show(hits, limit + (hits.length ? 'Titles only. Use arrows to select a title. ' : '') + 'Press Enter to search all artifacts.', false);
-  } finally { request.finish(); }
+  } finally {
+    if (request.current) pending = '';
+    request.finish();
+  }
 }
 
-/** Titles containing every word of the query, or with a word starting with it ("flav" → ObsidianFlavoredMarkdown). */
+/** A substring also finds prefixes inside camel case ("flav" → ObsidianFlavoredMarkdown). */
 function titleMatches(q) {
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-  const seen = new Set();
-  return [...document.querySelectorAll('.tree a[href^="/"]')].map((a) => ({ title: a.textContent.trim(), url: a.getAttribute('href') }))
-    .filter((r) => {
-      if (seen.has(r.url)) return false;
-      seen.add(r.url);
-      const t = r.title.toLowerCase();
-      const tw = r.title.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z0-9]+/);
-      return words.every((w) => t.includes(w) || tw.some((x) => x.startsWith(w)));
-    })
-    .slice(0, 12);
+  const seen = new Set(), results = [];
+  for (const a of document.querySelectorAll('.tree a[href^="/"]')) {
+    const url = a.getAttribute('href');
+    if (seen.has(url)) continue;
+    seen.add(url);
+    const title = a.textContent.trim(), lower = title.toLowerCase();
+    if (words.every((w) => lower.includes(w))) results.push({ title, url });
+    if (results.length === LIMIT) break;
+  }
+  return results;
 }
 
 addEventListener('keydown', (e) => {

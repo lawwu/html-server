@@ -176,7 +176,8 @@ export function destinationState(store) {
     const n = count(t);
     if (n) content[t] = n;
   }
-  const settings = store.db.raw(`SELECT key FROM meta WHERE key NOT IN (${ignored})`).map((r) => r.key);
+  // PostgreSQL maintains these search counters even on an empty destination.
+  const settings = store.db.raw(`SELECT key FROM meta WHERE key NOT IN (${ignored}, 'search_revision', 'search_access')`).map((r) => r.key);
   const telemetry = {};
   for (const t of TELEMETRY) { const n = count(t); if (n) telemetry[t] = n; }
   return { content, settings, telemetry };

@@ -19,7 +19,7 @@ html-server create-user alice --admin --save   # PostgreSQL starts with no users
   Without the driver, SQLite works as before and `DATABASE_URL` stops with an error that
   says what to install.
 - **The database:** PostgreSQL 13 or newer, built with ICU (most are), UTF-8, and a user
-  that may create tables, a collation and a function in its schema. The server makes
+  that may create tables, a collation, functions and triggers in its schema. The server makes
   everything it needs on startup and upgrades it in place, as with SQLite. CI tests
   PostgreSQL 16.
 - **`DATABASE_URL`** must be a `postgres://` or `postgresql://` URI; set but empty, or
