@@ -409,8 +409,8 @@ const PIN = '<svg class="pin" viewBox="0 0 16 16" aria-hidden="true"><path d="M9
  * beside the title; a checkbox (shown in select mode) is how pages are picked for bulk
  * tagging and pinning.
  */
-function galleryCards(items, link, tokenFrames) {
-  return items.map((i) => {
+function galleryCards(items, link, tokenFrames, eager) {
+  return items.map((i, index) => {
     const hits = i[HIT];
     const title = hits?.title ? markHits(esc(hits.title)) : esc(i.title);
     const snippet = hits?.snippet ? markHits(esc(hits.snippet)) : esc(i.description);
@@ -421,6 +421,9 @@ function galleryCards(items, link, tokenFrames) {
     const open = local ? `/review/${S}${instruction ? '/runs' : ''}` : isStaticSite() || isNote(i.slug) ? i.url : `${i.url}?${i.example ? 'raw' : 'bar'}=1`;
     // A purged name may be published again as v1, so distinguish the page as well as its version.
     const preview = `${i.url}?preview=1${i.example ? '' : `&v=${i.latest_version}&created=${i.created_at}`}`;
+    const frame = `<iframe ${local ? 'data-private-src' : 'src'}="${esc(preview)}" loading="lazy"
+    ${i.example ? '' : `data-created="${esc(i.created_at)}" `}scrolling="no" title="" tabindex="-1"></iframe>`;
+    const defer = index >= eager && !i.example && i.visibility === 'public';
     const tags = i.tags ?? (i.category ? [i.category] : []);
     const type = i.concept_type ? (isStaticSite() ? `<span class="tag concept-type">${esc(i.concept_type)}</span>`
       : `<a class="tag concept-type" data-concept-type="${esc(i.concept_type)}" href="${esc(link({ concept_type: i.concept_type }))}">${esc(i.concept_type)}</a>`) : '';
@@ -433,8 +436,7 @@ function galleryCards(items, link, tokenFrames) {
     <a href="${local ? `/review/${S}?history=1` : `/history/${S}`}" title="History" aria-label="History of ${esc(i.title)}">${ICONS.history}</a></div>`;
     return `<article class="card${i.pinned ? ' pinned' : ''}" data-slug="${esc(i.slug)}"${instruction ? ` data-kind="${i.kind}"` : ''}${privatePage ? ` data-role="${esc(i.role)}"` : ''}>
   ${i.example || (privatePage && !i.can_edit) ? '' : `<label class="pick"><input type="checkbox" value="${esc(i.slug)}" aria-label="Select ${esc(i.title)}"></label>`}
-  <a class="thumb" href="${esc(open)}" tabindex="-1" aria-hidden="true"><iframe ${local ? 'data-private-src' : 'src'}="${esc(preview)}" loading="lazy"
-    ${i.example ? '' : `data-created="${esc(i.created_at)}" `}scrolling="no" title="" tabindex="-1"></iframe></a>
+  <a class="thumb" href="${esc(open)}" tabindex="-1" aria-hidden="true">${defer ? `<template>${frame}</template><noscript>${frame}</noscript>` : frame}</a>
   <div class="head"><h2>${i.pinned ? PIN : ''}${instruction ? `<span class="page-kind">${i.kind === 'skill' ? 'Skill' : 'Prompt'}</span> ` : ''}<a href="${esc(open)}">${title}</a></h2>
   ${tags.length || type ? `<span class="tags">${type}${tags.slice(0, 3).map(chip).join('')}${tags.length > 3 ? `<span class="more">+${tags.length - 3}</span>` : ''}</span>` : ''}</div>
   ${snippet ? `<p class="desc">${snippet}</p>` : ''}
@@ -466,9 +468,10 @@ export function resultsBody(items, q, { base = '/', count, pager = '', page = 1,
     return `<p class="empty"${c}>${page > 1 ? 'Nothing on this page.' : filtered ? 'No matches.' : 'Nothing here yet.'}</p>${pager}`;
   }
   const pinned = !scope && !q && base === '/' ? items.filter((i) => i.pinned) : [];
-  if (!pinned.length) return `<div class="cards"${c}>${galleryCards(items, link, tokenFrames)}</div>${pager}`;
-  return `<div class="cards"${c}><h2 class="section-title" data-section="featured">${PIN}Featured</h2>${galleryCards(pinned, link, tokenFrames)}
-<h2 class="section-title" data-section="all">All artifacts</h2>${galleryCards(items.filter((i) => !i.pinned), link, tokenFrames)}</div>${pager}`;
+  const eager = items.length > 12 && !isStaticSite() ? 3 : items.length;
+  if (!pinned.length) return `<div class="cards"${c}>${galleryCards(items, link, tokenFrames, eager)}</div>${pager}`;
+  return `<div class="cards"${c}><h2 class="section-title" data-section="featured">${PIN}Featured</h2>${galleryCards(pinned, link, tokenFrames, eager)}
+<h2 class="section-title" data-section="all">All artifacts</h2>${galleryCards(items.filter((i) => !i.pinned), link, tokenFrames, eager - pinned.length)}</div>${pager}`;
 }
 
 /**

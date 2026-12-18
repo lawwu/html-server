@@ -1583,3 +1583,32 @@ test('long explorers keep link order and keyboard navigation across offscreen li
   await page.keyboard.press('Enter');
   await page.waitForURL(base + '/pages/catalog-355.md');
 });
+
+test('gallery holds offscreen previews until scroll and keeps native previews without JavaScript', async () => {
+  const owner = store.userForToken(token).id;
+  for (let i = 10; i < 34; i++) {
+    store.putVersion(owner, `viewport-${i}.html`, `<meta name="category" content="viewport"><title>Scene ${i}</title><p>Preview ${i}</p>`);
+  }
+  const url = base + '/?category=viewport&sort=title';
+  const reads = [];
+  page.on('request', r => { if (r.url().includes('?preview=1')) reads.push(r.url()); });
+  await page.goto(url);
+  const last = '.card[data-slug="viewport-33.html"]';
+  await page.frameLocator('.card[data-slug="viewport-10.html"] iframe').getByText('Preview 10').waitFor();
+  assert.equal(await page.locator('.card').count(), 24);
+  assert.equal(await page.locator(last + ' iframe').count(), 0);
+  assert.ok(reads.length < 18);
+  await page.locator(last).scrollIntoViewIfNeeded();
+  await page.frameLocator(last + ' iframe').getByText('Preview 33').waitFor();
+  await page.locator('#q').fill('Scene 33');
+  await page.locator(last + ' mark').first().waitFor();
+  await page.frameLocator(last + ' iframe').getByText('Preview 33').waitFor();
+  assert.equal(reads.filter(url => url.includes('/viewport-33.html?')).length, 1);
+
+  const plain = await browser.newPage({ javaScriptEnabled: false });
+  try {
+    await plain.goto(url);
+    assert.equal(await plain.locator('.card iframe').count(), 24);
+    await plain.frameLocator(last + ' iframe').getByText('Preview 33').waitFor();
+  } finally { await plain.close(); }
+});
