@@ -33,6 +33,34 @@ import {
   searchName, searchPassages, unpackTerms,
 } from './text.js';
 
+const notebookOf = (slug, text) => isNotebook(slug) ? parseNotebook(text) : null;
+const linkText = (slug, text, nb = notebookOf(slug, text)) => nb ? markdownCells(nb) : isMarkdown(slug) ? text : null;
+const linkedPages = (text, md, path, root) => md == null ? extractLinks(text, { basePath: path, isSlug: isPagePath }) : noteLinks(md, { path, root });
+const linkedAssets = (text, md) => md == null ? assetPaths(text) : noteAssets(md);
+
+function searchBody(slug, text, nb = notebookOf(slug, text), html = null) {
+  if (nb || isMarkdown(slug)) return extractText(renderMarkdown(nb ? notebookMarkdown(nb) : text)).body;
+  return `${(html ?? extractText(text)).body} ${scriptText(text).replace(/\n/g, ' ')}`.trim();
+}
+
+// Reading a note needs its own version's title and tags, without rendering
+// the whole document once for search and a second time for display.
+export function noteHeader(slug, text, kind, nb = notebookOf(slug, text)) {
+  const { data, body } = nb ? { data: { ...nb.metadata, ...nb.front }, body: markdownCells(nb) } : parseFrontmatter(text);
+  const tags = noteTags(nb ? { tags: data.tags ?? data.keywords ?? [] } : data).map(normalizeTag).filter(Boolean);
+  const category = normalizeTag(data.category);
+  if (category && !tags.includes(category)) tags.push(category);
+  kind ??= isInstruction(data.kind) ? data.kind : slug.match(/(?:^|[/.])(skill|prompt)\.(md|markdown)$/i)?.[1].toLowerCase() ?? 'markdown';
+  const title = nb ? (data.title ? String(data.title) : noteTitle({}, body, slug.replace(/\.ipynb$/i, '.md')))
+    : noteTitle(isInstruction(kind) && !data.title && data.name ? { title: data.name } : data, body, slug);
+  return {
+    kind: nb ? 'notebook' : kind, title, description: String(data.description ?? data.summary ?? ''),
+    category: category || tags[0] || '', tags,
+    aliases: (Array.isArray(data.aliases) ? data.aliases : data.aliases ? [data.aliases] : []).map(x => String(x).trim()).filter(Boolean),
+    draft: data.draft === true || data.publish === false,
+  };
+}
+
 /**
  * What a page says about itself, for HTML and Markdown alike: title, description,
  * category, tags it declares, its searchable text, and the pages it links to (a note's
@@ -40,53 +68,19 @@ import {
  * whose frontmatter names a `type` is a concept (src/okf.js), and `conceptType` is that type.
  */
 export function pageMeta(slug, text, { path = slug, root = '', kind } = {}) {
-  if (isNotebook(slug)) {
-    // Title, tags and description: frontmatter cell, else notebook metadata; else the first
-    // # heading of a Markdown cell, else the file name.
-    const nb = parseNotebook(text);
-    const data = { ...nb.metadata, ...nb.front };
-    const tags = noteTags({ tags: data.tags ?? data.keywords ?? [] }).map(normalizeTag).filter(Boolean);
-    const category = normalizeTag(data.category);
-    if (category && !tags.includes(category)) tags.push(category);
-    const md = notebookMarkdown(nb);
+  const nb = notebookOf(slug, text), md = linkText(slug, text, nb);
+  if (md != null) {
+    const header = noteHeader(slug, text, kind, nb);
     return {
-      kind: 'notebook',
-      title: data.title ? String(data.title) : noteTitle({}, markdownCells(nb), slug.replace(/\.ipynb$/i, '.md')),
-      description: String(data.description ?? data.summary ?? ''),
-      category: category || tags[0] || '',
-      tags,
-      body: extractText(renderMarkdown(md)).body,
-      links: noteLinks(markdownCells(nb), { path, root }),
-      assets: noteAssets(markdownCells(nb)),
-      aliases: (Array.isArray(data.aliases) ? data.aliases : data.aliases ? [data.aliases] : []).map((x) => String(x).trim()).filter(Boolean),
-      draft: data.draft === true || data.publish === false,
+      ...header, body: searchBody(slug, text, nb), links: linkedPages(text, md, path, root), assets: linkedAssets(text, md),
+      ...(!nb && { conceptType: conceptType(frontmatter(text) ?? parseFrontmatter(text).data, path) }),
     };
   }
-  if (isMarkdown(slug)) {
-    const { data, body } = parseFrontmatter(text);
-    const tags = noteTags(data).map(normalizeTag).filter(Boolean);
-    const category = normalizeTag(data.category);
-    if (category && !tags.includes(category)) tags.push(category);
-    kind ??= isInstruction(data.kind) ? data.kind : slug.match(/(?:^|[/.])(skill|prompt)\.(md|markdown)$/i)?.[1].toLowerCase() ?? 'markdown';
-    return {
-      kind,
-      title: noteTitle(isInstruction(kind) && !data.title && data.name ? { title: data.name } : data, body, slug),
-      description: String(data.description ?? data.summary ?? ''),
-      category: category || tags[0] || '',
-      tags,
-      body: extractText(renderMarkdown(text)).body,
-      links: noteLinks(text, { path, root }),
-      conceptType: conceptType(frontmatter(text) ?? data, path),
-      assets: noteAssets(text),
-      aliases: (Array.isArray(data.aliases) ? data.aliases : data.aliases ? [data.aliases] : []).map((x) => String(x).trim()).filter(Boolean),
-      draft: data.draft === true || data.publish === false,
-    };
-  }
-  const { title, body } = extractText(text);
+  const html = extractText(text);
   const { category, tags } = htmlTags(text);
   return {
-    kind: 'html', title, description: metaContent(text, 'description'), category,
-    tags, body: `${body} ${scriptText(text).replace(/\n/g, ' ')}`.trim(),
+    kind: 'html', title: html.title, description: metaContent(text, 'description'), category,
+    tags, body: searchBody(slug, text, null, html),
     links: extractLinks(text, { basePath: path, isSlug: isPagePath }),
     assets: assetPaths(text),
   };
@@ -658,6 +652,9 @@ export function normalizeTag(t) {
   return TAG_RE.test(s) ? s : null;
 }
 const ASSET_META = 'id, name, mime, sha256, size, owner_id, updated_at'; // an asset's columns but its file
+const assetGrant = (visible, name, owner, via = '?') => `SELECT 1 AS ok FROM asset_grants r JOIN artifacts a ON a.id = r.artifact_id
+  WHERE r.name = ${name} AND a.owner_id = ${owner}
+  AND ((${visible}) OR (a.state = 'active' AND (a.share_id = ${via} OR a.id = ?))) LIMIT 1`;
 const assetInfo = (a) => ({ name: a.name, mime: a.mime, size: a.size, sha256: a.sha256, url: `/assets/${encodeURIComponent(a.name)}`, updated_at: a.updated_at });
 const COMMENT_SELECT = 'SELECT c.id, c.n AS version, c.parent_id AS parent, c.author_id, u.name AS author, c.body,'
   + ' c.created_at, c.resolved_at, c.anchor FROM comments c JOIN users u ON u.id = c.author_id';
@@ -1791,6 +1788,24 @@ export class Store {
    */
   candidates(name) { return candidateLists(this, [name])[0]; }
 
+  // The write path ranks every possible target, including private and trashed
+  // pages. Choose the first *currently readable* one, exactly as linkTarget
+  // does. Keep missing links (null) distinct from names absent from the index.
+  linkTargets(ids, viewerId) {
+    const [where, args] = this.access(viewerId).pageFilter();
+    const pages = new Map(ids.map(id => [id, new Map()]));
+    for (let i = 0; i < ids.length; i += 90) {
+      const part = ids.slice(i, i + 90);
+      const rows = this.all(`SELECT l.from_id, l.to_slug, (
+        SELECT a.slug FROM link_targets t JOIN artifacts a ON a.id = t.target_id
+        WHERE t.from_id = l.from_id AND t.to_slug = l.to_slug AND ${where}
+        ORDER BY t.rank LIMIT 1
+      ) AS slug FROM links l WHERE l.from_id IN (${part.map(() => '?').join(',')})`, ...args, ...part);
+      for (const r of rows) pages.get(r.from_id).set(r.to_slug, r.slug);
+    }
+    return pages;
+  }
+
   /**
    * The best of the pages a name may mean that `ok` allows, preferring pages that aren't
    * trashed (an owner can still reach their own trashed page by its name); a light row, or null.
@@ -2259,7 +2274,7 @@ export class Store {
     // Compare the declared category, not the owner's manually assigned one.
     // No need to extract links, search text and scripts from a second large page.
     const oldText = original ?? previous?.source.toString('utf8');
-    const before = previous && (meta.kind === 'html' ? htmlTags(oldText) : pageMeta(a.slug, oldText));
+    const before = previous && (meta.kind === 'html' ? htmlTags(oldText) : noteHeader(a.slug, oldText, a.kind));
     const add = meta.tags.filter((t) => !before?.tags.includes(t));
     const remove = before?.tags.filter((t) => !meta.tags.includes(t)) ?? [];
     const listed = this.siteCategories().map((c) => c.name);
@@ -3082,6 +3097,22 @@ export class Store {
     return out;
   }
 
+  // Fetch small, authorized sources together. Read larger notes one at a
+  // time while rendering to bound memory across the 40 preview slots.
+  previewSources(slugs, viewerId) {
+    const [where, args] = this.access(viewerId).pageFilter();
+    const pages = new Map();
+    for (let i = 0; i < slugs.length; i += 40) {
+      const part = slugs.slice(i, i + 40);
+      const rows = this.all(`SELECT a.id, a.slug, a.latest_version, a.owner_id, a.visibility, a.state, a.path, a.share_id, a.team_id, v.base_path,
+        CASE WHEN v.size <= 32768 THEN v.html END AS source
+        FROM artifacts a JOIN versions v ON v.artifact_id = a.id AND v.n = a.latest_version
+        WHERE a.slug IN (${part.map(() => '?').join(',')}) AND ${where}`, ...part, ...args);
+      for (const page of rows) pages.set(page.slug, page);
+    }
+    return pages;
+  }
+
   /** Every page this viewer can see, lightly: what the explorer sidebar lists. */
   explorer(viewerId) {
     const [where, args] = this.access(viewerId).pageFilter();
@@ -3407,6 +3438,45 @@ export class Store {
     return this.one(sql, base) ?? this.one(sql, base.replace(/\s+/g, '-')) ?? null;
   }
 
+  // Read only the exact file that passed the page's access check. A
+  // concurrent deletion or replacement cannot substitute another body.
+  assetBytes(asset) {
+    return this.one('SELECT data FROM assets WHERE id = ? AND owner_id = ? AND sha256 = ?',
+      asset.id, asset.owner_id, asset.sha256)?.data;
+  }
+
+  // The sandbox can see public files and files authorized by this page,
+  // never the viewer's own files. A reference is only a lookup key.
+  noteAssetRefs(page) {
+    const [visible, args] = this.access(null).pageFilter();
+    const rows = this.all(`SELECT f.name AS ref, x.id, x.name, x.mime, x.size, x.sha256, x.owner_id
+      FROM asset_refs f LEFT JOIN assets x ON x.name = f.name
+        AND EXISTS (${assetGrant(visible, 'x.name', 'x.owner_id')})
+      WHERE f.artifact_id = ?`, ...args, page.share_id ?? '', null, page.id);
+    return new Map(rows.map(x => [x.ref, x.id == null ? null : x]));
+  }
+
+  // Load metadata only when the first preview needs a file. Each row
+  // carries its own page's proof. Keep separate maps even for the same
+  // name since the authorization and final asset URL can differ.
+  previewAssetRefs(pages) {
+    const byPage = new Map();
+    if (pages.size < 2 || pages.size > 40) return byPage;
+    const [visible, args] = this.access(null).pageFilter();
+    const notes = [...pages.values()];
+    const rows = this.all(`WITH notes(page_id, proof) AS (VALUES ${notes.map(() => '(CAST(? AS BIGINT), ?)').join(',')})
+      SELECT f.artifact_id, f.name AS ref, x.id, x.name, x.mime, x.size, x.sha256, x.owner_id
+      FROM notes JOIN asset_refs f ON f.artifact_id = notes.page_id
+      LEFT JOIN assets x ON x.name = f.name
+        AND EXISTS (${assetGrant(visible, 'x.name', 'x.owner_id', 'notes.proof')})
+      LIMIT 513`, ...notes.flatMap(p => [p.id, p.share_id]), ...args, null);
+    // For unusually file-heavy notes keep the per-note memory bound.
+    if (rows.length > 512) return byPage;
+    for (const p of notes) byPage.set(p.id, new Map());
+    for (const x of rows) byPage.get(x.artifact_id).set(x.ref, x.id == null ? null : x);
+    return byPage;
+  }
+
   /**
    * May this viewer have asset `x`? The person who uploaded it may; anyone else through a
    * readable page of the uploader's with an authorized reference (including history),
@@ -3420,9 +3490,7 @@ export class Store {
     // A sandboxed request without an SSO session can use only its page capability.
     const [visible, args] = publicPages ? viewer.pageFilter() : ['1=0', []];
     const pageId = this.assetLinkPage(via, sso);
-    return !!this.one('SELECT 1 AS ok FROM asset_grants r JOIN artifacts a ON a.id = r.artifact_id WHERE r.name = ? AND a.owner_id = ?'
-      + ` AND ((${visible}) OR (a.state = 'active' AND (a.share_id = ? OR a.id = ?))) LIMIT 1`,
-    x.name, x.owner_id, ...args, via ?? '', pageId);
+    return !!this.one(assetGrant(visible, '?', '?'), x.name, x.owner_id, ...args, via ?? '', pageId);
   }
 
   // Sandboxed pages have no credentials. A private named render gets file-only

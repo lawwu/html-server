@@ -96,18 +96,18 @@ export const markdownCells = (nb) => nb.cells.filter((c) => c.type === 'markdown
  * renderMarkdown; `title` is dropped from the first Markdown cell when it opens with it
  * (the page shows it).
  */
-export function renderNotebook(nb, { resolve, asset, title, path } = {}) {
+export function renderNotebook(nb, { title, ...options } = {}) {
   if (nb.invalid) return '<p class="nb-invalid">This file isn\'t a notebook HTML Server can read (not valid JSON).</p>';
   let first = true;
   const cells = nb.cells.map((c) => {
     if (c.type === 'markdown') {
-      const html = renderMarkdown(withAttachments(c.source, c.attachments), { resolve, asset, path, title: first ? title : undefined });
+      const html = renderMarkdown(withAttachments(c.source, c.attachments), { ...options, title: first ? title : undefined });
       first = false;
       return html.trim() ? `<div class="nb-cell nb-md">${html}</div>` : '';
     }
     if (c.type === 'code') {
       const n = c.n ?? ' ';
-      const outs = c.outputs.map((o) => renderOutput(o, n, { resolve, asset, path })).join('');
+      const outs = c.outputs.map((o) => renderOutput(o, n, options)).join('');
       return `<div class="nb-cell nb-code"><div class="nb-in"><span class="nb-prompt" aria-hidden="true">In [${esc(String(n))}]:</span>`
         + `<pre><code class="language-${esc(nb.language)}">${highlight(c.source, nb.language)}</code></pre></div>${outs ? `<div class="nb-outs">${outs}</div>` : ''}</div>`;
     }

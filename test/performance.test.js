@@ -110,6 +110,8 @@ test('Durable Object writes return new page and comment IDs without separate row
   assert.equal(lookups, 0);
 });
 
+const previewData = html => JSON.parse(html.match(/<script id="page-previews"[^>]*>(.*?)<\/script>/s)[1]);
+
 async function statements(store, request) {
   let count = 0;
   const original = store.statement;
@@ -177,5 +179,134 @@ for (const backend of ['node', 'durable']) {
     assert.ok(initial.count < 90, `new linked note used ${initial.count} statements`);
     assert.ok(prose.count < 60, `prose edit used ${prose.count} statements`);
     assert.ok(edit.count < 90, `one link edit used ${edit.count} statements`);
+  });
+
+  test(backend + ' linked previews share one asset read but never a private grant', async t => {
+    const { store, tokens, get } = await fixture(t, backend);
+    const id = name => store.userForToken(tokens[name]).id;
+    const owner = id('owner'), viewer = id('viewer');
+    store.putVersion(owner, 'chart.html', '<!doctype html><title>Monthly</title>');
+    store.putAsset(owner, 'restricted.svg', Buffer.from('<svg>restricted</svg>'));
+    for (let i = 0; i < 38; i++) {
+      store.putAsset(owner, `market-${i}.svg`, Buffer.from(`<svg>${i}</svg>`));
+      store.putVersion(owner, `note-${i}.md`, `# City ${i}\n[[chart.html]] ![[market-${i}.svg]]`);
+    }
+    const secret = '# Forecasts\n[[chart.html]] ![[restricted.svg]]';
+    store.putVersion(owner, 'internal.md', secret, { visibility: 'private' });
+    store.putVersion(viewer, 'unrelated.md', secret, { visibility: 'private' });
+    store.setCollaborator(owner, 'internal.md', 'viewer', 'viewer');
+    const all = store.all;
+    let reads = 0;
+    store.all = function(sql, ...args) {
+      if (/\basset_refs\b/.test(sql)) reads++;
+      return all.call(this, sql, ...args);
+    };
+    const previews = async () => {
+      const html = await get('viewer', '/pages/chart.html?frame=1', 200, { 'Sec-Fetch-Dest': 'document' });
+      return previewData(html);
+    };
+    const items = await previews();
+    assert.equal(Object.keys(items).length, 40);
+    for (let i = 0; i < 38; i++) assert.ok(items[`note-${i}.md`].html.includes(`/assets/market-${i}.svg`));
+    assert.match(items['internal.md'].html, /\/assets\/restricted\.svg\?from=/);
+    assert.ok(!items['internal.md'].html.includes(store.find('internal.md').share_id));
+    assert.doesNotMatch(items['unrelated.md'].html, /\/assets\/restricted\.svg/);
+    assert.equal(reads, 1);
+    const excess = Array.from({ length: 513 }, (_, i) => `![[attachment-${i}.svg]]`).join(' ');
+    store.putVersion(owner, 'note-0.md', '# City 0\n[[chart.html]] ![[market-0.svg]] ' + excess);
+    reads = 0;
+    const many = await previews();
+    assert.ok(reads > 1, 'oversized batches should fall back to individual reads');
+    assert.ok(many['note-0.md'].html.includes('/assets/market-0.svg'));
+    assert.match(many['internal.md'].html, /\/assets\/restricted\.svg\?from=/);
+    assert.doesNotMatch(many['unrelated.md'].html, /\/assets\/restricted\.svg/);
+    store.revokeCollaborator(owner, 'internal.md', 'viewer');
+    assert.equal((await previews())['internal.md'], undefined);
+  });
+
+  test(backend + ' hover previews batch their sources, honor visibility and refresh after edits', async t => {
+    const { store, tokens, get } = await fixture(t, backend);
+    const owner = store.userForToken(tokens.owner).id;
+    const names = Array.from({ length: 28 }, (_, i) => `card-${i}.md`);
+    for (const [i, slug] of names.entries()) {
+      const text = i === 0 ? 'Large body. '.repeat(6500) : 'See [[card-0]].';
+      store.putVersion(owner, slug, `# Card ${i}\n\n${text}`, { visibility: i === 2 ? 'private' : 'public' });
+    }
+    store.putVersion(owner, 'index-notes.md', '# Cards\n\n' + names.map(n => `[[${n}]]`).join(' '));
+    async function read() {
+      const html = await get('owner', '/pages/index-notes.md');
+      return JSON.parse(html.match(/<script id="page-previews" type="application\/json">([^<]*)<\/script>/)[1]);
+    }
+    const { result, count } = await statements(store, read);
+    assert.equal(Object.keys(result).length, 27);
+    assert.equal(result['card-2.md'], undefined);
+    assert.match(result['card-1.md'].html, /href="\/pages\/card-0.md"/);
+    assert.match(result['card-0.md'].text, /Large body/);
+    assert.deepEqual(await read(), result);
+    store.putVersion(owner, 'card-1.md', '# New\n\nUpdated text.');
+    assert.match((await read())['card-1.md'].html, /Updated text/);
+    assert.ok(count < 40, `one cold preview set used ${count} SQL calls`);
+  });
+
+  test(backend + ' attachment links skip file bodies, only authorized inline images read bytes', async t => {
+    const { store, tokens, get } = await fixture(t, backend);
+    const owner = store.userForToken(tokens.owner).id;
+    const other = store.userForToken(tokens.other).id;
+    store.putAsset(other, 'secret.svg', Buffer.from('unpublished'));
+    store.putAsset(owner, 'cover.png', Buffer.from('cover'));
+    store.putAsset(owner, 'print.pdf', Buffer.alloc(8192));
+    const links = [];
+    for (let i = 0; i < 25; i++) {
+      store.putAsset(owner, `chart ${i}.png`, Buffer.alloc(2048));
+      links.push(`[[chart ${i}.png]]`);
+    }
+    store.putVersion(owner, 'report.md', `# Results\n\n${links.join(' ')}\n\n[[cover.png]] ![[cover.png]] ![[cover.png]] ![[print.pdf]] ![[secret.svg]]`);
+    // Inspect the actual BLOBs crossing the adapter, regardless of query shape.
+    let bytes = 0;
+    for (const method of ['one', 'all']) {
+      const original = store[method];
+      store[method] = function (...args) {
+        const result = original.apply(this, args);
+        for (const row of method === 'all' ? result : [result]) bytes += row?.data?.byteLength ?? 0;
+        return result;
+      };
+    }
+    const { result, count } = await statements(store, () => get('other', '/pages/report.md?preview=1'));
+    assert.equal(result.match(/href="\/assets\/chart-/g)?.length, 25);
+    assert.match(result, /href="\/assets\/print.pdf"/);
+    assert.match(result, /href="\/assets\/cover.png"/);
+    assert.equal(result.match(/src="data:image\/png;base64,Y292ZXI="/g)?.length, 2);
+    assert.doesNotMatch(result, /\/assets\/secret|dW5wdWJsaXNoZWQ=/);
+    assert.equal(bytes, 5);
+    assert.ok(count < 30, `one attachment list used ${count} SQL calls`);
+    store.putVersion(owner, 'report.md', '# Second edition');
+    const previous = await get('owner', '/pages/report.md?preview=1&v=1');
+    assert.match(previous, /href="\/assets\/chart-0.png"/);
+    assert.doesNotMatch(previous, /\/assets\/secret/);
+    store.deleteAsset(owner, 'cover.png');
+    store.putAsset(other, 'cover.png', Buffer.from('other'));
+    assert.doesNotMatch(await get('other', '/pages/report.md?preview=1&v=1'), /href="\/assets\/cover.png|src="data:image\/png/);
+  });
+
+  test(backend + ' resolves a link-heavy note in bulk with public-only fallbacks and historical paths', async t => {
+    const { store, tokens, get } = await fixture(t, backend);
+    const owner = store.userForToken(tokens.owner).id;
+    store.putVersion(owner, 'plan.md', '# Public plan');
+    store.putVersion(owner, 'team/plan.md', '# Confidential', { visibility: 'private' });
+    store.putVersion(owner, 'alt.md', '---\naliases: [Existing]\n---\n# Alternative');
+    const links = Array.from({ length: 25 }, (_, i) => `[[missing-${i}]]`).join(' ');
+    store.putVersion(owner, 'team/hub.md', '# Notes\n\n[[plan]] [[Existing]] [A](../alt.md) ' + links);
+    const read = () => get('owner', '/team/hub.md?preview=1');
+    const { result, count } = await statements(store, read);
+    assert.match(result, /class="wikilink" href="\/pages\/plan.md"/);
+    assert.match(result, /class="wikilink" href="\/pages\/alt.md"/);
+    assert.doesNotMatch(result, /href="\/team\/plan.md"/);
+    assert.equal(result.match(/class="wikilink missing"/g)?.length, 25);
+    store.movePages(owner, [{ from: 'alt.md', to: 'other/renamed.md' }]);
+    store.putVersion(owner, 'team/hub.md', '# New\n\n[[plan]]');
+    const old = await get('owner', '/team/hub.md?v=1&preview=1');
+    assert.match(old, /class="wikilink" href="\/other\/renamed.md"/);
+    assert.match(old, /href="\/other\/renamed.md">A/);
+    assert.ok(count < 35, `one linked document used ${count} SQL calls`);
   });
 }

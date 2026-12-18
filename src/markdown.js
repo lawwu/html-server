@@ -76,6 +76,7 @@ export function wikiCandidates(target, path = '') {
   const name = linkName(target);
   return !name.includes('/') && path.includes('/') ? [linkPath(name, path), name] : [name];
 }
+const wikiKey = names => names.length === 1 ? names[0] : JSON.stringify(names);
 export const wikiTarget = (target) => wikiTargets(target)[0];
 
 /** decodeURIComponent, or the text as it is when it isn't valid percent-encoding ("100%.md"). */
@@ -204,7 +205,7 @@ export function noteTitle(data, body, slug) {
 
 const WIKILINK_RE = /!?\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|[^\]]*)?\]\]/g;
 const MD_LINK_RE = /\]\(\s*([^)\s]+)(?:\s+"[^"]*")?\s*\)/g; // the href of [text](href "title") and ![alt](src)
-const assetName = (s) => s.split('/').pop().trim().replace(/\s+/g, '-'); // as assets are named: "img/My Photo.png" → "My-Photo.png"
+export const assetName = (s) => s.split('/').pop().trim().replace(/\s+/g, '-'); // as assets are named: "img/My Photo.png" → "My-Photo.png"
 
 /** The images and PDFs a page points at by URL: "/assets/chart.png" → "chart.png". */
 export const assetPaths = (text) => [...text.matchAll(/\/assets\/([^"'\s?#)<>]+)/g)].map((m) => assetName(safeDecode(m[1]))).filter((n) => ASSET_RE.test(n));
@@ -235,7 +236,7 @@ export function noteLinks(md, { path = '', root = '' } = {}) {
     const target = m[1].replace(/\\$/, '');
     if (!ASSET_RE.test(target) && !/^tags\//i.test(target.trim())) {
       const names = wikiCandidates(target, path);
-      out.add(names.length === 1 ? names[0] : JSON.stringify(names));
+      out.add(wikiKey(names));
     }
   }
   const add = (href) => {
@@ -269,12 +270,13 @@ export const ASSET_RE = /\.(png|jpe?g|gif|webp|avif|svg|pdf)$/i;
  * do in the folder it came from. Footnotes ([^label] and "[^label]: text") are numbered
  * and listed at the end; one whose label is the `id` of a frontmatter source links to it.
  */
-export function renderMarkdown(md, { resolve = () => null, asset = () => null, title, path = '', root = '' } = {}) {
+export function renderMarkdown(md, { resolve = () => null, resolveWiki, asset = () => null, title, path = '', root = '' } = {}) {
   let { body } = parseFrontmatter(md);
   const pageUrlOf = (href) => {
     const page = pageHref(href, path, root);
     if (!page) return null;
-    const hit = resolve(page.name) ?? (page.alt ? resolve(page.alt) : null);
+    const hit = resolveWiki && page.alt ? resolveWiki(wikiKey([page.name, page.alt]))
+      : resolve(page.name) ?? (page.alt ? resolve(page.alt) : null);
     return (hit?.url ?? pageUrl(page.name)) + page.hash;
   };
   // Footnotes: the labels defined anywhere in the note, the order they are first cited in,
@@ -305,7 +307,10 @@ export function renderMarkdown(md, { resolve = () => null, asset = () => null, t
             return `<a class="tag" href="/?category=${encodeURIComponent(tag)}" target="_top">${esc(t.alias || `#${tag}`)}</a>`;
           }
           const text = esc(t.alias || (t.heading ? `${t.target} › ${t.heading}` : t.target.split('/').pop()));
-          const hit = wikiCandidates(t.target, path).map(resolve).find((h) => h?.exists);
+          const names = wikiCandidates(t.target, path);
+          // The Store resolves the whole ordered set under the same key as
+          // noteLinks. Standalone renderers still receive individual names.
+          const hit = resolveWiki ? resolveWiki(wikiKey(names)) : names.map(resolve).find((h) => h?.exists);
           if (t.embed) return `<a class="embed" href="${esc(hit?.url ?? '#')}" title="Embedded notes show as links">↪ ${text}</a>`;
           if (!hit?.exists) return `<a class="wikilink missing" title="Not written yet">${text}</a>`;
           return `<a class="wikilink" href="${esc(hit.url)}${t.heading ? `#${headingId(t.heading)}` : ''}">${text}</a>`;
