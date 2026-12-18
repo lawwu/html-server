@@ -4,6 +4,7 @@
 // save. This module runs only in trusted site UI, never inside uploaded content.
 import { browserSignIn, readingPath } from './signin.js';
 import { latestRequest, singleAction } from './async-state.js';
+import { DATA_ACCEPT, DATA_FILE } from './dataset.js';
 const PAGE_RE = /\.(html?|md|markdown|ipynb)$/i; // config.js PAGE_EXT_RE
 const ASSET_RE = /\.(png|jpe?g|gif|webp|avif|svg|pdf)$/i; // config.js ASSET_TYPES
 const encodePath = (p) => p.split('/').map(encodeURIComponent).join('/');
@@ -49,8 +50,9 @@ export function bindUpload(onUploaded) {
   if (!button) return;
   const { folder = '', maxBytes, maxFiles } = button.dataset;
   const reserved = new Set(button.dataset.reserved?.split(' '));
-  const open = (files = []) => openUpload({ files, folder, reserved, maxBytes: Number(maxBytes), maxFiles: Number(maxFiles), onUploaded });
+  const open = (files = [], analyze = false) => openUpload({ files, analyze, folder, reserved, maxBytes: Number(maxBytes), maxFiles: Number(maxFiles), onUploaded });
   button.addEventListener('click', () => open());
+  document.getElementById('analyze')?.addEventListener('click', () => open([], true));
   acceptDrops(open);
   return open;
 }
@@ -60,9 +62,15 @@ export function bindUpload(onUploaded) {
  * `folder` is where pages go unless changed; `onUploaded` runs after a batch that
  * published anything, with the dialog so callers can wait for it to close.
  */
-export function openUpload({ files = [], folder = '', reserved = new Set(), maxBytes, maxFiles, onUploaded = () => {} } = {}) {
-  const auth = browserSignIn();
+export function openUpload({ files = [], analyze = false, folder = '', reserved = new Set(), maxBytes, maxFiles, onUploaded = () => {} } = {}) {
   if (current?.dialog.open) return current.add(files);
+  const explore = async (datasets) => {
+    const { openAnalysis } = await import('./analysis.js');
+    openAnalysis({ files: datasets, folder, maxBytes, onUploaded, cleanName });
+  };
+  // Pure dataset drops never start a server-side destination check.
+  if (analyze || (files.length && [...files].every((f) => DATA_FILE.test(f.name)))) return explore([...files]);
+  const auth = browserSignIn();
   const dialog = document.createElement('dialog');
   dialog.className = 'move-dialog upload-dialog';
   dialog.setAttribute('aria-labelledby', 'upload-title');
@@ -70,7 +78,7 @@ export function openUpload({ files = [], folder = '', reserved = new Set(), maxB
     <div class="drop-zone">
       <p><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m5-7l-5-5l-5 5m14 7v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/></svg> Drop files here</p>
       <div><button type="button" data-choose>Choose files</button><button type="button" data-choose-folder>Publish a folder</button></div>
-      <p class="meta">Upload HTML, Markdown or a notebook. Upload the same name to add a version. Notes can embed images and PDFs by file name.</p>
+      <p class="meta">Upload HTML, Markdown or a notebook. Upload the same name to add a version. Notes can embed images and PDFs by file name. CSV, JSON and Parquet files open in the local data explorer.</p>
     </div>
     <div class="upload-cli">
       <div>Or use the CLI <a href="/docs#command-line" target="_blank" rel="noopener">Setup guide <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18 18 6M6 6h12v12"/></svg></a></div>
@@ -78,7 +86,7 @@ export function openUpload({ files = [], folder = '', reserved = new Set(), maxB
         <button type="button" class="copy-source" data-copy-text="upload-command" aria-label="Copy CLI command" aria-describedby="upload-command"><span aria-live="polite">Copy</span></button>
       </div>
     </div>
-    <input type="file" multiple hidden accept=".html,.htm,.md,.markdown,.ipynb,.png,.jpg,.jpeg,.gif,.webp,.avif,.svg,.pdf">
+    <input type="file" multiple hidden accept=".html,.htm,.md,.markdown,.ipynb,.png,.jpg,.jpeg,.gif,.webp,.avif,.svg,.pdf,${DATA_ACCEPT}">
     <input type="file" webkitdirectory multiple hidden aria-label="Static site folder">
     <ul class="upload-list" aria-label="Files to upload" aria-live="polite"></ul>
     <p class="meta" data-asset-warning hidden>Files show their current audience. Pages that embed them can give more people access.</p>
@@ -288,7 +296,9 @@ export function openUpload({ files = [], folder = '', reserved = new Set(), maxB
   retry.onclick = () => refresh();
 
   function add(files) {
+    const datasets = [];
     for (const file of files) {
+      if (!file.members && DATA_FILE.test(file.name)) { datasets.push(file); continue; }
       const kind = file.members ? 'bundle' : kindOf(file.name);
       const li = document.createElement('li');
       const row = { file, kind, li, state: kind ? 'queued' : 'skip' };
@@ -316,6 +326,10 @@ export function openUpload({ files = [], folder = '', reserved = new Set(), maxB
     }
     if (writing.pending) sync();
     else refresh();
+    if (datasets.length) {
+      if (!rows.length) dialog.close();
+      explore(datasets);
+    }
   }
 
   async function send({ row, plan }, options) {

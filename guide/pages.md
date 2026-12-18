@@ -4,6 +4,46 @@ Every page, whatever its kind, gets versions, search, tags, comments, views, the
 featuring and a stable URL: `/pages/<file name>`, with the extension optional
 (`/pages/trip-plan` finds `trip-plan.html`).
 
+## Explore a dataset
+
+Drop a **CSV, JSON or Parquet** file on the home page or **Artifacts**, or choose **Analyze data → Try sample data**
+to explore 1,284 synthetic bike trips. A worker in your browser reads the file and computes
+the profile. There’s no sign-in step to explore or download. If you drop several datasets,
+switch between them using the file menu. They stay out of the ordinary upload queue.
+
+- Hover over a bar for its count and share of present values. Select a column to inspect
+  its distribution, distinct values and missing cells. Click a value or drag across histogram
+  bars to narrow the report. Free text has a length histogram.
+- Open an observation to check its calculation. **Relationships** shows Pearson correlations
+  for complete numeric pairs. Choose two columns for a scatterplot, means by group or joint
+  counts. Drag a rectangle in a scatterplot to filter both axes. With more than 1,500 pairs
+  the plot samples points, but calculations and filters use every matching row. Group
+  comparisons in **Observations** require at least five rows and 5% of the selection per
+  group. They describe differences in the data without testing statistical significance.
+- **Data quality** counts nulls, blanks and absent fields as missing. Exact duplicates
+  match on every parsed cell. The duplicate count excludes the first row in each group.
+  Outliers fall more than 1.5 interquartile ranges beyond the first or third quartile.
+- **Data preview** sorts the entire selection. Search looks across all columns and combines
+  with your other filters in every view. **Reset filters** restores the full dataset.
+
+**Publish report** starts with a private summary of the current selection. **Preview** opens
+the generated HTML in a sandbox. **Download HTML** saves it locally. The summary includes
+column names, frequency counts without text labels, distributions, correlations and exact
+numeric and date statistics. Check the report name, column names, small groups and extrema
+for sensitive information before sharing. The summary leaves out source rows, text values,
+filter terms and individual scatter points.
+
+Choose **Include raw data** to let readers search, filter and extract all columns of the
+selected rows. Only the generated HTML is published. It uses the usual page sandbox,
+version history, access controls and upload size limit. Publishing another version keeps
+earlier versions and existing share links available.
+
+Use UTF-8 text and a header row for CSV. JSON accepts arrays of records, rows or values, equal-length
+column arrays, a wrapped array of records and JSON Lines (`.jsonl` or `.ndjson`).
+Nested fields display as JSON. Dates use ISO format and zone-less timestamps use UTC.
+Local limits are 64 MiB per file, 128 MiB of uncompressed Parquet column data, 500,000
+rows, 256 columns and 5 million cells. The Parquet reader ships with HTML Server.
+
 ## Publish a folder as one site
 
 Choose **Upload → Publish a folder** in the browser, or pass the folder to the CLI. The folder needs an `index.html` at its root. Stylesheets, scripts, images, fonts, data files, and nested pages keep their relative paths. Use relative URLs in the build (for example, `./assets/main.js`). An address starting with `/` points to the server root.
