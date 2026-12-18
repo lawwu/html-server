@@ -611,6 +611,18 @@ test('pinned private pages open from Recent through an authenticated review with
   store.pinFor(owner, name, false);
 });
 
+test('review and the account menu verify a saved token once per visit', async () => {
+  await page.addInitScript(value => { if (window === window.top) localStorage.setItem('artifact_token', value); }, token);
+  let lookups = 0;
+  page.on('request', r => { if (new URL(r.url()).pathname === '/api/me') lookups++; });
+  for (let visit = 1; visit <= 2; visit++) {
+    await page.goto(base + '/review/alpha.md');
+    await page.locator('#who', { hasText: 'Signed in as browser-owner' }).waitFor();
+    await page.getByTitle('Signed in as browser-owner').waitFor();
+    assert.equal(lookups, visit);
+  }
+});
+
 test('changing the token invalidates the page bar’s pending identity lookup', async () => {
   await deferReads(['/api/me']);
   await page.goto(base + '/pages/links.html?bar=1#comments');

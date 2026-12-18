@@ -44,22 +44,24 @@ export function createSignIn({ session = '', storage, fetch: send, leave = () =>
       if (credential) headers.set('Authorization', `Bearer ${credential}`);
       return send(path, { ...options, headers });
     },
-    async identity() {
-      if (session) return { name: session };
+    async identity({ verify = false } = {}) {
+      if (session && !verify) return { name: session };
       const current = token();
-      if (!current) return null;
+      if (!session && !current) return null;
       const tail = current.slice(-8);
-      try {
+      // Review needs a live check. The top bar can reuse a display name.
+      // Either can join an outstanding request for the same credential.
+      if (pending?.token === current) return pending.promise;
+      if (!verify) try {
         const saved = JSON.parse(read(USER));
         if (saved?.tail === tail && saved.name) return { name: saved.name };
       } catch { /* no cached name */ }
-      if (pending?.token === current) return pending.promise;
       const promise = (async () => {
         const r = await auth.request('/api/me');
         if (!r.ok) throw Object.assign(new Error(r.statusText || 'Sign-in failed'), { status: r.status });
         const me = await r.json();
         // A response for an earlier token must not poison the next token's cache.
-        if (token() === current) try { storage.setItem(USER, JSON.stringify({ tail, name: me.name })); } catch { /* this visit only */ }
+        if (!session && token() === current) try { storage.setItem(USER, JSON.stringify({ tail, name: me.name })); } catch { /* this visit only */ }
         return me;
       })();
       pending = { token: current, promise };
