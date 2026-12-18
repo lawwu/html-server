@@ -1607,7 +1607,7 @@ ${skills}
 
 const TOOL_SECTIONS = [
   ['Find pages and server info', ['list_pages', 'search_pages', 'get_page', 'server_info']],
-  ['Publish and manage versions', ['publish_page', 'publish_trace', 'duplicate_page', 'page_history', 'diff_versions', 'restore_version']],
+  ['Publish and manage versions', ['publish_page', 'patch_page', 'publish_trace', 'duplicate_page', 'page_history', 'diff_versions', 'restore_version']],
   ['Edit a published folder', ['list_bundle_files', 'read_bundle_file', 'apply_bundle_changes']],
   ['Organize pages', ['move_pages', 'list_categories', 'set_page_category', 'tag_pages', 'feature_page']],
   ['Share pages', ['list_collaborators', 'set_collaborator', 'revoke_collaborator', 'list_teams', 'set_page_visibility', 'get_share_link', 'rotate_share_link', 'list_share_links', 'create_share_link', 'revoke_share_link']],

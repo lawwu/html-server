@@ -136,3 +136,23 @@ In a checkout with Node 24 or newer and dependencies installed, run
 It starts the real MCP process and an isolated HTTP server, opens feedback from
 an earlier week, previews and publishes a revenue correction, then checks every
 byte of both snapshots. The test records which sources the agent requested.
+
+## Editing the page source
+
+For a small change in a long page, call `get_page` with
+`{"name":"report.html","find":"<h2>Totals</h2>","limit":500}`. This returns
+context and the match position. Use `offset` and `limit` for ranges. Offsets
+count UTF-16 code units. Continue at `end`. Never publish a partial read.
+
+Preview with `patch_page` and the exact name and version you read.
+
+```json
+{"name":"report.html","base_version":3,"dry_run":true,
+ "edits":[{"old_str":"<h2>Totals</h2>","new_str":"<h2>Q4 totals</h2>"}]}
+```
+
+Each literal must occur exactly once after the previous edit. Review the
+preview, then remove `dry_run` to publish all edits in one version. This
+keeps the audience and any supporting files. On conflict, read the new
+version and merge. For generated entries use `update_page_content` or
+`publish_page_type`. For changes across files use `apply_bundle_changes`.

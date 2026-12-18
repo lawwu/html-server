@@ -49,7 +49,7 @@ export function versionNumber(value) {
  * Call the API. Returns parsed JSON or text, or a download with the exact bytes and media type.
  * `auth: 'required'` fails early, with a hint, when there's no token.
  */
-export async function api(method, path, { body, auth = 'optional', json = false, download = false } = {}) {
+export async function api(method, path, { body, auth = 'optional', json = false, download = false, uploadCheck } = {}) {
   const t = token();
   if (auth === 'required' && !t) throw new ClientError('not signed in: run `html-server login` (or set HTML_SERVER_TOKEN)');
   let r;
@@ -58,6 +58,7 @@ export async function api(method, path, { body, auth = 'optional', json = false,
       method, body, headers: {
         ...(t ? { Authorization: `Bearer ${t}` } : {}),
         ...(json ? { 'Content-Type': 'application/json' } : {}),
+        ...(uploadCheck ? { 'X-Upload-Plan': uploadCheck } : {}),
         ...(clientLabel() ? { 'X-HTML-Server-Client': clientLabel() } : {}),
       },
     });

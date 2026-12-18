@@ -185,7 +185,7 @@ export function openAnalysis({ files, folder, maxBytes, onUploaded, cleanName })
 
 // A deterministic, synthetic exercise for every view. It goes through exactly
 // the same file reader as a drop. All findings come from the profile.
-function sampleData() {
+export function sampleData() {
   let seed = 214;
   const random = () => ((seed = Math.imul(1664525, seed) + 1013904223 >>> 0) / 4294967296);
   const stations = ['Central Park', 'Market St', 'Mission Bay', 'Embarcadero', 'North Beach', 'Civic Center', 'Glen Park', 'Waterfront'];

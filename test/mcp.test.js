@@ -920,3 +920,66 @@ test('a restricted stdio client discovers a private report, reads all its source
   assert.equal(earlier.freshness, undefined);
   assert.equal(data(await call('get_page', { name })).verified_at, undefined);
 });
+
+test('read ranges and patch past the MCP limit, atomically, with stale and exact-name guards', async () => {
+  const name = 'long-review.html';
+  const start = '<p>draft</p>' + 'x'.repeat(201000);
+  const original = start + '<p>change me</p>💡';
+  const first = data(await call('publish_page', { name, html: original }));
+  assert.equal(first.visibility, 'private');
+  const read = async extra => data(await call('get_page', { name, ...extra }));
+  assert.equal((await read()).truncated, true);
+  const hit = await read({ find: 'change me', limit: 40 });
+  assert.equal(hit.match, start.length + 3);
+  assert.equal(hit.html, original.slice(hit.offset, hit.end));
+  assert.equal((await read({ offset: hit.match, limit: 9 })).html, 'change me');
+  for (const extra of [{ markdown: true }, { metadata_only: true }]) {
+    assert.equal((await call('get_page', { name, ...extra, find: 'draft' })).isError, true);
+  }
+  const edits = [{ old_str: 'change me', new_str: '$& replacement' }, { old_str: 'draft', new_str: 'ready' }];
+  const patch = extra => call('patch_page', { name, base_version: 1, edits, ...extra });
+  for (const bad of [{ name: 'long-review' }, { base_version: 0 }, { edits: [] }, { dryrun: true },
+    { edits: [edits[0], { old_str: 'absent', new_str: '' }] },
+    { edits: [{ old_str: 'xx', new_str: '' }] },
+    { edits: [{ old_str: '', new_str: 'first' }] }]) {
+    assert.equal((await patch(bad)).isError, true);
+  }
+  assert.equal(data(await patch({ dry_run: true })).preview[0].offset, hit.match);
+  assert.equal((await read()).latest_version, 1);
+  const saved = data(await patch({ note: 'small correction' }));
+  assert.equal(saved.version, 2);
+  assert.equal(saved.visibility, 'private');
+  assert.match(saved.visual_url, /from=1&to=2/);
+  assert.equal((await patch({})).isError, true);
+  assert.equal((await read({ version: 1, offset: hit.match })).html, 'change me</p>💡');
+  assert.equal((await read({ offset: hit.match })).html, '$& replacement</p>💡');
+  assert.equal((await read({ limit: 12 })).html, '<p>ready</p>');
+});
+
+test('MCP patches the full bike report without changing any of its 1,284 rows', async t => {
+  const { readFileSync } = await import('node:fs');
+  const { sampleData } = await import('../public/analysis.js');
+  const { readDataset } = await import('../public/dataset.js');
+  const { createProfile } = await import('../public/profile.js');
+  const { reportFile } = await import('../public/report-file.js');
+  const engine = createProfile(await readDataset(sampleData()));
+  assert.equal(engine.select().count, 1284);
+  // The browser loads its template files over HTTP. Here use the same local files.
+  const template = t.mock.method(globalThis, 'fetch', url => new Response(readFileSync(url), {
+    headers: { 'Content-Type': url.pathname.endsWith('.css') ? 'text/css' : 'text/javascript' },
+  }));
+  const name = 'bike.html', snapshot = engine.snapshot({ includeRows: true });
+  const html = await (await reportFile(name, snapshot)).text();
+  template.mock.restore();
+  await call('publish_page', { name, html });
+  const partial = data(await call('get_page', { name }));
+  assert.equal(partial.truncated, true);
+  assert.equal(partial.total, html.length);
+  const title = '<title>bike</title>';
+  const read = data(await call('get_page', { name, find: title, limit: 100 }));
+  assert.ok(read.html.includes(title));
+  const args = { name, base_version: read.version, edits: [{ old_str: title, new_str: '<title>Bike trips</title>' }] };
+  assert.equal(data(await call('patch_page', { ...args, dry_run: true })).dry_run, true);
+  assert.equal(data(await call('patch_page', args)).version, 2);
+  assert.ok(store.readVersion(store.find(name), 2).source.equals(Buffer.from(html.replace(title, args.edits[0].new_str))));
+});
