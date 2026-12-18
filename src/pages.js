@@ -13,6 +13,7 @@ import { SKILLS, SKILLS_REPO, findExamples } from './examples.js';
 import { encodePath, pageUrl, visualPath } from './paths.js';
 import { usage } from './usage.js';
 import { galleryHref, galleryParams } from '../public/gallery-links.js';
+import { freshnessStrip } from '../public/freshness.js';
 
 const CATEGORY_LABELS = {
   featured: 'Featured',
@@ -170,8 +171,12 @@ ${row('Whole session', made.trace ? `<a href="${esc(pageUrl(made.trace))}">${esc
 function madePanel(a, remix) {
   const made = a.made;
   const facts = madeFacts(made);
+  const reviewed = a.versions?.find((v) => v.n === a.latest_version)?.verified_at != null;
+  const origin = reviewed
+    ? `The owner approved a maintenance proposal for v${a.latest_version}. Verification reflects the checks reported with that proposal.`
+    : 'Nobody has said how this page was made.';
   return `<section class="made" id="made" aria-labelledby="made-h"><h2 id="made-h">How it was made</h2>
-<p class="meta">${made ? `v${a.latest_version}, as whoever published it said. Nothing checks it.` : 'Nobody has said how this page was made.'}</p>
+<p class="meta">${made ? `v${a.latest_version}, as whoever published it said. Nothing checks it.` : origin}</p>
 ${facts}${remix ? `<p class="page-actions">${remixButton(remix)}</p>` : ''}</section>`;
 }
 
@@ -860,7 +865,7 @@ const noteCss = (fonts = true) => (NOTE_CSS[fonts] ??= ['style.css', 'note.css']
  * styles are inlined. `chrome: false` (gallery-card previews) is just the note. Links
  * that leave the note use target="_top", so they work inside the review page's frame too.
  */
-export function notePage({ slug, title, tags = [], html, backlinks = [], okf = null, updated, version, latest, description, chrome = true, canEmbed = false, embedPinned = false, editable = false,
+export function notePage({ slug, title, tags = [], html, backlinks = [], okf = null, updated, version, latest, freshness, shared, description, chrome = true, canEmbed = false, embedPinned = false, editable = false,
   explorer = [], path = '', graph = null, theme = null, sidebar = null, previews = {}, source = null, copyLabel, extra = '', inFrame = false, fonts = true, remix = '', hearts = 0 }) {
   const S = encodePath(slug);
   const day = updated ? new Date(updated * 1000).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' }) : '';
@@ -875,6 +880,7 @@ export function notePage({ slug, title, tags = [], html, backlinks = [], okf = n
 <h1 class="article-title">${esc(title)}</h1>
 <p class="content-meta">${day ? `${esc(day)}, ` : ''}${Math.max(1, Math.round(words / 200))} min read${extra ? ` · ${esc(extra)}` : ''}${versions}</p>
 ${inFrame ? '' : actions}
+${freshnessStrip(freshness, slug, version, { historical: old, shared })}
 ${tags.length ? `<ul class="note-tags">${tags.map((t) => `<li>${tag(t)}</li>`).join('')}</ul>` : ''}${okf ? conceptHead(okf, { description, previews }) : ''}`;
   const toc = [...html.matchAll(/<h([23]) id="([^"]+)">([\s\S]*?)<\/h\1>/g)]
     .map(([, d, id, inner]) => `<li class="d${d}"><a href="#${esc(id)}">${inner.replace(/<[^>]+>/g, '')}</a></li>`);
@@ -951,7 +957,7 @@ const previewData = (previews) => `<script id="page-previews" type="application/
  * sized to the window so its own scrolling, sticky headers and full-height layouts work.
  * Below it, its local graph and backlinks. ?raw=1 is the page alone.
  */
-export function htmlFramePage({ page, n, pinned = false, query, canEmbed = false, data = false, room = false, backlinks, explorer, graph, previews = {}, remix = '' }) {
+export function htmlFramePage({ page, n, freshness, pinned = false, query, canEmbed = false, data = false, room = false, backlinks, explorer, graph, previews = {}, remix = '' }) {
   const S = encodePath(page.slug), compare = compareHref(page, n);
   const old = n !== page.latest_version;
   const day = new Date(page.updated_at * 1000).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
@@ -964,6 +970,7 @@ export function htmlFramePage({ page, n, pinned = false, query, canEmbed = false
   · <a href="/pages/${S}?v=${n}&amp;raw=1">full page ↗</a></p>
 <p class="page-actions"><button type="button" class="copy-source" data-src="/api/artifacts/${S}/versions/${n}">${COPY_ICON}<span>Copy HTML</span></button> ${heartButton(page.slug, page.title, page.hearts)} ${remixButton(remix)} ${canEmbed ? embedControl(page.slug, n, page.title, pinned) : ''} <a href="/review/${S}?move=1">Move…</a></p>
 </div>${page.tags.length ? `<ul class="note-tags">${page.tags.map((t) => `<li><a class="tag-link" href="/?category=${encodeURIComponent(t)}">${esc(t)}</a></li>`).join('')}</ul>` : ''}</header>
+${freshnessStrip(freshness, page.slug, n, { historical: old })}
 ${pageIframe(page, n, query, '1', data, room)}
 <div class="frame-foot">${graph ? localGraph(graph, page.slug) : ''}${backlinksSection(backlinks)}</div>
 </main>${previewData(previews)}${inlined().popover}${inlined().copy}${FRAME_SCRIPT}`, { scripts: ['heart.js', ...(data ? ['data-bridge.js'] : [])] });
@@ -1001,7 +1008,7 @@ const BAR_ICONS = {
  * are public/page-bar.js; what the viewer may not do stays hidden until the API says they
  * may. ?raw=1 is the page with nothing of the site's; ?frame=1 puts it in the site's frame.
  */
-export function barPage({ page, n, query = new URLSearchParams(), data = false, room = false, remix = '', made = null }) {
+export function barPage({ page, n, freshness, query = new URLSearchParams(), data = false, room = false, remix = '', made = null }) {
   const S = encodePath(page.slug);
   const old = n !== page.latest_version;
   const v = `v=${n}&amp;`, compare = compareHref(page, n);
@@ -1027,6 +1034,7 @@ ${item(`href="/history/${S}#made"`, 'How it was made')}
 ${remix ? `<li role="none">${remixButton(remix, 'role="menuitem" ')}</li>` : ''}
 ${item('data-act="mypin" hidden', 'Pin for me')}
 ${item('data-act="pin" hidden', 'Feature')}
+${item(`href="/review/${S}?maintenance=1" data-act="maintenance" hidden`, 'Maintenance…')}
 ${item('data-act="move" hidden', 'Rename or move…')}
 ${item('data-act="duplicate" hidden', 'Duplicate…')}
 <li role="separator" data-owner hidden></li>
@@ -1042,6 +1050,7 @@ ${made ? `<button type="button" id="page-about-btn" aria-expanded="false" aria-c
 <button type="button" id="page-share-btn" data-act="share">${BAR_ICONS.link}<span>Share</span></button>
 ${userMenu({ theme: false })}
 </header>
+${freshnessStrip(freshness, page.slug, n, { historical: old })}
 <main id="main-content" class="page-bar-body"><h1 class="sr-only">${esc(page.title)}</h1>${pageIframe(page, n, query, 'bar', data, room)}
 ${made ? `<aside id="page-about" aria-labelledby="atitle" hidden>
 <p class="meta">by ${esc(page.owner)} · edited ${new Date(page.updated_at * 1000).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}</p>
@@ -1170,7 +1179,7 @@ export function historyPage(a, { explorer, remix = '' } = {}) {
   const kb = (n) => (n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} KB`);
   const rows = a.versions.slice().reverse().map((v) => `<tr>
   <td class="vn" data-sort="${v.n}"><a href="/pages/${S}?v=${v.n}">v${v.n}</a>${v.n === a.latest_version ? ' <span class="cur">current</span>' : ''}</td>
-  <td class="nw" data-sort="${v.created_at}">${esc(when(v.created_at))}</td><td class="nw">${esc(v.author)}</td><td>${esc(v.note)}${v.made?.model || v.made?.tool ? `${v.note ? ' ' : ''}<span class="meta made-with">${esc([v.made.model, v.made.tool].filter(Boolean).join(' · '))}</span>` : ''}</td><td class="num" data-sort="${v.size}">${kb(v.size)}</td>
+  <td class="nw" data-sort="${v.created_at}">${esc(when(v.created_at))}${v.verified_at != null ? `<div class="meta">Verified ${esc(when(v.verified_at))}</div>` : ''}</td><td class="nw">${esc(v.author)}</td><td>${esc(v.note)}${v.made?.model || v.made?.tool ? `${v.note ? ' ' : ''}<span class="meta made-with">${esc([v.made.model, v.made.tool].filter(Boolean).join(' · '))}</span>` : ''}</td><td class="num" data-sort="${v.size}">${kb(v.size)}</td>
   <td class="acts">${v.n > 1 ? `<a href="/review/${S}/changes?from=${v.n - 1}&amp;to=${v.n}&amp;back=1">changes</a>` : '<span class="meta">first</span>'}
     · <a href="/review/${S}?v=${v.n}">review</a></td></tr>`).join('');
   const opts = (sel) => a.versions.slice().reverse()
@@ -1178,6 +1187,7 @@ export function historyPage(a, { explorer, remix = '' } = {}) {
   return shell(`History: ${a.title} · HTML Server`, `${siteNav(null, { explorer })}<main id="main-content" class="wrap history">
 <p class="meta"><a href="/pages/${S}">${esc(a.title)}</a></p>
 <h1>History</h1>
+${freshnessStrip(a.freshness, a.slug, a.latest_version)}
 <p class="meta">${esc(a.slug)} · ${a.versions.length} version${a.versions.length === 1 ? '' : 's'} · owned by ${esc(a.owner)}</p>
 <p class="page-actions">${heartButton(a.slug, a.title, a.hearts)}</p>
 ${madePanel(a, remix)}
@@ -1197,12 +1207,16 @@ export function reviewPage(slug) {
 <select id="ver" aria-label="Version"></select>
 <button id="move-page" hidden>Move…</button>
 <button id="share-links" hidden>Limited links…</button>
+<button id="maintain" hidden>Maintenance</button>
 <button id="visual" hidden>Compare visually</button>
 <button id="changes">Show changes</button><button id="restore" hidden>Make this version current</button>
 <a id="open" target="_blank" rel="noopener">Open page</a> <button id="hist" aria-expanded="false" aria-controls="history">History</button> <a id="jump" href="#comments">Comments</a></div>
+<div id="update-result" role="status"></div>
+<div id="update-banner"></div>
 <p id="compare-notice" role="alert" hidden></p>
 <section id="comparison" aria-label="Visual comparison" hidden></section>
 <div class="review"><div id="frame-slot"><iframe id="frame" title="Page"></iframe></div><section id="history" hidden></section><aside id="comments" aria-labelledby="ctitle">
+<section id="proposal" aria-label="Pending proposal" hidden></section>
 <h2 id="ctitle">Comments</h2><p id="who" class="meta"></p>
 <details id="signin"><summary>Sign in to comment</summary>
 <p class="meta">Paste your token (ask the admin for one). It is saved in this browser only.</p>
@@ -1215,7 +1229,7 @@ export function reviewPage(slug) {
 <textarea readonly id="feedback-text" aria-label="Feedback preview" hidden></textarea>
 <button type="button" id="copy-feedback" hidden>Copy text</button> <button type="button" id="hide-feedback">Close</button>
 <p id="feedback-status" role="status"></p></section>
-<div id="list"></div></aside></div></main>`, { scripts: ['review.js'], styles: ['compare.css'], bodyAttrs: `class="review-body" data-slug="${esc(slug)}"`, frame: false });
+<div id="list"></div></aside></div></main>`, { scripts: ['review.js'], styles: ['maintenance.css', 'compare.css'], bodyAttrs: `class="review-body" data-slug="${esc(slug)}"`, frame: false });
 }
 
 /**
@@ -1266,7 +1280,7 @@ function changedLine(line, other) {
     + lineContext(line.slice(line.length - end), false);
 }
 
-function diffTable(fromN, toN, [a, b], { code, empty } = {}) {
+function diffTable(fromN, target, [a, b], { code, empty } = {}) {
   let groups, tooMany = null;
   try { groups = groupedOpcodes(a, b); } catch (e) {
     if (e.status !== 422) throw e;
@@ -1287,34 +1301,40 @@ function diffTable(fromN, toN, [a, b], { code, empty } = {}) {
     }
   });
   return groups.length
-    ? `<table${code ? ' class="code"' : ''}><colgroup><col class="cn"><col><col class="cn"><col></colgroup><thead><tr><th colspan="2">v${fromN}</th><th colspan="2">v${toN}</th></tr></thead><tbody>${rows}</tbody></table>`
-    : `<p class="same">${tooMany ? `${esc(tooMany[0].toUpperCase() + tooMany.slice(1))}.` : empty || `No differences between v${fromN} and v${toN}.`}</p>`;
+    ? `<table${code ? ' class="code"' : ''}><colgroup><col class="cn"><col><col class="cn"><col></colgroup><thead><tr><th colspan="2">v${fromN}</th><th colspan="2">${target}</th></tr></thead><tbody>${rows}</tbody></table>`
+    : `<p class="same">${tooMany ? `${esc(tooMany[0].toUpperCase() + tooMany.slice(1))}.` : empty || `No differences between v${fromN} and ${target}.`}</p>`;
 }
 
 /** Side-by-side changes. Served sandboxed, with no scripts even in the review iframe. */
-export function diffPage({ from: fromN, to: toN, entry, files }, { back, visual, source, single } = {}) {
+export function diffPage({ from: fromN, to: toN, proposed, entry, files }, { back, visual, source, single } = {}) {
+  const target = proposed ? 'Proposed update' : `v${toN}`;
   const bytes = (n) => n == null ? '—' : `${n.toLocaleString('en-US')} B`;
   const summary = files.map((file) => {
     const heading = `<b>${file.status}</b> <code>${esc(file.path)}</code> <small>${bytes(file.before)} → ${bytes(file.after)}</small>`;
     if (file.path === 'index.html' && entry) return `<div class="file">${heading}</div>`;
     const empty = esc(fileMessage(file));
-    if (single) return file.lines ? diffTable(fromN, toN, file.lines, { code: true, empty }) : `<p class="same">${empty}</p>`;
+    if (single) return file.lines ? diffTable(fromN, target, file.lines, { code: true, empty }) : `<p class="same">${empty}</p>`;
     if (!file.lines && file.kind === 'text') return `<div class="file">${heading}</div>`;
     if (!file.lines) return `<div class="file">${heading} · ${empty}</div>`;
-    return `<details${files.length <= 3 ? ' open' : ''}><summary class="file">${heading}</summary>${diffTable(fromN, toN, file.lines, { code: true, empty })}</details>`;
+    return `<details${files.length <= 3 ? ' open' : ''}><summary class="file">${heading}</summary>${diffTable(fromN, target, file.lines, { code: true, empty })}</details>`;
   }).join('');
   const empty = files.length ? (source ? 'No changes to the entry source.' : 'No visible text changes to the entry page.') : '';
   const body = (single ? summary : files.length || !entry ? `<section><h2>Changed files (${files.length})</h2>${summary}</section>` : '')
-    + (entry ? diffTable(fromN, toN, entry, { code: source, empty }) : '');
+    + (entry ? diffTable(fromN, target, entry, { code: source, empty }) : '');
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>v${fromN} → v${toN}</title><style>
-:root{--bg:#fff;--fg:#1d1d1f;--mute:#68686e;--line:#e4e4e7;--del:#fde8e8;--ins:#e3f6e8;--deltx:#9b1c1c;--instx:#14532d}
-@media(prefers-color-scheme:dark){:root{--bg:#141416;--fg:#e8e8ea;--mute:#a0a0a5;--line:#2c2c30;--del:#3a1d1f;--ins:#16301f;--deltx:#fca5a5;--instx:#86efac}}
-body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 ui-sans-serif,system-ui,sans-serif}
+<title>v${fromN} → ${target}</title><style>
+:root{color-scheme:light dark;--bg:#fff;--fg:#161814;--mute:#60635b;--line:#dedfd9;--del:#fcecec;--ins:#ecf6dc;--deltx:#902720;--instx:#305111}
+@media(prefers-color-scheme:dark){:root{--bg:#0f0f0f;--fg:#dedfdb;--mute:#a5a7a0;--line:#30312e;--del:#3a1d1f;--ins:#2b3521;--deltx:#ffb6af;--instx:#dafa9c}}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.55 system-ui,sans-serif}
 table{width:100%;border-collapse:collapse;table-layout:fixed}th{position:sticky;top:0;background:var(--bg);text-align:left;
-padding:.5rem .75rem;border-bottom:1px solid var(--line);font-weight:600}td{vertical-align:top;padding:.2rem .5rem;
-white-space:pre-wrap;overflow-wrap:anywhere}col.cn{width:2.75rem}td.n{color:var(--mute);text-align:right;font:12px ui-monospace,monospace;user-select:none}
-td.del{background:var(--del);color:var(--deltx)}td.ins{background:var(--ins);color:var(--instx)}
+padding:.7rem .85rem;border-bottom:1px solid var(--line);font-weight:600}
+td{vertical-align:top;padding:.25rem .5rem;white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.6 ui-monospace,monospace}
+th+th,td:nth-child(3){border-left:1px solid var(--line)}
+col.cn{width:clamp(2.4rem,8vw,4rem)}td.n{color:var(--mute);text-align:right;font-size:12px;user-select:none;padding-inline:.2rem}
+td.n::after{display:inline-block;width:1.25em;text-align:center;content:""}
+td.n:has(+.del)::after{content:"−";color:var(--deltx)}td.n:has(+.ins)::after{content:"+";color:var(--instx)}
+td.del,td.n:has(+.del){background:var(--del)}td.del{color:var(--deltx)}
+td.ins,td.n:has(+.ins){background:var(--ins)}td.ins{color:var(--instx)}
 .gap td{text-align:center;color:var(--mute);padding:.4rem}
 section{border-bottom:1px solid var(--line)}h2,.file{margin:0;padding:.6rem .75rem;font-size:14px}
 .file{border-top:1px solid var(--line);overflow-wrap:anywhere}summary{cursor:pointer}b{text-transform:capitalize}
@@ -1322,7 +1342,7 @@ small{color:var(--mute);white-space:nowrap}code,.code td:not(.n){font:13px/1.6 u
 .fold{display:inline}.fold summary{display:inline-block;background:var(--bg);padding:0 .4rem;border:1px solid var(--line);border-radius:.25rem}
 mark{color:inherit;background:#eb575733}.ins mark{background:#28b86533}nav{display:flex;gap:1rem}
 .back{display:block;padding:.6rem .75rem;border-bottom:1px solid var(--line);color:inherit;font-size:13px}.same{padding:1.5rem;color:var(--mute)}
-</style></head><body>${back ? `<nav><a class="back" href="${esc(back)}" target="_top">← History</a><a class="back" href="${esc(visual)}" target="_top">Compare visually</a></nav>` : ''}${body}</body></html>`;
+</style></head><body>${back ? `<nav><a class="back" href="${esc(back)}" target="_top">← History</a>${visual ? `<a class="back" href="${esc(visual)}" target="_top">Compare visually</a>` : ''}</nav>` : ''}${body}</body></html>`;
 }
 
 /**
@@ -1558,6 +1578,7 @@ const TOOL_SECTIONS = [
   ['Share pages', ['list_teams', 'set_page_visibility', 'get_share_link', 'rotate_share_link', 'list_share_links', 'create_share_link', 'revoke_share_link']],
   ['Manage assets', ['list_assets', 'upload_asset', 'delete_asset']],
   ['Review comments', ['list_comments', 'list_open_comments', 'add_comment', 'resolve_comment', 'reopen_comment']],
+  ['Maintain living artifacts', ['set_maintenance', 'list_stale_pages', 'get_maintenance', 'propose_update']],
   ['Work with page types', ['list_page_types', 'get_page_type', 'publish_page_type', 'create_from_type', 'get_page_content', 'update_page_content']],
   ['Read and write page data', ['get_page_data', 'set_page_data', 'delete_page_data']],
   ['Trash and restore pages', ['trash_page', 'list_trash', 'restore_page']],
@@ -1576,6 +1597,7 @@ const ENDPOINT_SECTIONS = [
   ['Page data and live rooms', ['data', 'setData', 'deleteData', 'roomTicket']],
   ['Assets', ['assets', 'putAsset', 'assetFile', 'deleteAsset']],
   ['Reviews and comments', ['review', 'reviewChanges', 'comments', 'openComments', 'addComment', 'resolveComment', 'deleteComment']],
+  ['Living artifacts', ['stalePages', 'getMaintenance', 'setMaintenance', 'removeMaintenance', 'proposeUpdate', 'proposalPreview', 'decideUpdate', 'makeMaintenanceToken', 'revokeMaintenanceToken']],
   ['Stats and usage', ['stats', 'statsData', 'views', 'usageData', 'personData']],
   ['Webhooks', ['webhooks', 'addWebhook', 'testWebhook', 'deleteWebhook']],
   ['Teams and access', ['listTeams', 'createTeam', 'team', 'setTeamMember', 'removeTeamMember', 'deleteTeam', 'pageTeam', 'folderTeam', 'adoptFolder']],
@@ -1674,6 +1696,13 @@ Other apps take the same command in their MCP settings:
 **Only \`public: true\` publishes a new MCP page publicly.** A new page with a named or inherited
 team defaults to team visibility. Other new pages are private. With no named team, \`public: false\`
 keeps a new page owner-private in a team folder.
+
+**Living artifacts.** Open **Review → Maintenance** on a page you own. Save a plan and
+create a restricted key under **Agent access**. Run a separate MCP client with
+\`HTML_SERVER_URL\` and that key as \`HTML_SERVER_TOKEN\`. It can use \`list_stale_pages\`,
+\`get_maintenance\` and \`propose_update\` for all your maintained pages, including private
+ones. It runs its own checks outside HTML Server. Only you can approve publication in
+Review. Treat submitted evidence as the agent’s account of its checks.
 
 ### Tools
 

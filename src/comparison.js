@@ -112,6 +112,13 @@ function htmlLines(source) {
   return [...split(JSON.stringify(definition, null, 2)), ...split(template)];
 }
 
+// Visible text for notes and notebooks is Markdown and the cells respectively.
+export function compareEntry(page, of, before, after) {
+  const lines = of === 'source' ? split : isMarkdown(page.slug) ? noteLines
+    : isNotebook(page.slug) ? (s) => noteLines(notebookMarkdown(parseNotebook(s))) : htmlLines;
+  return [before, after].map((body) => lines(body.toString('utf8')));
+}
+
 /** The caller must resolve the page through Store.readable before comparing. */
 export function compareVersions(store, page, from, to, of, file) {
   to ??= page.latest_version;
@@ -123,10 +130,7 @@ export function compareVersions(store, page, from, to, of, file) {
     result.files = result.files.filter((f) => f.path === file);
     if (!result.files.length) throw new ApiError(404, 'no such changed file');
   } else {
-    // Visible text for notes and notebooks is Markdown and the cells respectively.
-    const lines = of === 'source' ? split : isMarkdown(page.slug) ? noteLines
-      : isNotebook(page.slug) ? (s) => noteLines(notebookMarkdown(parseNotebook(s))) : htmlLines;
-    result.entry = [from, to].map((n) => lines(store.version(page, n).toString('utf8')));
+    result.entry = compareEntry(page, of, store.version(page, from), store.version(page, to));
   }
   addFileDiffs(store, page, result);
   return result;

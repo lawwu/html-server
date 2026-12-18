@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Living artifacts · Weekly experiment</title>
+<link rel="stylesheet" href="/_static/style.css">
+<style>
+body { height:100svh; display:grid; grid-template-rows:auto 1fr; }
+header { display:flex; align-items:center; padding:1rem 2rem; gap:.8rem; border-bottom:1px solid var(--line); }
+header strong { font:650 1.3rem var(--head-font); letter-spacing:-.04em; }
+header span { color:var(--mute); font-size:.9rem; }
+header span:last-child { margin-left:auto; }
+main { display:grid; grid-template-columns:clamp(20rem,26vw,27rem) minmax(0,1fr); min-height:0; }
+aside { overflow:auto; padding:clamp(1.5rem,2.5vw,3rem); background:var(--surface); border-right:1px solid var(--line); }
+h1 { font-size:clamp(2rem,2.8vw,2.7rem); margin-bottom:1rem; }
+p { margin:0 0 1.2rem; }
+main a { text-decoration:underline; }
+.eyebrow { text-transform:uppercase; color:var(--accent); font:500 .72rem var(--code-font); letter-spacing:.1em; }
+#action { text-align:center; display:block; width:100%; border:none; border-radius:var(--r-md); padding:.8rem; color:var(--action-ink); background:var(--action); font-weight:600; }
+#action:hover { filter:brightness(1.22); }
+#status { overflow-wrap:anywhere; font-size:.9rem; margin:1rem 0; }
+details { border-top:1px solid var(--line); font-size:.93rem; }
+summary { font-weight:550; padding:.65rem 0; }
+details p { margin-bottom:.75rem; white-space:pre-wrap; }
+details ul { margin:0 0 .85rem; padding-left:1.1rem; }
+details + p { margin-top:.6rem; }
+ol { padding:0; margin:.3rem 0 0; list-style:none; counter-reset:step; }
+ol li { position:relative; padding:0 0 1rem 2.25rem; }
+ol li::before { counter-increment:step; content:counter(step); position:absolute; left:0; top:0; width:1.5rem; line-height:1.5rem; text-align:center; font-size:.84rem; border-radius:100%; border:1px solid var(--edge); }
+li.done::before { content:'✓'; background:var(--accent-soft); color:var(--accent); border-color:transparent; }
+li code { display:block; margin-bottom:.25rem; color:var(--text); font-size:.86rem; font-weight:500; }
+.viewer { display:flex; flex-direction:column; min-height:0; }
+.freshness { padding:.9rem 1.5rem; margin:0; border-top:0; }
+iframe { border:0; width:100%; flex:1; background:#fbfbf8; }
+@media(max-width:840px) {
+  body, main { display:block; height:auto; } header { padding:.8rem 1rem; flex-wrap:wrap; gap:.35rem .8rem; } header span:last-child { margin-left:0; }
+  aside { overflow:visible; padding:1.2rem; border-bottom:1px solid var(--line); } aside p { margin-bottom:.7rem; }
+  ol li { padding-bottom:.75rem; } .viewer { height:95svh; } .freshness { padding:.8rem 1rem; }
+}
+</style>
+</head>
+<body>
+<header><strong>HTML Server</strong><span> / &nbsp; Living artifacts</span><span>Local demo · Signed in as Mira</span></header>
+<main>
+<aside>
+  <p class="eyebrow">Weekly experiment</p>
+  <h1 id="heading">A new week of data is in.</h1>
+  <p id="why">The team is deciding whether to expand guided setup. Can an agent refresh the report while readers keep seeing the last approved version?</p>
+  <button id="action" disabled>Run external agent →</button>
+  <p role="status" id="status"></p>
+  <details id="plan"><summary>Maintenance plan</summary>
+    <p id="purpose"></p><strong>Data sources</strong><ul id="sources"></ul>
+    <strong>Update instructions</strong><p id="instructions"></p>
+    <strong>Validation criteria</strong><ul id="criteria"></ul>
+  </details>
+  <details id="workflow"><summary>MCP workflow</summary><ol>
+    <li><code>list_stale_pages</code>Find the report that missed its weekly check.</li>
+    <li><code>get_maintenance</code>Read the plan and v2. Join the activation and support exports locally.</li>
+    <li><code>propose_update</code>Send a revision and three checks to the owner for approval.</li>
+  </ol>
+  <p><a id="read">Open published report</a> &nbsp;·&nbsp; <a id="demo-history">History</a></p>
+  </details>
+  <p class="meta">This demo uses synthetic data and a deterministic MCP client with a proposal-only key. Restart to reset.</p>
+</aside>
+<div class="viewer"><div id="fresh"></div><iframe title="Published experiment report" id="report"></iframe></div>
+</main>
+<script type="module">
+import { freshnessStrip } from '/_static/freshness.js';
+import { browserSignIn } from '/_static/signin.js';
+const auth = browserSignIn();
+auth.save(DEMO_OWNER);
+const name = DEMO_NAME;
+const $ = (id) => document.getElementById(id);
+const button = $('action'), status = $('status');
+$('read').href = '/pages/' + name + '?bar=1';
+$('demo-history').href = '/history/' + name;
+const compact = matchMedia('(max-width:840px)');
+$('workflow').open = !compact.matches;
+compact.addEventListener('change', () => { $('workflow').open = !compact.matches; });
+function showPlan(spec) {
+  $('purpose').textContent = spec.purpose;
+  $('instructions').textContent = spec.instructions;
+  $('plan').querySelector('summary').textContent = 'Maintenance plan · Every ' + spec.freshness_days + ' days';
+  for (const [id, values] of [['sources', spec.data_sources], ['criteria', spec.validation_criteria]]) {
+    $(id).replaceChildren(...values.map((s) => Object.assign(document.createElement('li'), { textContent: s })));
+  }
+}
+async function refresh() {
+  const r = await auth.request('/api/maintenance/pages/' + encodeURIComponent(name), { cache: 'no-store' });
+  if (!r.ok) throw new Error('Cannot load the plan. Restart the demo to reset it.');
+  const { pending, base_version: version, freshness, spec } = await r.json();
+  showPlan(spec);
+  $('report').src = '/pages/' + name + '?v=' + version + '&embed=external';
+  $('fresh').innerHTML = freshnessStrip(freshness, name, version);
+  const complete = !freshness.stale;
+  document.querySelectorAll('ol li').forEach((li) => li.classList.toggle('done', complete || !!pending));
+  if (pending) {
+    $('heading').textContent = 'The agent found a reason to pause.';
+    $('why').textContent = pending.summary;
+    status.textContent = 'v' + version + ' is still live. Inspect the proposal and decide whether it should replace this report.';
+    button.textContent = 'Review proposed update →';
+    button.onclick = () => location.assign(pending.review_url);
+  } else if (complete) {
+    $('heading').textContent = 'The decision is live.';
+    $('why').textContent = 'Readers can see the new recommendation and its verification date. The published history still includes every earlier report.';
+    status.textContent = 'v' + version + ' is fresh. It has left the stale list.';
+    button.textContent = 'Read updated report →';
+    button.onclick = () => location.assign($('read').href);
+  } else {
+    button.textContent = 'Run external agent →';
+    button.onclick = prepare;
+  }
+  button.disabled = false;
+}
+function problem(e) { status.textContent = e.message; button.disabled = false; }
+async function prepare() {
+  button.disabled = true;
+  status.textContent = 'Reading the plan and checking both exports…';
+  try {
+    const response = await fetch('/_demo/prepare', { method:'POST', headers:{ 'X-Demo':'prepare' } });
+    if (!response.ok) throw new Error(await response.text() || 'An update is already being prepared.');
+    await refresh();
+  } catch(e) { problem(e); }
+}
+addEventListener('pageshow', (event) => { if (event.persisted) location.reload(); });
+refresh().catch(problem);
+</script>
+</body>
+</html>

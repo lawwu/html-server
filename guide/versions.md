@@ -20,6 +20,12 @@ resolve or delete it. Replies go one level deep. In the same browser tab, signed
 drafts stay with the account, page, version and thread where you started them. Posting
 clears that draft. If browser storage is unavailable, drafts last until you leave the page.
 
+**Proposed updates.** For a report an agent should maintain, the owner can open
+**Maintenance** in Review. [Living artifacts](living-artifacts.md) explains how the
+owner reviews the evidence and compares a proposal with the current version before publishing.
+**Compare published versions** opens the visual comparison. Pending proposals stay in
+the owner’s scriptless preview until approval.
+
 ## Compare two designs
 
 Start with **Compare visually** in History, Review or the HTML page menu.

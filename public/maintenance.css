@@ -1,0 +1,63 @@
+/* The proposal uses Review's usual frame. Controls and evidence stay in
+   trusted chrome, next to the discussion of the published base version. */
+#update-result:not(:empty) { padding: .65rem var(--gut); font-weight: 500; color: var(--accent); background: var(--accent-soft); }
+#update-banner .freshness { margin: 0; border-top: 0; }
+.proposal-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; padding: .6rem var(--gut); border-bottom: 1px solid var(--line); }
+.proposal-tabs button { font-size: .9rem; border-color: transparent; }
+.proposal-tabs [aria-pressed=true] { color: var(--accent); background: var(--accent-soft); border-color: var(--accent); font-weight: 600; }
+.proposal-tabs .meta { margin-left: .6rem; }
+.proposal-tabs .meta:empty { display: none; }
+.proposal-tabs a { margin-left: auto; font-size: .9rem; }
+#proposal { margin-bottom: 1.65rem; padding-bottom: 1.25rem; border-bottom: 1px solid var(--line); scroll-margin-top: 6rem; }
+#proposal h2 { margin-bottom: .25rem; }
+.proposal-summary { font-size: 1.05rem; line-height: 1.4; color: var(--text); margin: 1rem 0; }
+#proposal details { padding: .75rem 0; border-top: 1px solid var(--line); font-size: .91rem; }
+#proposal summary, .agent-access summary { font-weight: 600; color: var(--text); }
+#proposal ul { margin: .7rem 0 0; padding-left: 1.2rem; }
+#proposal details:first-of-type li::marker { content: '✓  '; color: var(--accent); }
+#proposal li { padding-left: .2rem; }
+#proposal li strong { font-weight: 500; line-height: 1.3; }
+#proposal li p { color: var(--mute); margin: .15rem 0 .6rem; }
+#proposal li:last-child p, #proposal .err { margin-bottom: 0; }
+#proposal .instructions { white-space: pre-wrap; }
+#proposal .decision { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; margin: .7rem 0; }
+#proposal .decision button { min-height: 2.75rem; font-size: .925rem; }
+#proposal [data-decision=approve] { flex: 1 1 auto; font-weight: 550; background: var(--action); color: var(--action-ink); border-color: var(--action); }
+#proposal .err:empty { display: none; }
+.maintenance-dialog fieldset { padding: 0; border: none; margin: 0; min-width: 0; }
+.maintenance-dialog fieldset :read-only:is(textarea, input) { background: var(--surface); }
+.maintenance-dialog p { margin: .5rem 0; font-size: .95rem; }
+.maintenance-dialog textarea { display: block; width: 100%; margin-top: .35rem; font: 400 1rem/1.4 var(--body-font); resize: vertical; }
+@supports (field-sizing: content) {
+  .maintenance-dialog textarea { field-sizing: content; min-height: 3.8rem; max-height: 13rem; }
+}
+.maintenance-dialog [name=freshness_days] { display: inline-block; width: 6rem; margin: 0 .25rem; }
+.maintenance-dialog label span { margin-left: .25rem; color: var(--mute); font-size: .86rem; font-weight: 400; }
+.maintenance-dialog .move-error { width: 100%; font-size: .9rem; }
+.maintenance-dialog [data-remove] { margin-right: auto; color: var(--danger); padding-inline: .5rem; }
+.agent-access { margin: 1rem 0 0; padding-top: 1rem; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.agent-access [name=key] { font: .85rem var(--code-font); }
+.agent-access [role=status] { color: var(--accent); }
+@media (min-width: 881px) {
+  .review-body .bar:has(#maintain:not([hidden])) #ver { max-width: clamp(11rem, 18vw, 18rem); }
+}
+@media (min-width: 1060px) and (max-width: 1239px) {
+  .review-body .bar:has(#maintain:not([hidden])) h1 { flex-basis: 100%; }
+}
+@media (min-width: 1240px) {
+  .review-body .bar:has(#maintain:not([hidden])) { flex-wrap: nowrap; gap: .45rem; }
+  .review-body .bar:has(#maintain:not([hidden])) :is(button, a) { white-space: nowrap; }
+}
+@media (min-width: 1140px) {
+  .proposal-tabs a { display: none; }
+  main:has(.proposal-tabs) .review { --reader-height: max(30rem, 100svh - var(--nav) - 7.8rem); }
+}
+@media (max-width: 700px) {
+  main:has(.proposal-tabs) .bar { padding-block: .65rem; }
+  main:has(.proposal-tabs) .bar :is(#move-page, #share-links) { display: none; }
+  .proposal-tabs { gap: .1rem; padding: .4rem .65rem; }
+  .proposal-tabs button, .proposal-tabs a { padding: .45rem .4rem; min-height: 2.75rem; font-size: .84rem; }
+  .proposal-tabs .meta { margin-left: .4rem; flex: 1 1 8rem; }
+  .maintenance-dialog .move-buttons { padding: .75rem; gap: .4rem; }
+  .maintenance-dialog .move-buttons button { padding-inline: .6rem; font-size: .875rem; }
+}

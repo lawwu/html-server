@@ -15,8 +15,9 @@ import {
 } from './config.js';
 import { encodePath, isPagePath, pageUrl, parentPath, validatePath } from './paths.js';
 import { ACTIVE, NONE, PURGED, TRASHED, transition } from './lifecycle.js';
-import { compareVersions } from './comparison.js';
+import { compareEntry, compareVersions } from './comparison.js';
 import { typeDefinition } from './types.js';
+import { Maintenance } from './maintenance.js';
 import {
   assetPaths, indexFolder, isMarkdown, linkCandidates, pageNameKey, noteAssets, noteLinks, noteSlug, noteTags, noteTitle, pageHref, parseFrontmatter, publishedRoot, renderMarkdown, safeDecode,
 } from './markdown.js';
@@ -142,6 +143,35 @@ CREATE TABLE IF NOT EXISTS bundle_files (
     FOREIGN KEY (artifact_id, n) REFERENCES versions(artifact_id, n) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS versions_by_time ON versions (created_at);
+-- A plan travels with its page. At most one pending revision, deliberately
+-- outside versions, search, history, and every published URL.
+CREATE TABLE IF NOT EXISTS maintenance (
+    artifact_id INTEGER NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
+    revision TEXT NOT NULL,
+    freshness_days INTEGER NOT NULL,
+    body TEXT NOT NULL,
+    PRIMARY KEY (artifact_id)
+);
+CREATE TABLE IF NOT EXISTS maintenance_proposals (
+    artifact_id INTEGER NOT NULL REFERENCES maintenance(artifact_id) ON DELETE CASCADE,
+    id TEXT NOT NULL UNIQUE,
+    base_version INTEGER NOT NULL,
+    visibility TEXT NOT NULL,
+    team_id INTEGER,
+    source BLOB NOT NULL,
+    summary TEXT NOT NULL,
+    checks TEXT NOT NULL,
+    submitted_at REAL NOT NULL,
+    PRIMARY KEY (artifact_id)
+);
+CREATE TABLE IF NOT EXISTS version_verifications (
+    artifact_id INTEGER NOT NULL,
+    n INTEGER NOT NULL,
+    revision TEXT NOT NULL,
+    verified_at REAL NOT NULL,
+    PRIMARY KEY (artifact_id, n),
+    FOREIGN KEY (artifact_id, n) REFERENCES versions(artifact_id, n) ON DELETE CASCADE
+);
 CREATE TABLE IF NOT EXISTS views (
     artifact_id INTEGER NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
     n INTEGER NOT NULL,             -- version shown
@@ -406,6 +436,7 @@ const LINKS_VERSION = '4'; // 4: a link from the top of a note's folder, and a c
 // Applied on startup if missing, so older databases upgrade in place.
 const ADDED_COLUMNS = {
   users: [
+    ['maintenance_hash', 'TEXT'], // optional, restricted to discovery, instructions and proposals
     // A token that can only make claim links (POST /api/users/NAME/claim), for a CI workflow:
     // less than an admin's, and it can't reach admins or other such users (0.14.0).
     ['claims_only', 'INTEGER NOT NULL DEFAULT 0'],
@@ -470,6 +501,7 @@ const ADDED_COLUMNS = {
 };
 // Indexes on columns that ADDED_COLUMNS may have just added.
 const ADDED_INDEXES = [
+  'CREATE UNIQUE INDEX IF NOT EXISTS users_by_maintenance_hash ON users (maintenance_hash)',
   'CREATE UNIQUE INDEX IF NOT EXISTS users_by_github_id ON users (github_id)',
   'CREATE UNIQUE INDEX IF NOT EXISTS users_by_oidc ON users (oidc_issuer, oidc_sub)',
   'CREATE INDEX IF NOT EXISTS artifacts_by_name_key ON artifacts (name_key)',
@@ -759,6 +791,7 @@ export class Store {
     // node:sqlite is loaded only when asked for a file, so runtimes without it can use the rest.
     this.db = typeof db === 'string' ? new (process.getBuiltinModule('node:sqlite').DatabaseSync)(db) : db;
     this.search = this.db.search ?? sqliteSearch;
+    this.maintenance = new Maintenance(this);
     this.statements = new Map();
     this.db.exec(SCHEMA);
     this.tx(() => {
@@ -1414,7 +1447,7 @@ export class Store {
   resetToken(name) {
     name = String(name ?? '').trim().toLowerCase();
     const token = 'ak_' + randomBytes(32).toString('base64url');
-    const { changes } = this.run('UPDATE users SET token_hash = ? WHERE name = ?', hashToken(token), name);
+    const { changes } = this.run('UPDATE users SET token_hash = ?, maintenance_hash = NULL WHERE name = ?', hashToken(token), name);
     if (!changes) throw new ApiError(404, 'no such user');
     return token;
   }
@@ -1554,6 +1587,14 @@ export class Store {
   }
 
   userForToken(token) { return this.one('SELECT * FROM users WHERE token_hash = ?', hashToken(token)); }
+
+  userForMaintenanceToken(token) { return this.one('SELECT * FROM users WHERE maintenance_hash = ?', hashToken(token)); }
+
+  maintenanceToken(userId, revoke = false) {
+    const token = revoke ? null : 'hm_' + randomBytes(32).toString('base64url');
+    this.run('UPDATE users SET maintenance_hash = ? WHERE id = ?', token && hashToken(token), userId);
+    return revoke ? { revoked: true } : { token };
+  }
 
   // --- single sign-on ------------------------------------------------------------
   /**
@@ -1854,12 +1895,20 @@ export class Store {
    * `renameFrom`: the uploader's page that this is, renamed in case only (sync sends it).
    * `create`: refuse if a page of this name exists (duplicate or typed-page creation).
    */
-  putVersion(userId, slug, doc, { title, note = '', visibility, team, newVisibility, base, source, nameKey, path, renameFrom, basePath, bundle, restoreFilesFrom, typePin, draft, okf, create = false, uploadCheck, made, category: choice } = {}) {
+  putVersion(userId, slug, doc, { title, note = '', visibility, team, newVisibility, base, source, nameKey, path, renameFrom, basePath, bundle, restoreFilesFrom, typePin, draft, okf, create = false, uploadCheck, made, category: choice, approve } = {}) {
     this.#uploadAddress(slug, { visibility, newVisibility });
-    const text = Buffer.from(doc).toString('utf8');
     const t = now();
     this.tx(() => {
-      let a = this.one(`${SELECT} WHERE a.slug = ?`, slug);
+      const proposal = approve ? this.maintenance.pending(userId, slug, approve, { approving: true }) : null;
+      let a = proposal?.page ?? this.one(`${SELECT} WHERE a.slug = ?`, slug);
+      if (proposal) {
+        doc = proposal.source;
+        note = proposal.summary;
+        base = proposal.base_version;
+        basePath = this.versionBase(a, base);
+        typePin = this.typePin(a, base);
+      }
+      const text = Buffer.from(doc).toString('utf8');
       if (draft && (a?.id !== draft.id || a.state !== ACTIVE || a.source || !isMarkdown(a.slug)
           || !this.one('SELECT 1 AS ok FROM live_drafts WHERE artifact_id = ? AND gen = ?', a.id, draft.gen))) {
         throw new ApiError(409, 'this note or its draft has been replaced');
@@ -1882,7 +1931,7 @@ export class Store {
       const okfRole = okf ?? !!a?.okf ? bundleRole(authoredPath, { type: meta.conceptType }) : '';
       const grants = [];
       for (const name of meta.assets) {
-        if (!a || a.owner_id === userId) { grants.push(name); continue; }
+        if (!a || (a.owner_id === userId && !proposal)) { grants.push(name); continue; }
         const asset = this.asset(name, { data: false });
         if (asset?.owner_id !== a.owner_id) continue;
         // An editor adds no reader to a file: the page shows it already, or everyone may have it.
@@ -1913,6 +1962,7 @@ export class Store {
       }
       this.run('INSERT INTO versions (artifact_id, n, html, sha256, size, note, created_at, author_id, base_path, type_artifact_id, type_version) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
         id, n, doc, sha256(doc), doc.length, note, t, userId, authoredPath, typePin?.id ?? null, typePin?.version ?? null);
+      if (a) this.maintenance.published(id, n, proposal);
       this.emit({ type: 'page.published', page: id, version: n, by: userId, created: !a, note });
       if (draft) this.saveLiveDraft(id, { state: draft.state, gen: draft.gen, base: n, unsaved: false, by: userId });
       if (bundle) {
@@ -2267,8 +2317,10 @@ export class Store {
   describe(slug, viewerId, { summary: summaryOnly = false } = {}) {
     const a = this.readable(slug, viewerId);
     const { admin, teams } = this.#viewerAccess(viewerId);
+    const freshness = this.maintenance.status(a);
     const details = {
       ...summary(a, viewerId, teams),
+      ...(freshness ? { freshness } : {}),
       // Browser drafts follow a move, and stay separate for each viewer and page.
       ...(viewerId == null ? {} : { draft_key: createHmac('sha256', this.visitorSecret)
         .update(`draft/${viewerId}/${a.id}/${a.created_at}`).digest('base64url') }),
@@ -2279,9 +2331,15 @@ export class Store {
       can_edit: this.canEdit(a, viewerId), // for the viewer: may they add or restore versions?
       synced: !!a.source, // kept in step with a folder by `sync`: an edit made here is replaced by the next one
     };
+    if (freshness && details.can_move) {
+      const review = this.maintenance.ownerReview(a);
+      if (review) details.pending_review_url = review;
+    }
     if (summaryOnly) return details;
-    const versions = this.all('SELECT v.n, v.sha256, v.size, v.note, v.created_at, u.name AS author'
-      + ' FROM versions v LEFT JOIN users u ON u.id = v.author_id WHERE v.artifact_id = ? ORDER BY v.n', a.id);
+    const versions = this.all('SELECT v.n, v.sha256, v.size, v.note, v.created_at, u.name AS author, c.verified_at'
+      + ' FROM versions v LEFT JOIN users u ON u.id = v.author_id LEFT JOIN version_verifications c ON c.artifact_id = v.artifact_id AND c.n = v.n'
+      + ' WHERE v.artifact_id = ? ORDER BY v.n', a.id);
+    for (const v of versions) if (v.verified_at == null) delete v.verified_at;
     const made = this.#made(a.id, viewerId);
     for (const v of versions) if (made.has(Number(v.n))) v.made = made.get(Number(v.n));
     return {
@@ -3342,7 +3400,13 @@ export class Store {
   }
 
   /** Resolve access once for the entry, file list and any requested file contents. */
-  diff(slug, viewerId, from, to, of = 'text', file = null) {
+  diff(slug, viewerId, from, to, of = 'text', { file = null, proposal = null } = {}) {
+    if (proposal != null) {
+      // An unpublished update has no version or file manifest of its own.
+      const { page, base_version: base, source } = this.maintenance.pending(viewerId, slug, proposal);
+      if (file != null || !['text', 'source'].includes(of)) throw new ApiError(400, 'proposals support only text or source comparisons');
+      return { from: base, proposed: true, files: [], entry: compareEntry(page, of, this.version(page, base), source) };
+    }
     const page = this.readable(slug, viewerId);
     if (!['text', 'source', 'files'].includes(of)) throw new ApiError(400, 'of must be text, source or files');
     if (of === 'files' && file != null) throw new ApiError(400, 'choose a file or request the file list');
