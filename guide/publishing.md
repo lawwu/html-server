@@ -41,8 +41,9 @@ html-server put analysis.ipynb --private                 # a notebook, private
 html-server sync ~/github/my-garden --install-hook       # a folder or Quartz repo, on every commit
 ```
 
-`put` prints the page's link and its review link. `--base N` refuses the upload if
-someone added a version after vN (see [Open editing](versions.md#open-editing)).
+`put` prints the page's link and its review link. `--base N` requires the page to
+still exist at version N. Use `--base 0` to create a new page only. Without a base,
+`put` can create or update a page (see [Open editing](versions.md#open-editing)).
 
 ## Claude and other AI apps (MCP)
 

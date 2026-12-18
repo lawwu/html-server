@@ -1,5 +1,5 @@
-// Offsets are always UTF-16 code units, including when a requested boundary
-// splits a surrogate pair. Byte positions are private to the storage layer.
+// Offsets count UTF-16 code units. Each response can be encoded independently.
+// Byte positions are private to the storage layer.
 import { MAX_BODY_BYTES } from './config.js';
 import { ApiError } from './text.js';
 import { typeDefinition, typedContent } from './types.js';
@@ -30,10 +30,35 @@ export function readOptions({ version, offset = 0, find, limit = find == null ? 
   if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > MAX_SOURCE_CHARS) {
     throw new ApiError(400, 'offset or limit out of range');
   }
-  if (find != null && (typeof find !== 'string' || !find || find.length > limit)) throw new ApiError(400, 'find must be nonempty and fit within limit');
+  if (find != null && (typeof find !== 'string' || !find || find.length > limit || !find.isWellFormed())) {
+    throw new ApiError(400, 'find must be nonempty Unicode text that fits within limit');
+  }
   if (typeof metadata_only !== 'boolean') throw new ApiError(400, 'metadata_only must be boolean');
   if (if_sha256 != null && (typeof if_sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(if_sha256))) throw new ApiError(400, 'invalid if_sha256');
   return { version, offset, limit, find, metadata_only, if_sha256 };
+}
+
+function checkStart(text, i) {
+  if (/[\uDC00-\uDFFF]/.test(text.charAt(i))) throw new ApiError(400, 'offset splits a character. Resume at the previous end offset');
+}
+
+// Accept an exact UTF-16 slice, including from an older server. Only context
+// around a match may move forward. An explicit offset must start a character.
+export function completeWindow({ html, offset, total, match }) {
+  if (match == null) checkStart(html, 0);
+  else if (/^[\uDC00-\uDFFF]/.test(html)) {
+    html = html.slice(1);
+    offset++;
+  }
+  if (/[\uD800-\uDBFF]$/.test(html)) html = html.slice(0, -1);
+  const end = offset + html.length;
+  if (end === offset && end < total) throw new ApiError(400, 'limit is too small for the next character. Use at least 2');
+  return { offset, end, total, match, truncated: offset > 0 || end < total, html };
+}
+
+export function textSlice(text, { offset = 0, limit = MAX_SOURCE_CHARS } = {}) {
+  if (!Number.isSafeInteger(offset) || offset < 0 || offset > text.length) throw new ApiError(400, 'offset or limit out of range');
+  return completeWindow({ html: text.slice(offset, offset + limit), offset, total: text.length });
 }
 
 // read(start, length) returns a byte window. A literal search scans the
@@ -41,11 +66,12 @@ export function readOptions({ version, offset = 0, find, limit = find == null ? 
 // partial blocks needed to translate the two offsets.
 export function sourceWindow({ offset, limit, find }, index, read) {
   let match, total, html;
-  if (!index || (find && !find.isWellFormed())) {
+  if (!index) {
     const text = read().toString('utf8');
     total = text.length;
     if (offset > total) throw new ApiError(400, 'offset or limit out of range');
     if (find != null) {
+      checkStart(text, offset);
       match = text.indexOf(find, offset);
       if (match < 0) throw new ApiError(404, 'text not found');
       offset = Math.max(0, match - Math.floor((limit - find.length) / 2));
@@ -59,11 +85,10 @@ export function sourceWindow({ offset, limit, find }, index, read) {
     if (find != null) {
       bytes = read();
       const [start, byte] = points.findLast(([i]) => i <= offset);
-      // If offset splits a pair, the resulting byte position is inside
-      // the code point, so a well-formed needle can only start after it.
       const [, boundary] = points.find(([i]) => i >= offset);
-      const prefix = bytes.toString('utf8', byte, boundary).slice(0, offset - start);
-      const hit = bytes.indexOf(find, byte + Buffer.byteLength(prefix));
+      const block = bytes.toString('utf8', byte, boundary);
+      checkStart(block, offset - start);
+      const hit = bytes.indexOf(find, byte + Buffer.byteLength(block.slice(0, offset - start)));
       if (hit < 0) throw new ApiError(404, 'text not found');
       const [i, b] = points.findLast(([, pos]) => pos <= hit);
       match = i + bytes.toString('utf8', b, hit).length;
@@ -74,8 +99,7 @@ export function sourceWindow({ offset, limit, find }, index, read) {
     const part = bytes ? bytes.subarray(byte, stop) : read(byte, stop - byte);
     html = part.toString('utf8').slice(offset - start, offset - start + limit);
   }
-  const end = offset + html.length;
-  return { offset, end, total, match, truncated: offset > 0 || end < total, html };
+  return completeWindow({ html, offset, total, match });
 }
 
 // Shared with the MCP fallback for older servers. Match against the result

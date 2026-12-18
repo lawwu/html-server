@@ -21,7 +21,7 @@ import { VIEWS, aboutMarkdown, accountPage, claimPage, claimProblemPage, claimed
 import { exampleCategories, exampleHtml, findExamples } from './examples.js';
 import { encodePath, pageUrl, parentPath, validatePath } from './paths.js';
 import { Store, projectPage } from './store.js';
-import { readOptions } from './page-source.js';
+import { readOptions, textSlice } from './page-source.js';
 import { TOOLS as MCP_TOOLS } from './mcp.js';
 import { PageDelivery } from './page-delivery.js';
 import { unifiedComparison } from './comparison.js';
@@ -159,7 +159,7 @@ export const ROUTES = [
   ['GET', '/api/maintenance', 'stalePages', 'owner or agent key',
     'Overdue or unverified pages you own. Includes pending reviews. Use `?limit=50&offset=0` (up to 200) and follow `next_offset`'],
   ['GET', `/api/maintenance/pages/${SLUG}`, 'getMaintenance', 'owner or agent key',
-    'Get a maintenance spec, its revision, freshness and pending review. Add `?source=1` for the complete current source'],
+    'Get a maintenance spec, its revision, freshness and pending review. Add `?source=1` for complete source or `?source=1&source_offset=0` for a chunk. Resume at `next_source_offset`'],
   ['PUT', `/api/maintenance/pages/${SLUG}`, 'setMaintenance', 'owner',
     'Set a plan with `{"spec":{"purpose":"…","data_sources":["…"],"instructions":"…","freshness_days":7,"validation_criteria":["…"]}}`. Include the current `spec_revision` when replacing it'],
   ['DELETE', `/api/maintenance/pages/${SLUG}`, 'removeMaintenance', 'owner',
@@ -218,16 +218,16 @@ export const ROUTES = [
     'Say how a version was made (the latest, or `?v=`), as JSON: `prompt`, `model`, `tool`, `skills` (names) and `trace` (a trace page\'s name), each optional; `{}` takes it away. Readers of the page see it (`made` on the page and on each of its versions). It is the publisher\'s word: nothing checks it'],
   ['PUT', `/api/artifacts/${SLUG}`, 'put', 'token',
     'Upload a page or add a version to a page you may edit, including as an invited editor. Set `?kind=prompt`, `?kind=skill` or `X-Kind` for Markdown. SKILL.md and PROMPT.md are recognized automatically. `?note=` / `X-Note`,'
-    + ' `X-Title`, `X-Visibility: private` (or `team`), `?team=` / `X-Team` (a team you are in: its members may add versions; a new page in a team\'s folder is that team\'s unless you say otherwise, and only its members make one there); use `?new_visibility=team-or-private` or `private` in place of `visibility` to set access only on creation. The former uses team visibility when the new page has a team, otherwise private. `?base=n` refuses if the page has moved past version n. The name is exact: a'
+    + ' `X-Title`, `X-Visibility: private` (or `team`), `?team=` / `X-Team` (a team you are in: its members may add versions; a new page in a team\'s folder is that team\'s unless you say otherwise, and only its members make one there); use `?new_visibility=team-or-private` or `private` in place of `visibility` to set access only on creation. The former uses team visibility when the new page has a team, otherwise private. `?base=n` requires an existing page at version n. Use `?base=0` to create only. The name is exact: a'
     + ' new name that another page already answers to (`report` while `report.html` exists) is refused, naming that page.'
     + ' `?rename_from=` your page whose name differs only in case renames it (what `sync` does when a file is renamed so).'
     + ' Use `?summary=1` for current metadata without history on uploads, copies, version restores and approvals'],
   ['PUT', '/api/artifacts/?', 'putNoName', 'token', null],
   ['POST', `/api/artifacts/${SLUG}`, 'put', 'token', 'Upload a page or add a version with the same options as `PUT /api/artifacts/<slug>`'],
-  ['POST', `/api/source/${SLUG}`, 'source', 'anyone*', 'Read source with optional version, UTF-16 offset, limit and literal find. Use metadata_only or if_sha256 to skip unchanged content'],
+  ['POST', `/api/source/${SLUG}`, 'source', 'anyone*', 'Read source with optional version, UTF-16 offset, limit and literal find. Resume at end on the same version. A range may end early to keep a character intact. Use metadata_only or if_sha256 to skip unchanged content'],
   ['PATCH', `/api/artifacts/${SLUG}`, 'patchPage', 'whoever may edit it', 'Apply 1–50 exact old_str/new_str edits to base_version atomically. Use dry_run for a preview'],
   ['GET', `/api/artifacts/${SLUG}`, 'describe', 'anyone*', 'Metadata and version history, including `role`, `needs_review`, `can_comment`, `can_edit`, `can_move` and `can_manage_collaborators`. Use `?summary=1` for metadata alone, `?summary=version&v=n` to include one version’s attribution or `?summary=history&limit=10&before=20` for recent history without moves or attribution'],
-  ['GET', `/api/artifacts/${SLUG}/versions/(?<n>\\d+)`, 'raw', 'anyone*', 'The source of version n as text. Supports `If-None-Match` on raw reads. `?format=md` reads it as Markdown without recording a view. `?download=1` saves it as a file under the page\'s name'],
+  ['GET', `/api/artifacts/${SLUG}/versions/(?<n>\\d+)`, 'raw', 'anyone*', 'The source of version n as text. Supports `If-None-Match` on raw reads. `?format=md` reads it as Markdown without recording a view. Add `&preview=1` for up to 200000 UTF-16 units and an `X-Source-Truncated` flag. `?download=1` saves it as a file under the page\'s name'],
   ['POST', `/api/artifacts/${SLUG}/duplicate`, 'duplicate', 'token',
     'Copy a page you can read into a new private page of your own: body `{"to": "my-copy.html"}`. The copy starts at v1 from the latest version, with its bundled files, and keeps the file extension'],
   ['GET', `/api/artifacts/${SLUG}/diff`, 'diff', 'anyone*',
@@ -614,6 +614,11 @@ class Ctx {
       visibility: newVisibility == null ? this.query.get('visibility') || this.req.headers['x-visibility'] : undefined,
       team: this.query.get('team') ?? this.req.headers['x-team'],
     };
+  }
+
+  uploadBase() {
+    const header = this.req.headers['x-base'];
+    return this.int('base') ?? (header && /^\d+$/.test(header) ? Number(header) : null);
   }
 
   /** Markdown asked for, not the page: `?format=md` or an Accept header preferring text/markdown (src/markdown-form.js). */
@@ -1038,7 +1043,7 @@ const handlers = {
   },
   getMaintenance(c, { slug }) {
     const user = c.user();
-    const plan = c.store.maintenance.read(user.id, slug, c.query.get('source') === '1');
+    const plan = c.store.maintenance.read(user.id, slug, c.query.get('source') === '1', c.int('source_offset'));
     c.json(200, { ...plan, has_agent_key: !!user.maintenance_hash }, PRIVATE_JSON);
   },
   async setMaintenance(c, { slug }) {
@@ -1242,7 +1247,12 @@ const handlers = {
   raw(c, { slug, n }) {
     const version = c.store.versionFor(slug, Number(n), c.viewerId());
     if (!['1', 'true'].includes(c.query.get('download'))) {
-      if (c.query.get('format') === 'md') return c.send(200, 'text/markdown; charset=utf-8', version.markdown(c.origin()));
+      if (c.query.get('format') === 'md') {
+        const text = version.markdown(c.origin());
+        if (c.query.get('preview') !== '1') return c.send(200, 'text/markdown; charset=utf-8', text);
+        const { html, truncated } = textSlice(text);
+        return c.send(200, 'text/markdown; charset=utf-8', html, { 'X-Source-Truncated': truncated ? '1' : '0' });
+      }
       const etag = '"' + (c.req.headers['if-none-match'] ? version.sourceInfo().sha256 : version.sha256) + '"';
       const tags = c.req.headers['if-none-match']?.split(',') ?? [];
       const unchanged = tags.some(t => t.trim() === '*' || t.trim().replace(/^W\//, '') === etag);
@@ -1442,7 +1452,7 @@ const handlers = {
   async uploadPlan(c) {
     const user = c.user(), { files } = await c.jsonBody();
     if (!Array.isArray(files) || !files.length || files.length > 100) throw new ApiError(400, 'supply 1 to 100 files');
-    const options = c.uploadAccess();
+    const options = { ...c.uploadAccess(), base: c.uploadBase() };
     c.json(200, { results: files.map((file) => {
       try { return c.store.planUpload(user.id, file ?? {}, options); }
       catch (e) {
@@ -1505,7 +1515,7 @@ const handlers = {
       title: c.query.get('title') || h['x-title'],
       note: c.query.get('note') || h['x-note'] || '',
       ...c.uploadAccess(),
-      base: c.int('base') ?? (h['x-base'] && /^\d+$/.test(h['x-base']) ? Number(h['x-base']) : null),
+      base: c.uploadBase(),
     };
     const sync = {
       source: c.query.get('source') ?? undefined, // the folder --prune may touch

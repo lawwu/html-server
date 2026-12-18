@@ -1,7 +1,8 @@
-// Authoring and validation for evidence in analytical HTML.
+// Authoring, page delivery and claim comparison share the same evidence markup.
 // Plain uploads (including reports with their own inline manifest) stay byte-for-byte as supplied.
 import { createHash } from 'node:crypto';
 import { fileText } from './files.js';
+import { pageTags } from './page-markup.js';
 
 const schema = JSON.parse(fileText('public/show-work.schema.json'));
 const idPattern = new RegExp(schema.$defs.id.pattern);
@@ -126,6 +127,27 @@ export function validateEvidence(manifest) {
   Object.keys(claims).forEach(visit);
 }
 
+// Only a single inline JSON script is unambiguous. Delivery can quietly skip
+// unsuitable markup while a comparison explains why it cannot use the report.
+export function evidenceScript(html) {
+  if (!html.includes('show-work')) return null;
+  let script = null;
+  for (const tag of pageTags(html)) {
+    if (tag.name !== 'script') continue;
+    const values = new Map();
+    let duplicate = false;
+    for (const [name, value] of tag.attributes) {
+      if (values.has(name) && (name === 'id' || name === 'type')) duplicate = true;
+      if (name === 'id' && values.get(name) === 'show-work') return { ambiguous: true };
+      values.set(name, value);
+    }
+    if (values.get('id') !== 'show-work') continue;
+    if (script || duplicate || values.get('type') !== 'application/json' || values.has('src')) return { ambiguous: true };
+    script = { content: tag.content };
+  }
+  return script;
+}
+
 export function withEvidence(html, manifest) {
   check(typeof html === 'string' && html.trim(), 'provide a single HTML document');
   validateEvidence(manifest);
@@ -134,18 +156,15 @@ export function withEvidence(html, manifest) {
   // Check literal start tags without rewriting the author's document. Skip examples
   // in comments, strings and raw text. A claim used only as an input needs no marker.
   let bound = false, at;
-  const tags = /<!--[\s\S]*?-->|<(script|style|textarea|title)\b((?:[^>"']|"[^"]*"|'[^']*')*)>[\s\S]*?<\/\1\s*>|<([a-z][\w:-]*)\b((?:[^>"']|"[^"]*"|'[^']*')*)>|<\/(?:body|html)\s*>/gi;
-  for (const match of html.matchAll(tags)) {
-    const [tag, raw, rawAttrs, element, attrs] = match;
+  for (const tag of pageTags(html)) {
     // A report's own script may plot directly from the manifest.
-    const isScript = raw?.toLowerCase() === 'script';
-    if (isScript || tag.startsWith('</')) at ??= match.index;
-    if (!isScript && !element) continue;
-    for (const [, key, a, b, c] of (attrs ?? rawAttrs).matchAll(/\s+([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g)) {
-      const value = a ?? b ?? c ?? '';
+    const isScript = tag.name === 'script';
+    if (isScript || tag.closing) at ??= tag.index;
+    if (tag.closing || (!isScript && tag.content != null)) continue;
+    for (const [key, value] of tag.attributes) {
       if (isScript) {
-        check(key.toLowerCase() !== 'id' || value !== 'show-work', 'the HTML already has a show-work script. Update it inline or remove it before passing evidence.');
-      } else if (key.toLowerCase() === 'data-claim') {
+        check(key !== 'id' || value !== 'show-work', 'the HTML already has a show-work script. Update it inline or remove it before passing evidence.');
+      } else if (key === 'data-claim') {
         check(Object.hasOwn(claims, value), 'no claim for data-claim="' + value + '"');
         bound = true;
       }

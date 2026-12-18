@@ -199,7 +199,10 @@ Use `#threshold=0.70&cost=2` for this example. Read the fragment on startup
 and on `hashchange`, and update it as controls change. Set `content="anchor"`
 instead for a section such as `#rule-7`. Opted-in pages receive the filtered
 fragment and the server's version and embed parameters. Declare up to 16
-comma-separated keys. Each value or anchor can contain up to 160 ASCII letters,
+comma-separated keys without spaces. Start each key with an ASCII letter and
+use up to 40 letters, digits, underscores or dashes in total. Examples inside
+comments, scripts and templates leave the page's own query and fragment intact.
+Each value or anchor can contain up to 160 ASCII letters,
 digits, dots, underscores and dashes. Keep secrets out of URLs.
 
 **Remix** opens a source editor from a gallery example’s frame or a standalone

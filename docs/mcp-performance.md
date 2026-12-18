@@ -21,7 +21,9 @@ Large new versions include a sparse UTF-16 to UTF-8 index. A range reads
 the overlapping blocks with SQL `substr`. A literal search still scans the
 entry on the server. Small entries, versions written before migration and
 entries containing the replacement character use a full server-side decode.
-There is no backfill. Markdown rendering still uses the original read path.
+There is no backfill. Both paths return complete Unicode characters and
+report the next UTF-16 offset in `end`. Markdown previews use the version's
+Markdown renderer and transfer at most 200,000 UTF-16 code units.
 
 The last current-version read can supply an opaque snapshot check for the
 same name and base. It protects against page replacement, a changed audience

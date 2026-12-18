@@ -221,6 +221,72 @@ test('moving onto a tracked path does not overwrite the target or prune the orig
   assert.deepEqual(server.calls, []);
 });
 
+test('a local file cannot take the address of a moved page in either sort order', async (t) => {
+  for (const destination of ['a.md', 'z.md']) {
+    const root = folder(t, { '0.png': 'unrelated', 'm.md': '# Revised original', [destination]: '# Different file' });
+    const server = remote([
+      { slug: destination, source_path: 'm.md', body: '# Original' },
+      { slug: 'old.md', source_path: 'gone.md' },
+    ]);
+    const sync = new FolderSync(root, { remote: server });
+    for (const dryRun of [true, false]) {
+      await assert.rejects(sync.run({ dryRun, prune: true }), (error) => {
+        assert.match(error.message, /page name collision/);
+        assert.ok(error.message.includes('m.md') && error.message.includes(destination));
+        return true;
+      });
+      assert.deepEqual(server.calls, []);
+    }
+  }
+});
+
+test('a skipped draft or unreadable notebook cannot lose its moved page to a second local file', async t => {
+  for (const [original, body, slug, other] of [
+    ['z.md', '---\ndraft: true\n---\n# Draft', 'a.md', '# Different file'],
+    ['z.ipynb', '{"cells":{}}', 'a.ipynb', '{"cells":[]}'],
+  ]) {
+    const root = folder(t, { [slug]: other, [original]: body });
+    const server = remote([{ slug, source_path: original }]);
+    await assert.rejects(new FolderSync(root, { remote: server }).run({ prune: true }), /page name collision/);
+    assert.deepEqual(server.calls, []);
+  }
+});
+
+test('a legacy flat address and its redirect are reserved during path migration', async t => {
+  const root = folder(t, { 'one/A.md': '# Legacy', 'one-a.md': '# New', '0.html': 'Unrelated' });
+  const server = remote([{ slug: 'one-A.md', source_path: 'one/A.md' }]);
+  server.listSourcePages = async () => []; // legacy address belongs to another checkout
+  for (const migratePaths of [false, true]) {
+    await assert.rejects(new FolderSync(root, { remote: server }).run({ migratePaths }), /page name collision/);
+    assert.deepEqual(server.calls, []);
+  }
+});
+
+test('a normalized duplicate sorting first cannot overwrite the tracked spelling', async t => {
+  const root = folder(t, { 'a b.md': '# Different file', 'a-b.md': '# Revised' });
+  const server = remote([{ slug: 'a-b.md', source_path: 'a-b.md', latest_sha256: hash('# Original') }]);
+  const events = [];
+  const sync = new FolderSync(root, { remote: server, onEvent: event => events.push(event) });
+  const preview = await sync.run({ dryRun: true, prune: true });
+  assert.deepEqual(server.calls, []);
+  const result = await sync.run({ prune: true });
+  assert.deepEqual(result.counts, preview.counts);
+  assert.deepEqual(server.calls, [['put', 'a-b.md']]);
+  assert.equal(server.pages.get('a-b.md').metadata.path, 'a-b.md');
+  assert.equal(server.pages.get('a-b.md').body.toString(), '# Revised');
+  assert.deepEqual(events[0], { type: 'duplicate', path: 'a b.md', previous: 'a-b.md', name: 'a-b.md' });
+});
+
+test('a local rename reserves its custom server address before any source moves', async t => {
+  const root = folder(t, { 'a.md': '# Different file', 'z.md': '# Original' });
+  const server = remote([{ slug: 'a.md', source_path: 'old.md', latest_sha256: hash('# Original') }]);
+  const sync = new FolderSync(root, { remote: server });
+  for (const migratePaths of [false, true]) {
+    await assert.rejects(sync.run({ migratePaths, prune: true }), /page name collision: z\.md and a\.md/);
+    assert.deepEqual(server.calls, []);
+  }
+});
+
 test('case-only renames publish a version even when the contents are identical', async (t) => {
   const root = folder(t, { 'note.md': '# Same' });
   const server = remote([{ slug: 'Note.md', source_path: 'Note.md', body: '# Same' }]);

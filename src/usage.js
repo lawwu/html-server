@@ -45,7 +45,7 @@ Use a running server:
                                         upload an .html page, .md note or .ipynb notebook; it lives at /pages/<file name>.
                                         --team NAME gives the page to your team. --team-only limits reading to the team and admins.
                                         A new page can take its team from the folder.
-                                        --base N: refuse if someone added a version after vN
+                                        --base N requires an existing page at vN. Use --base 0 to create only.
                                         pass a folder with index.html to publish one version of a static site
   types [TYPE]                          page types (slides, dashboard, sql, trace, whiteboard, and your server's type pages): ready-made pages
                                         that draw a JSON document; with TYPE, an example of its content (--json: with its schema)

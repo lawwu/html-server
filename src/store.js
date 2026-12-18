@@ -1874,15 +1874,21 @@ export class Store {
       if (visibility === 'team') throw new ApiError(400, `say which team may read '${slug}': ?team=NAME (X-Team), one you're in`);
       vis = 'private'; // it was its team's alone, and now has none
     }
-    if (base != null && a && a.latest_version !== base) throw this.#versionConflict(a, base);
+    // Zero is create-only. A positive base is an edit even if the page was purged.
+    if (base != null && base !== (a?.latest_version ?? 0)) {
+      throw this.#versionConflict(slug, base, a?.latest_version ?? null);
+    }
     const state = transition(a ? a.state : NONE, a ? 'update' : 'create');
     return { state, vis, teamId, teamName, access };
   }
 
-  #versionConflict(a, base) {
-    return new ApiError(409, `'${a.slug}' is at v${a.latest_version} now, but you started from v${base}. `
-      + `Review the changes (diff ${base} ${a.latest_version}) before publishing again`,
-    { code: 'version_conflict', base_version: base, latest_version: a.latest_version });
+  #versionConflict(slug, base, latest) {
+    let message;
+    if (latest == null) message = `'${slug}' does not exist. Cannot update from v${base}.`;
+    else if (base === 0) message = `'${slug}' already exists at v${latest}. Pick another name to create a new page.`;
+    else message = `'${slug}' is at v${latest} now, but you started from v${base}. `
+      + `Review the changes (diff ${base} ${latest}) before publishing again`;
+    return new ApiError(409, message, { code: 'version_conflict', base_version: base, latest_version: latest });
   }
 
   #uploadCheck(access, ...parts) {
@@ -2110,7 +2116,7 @@ export class Store {
       const updated = this.run('UPDATE artifacts SET title=?, state=?, visibility=?, team_id=?, latest_version=?, updated_at=?,'
         + ' description=?, category=?, kind=? WHERE id=? AND latest_version=?',
       title, state, vis, teamId, n, t, description, category, kind, id, a.latest_version);
-      if (!updated.changes) throw this.#versionConflict(this.editable(slug, userId), a.latest_version);
+      if (!updated.changes) throw this.#versionConflict(slug, a.latest_version, this.editable(slug, userId).latest_version);
       if (fewerReaders(a, vis, teamId)) this.replaceShare(id);
     }
     return { id, n };

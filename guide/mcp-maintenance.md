@@ -146,9 +146,11 @@ byte of both snapshots. The test records which sources the agent requested.
 
 For a small change in a long page, call `get_page` with
 `{"name":"report.html","find":"<h2>Totals</h2>","limit":500}`. This returns
-context and the match position. Use `offset` and `limit` for ranges. Offsets
-count UTF-16 code units. Continue at `end` with the returned `version` to
-stay on the same snapshot. Never publish a partial read.
+context and the match position. Use `offset` and `limit` for ranges. Both
+count UTF-16 code units. A chunk can end early to keep a character intact.
+Continue at `end` with the returned `version`. Stop when `end` equals `total`.
+If the next character needs two units, use a limit of at least 2. Never
+publish a partial read.
 
 To check whether a page changed, pass its last `sha256` as `if_sha256`.
 An unchanged response includes `unchanged: true`, the version and current

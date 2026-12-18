@@ -147,7 +147,7 @@ function matchRenames(items, synced, files) {
   }
 }
 
-function planPage(item, at, seen, flat, opts, okf) {
+function pageTarget(item, at, opts) {
   const { rel, desired, legacy } = item;
   let { previous } = item;
   if (!previous && legacy) {
@@ -165,9 +165,42 @@ function planPage(item, at, seen, flat, opts, okf) {
   const followsPath = sourceMove && sourceMove.slug === address(sourceMove.source_path, opts.folder);
   const name = previous && !opts.migratePaths && !followsPath ? previous.slug : desired;
   if (name !== previous?.slug) validatePath(name);
+  return { name, previous, sourceMove };
+}
+
+// Resolve the entire folder before choosing among duplicate filenames. A
+// moved page also owns its current address when migration will redirect it.
+function reservePages(items, at, opts) {
+  const owners = new Map();
+  for (const item of items) {
+    if (item.asset) continue;
+    if (!item.error && !item.draft) {
+      try { item.target = pageTarget(item, at, opts); }
+      catch (error) { item.error = error; }
+    }
+    // A draft or a failed inspection still has a history another file must
+    // not take. Only successful plans below count as present for pruning.
+    const page = item.target?.previous ?? item.previous ?? item.rename;
+    if (page) owners.set(page.slug.toLowerCase(), item);
+  }
+  for (const item of items) {
+    if (!item.target) continue;
+    const { name } = item.target;
+    const owner = owners.get(name.toLowerCase());
+    if (!owner || owner === item) continue;
+    // Ordinary names that normalize alike still skip the duplicate. Prefer
+    // the tracked file even if a newly added spelling sorts before it.
+    if (owner.previous && owner.target?.name === owner.previous.slug && owner.previous.slug === address(owner.rel, opts.folder)) {
+      item.duplicate = owner.rel;
+    } else fail(`page name collision: ${owner.rel} and ${item.rel} both use ${name}; rename one before syncing`);
+  }
+}
+
+function planPage(item, at, seen, flat, okf) {
+  const { rel, desired, target: { name, previous, sourceMove } } = item;
   const key = name.toLowerCase();
-  if (seen.has(key)) {
-    const duplicate = seen.get(key);
+  const duplicate = item.duplicate ?? seen.get(key);
+  if (duplicate) {
     // A duplicate migration still has a local file. Leave its page in place.
     if (previous && !seen.has(previous.slug.toLowerCase())) seen.set(previous.slug.toLowerCase(), rel);
     return { duplicate, name };
@@ -177,7 +210,6 @@ function planPage(item, at, seen, flat, opts, okf) {
 
   const from = previous && previous.slug !== name ? previous.slug : null;
   if (from) {
-    if (seen.has(from.toLowerCase()) && from.toLowerCase() !== key) fail(`cannot move ${from}, already used by ${seen.get(from.toLowerCase())}`);
     const target = at(name);
     checkTrash(target);
     if (target && target.slug !== from) fail('destination is already in use');
@@ -272,11 +304,11 @@ export class FolderSync {
     const files = localFiles(root, this.#cacheDir);
     let budget = opts.dryRun ? 0 : 32 * 1024 * 1024;
     for (const item of items) {
+      if (!item.asset) item.previous = bySource.get(item.rel);
       try {
         const { sha, draft, body } = files.inspect(item.rel);
         item.sha = sha;
         item.draft = draft;
-        if (!item.asset) item.previous = bySource.get(item.rel);
         const latest = item.asset ? known.get(item.asset.toLowerCase()) : item.previous?.latest_sha256;
         if (!draft && body && sha !== latest && body.length <= budget) {
           item.body = body;
@@ -286,6 +318,7 @@ export class FolderSync {
     }
     const at = await inventory(remote, root, items, synced, opts);
     if (remote.moveSources) matchRenames(items, synced, files);
+    reservePages(items, at, opts);
     const seen = new Map(), flat = [], uploads = [], moves = [], renames = [];
     for (const item of items) {
       if (item.error || item.draft) continue;
@@ -294,7 +327,7 @@ export class FolderSync {
           const key = item.asset.toLowerCase();
           item.name = item.asset;
           item.action = known.get(key) === item.sha ? 'unchanged' : known.has(key) ? 'updated' : 'new';
-        } else Object.assign(item, planPage(item, at, seen, flat, opts, okf));
+        } else Object.assign(item, planPage(item, at, seen, flat, okf));
         if (item.sourceMove) renames.push(item);
         else if (item.from) moves.push(item);
         if (item.action && item.action !== 'unchanged') uploads.push(item);
