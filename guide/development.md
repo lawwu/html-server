@@ -38,6 +38,11 @@ server and stop them afterward. `PLAYWRIGHT_EXECUTABLE_PATH` optionally selects 
 Chromium executable. Example metadata and bytes are a single process snapshot; restart a
 development server after editing the bundled gallery.
 
+`test/profile.test.js` checks file parsing and calculations. `test/analysis.check.js` covers
+the browser workflow, network requests, sandbox and report contents. After updating the
+Parquet dependencies, run `node scripts/build-parquet.js` to rebuild `public/parquet-reader.js`.
+The reader and its notices ship with the site, so serving reports needs no build step or CDN.
+
 For the [SQL workspace](sql-workspace.md), `node --test test/sql-workspace.check.js`
 uses a real browser and a temporary server to import files, run queries and publish two
 versions. This separate check downloads the pinned runtime from `cdn.jsdelivr.net`
