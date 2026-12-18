@@ -86,3 +86,26 @@ test('static validators survive encoding changes and never outlive a replaced or
     assert.equal((await read({ 'If-None-Match': '*' })).status, 404);
   } finally { globalThis.__HTML_SERVER_FILES__ = previous; }
 });
+
+test('Durable Object writes return new page and comment IDs without separate rowid reads', async t => {
+  const { store, tokens } = await fixture(t, 'durable');
+  const owner = store.userForToken(tokens.owner).id;
+  let lookups = 0;
+  const exec = store.db.sql.exec;
+  store.db.sql.exec = function (sql, ...args) {
+    if (/last_insert_rowid/i.test(sql)) lookups++;
+    return exec.call(this, sql, ...args);
+  };
+  const admin = store.userForToken(tokens.admin);
+  assert.equal(store.createTeam(admin, 'design').name, 'design');
+  for (const slug of ['first.md', 'second.md']) {
+    store.putVersion(owner, slug, '# ' + slug);
+    assert.equal(store.createShareLink(owner, slug, { maxViews: 2 }).max_views, 2);
+    for (let n = 1; n <= 2; n++) {
+      const comment = store.addComment(owner, slug, slug + n, 1);
+      assert.equal(comment.body, slug + n);
+      assert.equal(store.one('SELECT artifact_id FROM comments WHERE id = ?', comment.id).artifact_id, store.find(slug).id);
+    }
+  }
+  assert.equal(lookups, 0);
+});

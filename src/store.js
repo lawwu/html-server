@@ -1263,7 +1263,7 @@ export class Store {
     if (n === 'none') throw new ApiError(400, "'none' means no team (team page PAGE none): pick another name");
     let id;
     try {
-      id = Number(this.run('INSERT INTO teams (name, created_at) VALUES (?, ?)', n, now()).lastInsertRowid);
+      id = Number(this.one('INSERT INTO teams (name, created_at) VALUES (?, ?) RETURNING id', n, now()).id);
     } catch (e) {
       if (/UNIQUE/.test(e.message) || e.sqlState === '23505') throw new ApiError(409, `team '${n}' already exists`);
       throw e;
@@ -2165,12 +2165,12 @@ export class Store {
     let id, n;
     if (!a) {
       title = title || htmlTitle || slug;
-      id = Number(this.run(
+      id = Number(this.one(
         'INSERT INTO artifacts (owner_id, slug, title, state, share_id, visibility, team_id, latest_version,'
-        + ' created_at, updated_at, description, category, kind) VALUES (?,?,?,?,?,?,?,1,?,?,?,?,?)',
+        + ' created_at, updated_at, description, category, kind) VALUES (?,?,?,?,?,?,?,1,?,?,?,?,?) RETURNING id',
         userId, slug, title, state, randomBytes(12).toString('base64url'), vis, teamId,
         t, t, description, category, kind,
-      ).lastInsertRowid);
+      ).id);
       n = 1;
     } else {
       ({ id } = a);
@@ -2388,9 +2388,9 @@ export class Store {
     if (expiresIn == null && maxViews == null && password == null && version == null) throw new ApiError(400, "a limited link needs a limit: expires_in, max_views, password or version. The page's own share link has none");
     if (this.one('SELECT COUNT(*) AS n FROM share_links WHERE artifact_id = ?', a.id).n >= SHARE_LINKS_PER_PAGE) throw new ApiError(409, `a page has at most ${SHARE_LINKS_PER_PAGE} limited links: revoke one first`);
     const t = now();
-    const id = this.run('INSERT INTO share_links (artifact_id, token, created_by, created_at, expires_at, max_views, password, n, note) VALUES (?,?,?,?,?,?,?,?,?)',
+    const { id } = this.one('INSERT INTO share_links (artifact_id, token, created_by, created_at, expires_at, max_views, password, n, note) VALUES (?,?,?,?,?,?,?,?,?) RETURNING id',
       a.id, randomBytes(18).toString('base64url'), userId, t, expiresIn != null ? t + expiresIn : null, maxViews ?? null,
-      password != null ? hashLinkPassword(password) : null, version ?? null, note.trim()).lastInsertRowid;
+      password != null ? hashLinkPassword(password) : null, version ?? null, note.trim());
     return shareLinkInfo(this.one('SELECT * FROM share_links WHERE id = ?', id));
   }
 
@@ -4156,8 +4156,8 @@ export class Store {
     }
     n ??= a.latest_version;
     if (n < 1 || n > a.latest_version) throw new ApiError(404, 'no such version');
-    const id = this.run('INSERT INTO comments (artifact_id, n, parent_id, author_id, body, created_at, anchor) VALUES (?,?,?,?,?,?,?)',
-      a.id, n, parentId || null, userId, body, now(), anchor).lastInsertRowid;
+    const { id } = this.one('INSERT INTO comments (artifact_id, n, parent_id, author_id, body, created_at, anchor) VALUES (?,?,?,?,?,?,?) RETURNING id',
+      a.id, n, parentId || null, userId, body, now(), anchor);
     this.emit({ type: 'comment.added', page: a.id, version: n, by: userId, comment: Number(id) });
     return commentForViewer(this.one(`${COMMENT_SELECT} WHERE c.id = ?`, id), userId, access);
   }
