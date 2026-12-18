@@ -1,9 +1,9 @@
 // The HTTP server: the route table (which also generates the /api docs page) and
 // its handlers. The command line (serve, create-user, put, ls, ...) is src/cli.js.
 import { createServer } from 'node:http';
-import { gzipSync } from 'node:zlib';
+import { compress } from './compression.js';
 import { createHash } from 'node:crypto';
-import { fileBytes } from './files.js';
+import { fileBytes, fileRevision } from './files.js';
 import {
   CLI_FROM_GITHUB, CARD_SNIPPETS, LIST_LIMIT, MAX_BODY_BYTES, MAX_PUBLISH_LINE_BYTES, MAX_EXCERPTS, SEARCH_LIMIT, SEARCH_RATE, PAGE_SIZE, POPULAR_MAX_WEEKS, POPULAR_WEEKS, PREVIEW_CSP, RENDER_CSP, renderCsp,
   githubSignIn,
@@ -408,26 +408,70 @@ function resolveType(c, name, viewerId, { version, pin, upgrade = false } = {}) 
 
 const STATIC_TYPES = { css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8', svg: 'image/svg+xml' };
 
+// This cache is only for the package's public scripts, styles and fonts.
+// Verify the file still exists on every request, including a revalidation.
+const staticFiles = new Map();
+function sendStatic(c, rel, type, policy) {
+  let file = staticFiles.get(rel);
+  try {
+    const revision = fileRevision(rel);
+    if (file?.revision !== revision) {
+      const body = fileBytes(rel);
+      const tag = '"' + createHash('sha256').update(body).digest('base64url') + '"';
+      file = { revision, body, tag };
+      if (staticFiles.size >= 128) staticFiles.delete(staticFiles.keys().next().value);
+      staticFiles.set(rel, file);
+    }
+  } catch {
+    staticFiles.delete(rel);
+    throw new ApiError(404, 'not found');
+  }
+  const headers = { 'Cache-Control': policy, ETag: 'W/' + file.tag };
+  const matches = (c.req.headers['if-none-match'] || '').split(',').some(s => ['*', file.tag, headers.ETag].includes(s.trim()));
+  if (matches) return c.send(304, type, '', headers);
+  c.send(200, type, file.body, headers, file);
+}
+
 class Ctx {
   constructor(store, req, res, url, csp = RENDER_CSP) {
     Object.assign(this, { store, req, res, url, query: url.searchParams, csp });
   }
 
-  send(status, type, body, headers = {}) {
+  send(status, type, body, headers = {}, staticFile) {
     let buf = Buffer.isBuffer(body) ? body : Buffer.from(body);
     // Text goes gzipped to clients that take it: notes carry their styles and fonts inline.
     // Vary on every response, gzipped or not, so a cache never hands a gzipped copy to a
     // client that didn't ask for one; and text is never sniffed as something else.
     if (this.actorId != null) headers = { 'Cache-Control': 'private, no-store', ...headers };
     headers = { Vary: 'Accept-Encoding', ...(COMPRESSIBLE.test(type) ? { 'X-Content-Type-Options': 'nosniff' } : {}), ...headers };
-    if (buf.length > 1024 && COMPRESSIBLE.test(type) && /\bgzip\b/.test(this.req.headers['accept-encoding'] || '')) {
-      buf = gzipSync(buf);
-      headers = { ...headers, 'Content-Encoding': 'gzip' };
-    }
     this.status = status; // for the usage stats
     if (this.requestId) headers['X-Request-ID'] = this.requestId;
-    this.res.writeHead(status, { 'Content-Type': type, ...(status === 304 ? {} : { 'Content-Length': buf.length }), ...headers });
-    this.res.end(this.head ? undefined : buf); // HEAD: the same status and headers, no body
+    const finish = bytes => {
+      this.res.writeHead(status, { 'Content-Type': type, ...(status !== 304 && { 'Content-Length': bytes.length }), ...headers });
+      this.res.end(this.head ? undefined : bytes); // HEAD: the same status and headers, no body
+    };
+    if (buf.length > 1024 && COMPRESSIBLE.test(type) && /\bgzip\b/.test(this.req.headers['accept-encoding'] || '')) {
+      headers = { ...headers, 'Content-Encoding': 'gzip' };
+      const route = this.route?.handler;
+      const navigation = (route === 'graphData' || route === 'gallery'
+        || (route === 'render' && this.req.headers['sec-fetch-dest'] === 'document'
+          && !this.query.has('raw') && !this.query.has('embed') && !this.query.has('preview')));
+      const shared = navigation && status === 200 && !this.req.headers.authorization && !sso();
+      buf = staticFile?.gzip ?? compress(buf, shared && this.store, route === 'graphData');
+      if (staticFile) staticFile.gzip = buf;
+      if (buf instanceof Promise) {
+        this.pending = buf.then(bytes => {
+          if (staticFile) staticFile.gzip = bytes;
+          finish(bytes);
+        }, error => {
+          if (staticFile) delete staticFile.gzip;
+          console.error(error);
+          this.json(500, { error: 'internal error' });
+        });
+        return;
+      }
+    }
+    finish(buf);
   }
 
   json(status, obj, headers) {
@@ -932,9 +976,7 @@ const handlers = {
   about(c) { c.html(markdownPage({ title: 'About', md: aboutMarkdown(), active: 'about', sourceUrl: '/about.md', explorer: c.explorer() })); },
   aboutSource(c) { c.send(200, 'text/markdown; charset=utf-8', aboutMarkdown()); },
   font(c, { font }) {
-    let body;
-    try { body = fileBytes(`public/fonts/${font}`); } catch { throw new ApiError(404, 'not found'); }
-    c.send(200, 'font/woff2', body, { 'Cache-Control': 'public, max-age=604800' });
+    sendStatic(c, `public/fonts/${font}`, 'font/woff2', 'public, max-age=604800');
   },
   /** Browser libraries from node_modules (src/vendor.js): Yjs for the note editor, Excalidraw for whiteboards. */
   vendor(c, { file }) {
@@ -944,9 +986,7 @@ const handlers = {
   static(c, { file }) {
     const type = STATIC_TYPES[file.split('.').pop()];
     if (!type) throw new ApiError(404, 'not found');
-    let body;
-    try { body = fileBytes(`public/${file}`); } catch { throw new ApiError(404, 'not found'); }
-    c.send(200, type, body, { 'Cache-Control': 'no-cache' });
+    sendStatic(c, `public/${file}`, type, 'no-cache');
   },
   bundleFile(c, { id, n, key, file }) {
     if (c.req.headers['service-worker'] === 'script') throw new ApiError(403, 'service workers are unavailable for published files');
@@ -1739,6 +1779,7 @@ export async function handleRequest(store, req, res, { csp = RENDER_CSP, accessL
       else if (!e.status) console.error(e);
       if (!res.headersSent) c.json(e.status || 500, { error: e.status ? e.message : 'internal error', ...(e instanceof ApiError && e.details ? { details: e.details } : {}) });
     } finally {
+      if (c.pending) await c.pending;
       // Health checks come every few seconds: neither logged nor counted as API use.
       if (c.route?.handler !== 'health') {
         const line = `${req.method} ${logPath(c, url)} ${c.status ?? 500} ${Date.now() - started}ms`;
