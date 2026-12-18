@@ -25,7 +25,7 @@ import { Maintenance } from './maintenance.js';
 import {
   assetPaths, indexFolder, isMarkdown, linkCandidates, pageNameKey, noteAssets, noteLinks, noteSlug, noteTags, noteTitle, pageHref, parseFrontmatter, publishedRoot, renderMarkdown, safeDecode,
 } from './markdown.js';
-import { bundleInfo, bundleRole, conceptType, frontmatter, indexSections } from './okf.js';
+import { bundleInfo, bundleRole, conceptType, frontmatter, indexSections, RESERVED_RE } from './okf.js';
 import { isNotebook, markdownCells, notebookMarkdown, parseNotebook } from './notebook.js';
 import {
   ApiError, HIT, Vocabulary, bracketHits, excerpts, expansions, extractLinks, extractText, ftsMatch, ftsNear, metaContent, queryWords, requiredTerms, scriptText,
@@ -135,6 +135,7 @@ CREATE TABLE IF NOT EXISTS page_addresses (
     path TEXT PRIMARY KEY COLLATE NOCASE,
     artifact_id INTEGER NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE
 );
+CREATE INDEX IF NOT EXISTS addresses_by_artifact ON page_addresses (artifact_id);
 CREATE TABLE IF NOT EXISTS moves (
     id INTEGER PRIMARY KEY,
     artifact_id INTEGER NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
@@ -142,6 +143,7 @@ CREATE TABLE IF NOT EXISTS moves (
     new_path TEXT NOT NULL,
     created_at REAL NOT NULL
 );
+CREATE INDEX IF NOT EXISTS moves_by_artifact ON moves (artifact_id, id);
 CREATE TABLE IF NOT EXISTS versions (
     artifact_id INTEGER NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
     n INTEGER NOT NULL,
@@ -532,6 +534,9 @@ const ADDED_INDEXES = [
   'CREATE UNIQUE INDEX IF NOT EXISTS users_by_github_id ON users (github_id)',
   'CREATE UNIQUE INDEX IF NOT EXISTS users_by_oidc ON users (oidc_issuer, oidc_sub)',
   'CREATE INDEX IF NOT EXISTS artifacts_by_name_key ON artifacts (name_key)',
+  // Match the inventory order so OFFSET pages don't each sort the whole vault.
+  // Index a bounded prefix (source paths can exceed PostgreSQL's index key limit).
+  'CREATE INDEX IF NOT EXISTS artifacts_by_source ON artifacts (owner_id, state, substr(source, 1, 256), (pinned_at IS NULL), pinned_at, updated_at DESC, id DESC)',
   // Backlink names are compared as the database compares names (see linkersOf).
   'CREATE INDEX IF NOT EXISTS link_names_by_name_nocase ON link_names (name COLLATE NOCASE)',
   'CREATE INDEX IF NOT EXISTS views_by_viewer ON views (viewer_id, at)',
@@ -1929,7 +1934,7 @@ export class Store {
         this.run('UPDATE artifacts SET slug = ? WHERE id = ?', slug, old.id);
         page = this.#currentPage(slug);
       }
-      return { page, doc, sync };
+      return { page, doc, sync, basePath: sync.currentBase ? slug : undefined };
     });
   }
 
@@ -2150,15 +2155,27 @@ export class Store {
   }
 
   /** All moves are atomic, including a bulk selection. Old addresses remain reserved. */
-  movePages(userId, entries) {
+  movePages(userId, entries, sync = null) {
     if (!Array.isArray(entries) || !entries.length || entries.length > 500 || entries.some((e) => !e || typeof e !== 'object' || Array.isArray(e))) throw new ApiError(400, 'give 1–500 moves');
     const out = this.tx(() => {
       const seen = new Set(), targets = new Set();
-      const changes = entries.map(({ from, to } = {}) => {
+      const changes = entries.map(({ from, to, previous_path, path, sha256 }) => {
         if (!isPagePath(from)) throw new ApiError(400, 'no page has that name');
         validatePath(to);
         if (this.oldAddress(from)) throw new ApiError(409, 'page address changed; reload before moving');
-        const a = this.owned(from, userId);
+        // A sync decision predates this transaction. Verify ownership, source
+        // identity and latest content before changing either address.
+        let a;
+        if (sync) {
+          if (!path || typeof path !== 'string' || !previous_path || typeof previous_path !== 'string' || typeof sha256 !== 'string') {
+            throw new ApiError(400, 'give both source paths and the expected content hash');
+          }
+          a = this.one(`SELECT a.id, a.slug, a.state, a.path, a.latest_version, a.okf, a.concept_type
+            FROM artifacts a JOIN versions v ON v.artifact_id = a.id AND v.n = a.latest_version
+            WHERE a.owner_id = ? AND a.slug = ? AND a.source = ? AND a.path = ? AND v.sha256 = ?`,
+          userId, from, sync.source, previous_path, sha256);
+          if (!a) throw new ApiError(409, 'synced page changed, run sync again');
+        } else a = this.owned(from, userId);
         if (a.slug !== from) throw new ApiError(409, 'page address changed; reload before moving');
         if (a.state !== ACTIVE) throw new ApiError(409, 'restore the page before moving it');
         if (seen.has(a.id) || targets.has(to.toLowerCase())) throw new ApiError(409, 'duplicate page or destination');
@@ -2172,9 +2189,21 @@ export class Store {
         if (home && !this.teamIds(userId).has(home.team_id) && home.path !== this.folderTeam(a.slug)?.path) {
           throw new ApiError(403, `'${home.path}/' is the ${home.team} team's folder: only its members move pages there`);
         }
-        return { a, to };
+        return { a, to, path };
       });
-      for (const { a, to } of changes) {
+      if (sync?.dryRun) return { count: changes.length, dry_run: true };
+      for (const { a, to, path } of changes) {
+        if (sync) {
+          // A bundle's index.md and log.md can become ordinary concepts and vice versa.
+          let type = a.concept_type;
+          if (RESERVED_RE.test(path)) type = '';
+          else if (RESERVED_RE.test(a.path)) {
+            const text = this.readVersion(a).source.toString('utf8');
+            type = conceptType(frontmatter(text) ?? parseFrontmatter(text).data, path);
+          }
+          const role = a.okf ? bundleRole(path, { type }) : '';
+          this.run('UPDATE artifacts SET path = ?, okf = ?, concept_type = ? WHERE id = ?', path, role, type, a.id);
+        }
         if (a.slug === to) continue;
         // Again, as each move lands: an earlier one in this batch may have taken a name the
         // database counts as the same (another case; in PostgreSQL, another Unicode case).
@@ -2189,9 +2218,10 @@ export class Store {
         const changed = [...namesBefore, ...this.namesOf(a.id)];
         this.resolveLinks(this.linkersOf(changed), changed);
       }
+      if (sync) return { count: changes.length, dry_run: false };
       return changes.map(({ to }) => this.describe(to, userId));
     });
-    this.changed();
+    if (!sync?.dryRun) this.changed();
     return out;
   }
 
@@ -2526,6 +2556,43 @@ export class Store {
       moves: this.all('SELECT old_path, new_path, created_at FROM moves WHERE artifact_id = ? ORDER BY id', a.id),
       versions: versions.map(withAuthor),
     };
+  }
+
+  /** The owner's source files, in the same order as list(), without page metadata or history. */
+  syncInventory(userId, source, state, limit, offset) {
+    return this.all('SELECT a.slug, a.path AS source_path, a.state, a.okf,'
+      + ' (SELECT v.sha256 FROM versions v WHERE v.artifact_id = a.id AND v.n = a.latest_version) AS latest_sha256'
+      + ' FROM artifacts a WHERE a.owner_id = ? AND a.state = ? AND substr(a.source, 1, 256) = substr(?, 1, 256) AND a.source = ?'
+      + ` ORDER BY ${PINNED_FIRST}, ${SORT_ORDER.updated} LIMIT ? OFFSET ?`, userId, state, source, source, limit, offset);
+  }
+
+  // Only the published address (including a change of case) identifies a file.
+  // Resolve names in sets using the same collation and read access as describe().
+  syncLookup(userId, names) {
+    if (!Array.isArray(names) || !names.length || names.length > 500 ||
+      names.some((s) => typeof s !== 'string' || s.length > 500 || s.includes('\0'))) {
+      throw new ApiError(400, 'give 1–500 page names of at most 500 characters each');
+    }
+    const viewer = this.access(userId), found = new Map();
+    const [visible, args] = viewer.pageFilter();
+    for (let i = 0; i < names.length; i += 90) { // Cloudflare allows 100 bindings
+      const part = names.slice(i, i + 90);
+      const rows = this.all(`WITH requested(name) AS (VALUES ${part.map(() => '(?)').join(',')})
+        SELECT r.name, a.id, a.slug, a.path AS source_path, a.state, a.owner_id, a.visibility,
+          a.team_id, a.okf, v.sha256 AS latest_sha256
+        FROM requested r JOIN artifacts a ON a.slug = r.name COLLATE NOCASE
+        JOIN versions v ON v.artifact_id = a.id AND v.n = a.latest_version
+        WHERE (${visible}) OR a.owner_id = ?
+        ORDER BY a.state, a.id`, ...part, ...args, userId);
+      for (const row of rows) {
+        const { name, slug, source_path, state, okf, latest_sha256 } = row;
+        if (slug.toLowerCase() !== name.toLowerCase()) continue;
+        const prev = found.get(name);
+        if (prev && (prev.state !== state || slug !== name)) continue;
+        found.set(name, { slug, source_path, state, okf, latest_sha256, can_edit: viewer.page(row).publish });
+      }
+    }
+    return names.map((name) => found.get(name) ?? null);
   }
 
   /**

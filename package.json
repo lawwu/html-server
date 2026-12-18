@@ -30,6 +30,7 @@
     "demo:runs": "node scripts/runs-demo/index.js",
     "bench:mcp": "node scripts/bench-mcp.js",
     "demo:living": "node scripts/living-artifacts/demo.js",
+    "bench:sync": "node scripts/bench-sync.js",
     "test": "node --test \"test/*.test.js\"",
     "site": "node scripts/build-site.js _site",
     "cf:dev": "npx --yes wrangler@4.147.0 dev",

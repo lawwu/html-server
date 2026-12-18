@@ -1,30 +1,230 @@
 // One-way folder reconciliation. Owns discovery, identity, dry-run decisions and
 // failure-aware pruning; remote is the page/asset interface in sync-remote.js.
-import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { basename, join, resolve } from 'node:path';
+import { extname, join, resolve } from 'node:path';
 import { parse as parseYaml } from 'yaml';
-import { noteSlug, pageNameKey, parseFrontmatter, syncedSlug, ASSET_RE } from './markdown.js';
-import { parseNotebook } from './notebook.js';
+import { noteSlug, pageNameKey, syncedSlug, ASSET_RE } from './markdown.js';
 import { bundleInfo, frontmatter } from './okf.js';
-import { pageUrl } from './paths.js';
+import { commitNotes, localFiles } from './sync-files.js';
+import { pageUrl, validatePath } from './paths.js';
 
 export class SyncError extends Error {}
 const fail = (message) => { throw new SyncError(message); };
 const bySourcePath = (pages) => new Map(pages.filter((p) => p.source_path).map((p) => [p.source_path, p]));
+const address = (rel, folder) => [folder?.replace(/^\/+|\/+$/g, ''), ...rel.split('/').map(noteSlug)].filter(Boolean).join('/');
 
 function checkTrash(page) {
   if (page?.state === 'trashed') fail(`page is in the trash. Run html-server trash restore ${page.slug} before syncing`);
+}
+
+// Keep network work bounded independently of repository size. Planning and
+// reporting stay in discovery order even if requests complete out of order.
+const CONCURRENCY = 12;
+async function each(items, task) {
+  let next = 0;
+  async function worker() {
+    while (next < items.length) await task(items[next++]);
+  }
+  await Promise.all(Array.from({ length: Math.min(items.length, CONCURRENCY) }, worker));
+}
+
+// Most files already have an authoritative owner inventory entry. Probe just
+// the missing addresses, including flat names from other checkouts. A failed
+// lookup must never be interpreted as permission to create a new page.
+async function lookup(remote, names) {
+  const results = new Map(), single = [], batches = [];
+  const list = [...names];
+  for (let i = 0; i < list.length; i += 500) batches.push(list.slice(i, i + 500));
+  await each(batches, async (batch) => {
+    try {
+      const pages = await remote.lookupPages?.(batch);
+      if (pages == null) { single.push(...batch); return; }
+      if (pages.length !== batch.length) fail('incomplete sync lookup');
+      batch.forEach((name, i) => results.set(name, pages[i]));
+    } catch (error) {
+      for (const name of batch) results.set(name, { error });
+    }
+  });
+  await each(single, async (name) => {
+    try { results.set(name, await remote.findPage(name, { required: true })); }
+    catch (error) { results.set(name, { error }); }
+  });
+  return (name) => {
+    const page = results.get(name);
+    if (page?.error) throw page.error;
+    // Discard a different page found through an alias or an old address.
+    return page?.slug.toLowerCase() === name.toLowerCase() ? page : null;
+  };
+}
+
+async function inventory(remote, root, items, synced, opts) {
+  const byName = new Map(synced.map((p) => [p.slug.toLowerCase(), p]));
+  const names = new Set();
+  const request = (name) => {
+    // An overlong flat name cannot exist. Don't invalidate an entire batch
+    // because of one local path that the server wouldn't accept.
+    if (name.length <= 500 && !byName.get(name.toLowerCase())?.latest_sha256) names.add(name);
+  };
+  let trash, trashError;
+  for (const item of items) {
+    if (item.asset || item.error || item.draft) continue;
+    const { rel, previous } = item;
+    if (previous) {
+      if (!previous.latest_sha256) names.add(previous.slug);
+      // Only a migration or a possible legacy flat address needs a new slug.
+      if (!opts.migratePaths && (previous.slug.includes('/') || (!opts.folder && !rel.includes('/')))) continue;
+    }
+    const desired = address(rel, opts.folder);
+    item.desired = desired;
+    if (previous) {
+      if (opts.migratePaths && previous.slug !== desired) request(desired);
+      continue;
+    }
+    // A reappearing file may be in the trash at a different published address.
+    if (!trash && !trashError) {
+      try {
+        const pages = await remote.listSourcePages(root, 'trashed');
+        trash = bySourcePath(pages);
+        for (const p of pages) if (!byName.has(p.slug.toLowerCase())) byName.set(p.slug.toLowerCase(), p);
+      } catch (error) { trashError = error; }
+    }
+    if (trashError) { item.error = trashError; continue; }
+    try { checkTrash(trash.get(rel)); } catch (error) { item.error = error; continue; }
+    const flat = syncedSlug(rel);
+    if (flat.toLowerCase() !== desired.toLowerCase()) {
+      item.legacy = flat;
+      request(flat);
+    }
+    request(desired);
+  }
+  const fetched = await lookup(remote, names);
+  return (name) => {
+    const known = byName.get(name.toLowerCase());
+    return known?.latest_sha256 ? known : fetched(name);
+  };
+}
+
+// Match only files that disappeared and appeared in this source. Cached file
+// identity can disambiguate equal content and edits made during a move. Without
+// it, require a one-to-one match on the latest bytes and the file extension.
+function matchRenames(items, synced, files) {
+  if (!synced.length) return;
+  const present = new Set(items.map((i) => i.rel));
+  const missing = synced.filter((p) => p.source_path && p.latest_sha256 && !present.has(p.source_path));
+  if (!missing.length) return;
+  const unique = (rows, key) => {
+    const map = new Map();
+    for (const row of rows) {
+      const k = key(row);
+      map.set(k, map.has(k) ? null : row);
+    }
+    return map;
+  };
+  const byPath = unique(missing, (p) => p.source_path);
+  const claimed = new Set(), fresh = [];
+  const ext = (rel) => extname(rel).toLowerCase();
+  for (const item of items) {
+    if (item.asset || item.draft || item.error) continue;
+    if (!item.previous) fresh.push(item);
+    const prior = files.priorFile(item.rel);
+    const page = prior && byPath.get(prior.path);
+    if (!page || ext(prior.path) !== ext(item.rel)) continue;
+    claimed.add(page);
+    if (item.previous) {
+      // A local rename onto another tracked path must not overwrite that
+      // page's history and then let --prune remove the original.
+      item.error = new SyncError(`cannot move ${page.slug}, destination already belongs to ${item.previous.slug}`);
+    } else if (prior.sha !== page.latest_sha256 && item.sha !== page.latest_sha256) {
+      item.error = new SyncError(`page changed since the file moved: ${page.slug}`);
+    } else item.rename = page;
+  }
+  if (!fresh.length) return;
+  const key = (path, sha) => ext(path) + ':' + sha;
+  const old = unique(missing, (p) => key(p.source_path, p.latest_sha256));
+  for (const [k, item] of unique(fresh, (i) => key(i.rel, i.sha))) {
+    const page = old.get(k);
+    if (item && !item.rename && page && byPath.get(page.source_path) && !claimed.has(page)) item.rename = page;
+  }
+}
+
+function planPage(item, at, seen, flat, opts, okf) {
+  const { rel, desired, legacy } = item;
+  let { previous } = item;
+  if (!previous && legacy) {
+    const p = at(legacy);
+    if (p?.slug === legacy && p.source_path === rel && p.can_edit && p.state === 'active') previous = p;
+  }
+  // Case-only changes retain the existing rename_from upload semantics.
+  const candidate = item.rename;
+  if (previous && candidate && previous.slug !== candidate.slug) fail('both a previous source and a legacy page match this file');
+  const sourceMove = !previous && candidate && (candidate.slug === desired || candidate.slug.toLowerCase() !== desired.toLowerCase())
+    ? candidate : null;
+  previous ??= sourceMove;
+  // A published address chosen independently on the server stays put unless
+  // the user explicitly asks to reset it with --migrate-paths.
+  const followsPath = sourceMove && sourceMove.slug === address(sourceMove.source_path, opts.folder);
+  const name = previous && !opts.migratePaths && !followsPath ? previous.slug : desired;
+  if (name !== previous?.slug) validatePath(name);
+  const key = name.toLowerCase();
+  if (seen.has(key)) {
+    const duplicate = seen.get(key);
+    // A duplicate migration still has a local file. Leave its page in place.
+    if (previous && !seen.has(previous.slug.toLowerCase())) seen.set(previous.slug.toLowerCase(), rel);
+    return { duplicate, name };
+  }
+  seen.set(key, rel);
+  if (previous && !name.includes('/') && desired?.includes('/')) flat.push([name, desired]);
+
+  const from = previous && previous.slug !== name ? previous.slug : null;
+  if (from) {
+    if (seen.has(from.toLowerCase()) && from.toLowerCase() !== key) fail(`cannot move ${from}, already used by ${seen.get(from.toLowerCase())}`);
+    const target = at(name);
+    checkTrash(target);
+    if (target && target.slug !== from) fail('destination is already in use');
+    // A move keeps its old address reserved. Protect the original inventory
+    // entry from prune in both real and simulated runs.
+    seen.set(from.toLowerCase(), rel);
+  }
+  const page = previous?.latest_sha256 ? previous : at(previous?.slug ?? name);
+  checkTrash(page);
+  const renamed = page && !from && page.slug !== name ? page.slug : null;
+  const latest = page?.latest_sha256 ?? page?.versions?.at(-1)?.sha256;
+  // Bundle membership changes the listing even if the bytes are identical.
+  const membershipChanged = page?.okf !== undefined && !!page.okf !== okf;
+  const action = renamed ? 'renamed' : latest === item.sha && !membershipChanged ? 'unchanged' : latest ? 'updated' : 'new';
+  return { name, action, from, renamed, sourceMove, wasOkf: !!page?.okf };
+}
+
+async function moveSources(remote, root, items, dryRun) {
+  const batches = [];
+  for (let i = 0; i < items.length; i += 500) batches.push(items.slice(i, i + 500));
+  await each(batches, async function move(batch) {
+    try {
+      const moves = batch.map(({ sourceMove: page, name, rel }) => ({
+        from: page.slug, to: name, previous_path: page.source_path, path: rel, sha256: page.latest_sha256,
+      }));
+      await remote.moveSources(root, moves, dryRun);
+      for (const item of batch) item.rebound = true;
+    } catch (error) {
+      // A conflict rolls back the entire transaction. Isolate it without
+      // replaying any request whose outcome is unknown (e.g. a lost response).
+      if (error.status === 409 && batch.length > 1) {
+        const mid = Math.floor(batch.length / 2);
+        await move(batch.slice(0, mid));
+        await move(batch.slice(mid));
+      } else for (const item of batch) item.error = error;
+    }
+  });
 }
 
 export class FolderSync {
   #quartz;
   #remote;
   #emit;
+  #cacheDir;
 
-  constructor(dir, { remote, onEvent = () => {} } = {}) {
-    if (!dir || !existsSync(dir) || !statSync(dir).isDirectory()) fail('usage: sync DIR [--private | [--team NAME] [--team-only]] [--folder FOLDER] [--migrate-paths] [--prune] [--dry-run] [--install-hook] [--okf]');
+  constructor(dir, { remote, onEvent = () => {}, cacheDir } = {}) {
+    if (!dir || !statSync(dir, { throwIfNoEntry: false })?.isDirectory()) fail('usage: sync DIR [--private | [--team NAME] [--team-only]] [--folder FOLDER] [--migrate-paths] [--prune] [--dry-run] [--install-hook] [--okf]');
     this.root = resolve(dir);
     this.#quartz = quartzConfig(this.root);
     if (this.#quartz) {
@@ -33,157 +233,136 @@ export class FolderSync {
     }
     this.#remote = remote;
     this.#emit = onEvent;
+    this.#cacheDir = cacheDir;
   }
 
-  // Planning is sequential: earlier uploads/moves affect later lookups, just as a
-  // real sync does. Dry runs perform the same decisions but never mutate remote.
   async run(opts = {}) {
-    const { root } = this, remote = this.#remote, emit = this.#emit, quartz = this.#quartz;
-    const ignored = (rel) => (quartz?.ignore ?? []).some((pat) => globMatch(pat, rel));
-
-    const files = [];
-    (function walk(d) {
-      for (const f of readdirSync(d).sort()) {
-        if (f.startsWith('.') || f === 'node_modules') continue; // .obsidian, .git, .trash, …
-        const p = join(d, f);
-        const rel = p.slice(root.length + 1);
-        if (ignored(rel)) continue;
-        const entry = lstatSync(p);
+    const { root } = this, remote = this.#remote, emit = this.#emit;
+    const ignore = (this.#quartz?.ignore ?? []).map(ignorePattern);
+    const items = [], assets = new Map();
+    (function walk(dir, prefix) {
+      const entries = readdirSync(dir, { withFileTypes: true });
+      for (const entry of entries.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) {
+        const f = entry.name;
+        if (f.startsWith('.') || f === 'node_modules') continue;
+        const rel = prefix + f;
+        if (ignore.some((matches) => matches(rel))) continue;
         if (entry.isSymbolicLink()) { emit({ type: 'symlink', path: rel }); continue; }
-        if (entry.isDirectory()) walk(p);
-        else if (/\.(md|markdown|html?|ipynb)$/i.test(f) || ASSET_RE.test(f)) files.push(p);
+        if (entry.isDirectory()) { walk(join(dir, f), rel + '/'); continue; }
+        if (!entry.isFile()) continue;
+        if (ASSET_RE.test(f)) {
+          // Assets share a namespace. Preflight every name before contacting the server.
+          const asset = f.trim().replace(/\s+/g, '-'), key = asset.toLowerCase();
+          if (assets.has(key)) fail(`asset name collision: ${assets.get(key)} and ${rel} use the same asset name (${asset}); rename one before syncing`);
+          assets.set(key, rel);
+          items.push({ rel, asset });
+        } else if (/\.(md|markdown|html?|ipynb)$/i.test(f)) items.push({ rel });
       }
-    })(root);
-    if (!files.length && !opts.prune) fail(`no notes, pages or images under ${root}`);
+    })(root, '');
+    if (!items.length && !opts.prune) fail(`no notes, pages or images under ${root}`);
 
     // A knowledge bundle (Open Knowledge Format) says so in its root index.md; --okf says so for one that doesn't.
     const bundle = okfBundle(root);
     const okf = !!(opts.okf || bundle);
     if (okf) emit({ type: 'okf', version: bundle?.okfVersion ?? '' });
 
-    // Assets share one namespace even when their source files live in different
-    // folders. Check the exact upload names before any upload, move or prune.
-    const assetName = (file) => basename(file).trim().replace(/\s+/g, '-');
-    const assetFiles = new Map();
-    for (const file of files.filter((f) => ASSET_RE.test(f))) {
-      const name = assetName(file), key = name.toLowerCase();
-      const previous = assetFiles.get(key);
-      if (previous) fail(`asset name collision: ${previous.slice(root.length + 1)} and ${file.slice(root.length + 1)} use the same asset name (${name}); rename one before syncing`);
-      assetFiles.set(key, file);
+    const [synced, images] = await Promise.all([remote.listSourcePages(root), assets.size ? remote.listAssets() : []]);
+    const bySource = bySourcePath(synced);
+    const known = new Map(images.map((a) => [a.name.toLowerCase(), a.sha256]));
+    const files = localFiles(root, this.#cacheDir);
+    let budget = opts.dryRun ? 0 : 32 * 1024 * 1024;
+    for (const item of items) {
+      try {
+        const { sha, draft, body } = files.inspect(item.rel);
+        item.sha = sha;
+        item.draft = draft;
+        if (!item.asset) item.previous = bySource.get(item.rel);
+        const latest = item.asset ? known.get(item.asset.toLowerCase()) : item.previous?.latest_sha256;
+        if (!draft && body && sha !== latest && body.length <= budget) {
+          item.body = body;
+          budget -= body.length;
+        }
+      } catch (error) { item.error = error; }
+    }
+    const at = await inventory(remote, root, items, synced, opts);
+    if (remote.moveSources) matchRenames(items, synced, files);
+    const seen = new Map(), flat = [], uploads = [], moves = [], renames = [];
+    for (const item of items) {
+      if (item.error || item.draft) continue;
+      try {
+        if (item.asset) {
+          const key = item.asset.toLowerCase();
+          item.name = item.asset;
+          item.action = known.get(key) === item.sha ? 'unchanged' : known.has(key) ? 'updated' : 'new';
+        } else Object.assign(item, planPage(item, at, seen, flat, opts, okf));
+        if (item.sourceMove) renames.push(item);
+        else if (item.from) moves.push(item);
+        if (item.action && item.action !== 'unchanged') uploads.push(item);
+        else item.body = null;
+      } catch (error) { item.error = error; }
     }
 
-    let inGit = false;
-    try { inGit = execFileSync('git', ['-C', root, 'rev-parse', '--is-inside-work-tree'], { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim() === 'true'; } catch { /* not git */ }
-    const commitNote = (rel) => {
-      if (!inGit) return '';
-      try { return execFileSync('git', ['-C', root, 'log', '-1', '--format=%s', '--', rel], { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim(); } catch { return ''; }
-    };
+    await moveSources(remote, root, renames, !!opts.dryRun);
+    if (!opts.dryRun) {
+      // Moves must land before their uploads. Keep a successful move even if
+      // the subsequent PUT fails, and never upload after a rejected move.
+      await each(moves, async (item) => {
+        try { await remote.movePage(item.from, item.name); item.moved = true; }
+        catch (error) { item.error = error; }
+      });
+      const ready = uploads.filter((item) => !item.error);
+      const notes = await commitNotes(root, ready.filter((item) => !item.asset).map((item) => item.rel));
+      await each(ready, async (item) => {
+        const { rel, name, renamed, action } = item;
+        try {
+          const body = files.body(item);
+          if (item.asset) return await remote.putAsset(name, body);
+          const note = notes.get(rel) || (renamed ? `renamed from ${renamed}` : action === 'new' ? 'imported' : 'synced');
+          const metadata = { note, source: root, name: pageNameKey(rel.split('/').map(noteSlug).join('/')), path: rel };
+          // After a local move newly authored links use the new folder. A
+          // server-only move still keeps the previous version's link base.
+          if (name === address(rel, opts.folder)) metadata.sync_base = 'current';
+          if (renamed) metadata.rename_from = renamed;
+          if (okf || item.wasOkf) metadata.okf = okf ? '1' : '0';
+          if (action === 'new') {
+            const visibility = opts.visibility ?? (opts.private ? 'private' : null);
+            if (visibility) metadata.visibility = visibility;
+            if (opts.team) metadata.team = opts.team;
+          }
+          item.url = (await remote.putPage(name, body, metadata)).url;
+        } catch (error) { item.error = error; }
+        finally { item.body = null; }
+      });
+    }
 
-    // A source file keeps its published identity when a user moves it on the server.
-    const synced = await remote.listSourcePages(root);
-    const bySource = bySourcePath(synced);
-    let trashBySource;
-    // Synced before folders from another checkout or folder of this vault, a nested file's page
-    // has its flat name (source/legacy.md → source-legacy.md) and isn't among this folder's. It's
-    // this file's page if it was synced from this file's path, is yours to edit and isn't in
-    // the trash (like this folder's pages above); any other page by that name is another page.
-    const legacyPage = async (rel) => {
-      const flatName = syncedSlug(rel);
-      const p = await remote.findPage(flatName, { required: true });
-      return p?.slug === flatName && p.source_path === rel && p.can_edit && p.state === 'active' ? p : null;
-    };
     const count = { new: 0, updated: 0, renamed: 0, moved: 0, unchanged: 0, skipped: 0, failed: 0, trashed: 0 };
     const changed = (action, path, details = {}) => emit({ type: 'change', action, path, dryRun: !!opts.dryRun, ...details });
-    const seen = new Map(); // page name (lowercase) → file, to catch two notes that would share a URL
-    const flat = []; // pages still at a flat address from before folders: [address, its file's path]
-    const known = new Map((await remote.listAssets()).map((a) => [a.name.toLowerCase(), a.sha256])); // yours
-
-    for (const file of files) {
-      const rel = file.slice(root.length + 1);
-      const body = readFileSync(file);
-      const sha = createHash('sha256').update(body).digest('hex');
-      try {
-        if (ASSET_RE.test(file)) { // images and PDFs: by file name, replaced when changed
-          const name = assetName(file);
-          if (known.get(name.toLowerCase()) === sha) { count.unchanged++; continue; }
-          const isNew = !known.has(name.toLowerCase());
-          if (opts.dryRun) { count[isNew ? 'new' : 'updated']++; changed(isNew ? 'new' : 'updated', rel, { target: `/assets/${name}` }); continue; }
-          await remote.putAsset(name, body);
-          count[isNew ? 'new' : 'updated']++;
-          changed(isNew ? 'new' : 'updated', rel);
-          continue;
-        }
-        if (/\.(md|markdown|ipynb)$/i.test(file)) { // drafts stay out, for notes and notebooks alike
-          const { data } = /\.ipynb$/i.test(file) ? (({ front, metadata }) => ({ data: { ...metadata, ...front } }))(parseNotebook(body.toString('utf8')))
-            : parseFrontmatter(body.toString('utf8'));
-          if (data.draft === true || data.publish === false) { count.skipped++; changed('draft', rel); continue; }
-        }
-        const parts = rel.split('/');
-        const desired = [opts.folder?.replace(/^\/+|\/+$/g, ''), ...parts.map(noteSlug)].filter(Boolean).join('/');
-        if (!bySource.has(rel)) {
-          // A reappearing file may belong to a trashed page at a different published address.
-          trashBySource ??= bySourcePath(await remote.listSourcePages(root, 'trashed'));
-          checkTrash(trashBySource.get(rel));
-        }
-        const previous = bySource.get(rel) ?? (syncedSlug(rel).toLowerCase() !== desired.toLowerCase() ? await legacyPage(rel) : null);
-        let name = previous?.slug || desired;
-        if (previous && !opts.migratePaths && !name.includes('/') && desired.includes('/')) flat.push([name, desired]);
-        if (previous && opts.migratePaths && name !== desired) {
-          if (!opts.dryRun) await remote.movePage(name, desired);
-          count.moved++;
-          changed('moved', name, { target: desired });
-          name = desired;
-          if (!opts.dryRun) previous.slug = desired;
-        }
-        const nameKey = pageNameKey(parts.map(noteSlug).join('/')); // an index note goes by its folder's name
-        if (seen.has(name.toLowerCase())) {
-          count.skipped++;
-          emit({ type: 'duplicate', path: rel, previous: seen.get(name.toLowerCase()), name });
-          continue;
-        }
-        seen.set(name.toLowerCase(), rel);
-        if (opts.dryRun && previous) seen.set(previous.slug.toLowerCase(), rel);
-        // Looking a page up forgives case, so compare the name it comes back with: the same
-        // name is this file's page; the same but for case is that page, its file renamed
-        // (Notes.md → notes.md), which the upload renames too rather than making a second page.
-        const at = opts.dryRun && previous ? previous.slug : name; // a dry run moves nothing: the page is still there
-        let page = await remote.findPage(at);
-        const renamed = page && page.slug !== at && page.slug.toLowerCase() === at.toLowerCase() ? page.slug : null;
-        if (page?.slug !== at && !renamed) page = null; // another page answering to the name isn't this file's
-        checkTrash(page);
-        const latest = page?.versions.at(-1);
-        // Membership changes the folder listing even when the file bytes did not
-        // change. Servers predating OKF omit the field altogether.
-        const membershipChanged = latest && page.okf !== undefined && !!page.okf !== okf;
-        if (latest?.sha256 === sha && !renamed && !membershipChanged) { count.unchanged++; continue; }
-        const what = renamed ? 'renamed' : latest ? 'updated' : 'new';
-        if (opts.dryRun) { count[what]++; changed(what, rel, { target: pageUrl(name) }); continue; }
-        const metadata = { note: commitNote(rel) || (renamed ? `renamed from ${renamed}` : latest ? 'synced' : 'imported'), source: root, name: nameKey, path: rel };
-        if (renamed) metadata.rename_from = renamed;
-        if (okf || page?.okf) metadata.okf = okf ? '1' : '0';
-        // Who reads a page is set when it is made; after that it's its owner's to change on the server.
-        if (!latest) {
-          if (opts.visibility ?? (opts.private ? 'private' : null)) metadata.visibility = opts.visibility ?? 'private';
-          if (opts.team) metadata.team = opts.team;
-        }
-        const a = await remote.putPage(name, body, metadata);
-        count[what]++;
-        changed(what, rel, { url: a.url, renamedFrom: renamed });
-      } catch (e) {
-        count.failed++;
-        emit({ type: 'failure', path: rel, error: e });
+    for (const { rel, action, name, asset, draft, duplicate, from, moved, error, url, renamed, sourceMove, rebound } of items) {
+      if (rebound) {
+        count.renamed++;
+        changed('renamed', sourceMove.source_path, { target: name });
+        if (action === 'unchanged') continue;
+      } else if (!sourceMove && (moved || (opts.dryRun && from))) { count.moved++; changed('moved', from, { target: name }); }
+      if (error) { count.failed++; emit({ type: 'failure', path: rel, error }); }
+      else if (draft) { count.skipped++; changed('draft', rel); }
+      else if (duplicate) { count.skipped++; emit({ type: 'duplicate', path: rel, previous: duplicate, name }); }
+      else {
+        count[action]++;
+        if (action === 'unchanged') continue;
+        if (opts.dryRun) changed(action, rel, { target: asset ? `/assets/${name}` : pageUrl(name) });
+        else changed(action, rel, asset ? {} : { url, renamedFrom: renamed });
       }
     }
 
-    if (opts.prune && count.failed === 0) { // pages synced from this folder whose file is gone → trash (restorable)
-      const mine = synced;
-      for (const p of mine) {
-        if (seen.has(p.slug.toLowerCase())) continue;
-        if (opts.dryRun) { count.trashed++; changed('trashed', p.slug); continue; }
-        try { await remote.trashPage(p.slug); count.trashed++; changed('trashed', p.slug); } catch (e) {
-          count.failed++;
-          emit({ type: 'failure', path: p.slug, trashing: true, error: e });
-        }
+    if (!opts.dryRun && !count.failed) files.save();
+    if (opts.prune && count.failed === 0) {
+      const missing = synced.filter((p) => !seen.has(p.slug.toLowerCase())).map(({ slug }) => ({ slug }));
+      if (!opts.dryRun) await each(missing, async (item) => {
+        try { await remote.trashPage(item.slug); } catch (error) { item.error = error; }
+      });
+      for (const { slug, error } of missing) {
+        if (error) { count.failed++; emit({ type: 'failure', path: slug, trashing: true, error }); }
+        else { count.trashed++; changed('trashed', slug); }
       }
     }
     return { counts: count, flat, dryRun: !!opts.dryRun };
@@ -203,7 +382,7 @@ function okfBundle(root) {
 
 /** A Quartz repo's settings, if DIR is one: { ignore: [patterns] } from quartz.config.yaml (or .ts), or null. */
 function quartzConfig(dir) {
-  if (!existsSync(join(dir, 'content')) || !statSync(join(dir, 'content')).isDirectory()) return null;
+  if (!statSync(join(dir, 'content'), { throwIfNoEntry: false })?.isDirectory()) return null;
   const cfg = ['quartz.config.yaml', 'quartz.config.yml', 'quartz.config.default.yaml', 'quartz.config.ts']
     .map((f) => join(dir, f)).find((f) => existsSync(f));
   if (!cfg) return null;
@@ -230,8 +409,9 @@ function quartzConfig(dir) {
 }
 
 /** Quartz-style ignore patterns: a bare name matches that folder or file anywhere; *, ** and ? glob. */
-function globMatch(pat, rel) {
-  if (!/[*?]/.test(pat)) return rel.split('/').includes(pat.replace(/\/$/, ''));
+function ignorePattern(pat) {
+  if (!/[*?]/.test(pat)) return (rel) => rel.split('/').includes(pat.replace(/\/$/, ''));
   const re = pat.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*\*\/?/g, '\0').replace(/\*/g, '[^/]*').replace(/\?/g, '[^/]').replace(/\0/g, '.*');
-  return new RegExp(`(^|/)${re}(/|$)`).test(rel);
+  const pattern = new RegExp(`(^|/)${re}(/|$)`);
+  return (rel) => pattern.test(rel);
 }

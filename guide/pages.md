@@ -127,10 +127,13 @@ shown away from where it was written (after a move, or through a share link) get
 `<base>` at that address, and its links to `#sections` still stay on the page. HTML
 with its own `<base>` keeps that explicit setting.
 
-Sync tracks the original source file separately from the published address, so a
-server-side move survives subsequent syncs and pruning. Renaming a file locally is
-not automatic rename detection: sync treats that as a new source file. Syncing the same
-vault from another checkout or folder keeps the pages an older sync made with flat
+Sync tracks the source file separately from the published address. If you rename a
+file or move a directory locally, sync moves matching pages, preserves their
+history and redirects the old URLs. A page you moved independently on the server
+keeps its chosen address. A move alone adds no content version, except for the
+existing case-only rename behavior. See [how sync matches files](sync.md#sync-changes-and-install-hooks).
+
+Syncing the same vault from another checkout or folder keeps the pages an older sync made with flat
 names, as long as the page was synced from that file's path and you can edit it; any
 other page that happens to have the flat name is left alone. Existing flat sync
 addresses can be migrated explicitly:

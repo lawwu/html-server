@@ -85,6 +85,10 @@ export const ROUTES = [
     + ' `"files": [{"path": "details/0.json", "text": "..."}]` (or `base64`) keeps files beside the page, which it fetches by relative URL; without `files` a new version keeps the last one\'s.'
     + ' Accepts `?note=`, `?visibility=` and `?base=n` as a page upload does'],
   ['POST', '/api/moves', 'movePages', 'owner', 'Move pages atomically: `{"moves":[{"from":"report.html","to":"research/report.html"}]}`. History and share links survive; old addresses redirect'],
+  ['POST', '/api/sync/lookup', 'syncLookup', 'token',
+    'Look up up to 500 page names for sync with `{"names":["report.html"]}`. Returns visible addresses and latest hashes in request order, with null for misses. Ignores aliases and redirects'],
+  ['POST', '/api/sync/moves', 'syncMoves', 'owner',
+    'Move up to 500 synced files atomically. Send `source` and `moves` with `from`, `to`, `previous_path`, `path` and the expected latest `sha256`. Set `dry_run` to true to validate only'],
   ['GET', '/api/folders', 'folders', 'anyone*', 'Folder choices visible to the viewer'],
   ['POST', '/api/folders/team', 'folderTeam', 'admin, or a maintainer of the team',
     'Give a folder to a team: `?folder=handbook&to=NAME`. Only its members then make pages in it or move pages into it, and a page made there starts as the team\'s'
@@ -170,7 +174,8 @@ export const ROUTES = [
     'Make or replace your maintenance key. It can discover, read and propose updates for all your active maintained pages, including private ones'],
   ['DELETE', '/api/maintenance/token', 'revokeMaintenanceToken', 'owner', 'Revoke your maintenance key'],
   ['GET', '/api/artifacts/?', 'list', 'anyone*',
-    'List readable pages, featured first, then recently updated. Filter by `?kind=prompt` or `?kind=skill`. Run counts cover visible runs on the latest version. Sign in for `?scope=shared` or `?scope=review`. `?sort=updated|created|views|title`, `?q=` search, `?category=`, `?concept_type=` (the `type` in a note\'s frontmatter), `?owner=`, `?team=`, `?limit=` (up to 500) and `?offset=` for the next ones, `?state=trashed` (your own trash, token required)'],
+    'List readable pages, featured first, then recently updated. Filter by `?kind=prompt` or `?kind=skill`. Run counts cover visible runs on the latest version. Sign in for `?scope=shared` or `?scope=review`. `?sort=updated|created|views|title`, `?q=` search, `?category=`, `?concept_type=` (the `type` in a note\'s frontmatter), `?owner=`, `?team=`, `?limit=` (up to 500) and `?offset=` for the next ones, `?state=trashed` (your own trash, token required).'
+    + ' For sync, `?inventory=1&source=DIR` lists your files from that source with their address, source path, state, OKF role and latest SHA-256'],
   ['GET', '/api/recent', 'recent', 'anyone*',
     'History and your pages includes `viewed`, the pages you opened last (signed in, your own history, which this browser\'s `recent` cookie is saved into; otherwise that cookie), `added`, the newest pages you may read, whoever made them,'
     + ' `added_by_you`, your own newest, and `pinned`, the pages you pinned for yourself. Newest first; `?limit=` (default 5, up to 200)'],
@@ -875,6 +880,17 @@ const handlers = {
     const body = await c.jsonBody();
     c.json(200, { results: c.store.movePages(user.id, body.moves) });
   },
+  async syncLookup(c) {
+    const user = c.user();
+    const { names } = await c.jsonBody();
+    c.json(200, c.store.syncLookup(user.id, names), PRIVATE_JSON);
+  },
+  async syncMoves(c) {
+    const user = c.user();
+    const { source, moves, dry_run = false } = await c.jsonBody();
+    if (!source || typeof source !== 'string' || typeof dry_run !== 'boolean') throw new ApiError(400, 'give a source folder and a boolean dry_run');
+    c.json(200, c.store.movePages(user.id, moves, { source, dryRun: dry_run }), PRIVATE_JSON);
+  },
   stats(c) { c.html(statsPage(c.store.stats(c.viewerId(), { popular: c.popularWeeks() }), { explorer: c.explorer() })); },
   statsData(c) { c.json(200, c.store.stats(c.viewerId(), { popular: c.popularWeeks() })); },
   random(c) {
@@ -1055,17 +1071,22 @@ const handlers = {
     const state = c.query.get('state') || ACTIVE;
     if (![ACTIVE, TRASHED].includes(state)) throw new ApiError(400, 'state must be active or trashed');
     if (state === TRASHED && viewer == null) throw new ApiError(401, 'trash is visible to its owner only');
+    const source = c.query.get('source') || undefined;
+    const limit = Math.min(c.int('limit') ?? 50, LIST_LIMIT), offset = c.int('offset') ?? 0;
+    if (c.query.get('inventory') === '1') {
+      if (viewer == null) throw new ApiError(401, 'sign in to list synced files');
+      if (!source) throw new ApiError(400, 'a sync inventory needs a source folder');
+      return c.json(200, c.store.syncInventory(viewer, source, state, limit, offset), PRIVATE_JSON);
+    }
     c.json(200, c.projectListing(c.store.list(viewer, {
       q: c.query.get('q') || undefined,
       kind: c.query.get('kind') || undefined,
       state, scope: c.query.get('scope'), pinnedFirst: state !== TRASHED,
-      limit: Math.min(c.int('limit') ?? 50, LIST_LIMIT),
-      offset: c.int('offset') ?? 0,
+      limit, offset, source,
       owner: c.query.get('owner') || undefined,
       team: c.query.get('team') || undefined,
       category: c.query.get('category') || undefined,
       conceptType: c.query.get('concept_type') || undefined,
-      source: c.query.get('source') || undefined,
       folder: c.query.get('folder') ?? undefined,
       recursive: c.query.get('recursive') !== '0',
       sort: c.query.get('sort') || undefined,
@@ -1488,6 +1509,7 @@ const handlers = {
     };
     const sync = {
       source: c.query.get('source') ?? undefined, // the folder --prune may touch
+      currentBase: c.query.has('source') ? c.query.get('sync_base') === 'current' : undefined,
       nameKey: c.query.get('name') ?? undefined, // bare filename for [[wikilinks]]
       path: c.query.get('path') ?? undefined,
       renameFrom: c.query.get('rename_from') ?? undefined,

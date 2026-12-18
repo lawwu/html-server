@@ -540,6 +540,38 @@ test('sync: a Quartz repo — content/, ignorePatterns, Quartz paths, index page
   assert.equal((await fetch(url + '/pages/scratch.tmp.md')).status, 404);
 });
 
+test('sync checks unchanged files against the folder listing without fetching individual histories', async (t) => {
+  const token = store.createUser('repeat-sync');
+  const owner = store.userForToken(token).id;
+  const root = join(dir, 'repeat-sync');
+  mkdirSync(root);
+  for (const path of ['daily.md', 'report.html']) {
+    const slug = 'archive/' + path; // the published page moved, the local file did not
+    store.syncVersion(owner, slug, Buffer.from('first'), { source: root, path }, { visibility: 'private' });
+    store.putVersion(owner, slug, Buffer.from('latest'));
+    writeFileSync(join(root, path), 'latest');
+  }
+  const requests = [];
+  const record = (req) => requests.push(req.method + ' ' + req.url.split('?')[0]);
+  server.on('request', record);
+  t.after(() => server.off('request', record));
+  const run = () => cli(['sync', root, '--prune'], { HTML_SERVER_TOKEN: token });
+  const first = await run();
+  assert.equal(first.code, 0, first.err);
+  assert.match(first.out, /2 unchanged/);
+  assert.deepEqual(requests, ['GET /api/artifacts']); // no local assets to compare
+  requests.length = 0;
+
+  // Matching an older version still requires an upload to the moved address.
+  writeFileSync(join(root, 'daily.md'), 'first');
+  const next = await run();
+  assert.equal(next.code, 0, next.err);
+  assert.match(next.out, /1 updated, 1 unchanged/);
+  assert.deepEqual(requests, ['GET /api/artifacts', 'PUT /api/artifacts/archive%2Fdaily.md']);
+  assert.equal(store.find('archive/daily.md').latest_version, 3);
+  assert.equal(store.find('archive/report.html').latest_version, 2);
+});
+
 test('sync --prune and trash ls find every page past the first 500', async () => {
   const env = { HTML_SERVER_TOKEN: store.createUser('pruner') };
   const me = store.userForToken(env.HTML_SERVER_TOKEN).id;
@@ -600,6 +632,85 @@ test('serve refuses partial SSO configuration before opening a database or liste
   assert.match(r.err, /OIDC_CLIENT_SECRET/);
   assert.doesNotMatch(r.err, /first run:|html-server .* on http|\n\s+at /);
   assert.equal(existsSync(fresh), false);
+});
+
+test('sync preserves identity through filename and directory changes and prunes only missing files', async () => {
+  const token = store.createUser('source-moves');
+  const root = join(dir, 'local-renames');
+  const run = (...flags) => cli(['sync', root, '--folder', 'vault', ...flags], { HTML_SERVER_TOKEN: token });
+  mkdirSync(join(root, 'first'), { recursive: true });
+  const file = join(root, 'first/start.md');
+  writeFileSync(file, '# Version one');
+  writeFileSync(join(root, 'removed.md'), '# Will be gone');
+  assert.equal((await run()).code, 0);
+  writeFileSync(file, '# Version two');
+  assert.equal((await run()).code, 0);
+  const original = store.find('vault/first/start.md');
+  const check = (slug, path, n) => {
+    const page = store.find(slug);
+    assert.equal(page.id, original.id);
+    assert.equal(page.slug, slug);
+    assert.equal(page.share_id, original.share_id);
+    assert.equal(page.source, root);
+    assert.equal(page.path, path);
+    assert.equal(page.latest_version, n);
+    assert.equal(page.state, 'active');
+  };
+  renameSync(file, join(root, 'first/finish.md'));
+  const dry = await run('--dry-run', '--prune');
+  assert.match(dry.out, /would rename +first\/start.md → vault\/first\/finish.md/);
+  check('vault/first/start.md', 'first/start.md', 2);
+  assert.ok(!store.find('vault/first/finish.md'));
+  const renamed = await run(); // a move also works without --prune
+  assert.equal(renamed.code, 0, renamed.err);
+  assert.match(renamed.out, /1 renamed, 1 unchanged/);
+  check('vault/first/finish.md', 'first/finish.md', 2);
+  renameSync(join(root, 'first'), join(root, 'second'));
+  rmSync(join(root, 'removed.md'));
+  const moved = await run('--prune');
+  assert.equal(moved.code, 0, moved.err);
+  assert.match(moved.out, /1 renamed, 1 trashed/);
+  check('vault/second/finish.md', 'second/finish.md', 2);
+  assert.equal(store.find('vault/removed.md').state, 'trashed');
+  assert.match((await run('--prune')).out, /1 unchanged/);
+  for (const old of ['start', 'finish']) {
+    const response = await fetch(url + '/vault/first/' + old + '.md?v=1', { redirect: 'manual' });
+    assert.equal(response.status, 302);
+    assert.equal(response.headers.get('location'), '/vault/second/finish.md?v=1');
+  }
+  writeFileSync(join(root, 'second/finish.md'), '# Three\n\n[New neighbor](neighbor.md)');
+  assert.match((await run('--prune')).out, /1 updated/);
+  check('vault/second/finish.md', 'second/finish.md', 3);
+  const latest = store.find('vault/second/finish.md');
+  assert.equal(store.readVersion(latest, 1).source.toString(), '# Version one');
+  assert.equal(store.readVersion(latest, 2).source.toString(), '# Version two');
+  assert.equal(store.readVersion(latest, 2).basePath, 'vault/first/start.md');
+  assert.equal(store.readVersion(latest, 3).basePath, 'vault/second/finish.md');
+});
+
+test('sync isolates reserved move destinations and holds pruning on both dry and real runs', async () => {
+  const token = store.createUser('move-conflict'), id = store.userForToken(token).id;
+  const root = join(dir, 'conflicted');
+  mkdirSync(root);
+  const run = (...flags) => cli(['sync', root, '--folder', 'conflict', '--prune', ...flags], { HTML_SERVER_TOKEN: token });
+  store.putVersion(id, 'conflict/reserved.md', '# Prior');
+  store.movePages(id, [{ from: 'conflict/reserved.md', to: 'conflict/archive.md' }]);
+  for (const name of ['left', 'right', 'gone']) writeFileSync(join(root, name + '.md'), name);
+  assert.equal((await run()).code, 0);
+  const right = store.find('conflict/right.md');
+  renameSync(join(root, 'left.md'), join(root, 'reserved.md'));
+  renameSync(join(root, 'right.md'), join(root, 'free.md'));
+  rmSync(join(root, 'gone.md'));
+  for (const flags of [['--dry-run'], []]) {
+    const r = await run(...flags);
+    assert.equal(r.code, 1);
+    assert.match(r.err, /reserved.md: .*destination is already in use/);
+    assert.match(r.out, /1 renamed, 1 failed/);
+    assert.equal(store.find('conflict/left.md').path, 'left.md');
+    assert.equal(store.find('conflict/gone.md').state, 'active');
+    assert.equal(store.find('conflict/right.md').slug, flags.length ? right.slug : 'conflict/free.md');
+  }
+  assert.equal(store.find('conflict/free.md').id, right.id);
 });
 
 test('sync: a file renamed in case only renames its page, rather than making a second one', async () => {
