@@ -248,6 +248,34 @@ test('a reused explorer highlights only the current path without reading every t
   assert.doesNotMatch(explorerNav(items.slice(1), items[0].slug), /one\.md|aria-current/);
 });
 
+test('the default SQLite gallery can stop reading when the first page is full', async t => {
+  const { store, get } = await fixture(t, 'durable');
+  const plans = [];
+  const all = store.all;
+  store.all = function (sql, ...args) {
+    if (sql.includes('ORDER BY') && sql.includes('LIMIT ? OFFSET ?')) {
+      plans.push(...all.call(this, 'EXPLAIN QUERY PLAN ' + sql, ...args).map(r => r.detail));
+    }
+    return all.call(this, sql, ...args);
+  };
+  await get('viewer', '/api/artifacts?limit=48');
+  assert.ok(plans.length);
+  assert.doesNotMatch(plans.join('\n'), /TEMP B-TREE FOR .*ORDER BY/);
+  plans.length = 0;
+  await get('viewer', '/api/artifacts?folder=Team%2FNotes&limit=48');
+  assert.match(plans.join('\n'), /SEARCH a USING INDEX artifacts_by_slug_nocase/);
+  plans.length = 0;
+  await get('viewer', '/api/artifacts?sort=title&limit=48');
+  assert.match(plans.join('\n'), /USING INDEX artifacts_by_title/);
+  plans.length = 0;
+  await get('viewer', '/api/artifacts?sort=views&limit=48');
+  assert.doesNotMatch(plans.join('\n'), /SCAN a USING INDEX artifacts_by_(source|title|recent)/);
+  plans.length = 0;
+  store.syncInventory(1, 'notes', 'active', 48, 0);
+  assert.match(plans.join('\n'), /SEARCH a USING INDEX artifacts_by_source/);
+  assert.doesNotMatch(plans.join('\n'), /TEMP B-TREE FOR .*ORDER BY/);
+});
+
 for (const backend of ['node', 'durable']) {
 
   test(backend + ' exact active names need one read without shortcutting permissions or alternative targets', async t => {
@@ -797,5 +825,73 @@ for (const backend of ['node', 'durable']) {
     assert.equal(await read(), undefined);
     assert.ok((await get('owner', '/api/graph')).nodes.some(n => n.slug === '129.md'));
     assert.equal(await read(), undefined);
+  });
+
+  test(backend + ' title pagination honors ties, full titles, Unicode, pins and access', async t => {
+    const { store, tokens } = await fixture(t, backend);
+    const owner = store.userForToken(tokens.owner);
+    const prefix = 'Shared heading 🎨'.repeat(3);
+    const titles = ['Zulu', 'Álbum', 'Alpha', prefix + 'z', prefix + 'a', 'alpha', prefix, '🎨', 'alpha'];
+    for (const [i, title] of titles.entries()) {
+      store.putVersion(owner.id, i + '.md', '# ' + title, { visibility: i === 5 ? 'private' : 'public' });
+    }
+    store.pin(store.userForToken(tokens.admin), '0.md', true);
+    for (const viewer of [null, owner.id]) {
+      const expected = store.all("SELECT slug FROM artifacts WHERE state = 'active' AND (visibility = 'public' OR owner_id = ?)"
+        + ' ORDER BY pinned_at IS NULL, pinned_at, lower(title), id', viewer).map(r => r.slug);
+      const actual = [];
+      for (let offset = 0; offset < titles.length; offset += 2) {
+        actual.push(...store.list(viewer, { sort: 'title', limit: 2, offset }).map(r => r.slug));
+      }
+      assert.deepEqual(actual, expected);
+    }
+  });
+
+  test(backend + ' folder lists, totals and searches agree for mixed case, punctuation and hidden siblings', async t => {
+    const { store, tokens, invite, revoke } = await fixture(t, backend);
+    const owner = store.userForToken(tokens.owner).id;
+    const viewer = store.userForToken(tokens.viewer).id;
+    const child = 'Café_2/notes/child/Draft.md';
+    const first = 'Café_2/notes/intro.md';
+    for (const name of [first, child, 'Café_20/notes/sibling.md', 'Café_2/notes-old/outside.md', 'CaféX2/notes/other.md']) {
+      store.putVersion(owner, name, '# Example\n\nTopology', { visibility: name === child ? 'private' : 'public' });
+    }
+    const check = (recursive, want) => {
+      for (const q of ['', 'topology']) {
+        const options = { folder: 'café_2/NOTES', recursive, q };
+        assert.deepEqual(store.list(viewer, options).map(r => r.slug).sort(), want.slice().sort());
+        assert.equal(store.count(viewer, options), want.length);
+      }
+    };
+    check(true, [first]);
+    await invite('viewer', 'viewer', child);
+    check(false, [first]);
+    check(true, [first, child]);
+    await revoke('viewer', child);
+    check(true, [first]);
+  });
+
+  test(backend + ' repeated category counts are isolated by reader and kind, with live review status', async t => {
+    const { store, tokens, invite, revoke } = await fixture(t, backend);
+    const owner = store.userForToken(tokens.owner).id, reader = store.userForToken(tokens.commenter).id;
+    store.putVersion(owner, 'draft.md', '---\ntags: [unreleased]\n---\n# Draft', { visibility: 'private' });
+    store.putVersion(owner, 'readme.md', '---\ntags: [guide]\n---\n# Readme');
+    const names = (id, scope, kind) => store.tags(id, [], scope, kind).map(r => r.tag);
+    await invite('commenter');
+    store.tags(reader).pop(); // callers can sort or edit their copy
+    assert.deepEqual(names(null), ['guide']);
+    assert.deepEqual(names(reader, null, 'html'), []);
+    const { result, count } = await statements(store, () => names(reader));
+    assert.deepEqual(result, ['guide', 'unreleased']);
+    assert.deepEqual(names(reader, 'review'), ['unreleased']);
+    store.markReviewed(reader, 'draft.md', 1);
+    assert.deepEqual(names(reader, 'review'), []);
+    assert.deepEqual(names(reader, 'shared'), ['unreleased']);
+    await revoke('commenter');
+    assert.deepEqual(names(reader), ['guide']);
+    assert.deepEqual(names(reader, 'shared'), []);
+    store.tagPages(owner, ['readme.md'], { add: ['latest'] });
+    assert.deepEqual(names(reader), ['guide', 'latest']);
+    if (backend === 'durable' || store.db.backend === 'postgres') assert.equal(count, 0);
   });
 }

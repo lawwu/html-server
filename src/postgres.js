@@ -379,8 +379,10 @@ export class PostgresDatabase {
   folderFilter(folder, recursive) {
     const depth = folder.split('/').length;
     const parts = "string_to_array(a.slug, '/')";
-    return [`(${parts})[1:${depth}] = string_to_array(?, '/') COLLATE NOCASE`
-      + ` AND cardinality(${parts}) ${recursive ? '>' : '='} ?`, [folder, recursive ? depth : depth + 1]];
+    // Narrow by the indexed first component before checking full segments
+    // with the database's Unicode collation.
+    return [`split_part(a.slug, '/', 1) = ? COLLATE NOCASE AND (${parts})[1:${depth}] = string_to_array(?, '/') COLLATE NOCASE`
+      + ` AND cardinality(${parts}) ${recursive ? '>' : '='} ?`, [folder.split('/')[0], folder, recursive ? depth : depth + 1]];
   }
 
   prepare(sql) {

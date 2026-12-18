@@ -530,6 +530,7 @@ const ADDED_INDEXES = [
   'CREATE UNIQUE INDEX IF NOT EXISTS users_by_github_id ON users (github_id)',
   'CREATE UNIQUE INDEX IF NOT EXISTS users_by_oidc ON users (oidc_issuer, oidc_sub)',
   'CREATE INDEX IF NOT EXISTS artifacts_by_name_key ON artifacts (name_key)',
+  'CREATE INDEX IF NOT EXISTS artifacts_by_recent ON artifacts ((pinned_at IS NULL), pinned_at, updated_at DESC, id DESC)',
   // Match the inventory order so OFFSET pages don't each sort the whole vault.
   // Index a bounded prefix (source paths can exceed PostgreSQL's index key limit).
   'CREATE INDEX IF NOT EXISTS artifacts_by_source ON artifacts (owner_id, state, substr(source, 1, 256), (pinned_at IS NULL), pinned_at, updated_at DESC, id DESC)',
@@ -629,12 +630,16 @@ const TEAM = '(SELECT tm.name FROM teams tm WHERE tm.id = a.team_id) AS team';
 const HEARTS = '(SELECT COUNT(*) FROM hearts h WHERE h.artifact_id = a.id) AS hearts';
 const BUNDLED = "EXISTS (SELECT 1 FROM bundle_files bf WHERE bf.artifact_id = a.id AND bf.n = a.latest_version AND bf.path = 'index.html') AS bundled";
 const PAGE_COLS = `a.*, u.name AS owner, ${TEAM}, ${VIEWS}, ${HEARTS}, ${TAGS}, ${BUNDLED}`;
-const SELECT = `SELECT ${PAGE_COLS} FROM artifacts a JOIN users u ON u.id = a.owner_id`;
+const selectPages = (hint = '') => `SELECT ${PAGE_COLS} FROM artifacts a${hint} JOIN users u ON u.id = a.owner_id`;
+const SELECT = selectPages();
 const CANDIDATE = 'SELECT a.id, a.slug, a.owner_id, a.state, a.visibility, a.team_id FROM artifacts a'; // what choosing among candidates needs
 const NO_TEAMS = new Set();
 // Featured (pinned) pages first, in the order they were pinned; then newest first.
 // Featured (pinned) pages first, in the order they were pinned; then the chosen sort.
 const PINNED_FIRST = 'a.pinned_at IS NULL, a.pinned_at';
+// Bound the SQLite index key even for very long document titles. Prefixes
+// preserve binary order. Always compare full titles and ids within a tie.
+const titlePrefix = column => `substr(lower(${column}), 1, 24)`;
 const SORT_ORDER = {
   updated: 'a.updated_at DESC, a.id DESC',
   created: 'a.created_at DESC, a.id DESC',
@@ -851,6 +856,11 @@ export class Store {
         }
       }
       for (const sql of ADDED_INDEXES) this.db.exec(sql);
+      if (this.db.backend === 'postgres') {
+        this.db.exec("CREATE INDEX IF NOT EXISTS artifacts_by_folder ON artifacts ((split_part(slug, '/', 1)) COLLATE NOCASE)");
+      } else {
+        this.db.exec(`CREATE INDEX IF NOT EXISTS artifacts_by_title ON artifacts ((pinned_at IS NULL), pinned_at, ${titlePrefix('title')})`);
+      }
     });
     this.db.prepare("INSERT OR IGNORE INTO meta VALUES ('visitor_secret', ?)").run(randomBytes(16).toString('hex'));
     this.visitorSecret = this.db.prepare("SELECT value FROM meta WHERE key = 'visitor_secret'").get().value;
@@ -2871,10 +2881,19 @@ export class Store {
     const words = q && (parsedWords ?? this.searchWords(q));
     // A one-letter search gets no snippets unless passages were requested.
     const needText = q && snippets !== 0 && (passages || requiredTerms(words).some((w) => w.word.length > 1));
+    // Keep recent and title orders indexable. Equivalent NULLS LAST keeps
+    // SQLite from scanning either index just for the pins on other sorts.
+    const byTitle = sort === 'title' && this.db.backend !== 'postgres';
+    const pins = !sort || sort === 'updated' || byTitle ? PINNED_FIRST : 'a.pinned_at ASC NULLS LAST';
+    const order = (byTitle ? titlePrefix('a.title') + ', ' : '') + SORT_ORDER[sort || 'updated'];
+    // An unfiltered popularity sort needs every visible row. Scanning a
+    // secondary index just to look up each row adds a random read per page.
+    const scan = this.db.backend !== 'postgres' && (sort === 'views' || sort === 'hearts')
+      && !scope && !owner && !team && !source && !category && !type && !kind && folder == null && state === ACTIVE;
     const rows = q ? this.searchRows({
       owner, scope, bodies: needText && limit > 0 && snippets >= limit,
       cols: PAGE_COLS, where, args, words, any, q: q.replace(/"/g, ''), ranked, order: SORT_ORDER[sort], limit, offset,
-    }) : this.all(`${SELECT} WHERE ${where} ORDER BY ${pinnedFirst ? `${PINNED_FIRST}, ` : ''}${SORT_ORDER[sort || 'updated']} LIMIT ? OFFSET ?`, ...args, limit, offset);
+    }) : this.all(`${scan ? selectPages(' NOT INDEXED') : SELECT} WHERE ${where} ORDER BY ${pinnedFirst ? `${pins}, ` : ''}${order} LIMIT ? OFFSET ?`, ...args, limit, offset);
     const counts = this.runs.counts(rows, viewerId);
     const texts = needText && rows.length && rows[0].search_body === undefined
       ? this.indexedText(rows.slice(0, snippets).map((r) => r.id)) : null;
@@ -3079,8 +3098,11 @@ export class Store {
     if (this.db.folderFilter) return this.db.folderFilter(folder, recursive);
     const prefix = folder + '/';
     const length = [...prefix].length; // SQL substr counts Unicode characters
-    const where = 'substr(a.slug, 1, ?) = ? COLLATE NOCASE';
-    return recursive ? [where, [length, prefix]] : [where + " AND instr(substr(a.slug, ?), '/') = 0", [length, prefix, length + 1]];
+    // In SQLite NOCASE, '/' is immediately followed by '0'. Seek the
+    // exact descendant range using the existing case-insensitive slug index.
+    const where = 'a.slug COLLATE NOCASE >= ? AND a.slug COLLATE NOCASE < ?';
+    const args = [prefix, folder + '0'];
+    return recursive ? [where, args] : [where + " AND instr(substr(a.slug, ?), '/') = 0", [...args, length + 1]];
   }
 
   /** Which pages a list() may give: the SQL condition on `a` (and its owner, `u`) and its values. */
@@ -3093,7 +3115,10 @@ export class Store {
     }
     if (owner) { where += ' AND u.name = ?'; args.push(owner.toLowerCase()); }
     if (team) { where += ' AND a.team_id = (SELECT tm.id FROM teams tm WHERE tm.name = ?)'; args.push(team.toLowerCase()); }
-    if (source) { where += ' AND a.source = ? AND a.owner_id = ?'; args.push(source, viewer.id ?? -1); } // your synced pages
+    if (source) {
+      where += ' AND substr(a.source, 1, 256) = substr(?, 1, 256) AND a.source = ? AND a.owner_id = ?';
+      args.push(source, source, viewer.id ?? -1);
+    }
     // An upgraded page can still carry two formerly ordinary tags that became
     // categories. Match only its chosen one for a listed category, as the chips do.
     if (category) {
@@ -3558,9 +3583,13 @@ export class Store {
     // Keep the full tag inventory for editors. Category counts use the single
     // indexed choice even before an editor resolves any pre-upgrade overlap.
     const selected = categories.length ? ` AND (t.tag = a.category OR t.tag NOT IN (${categories.map(() => '?').join(', ')}))` : '';
-    return this.all('SELECT t.tag, COUNT(*) AS count FROM tags t JOIN artifacts a ON a.id = t.artifact_id'
-      + ` WHERE ${where}${selected} GROUP BY t.tag ORDER BY t.tag`, ...args, ...categories)
-      .map((r) => ({ ...r }));
+    const read = () => this.all('SELECT t.tag, COUNT(*) AS count FROM tags t JOIN artifacts a ON a.id = t.artifact_id'
+      + ` WHERE ${where}${selected} GROUP BY t.tag ORDER BY t.tag`, ...args, ...categories);
+    // Review status can change through a comment or explicit acknowledgement
+    // without a page change. Never cache that queue.
+    const key = 'tags:' + JSON.stringify([scope, kind, categories]);
+    const rows = scope === 'review' ? read() : this.catalog(viewerId, key, read);
+    return rows.map(r => ({ ...r }));
   }
 
   /**
