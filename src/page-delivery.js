@@ -97,9 +97,18 @@ export class PageDelivery {
   }
 
   changes(slug) {
+    const of = this.#query.get('of') || 'text', file = this.#query.get('file');
     const proposal = this.#query.get('proposal');
-    const [from, to, a, b] = this.#store.diff(slug, this.#viewer(), this.#int('from'), this.#int('to'), this.#query.get('of') || 'text', proposal);
-    return this.#artifact(diffPage(from, to, a, b, { proposed: proposal != null, back: this.#query.get('back') ? `/history/${encodePath(slug)}` : null }));
+    const result = this.#store.diff(slug, this.#viewer(), this.#int('from'), this.#int('to'), of === 'visual' ? 'files' : of, { file, proposal });
+    const path = encodePath(slug);
+    const back = this.#query.get('back') ? `/history/${path}` : null;
+    if (result.proposed) return this.#artifact(diffPage(result, { back, source: of === 'source' }));
+    const query = new URLSearchParams({ of: 'visual', from: result.from, to: result.to });
+    for (const key of ['mode', 'viewport', 'show', 'split', 'back']) if (this.#query.has(key)) query.set(key, this.#query.get(key));
+    const visual = `/review/${path}?${query}`;
+    // The review shell owns the controls. Never render uploaded markup in it.
+    if (of === 'visual') return { kind: 'redirect', location: visual, noStore: true };
+    return this.#artifact(diffPage(result, { back, visual, single: file != null, source: of === 'source' || file != null }));
   }
 
   // Untrusted source for an owner-only, scriptless srcdoc. No visit, page
@@ -332,7 +341,7 @@ export class PageDelivery {
     return this.#opened({ kind: 'site', body: this.#richLink(bar, a, n, source) }, a);
   }
 
-  /** ?preview=1: a gallery-card thumbnail. Not a view, and no sidebar or badge drawn over it. */
+  /** Gallery cards and comparison previews skip view counts, sidebars and badges. */
   #preview() { return !!this.#query.get('preview'); }
 
   /**
@@ -341,6 +350,7 @@ export class PageDelivery {
    */
   #decorate({ body, n, latest, page }, links, at = null) {
     const note = page && isNote(page.slug);
+    const comparing = at != null && this.#preview() && this.#query.get('compare') === '1';
     let based = false;
     if (note) body = this.#note(page, body, n, { shared: at == null });
     else if (page) {
@@ -351,8 +361,9 @@ export class PageDelivery {
       if (bundle) {
         body = withBundleBase(body, bundle);
         based = true;
-      } else if (at == null || parentPath(at).toLowerCase() !== parentPath(written).toLowerCase()) {
-        const doc = withBase(body, `/pages/${encodePath(written)}${n < latest ? `?v=${n}` : ''}`);
+      } else if (at == null || comparing || parentPath(at).toLowerCase() !== parentPath(written).toLowerCase()) {
+        // A restricted comparison can be shown as srcdoc, outside the original folder.
+        const doc = withBase(body, `/pages/${encodePath(written)}${comparing || n < latest ? `?v=${n}` : ''}`);
         if (doc) { body = doc; based = true; }
       }
       // A private page or a team's own, too: it's opened by its share link, in a tab that sends no token.
@@ -364,6 +375,11 @@ export class PageDelivery {
     if (page && !note) {
       const { data, room, viewerOnly } = live(body);
       if (data || room) body = withPageData(body, !this.#preview() && ['1', 'bar'].includes(this.#query.get('embed')), room, viewerOnly);
+    }
+    if (comparing) {
+      if (based) body = withInPageLinks(body);
+      const html = injectScript(body.toString('utf8'), 'data-html-server-compare', COMPARE_SCROLL_SCRIPT);
+      return Buffer.from(this.#query.has('srcdoc') ? afterBundleBase(html) : html);
     }
     if (this.#preview()) return body;
     if (this.#query.get('embed') === 'external') return based ? withInPageLinks(body) : body;
@@ -392,6 +408,7 @@ export class PageDelivery {
 
 const TOC_SCRIPT = fileText('public/toc.js');
 const VERSION_BADGE_SCRIPT = fileText('public/version-badge.js');
+const COMPARE_SCROLL_SCRIPT = fileText('public/compare-scroll.js');
 const EMBED_SIZE_SCRIPT = fileText('public/embed-size.js').replace(/^(\/\/.*\n)+/, ''); // without its header comment
 const IN_PAGE_LINKS_SCRIPT = fileText('public/in-page-links.js').replace(/^(\/\/.*\n)+/, '');
 const IN_FRAME_SCRIPT = fileText('public/in-frame.js').replace(/^(\/\/.*\n)+/, '');
@@ -451,6 +468,18 @@ function withBundleBase(doc, prefix) {
     href = new URL(value, 'https://bundle.invalid' + entry).pathname;
   }
   return Buffer.from(inHead(html, `<base href="${escapeHtml(href)}">`));
+}
+
+// In srcdoc, speculative loaders can fetch styles and scripts relative to the
+// review URL before honoring the bundle's <base>. Give the sandbox's own HTML
+// parser the rest of the document only once it has parsed that base. Escape
+// every '<' so uploaded text cannot end the inline script early.
+function afterBundleBase(html) {
+  const base = /<base href="\/_bundle\/[^"]+">/.exec(html);
+  if (!base) return html;
+  const end = base.index + base[0].length;
+  const rest = JSON.stringify(html.slice(end)).replaceAll('<', '\\u003c');
+  return html.slice(0, end) + `<script>document.currentScript.remove();document.write(${rest})</script>`;
 }
 
 /**

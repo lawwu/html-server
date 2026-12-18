@@ -112,6 +112,8 @@ export function commentForms(auth, api, act, { frame = () => null } = {}) {
   function context(page, version) {
     const prefix = page && 'comment:' + (page.draft_key || 'guest') + ':' + version + ':';
     if (scope?.prefix === prefix) return;
+    // A replacement frame may announce itself before the new comments arrive.
+    marked = [];
     quote(null);
     scope = page ? { prefix, version, slug: page.slug, persistent: !!page.draft_key, token: auth.token } : null;
     body.value = scope ? read(key(0), scope.persistent) : '';

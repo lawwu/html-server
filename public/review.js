@@ -1,6 +1,7 @@
 // The review page: the artifact full width on top, its comments underneath.
 // The commenting token lives in this origin's localStorage; artifacts can't read
 // it because they render sandboxed (opaque origin).
+import { visualComparison } from './compare.js';
 import { sortableTables } from './tables.js';
 import { openMove } from './move.js';
 import { browserSignIn, readingPath } from './signin.js';
@@ -13,10 +14,15 @@ const SLUG = document.body.dataset.slug;
 const S = encodeURIComponent(SLUG); // for the API
 const P = SLUG.split('/').map(encodeURIComponent).join('/'); // for links: research/report.html
 const $ = (id) => document.getElementById(id);
+const commentHint = $('body').placeholder;
 const kb = (n) => (n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} KB`);
 
-let meta, cur, proposal, view = 'page';
+let meta, cur, pair, plan, proposal, view = 'page';
 let requestedProposal = new URLSearchParams(location.search).get('proposal');
+const comparison = visualComparison($('comparison'), {
+  auth, onPair: showVisual, onDiff: showDiff,
+  onReload: ({ from, to }) => load(to, { visual: true, from }),
+});
 const loading = latestRequest(), diffs = latestRequest(), comments = latestRequest(), identity = latestRequest();
 const writing = singleAction(syncControls);
 const discussion = commentForms(auth, api, act, { frame: () => $('frame') }), feedback = latestRequest();
@@ -24,11 +30,14 @@ function syncControls() {
   const busy = loading.pending || writing.pending;
   $('ver').disabled = writing.pending;
   $('save').disabled = $('tok').disabled = writing.pending;
-  $('move-page').disabled = busy || !meta;
+  $('move-page').disabled = $('share-links').disabled = $('hist').disabled = busy || !meta;
   $('maintain').disabled = busy || !meta;
   for (const el of document.querySelectorAll('#proposal button, #update-banner button')) el.disabled = busy || !meta;
   $('restore').disabled = $('show-feedback').disabled = busy || !meta;
-  $('changes').disabled = busy || !meta || cur === 1;
+  $('changes').disabled = busy || !meta || (view === 'page' && cur === 1);
+  $('visual').hidden = view === 'visual' || !meta || meta.versions.length < 2;
+  $('visual').disabled = busy;
+  for (const el of document.querySelectorAll('.compare-pair :is(select, button), [data-diff-type], #reload-comparison')) el.disabled = busy;
   for (const el of document.querySelectorAll('#new button, #new textarea, #list button, #list textarea, #history button, #history select, #history input')) el.disabled = busy || !meta;
   $('new').setAttribute('aria-busy', String(writing.pending));
 }
@@ -36,7 +45,7 @@ function syncControls() {
 async function api(path, opts = {}) {
   const r = await auth.request(path, { ...opts, headers: opts.body ? { 'Content-Type': 'application/json' } : {} });
   const data = r.headers.get('Content-Type')?.includes('json') ? await r.json() : null;
-  if (!r.ok) throw new Error(data?.error || r.statusText);
+  if (!r.ok) throw Object.assign(new Error(data?.error || r.statusText), { status: r.status });
   return data;
 }
 
@@ -64,7 +73,7 @@ function setFrame({ url, html, title = 'Page' }) {
     f.setAttribute('sandbox', '');
     f.srcdoc = html;
   } else f.src = url;
-  $('frame').replaceWith(f);
+  $('frame-slot').replaceChildren(f);
 }
 // The rendered page has an opaque origin; only our current frame, after an actual
 // user gesture, may request HTTP(S) navigation. Never trust a message's claimed origin.
@@ -75,13 +84,61 @@ addEventListener('message', (e) => {
   if (/^https?:$/.test(url.protocol)) location.assign(url.href);
 });
 function selectMode(mode) {
-  view = mode;
   for (const button of document.querySelectorAll('#update-banner [data-mode]')) {
     button.setAttribute('aria-pressed', String(button.dataset.mode === mode));
   }
   if ($('proposal-hint')) $('proposal-hint').textContent = mode === 'preview' ? 'Scripts and remote files disabled' : '';
 }
-function showPage() { diffs.cancel(); selectMode('page'); $('changes').textContent = 'Show changes'; setFrame({ url: `${readingPath(meta, auth.session)}?v=${cur}&embed=1` }); }
+
+function setView(next, versions, anchor = '') {
+  diffs.cancel();
+  $('compare-notice').hidden = true;
+  if (view === 'visual' && next !== 'visual') comparison.close();
+  const switching = !!pair !== !!versions;
+  view = next;
+  pair = versions;
+  $('changes').textContent = pair ? 'Show page' : 'Show changes';
+  $('frame-slot').hidden = $('ver').hidden = view === 'visual';
+  // Comments, drafts, restore and feedback belong to the After version.
+  if (pair && cur !== pair.to) {
+    cur = pair.to;
+    hideFeedback();
+    $('list').replaceChildren();
+    $('ctitle').textContent = 'Loading comments…';
+    $('err').textContent = '';
+    showVersionDetails();
+    loadComments();
+  }
+  // Never offer a pending update's approval controls beside published versions.
+  if (switching) maintenance();
+  selectMode(view);
+  $('body').placeholder = view === 'visual' ? `Comment on v${cur} (After). Choose Show page to quote text.` : commentHint;
+  if (!$('history').hidden) showHistory();
+  $('restore').textContent = view === 'visual' ? `Make v${cur} current` : 'Make this version current';
+  if (view !== 'visual') {
+    const id = !pair && cur === meta.latest_version && requestedProposal;
+    history.replaceState(null, '', `?v=${cur}${id ? '&proposal=' + encodeURIComponent(id) : ''}${anchor}`);
+  }
+  syncControls();
+}
+
+function showPage(anchor) {
+  setView('page', null, anchor);
+  setFrame({ url: `${readingPath(meta, auth.session)}?v=${cur}&embed=1` });
+}
+
+function showVisual({ from, to }) {
+  if (!meta || loading.pending) return;
+  if (![from, to].every((n) => meta.versions.some((v) => v.n === n))) {
+    showPage();
+    $('compare-notice').textContent = `That comparison is unavailable. Showing v${cur}. Choose two versions in History.`;
+    $('compare-notice').hidden = false;
+    return;
+  }
+  if (view !== 'visual') $('frame-slot').replaceChildren(); // unload the page, including its scripts
+  setView('visual', { from, to });
+  comparison.open(meta, pair);
+}
 /**
  * What changed between two versions (by default, into the one on show). The changes page is
  * fetched with the saved token, so a private page's show too; a frame pointed at it would
@@ -89,9 +146,8 @@ function showPage() { diffs.cancel(); selectMode('page'); $('changes').textConte
  */
 async function showDiff({ from = cur - 1, to = cur, source = false, mode = 'diff' } = {}) {
   if (!meta || loading.pending) return;
-  selectMode(mode);
   const proposed = mode !== 'diff';
-  $('changes').textContent = proposed ? 'Show changes' : 'Show page';
+  setView(mode, proposed ? null : { from, to });
   const request = diffs.start();
   const say = (msg) => `<p style="font:14px/1.5 system-ui,sans-serif;padding:1rem">${esc(msg)}</p>`;
   setFrame({ html: say(mode === 'preview' ? 'Loading preview…' : 'Loading changes…') });
@@ -113,10 +169,10 @@ async function showDiff({ from = cur - 1, to = cur, source = false, mode = 'diff
   request.finish();
 }
 
-function maintenance(plan, message) {
-  const latest = cur === meta.latest_version;
+function maintenance(message) {
+  const latest = !pair && cur === meta.latest_version;
   const p = latest && plan?.pending;
-  const mismatch = requestedProposal && requestedProposal !== p?.id;
+  const mismatch = latest && requestedProposal && requestedProposal !== p?.id;
   proposal = mismatch ? null : p;
   if (proposal) requestedProposal = proposal.id;
   $('maintain').hidden = !meta.can_move || (!!meta.freshness && !plan);
@@ -130,6 +186,7 @@ function maintenance(plan, message) {
     link.textContent = 'Review the new proposal';
     $('update-result').append(' ', link);
   }
+  $('visual').textContent = proposal ? 'Compare published versions' : 'Compare visually';
   $('changes').hidden = !!proposal;
   $('jump').href = proposal ? '#ctitle' : '#comments';
   $('proposal').hidden = !proposal;
@@ -177,28 +234,37 @@ function showHistory() {
     <td class="acts">${v.n > 1 ? `<button data-diff="${v.n}">changes</button>` : '<span class="meta">first</span>'}</td></tr>`).join('');
   $('history').innerHTML = `<h2>History</h2>
 <p class="meta">${esc(meta.slug)} · ${vs.length} version${vs.length === 1 ? '' : 's'} · owned by ${esc(meta.owner)}</p>
-${vs.length > 1 ? `<form class="compare">Compare <select name="from" aria-label="From version">${opts(meta.latest_version - 1)}</select>
-  with <select name="to" aria-label="To version">${opts(meta.latest_version)}</select>
-  <label><input type="checkbox" name="source"> HTML source</label> <button>Show changes</button></form>` : ''}
+${vs.length > 1 ? `<form class="compare">From <select name="from" aria-label="From version">${opts(pair?.from ?? meta.latest_version - 1)}</select>
+  to <select name="to" aria-label="To version">${opts(pair?.to ?? meta.latest_version)}</select>
+  <button name="of" value="visual">Compare visually</button>
+  <button name="of" value="text">Visible text</button><button name="of" value="source">Source</button></form>` : ''}
 <div class="scroll"><table class="versions" aria-label="Version history"><thead><tr><th>Version</th><th>Uploaded</th><th>By</th><th>Note</th><th class="num">Size</th><th>Changes</th></tr></thead>
 <tbody>${rows}</tbody></table></div>
 ${meta.moves?.length ? `<h3>Moves</h3><ul>${meta.moves.map((m) => `<li>${esc(when(m.created_at))}: ${esc(m.old_path)} → ${esc(m.new_path)}</li>`).join('')}</ul>` : ''}`;
   sortableTables($('history'));
 }
 
-async function load(n, { diff = false, message = '' } = {}) {
+async function load(n, { diff = false, visual = false, from, message = '' } = {}) {
   const request = loading.start();
   diffs.cancel(); comments.cancel(); hideFeedback();
+  if (view === 'visual') comparison.close();
   syncControls();
   $('err').textContent = '';
   $('ctitle').textContent = 'Loading comments…';
   $('list').replaceChildren();
-  let next, plan;
+  let next, nextPlan;
   try {
     next = await api(`/api/artifacts/${S}`, { signal: request.signal });
   } catch (e) {
     if (request.current) {
-      if (meta && view !== 'page') showPage(); // the cancelled comparison can no longer finish
+      if ([401, 403, 404].includes(e.status)) {
+        clearPage();
+        if (visual) {
+          $('compare-notice').textContent = 'This comparison is unavailable. Sign in or check your access to the page.';
+          $('compare-notice').hidden = false;
+          $('signin').querySelector('summary').textContent = 'Sign in to review';
+        }
+      } else if (meta && view !== 'page') showPage(); // the cancelled comparison can no longer finish
       if (requestedProposal) $('update-result').textContent = 'Sign in as the owner to review this proposal.';
       $('err').textContent = e.message;
       $('ctitle').textContent = 'Comments unavailable. Try selecting a version again.';
@@ -209,18 +275,37 @@ async function load(n, { diff = false, message = '' } = {}) {
   }
   if (request.current && next.can_move && next.freshness) {
     try {
-      plan = await api('/api/maintenance/pages/' + encodeURIComponent(next.slug), { signal: request.signal });
-      if (plan.base_version !== next.latest_version) throw new Error('A newer version is available.');
+      nextPlan = await api('/api/maintenance/pages/' + encodeURIComponent(next.slug), { signal: request.signal });
+      if (nextPlan.base_version !== next.latest_version) throw new Error('A newer version is available.');
     } catch (e) {
-      plan = null;
+      nextPlan = null;
       message = `Maintenance unavailable. ${e.message} Reload to try again.`;
     }
   }
   if (!request.current) return;
   const anchor = (!meta || n === cur) && /^#comment-\d+$/.test(location.hash) ? location.hash : '';
   meta = next;
+  plan = nextPlan;
+  pair = null;
   cur = Number.isSafeInteger(n) && n > 0 && n <= meta.latest_version ? n : meta.latest_version;
+  showVersionDetails();
+  maintenance(message);
+  const params = new URLSearchParams(location.search);
+  const openMoveOnLoad = meta.can_move && params.get('move');
+  const openPlanOnLoad = meta.can_move && params.get('maintenance');
+  request.finish();
+  if (visual) showVisual({ from: from ?? Math.max(cur - 1, 1), to: n ?? cur });
+  else if (diff) showDiff();
+  else if (proposal && !anchor) showDiff({ mode: 'preview' });
+  else showPage(anchor);
+  if (openMoveOnLoad) $('move-page').click();
+  else if (openPlanOnLoad) $('maintain').click();
+  loadComments(anchor);
+}
+
+function showVersionDetails() {
   discussion.context(meta, cur);
+  $('signin').querySelector('summary').textContent = 'Sign in to comment';
   document.title = `Review: ${meta.title}`;
   $('title').textContent = meta.title;
   $('ver').innerHTML = meta.versions.slice().reverse().map((v) =>
@@ -229,22 +314,10 @@ async function load(n, { diff = false, message = '' } = {}) {
   $('share-links').hidden = !meta.can_move;
   $('share-links').onclick = async () => (await import('./share-links.js')).openShareLinks({ slug: meta.slug, title: meta.title, version: cur, api });
   $('move-page').onclick = () => openMove([meta.slug], (out) => { location.href = `/review/${out[0].slug.split('/').map(encodeURIComponent).join('/')}`; });
-  const openMoveOnLoad = meta.can_move && new URLSearchParams(location.search).get('move');
-  const openPlanOnLoad = meta.can_move && new URLSearchParams(location.search).get('maintenance');
   $('restore').hidden = cur === meta.latest_version || !meta.can_edit;
-  maintenance(plan, message);
-  if (!$('history').hidden) showHistory();
   // Through the share link, like the frame: a private page's own address needs a token a
   // new tab doesn't send, so it would 404 there.
   $('open').href = `${readingPath(meta, auth.session)}?v=${cur}`;
-  history.replaceState(null, '', `?v=${cur}${requestedProposal ? '&proposal=' + encodeURIComponent(requestedProposal) : ''}${anchor}`);
-  request.finish(); syncControls();
-  if (openMoveOnLoad) $('move-page').click();
-  else if (openPlanOnLoad) $('maintain').click();
-  if (diff) showDiff();
-  else if (proposal && !anchor) showDiff({ mode: 'preview' });
-  else showPage();
-  loadComments(anchor);
 }
 
 async function loadComments(anchor) {
@@ -324,7 +397,11 @@ $('copy-feedback').onclick = async () => {
 };
 
 $('ver').onchange = (e) => { requestedProposal = null; load(Number(e.target.value)); };
-$('changes').onclick = () => (view === 'diff' ? showPage() : showDiff());
+$('changes').onclick = () => (view === 'page' ? showDiff() : showPage());
+$('visual').onclick = () => {
+  showVisual(pair ?? { from: Math.max(1, cur - 1), to: Math.max(2, cur) });
+  scrollTo(0, 0);
+};
 $('hist').onclick = () => {
   const h = $('history');
   h.hidden = !h.hidden;
@@ -338,7 +415,13 @@ $('history').onclick = (e) => {
 $('history').onsubmit = (e) => {
   e.preventDefault();
   const f = e.target.elements;
-  showDiff({ from: Number(f.from.value), to: Number(f.to.value), source: f.source.checked });
+  const versions = { from: Number(f.from.value), to: Number(f.to.value) };
+  const of = e.submitter?.value;
+  $('history').hidden = true;
+  $('hist').setAttribute('aria-expanded', 'false');
+  if (of === 'visual') showVisual(versions);
+  else showDiff({ ...versions, source: of === 'source' });
+  scrollTo(0, 0);
 };
 $('restore').onclick = () => act(async () => {
   if (!confirm(`Make v${cur} the current version? This adds a new version; nothing is deleted.`)) return;
@@ -347,23 +430,37 @@ $('restore').onclick = () => act(async () => {
   const m = await api(`/api/artifacts/${encodeURIComponent(meta.slug)}/versions/${cur}/restore`, { method: 'POST' });
   if (meta === current) await load(m.latest_version);
 });
-function refreshIdentity() {
-  meta = null;
-  proposal = null;
+function clearPage() {
+  meta = cur = pair = plan = proposal = null;
+  view = 'page';
+  comparison.close();
   $('maintain').onclick = null;
   document.querySelector('.maintenance-dialog')?.close();
   $('maintain').hidden = $('proposal').hidden = true;
   for (const id of ['proposal', 'update-banner', 'update-result']) $(id).replaceChildren();
   discussion.context(null);
+  document.querySelector('dialog.link-dialog')?.close();
   $('history').replaceChildren();
+  $('history').hidden = true;
+  $('hist').setAttribute('aria-expanded', 'false');
+  $('body').placeholder = commentHint;
   $('title').textContent = '';
   $('open').removeAttribute('href');
   $('ver').replaceChildren();
-  $('move-page').hidden = $('restore').hidden = true;
+  $('move-page').hidden = $('share-links').hidden = $('restore').hidden = $('compare-notice').hidden = true;
+  $('changes').hidden = false;
+  $('changes').textContent = 'Show changes';
+  $('jump').href = '#comments';
+  $('frame-slot').hidden = $('ver').hidden = true;
+  $('jump').textContent = 'Comments';
   document.title = 'Review';
-  setFrame({ html: '' });
+  $('frame-slot').replaceChildren();
+}
+
+function refreshIdentity() {
+  clearPage();
   whoami();
-  load(cur);
+  loadRequested();
 }
 auth.subscribe(refreshIdentity);
 $('save').onclick = () => {
@@ -373,5 +470,11 @@ $('save').onclick = () => {
   if (auth.token === previous) refreshIdentity();
 };
 
+function loadRequested() {
+  const params = new URLSearchParams(location.search);
+  const visual = params.get('of') === 'visual';
+  const requested = params.get(visual ? 'to' : 'v');
+  load(requested == null ? undefined : Number(requested), { visual, from: params.has('from') ? Number(params.get('from')) : undefined });
+}
 whoami();
-load(Number(new URLSearchParams(location.search).get('v')) || 0);
+loadRequested();

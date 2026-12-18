@@ -63,8 +63,9 @@ to publish. The server checks the base again and validates publication metadata
 at commit. No draft or lock persists between calls.
 
 6. Check the returned `version` and `changed` paths. List that version to verify
-   the other hashes. Use the versioned Review link to check the rendered result
-   when layout or JavaScript behavior matters.
+   the other hashes. Use `diff_versions` with `files_only: true` to find changes
+   since a previous session, or `file` for a specific diff. The publication’s
+   `visual_url` compares the two rendered versions in Review.
 7. Reply with `add_comment` using the root thread ID as `reply_to`. If the issue
    is addressed and `can_resolve` is true, call `resolve_comment`. Publishing
    leaves the discussion open.

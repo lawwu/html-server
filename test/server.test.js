@@ -4161,3 +4161,157 @@ test('markdown form: a page as Markdown when asked, by format or Accept, for tho
   const [, mine] = await req('GET', '/llms.txt', { token: owner, raw: true });
   assert.ok(String(mine).includes('md-secret.html?format=md'));
 });
+
+test('comparison previews and changed-file reads authorize the page and pin the same immutable versions', async () => {
+  const owner = store.userForToken(admin).id;
+  const slug = 'demos/metrics.html';
+  const doc = Buffer.from('<title>Confidential</title><script src="app.js"></script>');
+  for (const n of [1, 2, 3]) store.putVersion(owner, slug, doc, {
+    visibility: 'private', bundle: new Map([['index.html', doc], ['app.js', Buffer.from(`draw(${n})`)]]),
+  });
+  const { share_url } = store.describe(slug, owner);
+  const other = store.createUser('unrelated', true);
+  const paths = [`/${slug}?v=1&preview=1&compare=1`, `/review/${slug}/changes?of=visual&from=1&to=2`,
+    `/api/artifacts/${slug}/diff?of=files&to=2`, `/review/${slug}/changes?file=app.js&to=2`, `/api/artifacts/${slug}/diff?file=app.js&to=2`];
+  for (const path of paths) {
+    for (const token of [undefined, other]) {
+      const [status, error] = await req('GET', path + '&share=' + share_url.slice(3), { token });
+      assert.equal(status, 404, path);
+      assert.doesNotMatch(JSON.stringify(error), /Confidential|app\.js|draw/);
+    }
+  }
+  for (const n of [1, 2]) {
+    const [status, html, headers] = await req('GET', `/${slug}?v=${n}&preview=1&compare=1`, { token: admin });
+    assert.equal(status, 200);
+    assert.equal(headers.get('content-security-policy'), 'sandbox allow-scripts');
+    assert.match(headers.get('cache-control'), /no-store/);
+    assert.match(html, /data-html-server-compare/);
+    assert.doesNotMatch(html, /data-artifact-version-badge|data-html-server-embed|data-html-server-in-frame/);
+    const directory = html.match(/<base href="([^"]+\/)index\.html">/)[1];
+    assert.equal((await req('GET', directory + 'app.js'))[1], `draw(${n})`);
+    assert.ok(!html.includes(share_url.slice(3)) && !html.includes(admin));
+  }
+  // A limited link to v1 still opens only that version, even with preview
+  // parameters. Neither kind of share is a credential for the history API.
+  const limited = store.createShareLink(owner, slug, { version: 1 });
+  const [status, pinned] = await req('GET', limited.url + '?v=3&preview=1&compare=1');
+  assert.equal(status, 200);
+  assert.match(pinned, /<base href="\/_bundle\/\d+\/1\//);
+  assert.doesNotMatch(pinned, /data-html-server-compare/);
+  assert.equal((await req('GET', paths[2] + '&share=' + limited.url.slice(3)))[0], 404);
+  const redirect = await fetch(base + paths[1] + '&mode=slider&viewport=tablet', { redirect: 'manual', headers: { Authorization: 'Bearer ' + admin } });
+  assert.equal(redirect.status, 302);
+  assert.equal(redirect.headers.get('location'), `/review/${slug}?of=visual&from=1&to=2&mode=slider&viewport=tablet`);
+  const [, info, headers] = await req('GET', paths[2], { token: admin });
+  assert.deepEqual(info, { from: 1, to: 2, bundled: true, files: [
+    { path: 'app.js', status: 'modified', before: 7, after: 7, kind: 'text' },
+  ] });
+  assert.match(headers.get('cache-control'), /no-store/);
+  assert.equal(headers.has('access-control-allow-origin'), false);
+  assert.match((await req('GET', paths[4], { token: admin }))[1], /-draw\(1\)\n\+draw\(2\)/);
+  assert.equal(store.views(owner, slug).views, 0);
+  assert.equal(store.describe(slug, owner).latest_version, 3);
+  store.setVisibility(owner, slug, 'public');
+  assert.deepEqual((await req('GET', paths[2]))[1], info);
+  store.setVisibility(owner, slug, 'private');
+  assert.equal((await req('GET', paths[2]))[0], 404);
+  assert.equal((await req('GET', paths[3]))[0], 404);
+});
+
+test('file comparisons include real changes to the entry and text files, escape markup, and skip identical files', async () => {
+  const owner = store.userForToken(admin).id;
+  const path = '/api/artifacts/site.html/diff';
+  const odd = 'assets/日本語 <img src=x onerror=bad()> #&+.txt';
+  const bundle = (v) => new Map(Object.entries({
+    'index.html': `<p class="v${v}">Same visible text</p>`,
+    'style.css': `.card {\n  width: ${v}rem;\n}`,
+    'js/widget.mjs': `export const step = ${v};`,
+    'data.json': `{"title":"A, B","value":${v},"id":9007199254740993}`,
+    'same.js': 'never repeat unchanged bytes',
+    'image.png': `binary-canary-${v}`,
+    ...(v === 1 ? { 'old.csv': 'label,total\nBlue,92' } : { [odd]: '<script>alert(1)</script>', 'empty.txt': '' }),
+  }).map(([name, value]) => [name, Buffer.from(value)]));
+  for (const v of [1, 2]) store.putVersion(owner, 'site.html', bundle(v).get('index.html'), { bundle: bundle(v) });
+  const [, summary] = await req('GET', path + '?of=files');
+  assert.deepEqual(summary.files.map((f) => [f.path, f.status]), [[odd, 'added'], ['data.json', 'modified'], ['empty.txt', 'added'],
+    ['image.png', 'modified'], ['index.html', 'modified'], ['js/widget.mjs', 'modified'], ['old.csv', 'removed'], ['style.css', 'modified']]);
+  assert.deepEqual(summary.files.find((f) => f.path === 'empty.txt'), { path: 'empty.txt', status: 'added', before: null, after: 0, kind: 'text' });
+  const [, diff] = await req('GET', path);
+  assert.match(diff, /-  width: 1rem;\n\+  width: 2rem;/);
+  assert.match(diff, /-export const step = 1;\n\+export const step = 2;/);
+  assert.match(diff, /-"value":1,\n\+"value":2,/);
+  assert.match(diff, /"title":"A, B"/);
+  assert.match(diff, /"id":9007199254740993/);
+  assert.match(diff, /-Blue,92/);
+  assert.match(diff, /Binary file/);
+  assert.doesNotMatch(diff, /binary-canary|never repeat|same\.js|[0-9a-f]{64}|<p class=/);
+  const [, source] = await req('GET', path + '?of=source');
+  assert.match(source, /-<p class="v1">Same visible text<\/p>/);
+  const [, page, headers] = await req('GET', '/review/site.html/changes');
+  assert.match(headers.get('content-security-policy'), /sandbox/);
+  assert.match(page, /Changed files \(8\)/);
+  assert.match(page, /&lt;img src=x onerror=bad\(\)&gt;/);
+  assert.match(page, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+  assert.doesNotMatch(page, /<script|<img|never repeat|binary-canary/);
+  const [, selected] = await req('GET', path + '?from=2&to=1&file=' + encodeURIComponent(odd));
+  assert.match(selected, /removed assets/);
+  assert.match(selected, /-<script>alert\(1\)<\/script>/);
+  assert.doesNotMatch(selected, /style\.css/);
+  assert.match((await req('GET', path + '?file=index.html'))[1], /\+<p class="v2">/);
+  for (const query of ['?file=..%2Fprivate', '?file=same.js', '?file=', '?of=files&to=0', '?of=files&from=3']) {
+    assert.equal((await req('GET', path + query))[0], 404, query);
+  }
+  for (const query of ['?of=files&from=bad', '?of=files&file=style.css', '?of=invalid']) {
+    assert.equal((await req('GET', path + query))[0], 400, query);
+  }
+  store.restoreVersion(owner, 'site.html', 1);
+  store.movePages(owner, [{ from: 'site.html', to: 'archive/site.html' }]);
+  assert.equal((await req('GET', path + '?from=1&to=3'))[1], '');
+  assert.deepEqual((await req('GET', '/api/artifacts/archive/site.html/diff?of=files&from=1&to=3'))[1].files, []);
+  assert.deepEqual((await req('GET', path + '?of=files&from=1&to=2'))[1], summary);
+});
+
+test('diff work stays bounded and a large or binary change cannot hide smaller edits', async () => {
+  const owner = store.userForToken(admin).id;
+  const entry = Buffer.from('<title>Board</title>');
+  const bundle = new Map([['index.html', entry], ['big.css', Buffer.from('x'.repeat(600000))],
+    ['unknown.txt', Buffer.from([0xfe, 0xff, 0x41])], ['raw.dat', Buffer.from('canary\x00canary')], ['ok.yml', Buffer.from('margin: 8')]]);
+  for (let n = 0; n < 60; n++) bundle.set(`tiles/t${n}.js`, Buffer.from(`render(${n})`));
+  store.putVersion(owner, 'design.html', entry);
+  store.putVersion(owner, 'design.html', entry, { bundle });
+  const path = '/api/artifacts/design.html/diff';
+  const [, diff] = await req('GET', path);
+  assert.match(diff, /File too large/);
+  assert.match(diff, /Binary file/);
+  assert.match(diff, /Diff limit reached/);
+  assert.match(diff, /\+margin: 8/);
+  assert.doesNotMatch(diff, /x{100}|canary|�|index\.html/);
+  assert.ok(diff.length < 10000);
+  assert.equal((await req('GET', path + '?of=files'))[1].files.length, 64);
+  assert.match((await req('GET', path + '?file=tiles%2Ft9.js'))[1], /\+render\(9\)/);
+  store.restoreVersion(owner, 'design.html', 1);
+  assert.deepEqual((await req('GET', path + '?of=files&from=1&to=3'))[1], { from: 1, to: 3, bundled: false, files: [] });
+});
+
+test('single-file views fold unchanged minified code and distinguish shared from per-file limits', async () => {
+  const owner = store.userForToken(admin).id;
+  const prefix = 'const value = "<script>' + 'a'.repeat(30000);
+  for (const emoji of ['💚', '💛']) {
+    const entry = Buffer.from(`<title>${emoji}</title>` + ' '.repeat(530000));
+    const bundle = new Map([['index.html', entry], ['app.min.js', Buffer.from(prefix + emoji + 'b'.repeat(300) + '";')],
+      ['one.csv', Buffer.from('a\n'.repeat(2500) + emoji)], ['two.csv', Buffer.from('b\n'.repeat(2500) + emoji)],
+      ['three.csv', Buffer.from('c\n'.repeat(4500) + emoji)]]);
+    store.putVersion(owner, 'min.html', entry, { bundle });
+  }
+  const path = '/review/min.html/changes';
+  const [, code] = await req('GET', path + '?file=app.min.js');
+  assert.match(code, /<mark>💚<\/mark>/);
+  assert.match(code, /<mark>💛<\/mark>/);
+  assert.equal(code.match(/<details class="fold">/g).length, 4);
+  assert.doesNotMatch(code, /<script|�|two\.csv/);
+  assert.match((await req('GET', path + '?file=index.html'))[1], /File too large/);
+  const [, diff] = await req('GET', '/api/artifacts/min.html/diff');
+  assert.match(diff, /modified two\.csv[^\n]*\nDiff limit reached/);
+  assert.match(diff, /modified three\.csv[^\n]*\nFile too large/);
+  assert.match((await req('GET', '/api/artifacts/min.html/diff?file=two.csv'))[1], /-💚\n\+💛/);
+});

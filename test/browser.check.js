@@ -145,7 +145,7 @@ test('the page bar: a guest reads, an admin owner features, comments, duplicates
   // The page has the window under the bar and scrolls itself; the tab doesn't.
   assert.equal(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight), true);
   await button.click();
-  assert.deepEqual(await items(), ['Copy link', 'Download', 'Open in site', 'Page alone', 'History', 'How it was made', 'Make it my own']); // a guest's
+  assert.deepEqual(await items(), ['Copy link', 'Download', 'Open in site', 'Page alone', 'History', 'Compare visually', 'How it was made', 'Make it my own']); // a guest's
   assert.match(await menu.locator('.meta').textContent(), /^Edited (just now|\d+ min ago) · v2$/);
   await page.keyboard.press('Escape');
   assert.equal(await menu.isHidden(), true);
@@ -165,7 +165,7 @@ test('the page bar: a guest reads, an admin owner features, comments, duplicates
   assert.equal(store.comments('barred.html', null, 2).length, 1);
   await button.click();
   await menu.getByRole('menuitem', { name: 'Feature' }).waitFor();
-  assert.deepEqual(await items(), ['Copy link', 'Limited links…', 'Download', 'Open in site', 'Page alone', 'History', 'How it was made', 'Make it my own', 'Pin for me', 'Feature', 'Maintenance…', 'Rename or move…', 'Duplicate…', 'Move to trash']);
+  assert.deepEqual(await items(), ['Copy link', 'Limited links…', 'Download', 'Open in site', 'Page alone', 'History', 'Compare visually', 'How it was made', 'Make it my own', 'Pin for me', 'Feature', 'Maintenance…', 'Rename or move…', 'Duplicate…', 'Move to trash']);
   if (process.env.BAR_SHOTS) await page.screenshot({ path: join(process.env.BAR_SHOTS, 'bar-owner.png') });
   await new AxeBuilder({ page }).include('header.page-bar').include('#page-comments').analyze().then((r) => assert.deepEqual(r.violations.map((v) => v.id), []));
   await menu.getByRole('menuitem', { name: 'Feature' }).click();
@@ -2846,6 +2846,361 @@ window.htmlServer.viewer().then((v) => { document.getElementById('who').textCont
   // Alone there is nobody to ask.
   await page.goto(base + '/pages/whoami.html?raw=1');
   await page.locator('#who', { hasText: 'null' }).waitFor();
+});
+
+function publishDashboard(slug, n, visibility = 'public') {
+  const entry = Buffer.from(`<!doctype html><html lang="en"><title>Prototype</title>
+    <link rel="stylesheet" href="ui.css"><button onclick="this.textContent='Selected'">Select</button>
+    <output>Loading</output><script type="module" src="ui.js"></script></html>`);
+  const files = new Map([
+    ['index.html', entry],
+    ['ui.css', Buffer.from(`body { height: 3000px; color: rgb(${n}, 22, 33) } @media(max-width:500px){output{display:block}}`)],
+    ['data.json', Buffer.from(JSON.stringify({ number: n }))],
+    ['ui.js', Buffer.from(`const data = await (await fetch('./data.json')).json();
+      document.querySelector('output').textContent = 'Draft ' + data.number;
+      window.revision = ${n};`)],
+    ['<img src=x onerror=bad()>.txt', Buffer.from(`<script>window.bad = ${n}</script>`)],
+  ]);
+  return store.putVersion(store.userForToken(token).id, slug, entry, { visibility, bundle: files, note: `Iteration ${n}` });
+}
+
+test('visual History comparison keeps the same live frames at three real viewport sizes, with a draggable keyboard slider', async () => {
+  const slug = 'work/dashboard.html';
+  for (const n of [1, 2, 3]) publishDashboard(slug, n);
+  await page.goto(base + '/history/' + slug);
+  await page.getByLabel('From version').selectOption('1');
+  await page.getByRole('button', { name: 'Compare visually' }).click();
+  const before = page.frameLocator('#before-pane iframe'), after = page.frameLocator('#after-pane iframe');
+  await before.getByText('Draft 1').waitFor();
+  await after.getByText('Draft 3').waitFor();
+  assert.equal(await page.locator('#comparison iframe').count(), 2);
+  assert.equal(await before.locator('body').evaluate((e) => getComputedStyle(e).color), 'rgb(1, 22, 33)');
+  assert.equal(await after.locator('body').evaluate((e) => getComputedStyle(e).color), 'rgb(3, 22, 33)');
+  const rect = async (id) => page.locator('#' + id + '-pane').boundingBox();
+  assert.ok((await rect('before')).x < (await rect('after')).x);
+  assert.equal(store.views(store.userForToken(token).id, slug).views, 0);
+  await before.getByRole('button').click();
+  const frame = page.frames().find((f) => f.url().includes('?v=1&preview=1'));
+  const next = page.frames().find((f) => f.url().includes('?v=3&preview=1'));
+  await frame.evaluate(() => scrollTo(0, 240));
+  await next.waitForFunction(() => scrollY === 240);
+  await page.getByLabel('Sync scroll').uncheck();
+  await frame.evaluate(() => scrollTo(0, 0));
+  await frame.waitForFunction(() => scrollY === 0);
+  assert.equal(await next.evaluate(() => scrollY), 240);
+  await page.getByLabel('Sync scroll').check();
+  await next.waitForFunction(() => scrollY === 0);
+  const choose = (name) => page.getByRole('button', { name, exact: true }).click();
+  for (const [name, width, height] of [['Desktop', 1440, 900], ['Tablet', 768, 1024], ['Mobile', 390, 844]]) {
+    await choose(name);
+    for (const f of [frame, next]) {
+      assert.deepEqual(await f.evaluate(() => [innerWidth, innerHeight]), [width, height]);
+      assert.equal(await f.evaluate(() => getComputedStyle(document.querySelector('output')).display), name === 'Mobile' ? 'block' : 'inline');
+    }
+  }
+  await choose('Toggle');
+  assert.equal(await before.getByText('Draft 1').isVisible(), false);
+  await choose('Before · v1');
+  await before.getByText('Selected').waitFor();
+  assert.equal(await after.getByText('Draft 3').isVisible(), false);
+  await page.keyboard.press('ArrowRight');
+  await after.getByText('Draft 3').waitFor();
+  await choose('Slider');
+  const a = await rect('before'), b = await rect('after');
+  assert.deepEqual(a, b);
+  const slider = page.getByRole('slider', { name: 'Before and after' });
+  await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(a.x + a.width * .77, a.y + a.height / 2, { steps: 8 });
+  await page.mouse.up();
+  assert.ok(Math.abs(Number(await slider.inputValue()) - 77) <= 1);
+  await slider.press('Home');
+  await slider.press('ArrowRight');
+  assert.equal(await slider.inputValue(), '1');
+  assert.equal(new URL(page.url()).searchParams.get('split'), '1');
+  assert.match(await page.locator('#before-pane').evaluate((e) => getComputedStyle(e).clipPath), /99%/);
+  await page.setViewportSize({ width: 375, height: 812 });
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  assert.equal(await page.locator('#compare-scroll').evaluate((e) => e.scrollWidth <= e.clientWidth), true);
+  await page.reload();
+  await before.getByText('Draft 1').waitFor();
+  assert.equal(await slider.inputValue(), '1');
+  assert.equal(await page.locator('[data-viewport="mobile"]').getAttribute('aria-pressed'), 'true');
+  assert.equal(await page.locator('#comparison').getAttribute('data-mode'), 'slider');
+  publishDashboard(slug, 4);
+  assert.equal(await page.locator('#open').getAttribute('href'), '/' + slug + '?v=3');
+  await page.getByRole('button', { name: 'Reload both previews' }).click();
+  await after.getByText('Draft 3').waitFor();
+  assert.equal(await page.locator('#after-version').inputValue(), '3');
+  assert.equal(await page.locator('#after-version option').count(), 4);
+  assert.equal(await slider.inputValue(), '1');
+  const audit = await new AxeBuilder({ page }).include('#comparison').exclude('iframe').withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze();
+  assert.deepEqual(audit.violations.map((v) => [v.id, v.nodes.map((n) => n.target)]), []);
+});
+
+test('standalone design changes stay visible when text is unchanged, with a mobile default on phones', async () => {
+  const slug = 'standalone-draft.html';
+  for (const size of [20, 30]) {
+    const html = `<!doctype html><title>Landing</title><style>p{font-size:${size}px}</style>
+      <p>Conversion</p><a href="#detail">Inspect</a><div style="height:1200px"></div><h2 id="detail">Metrics</h2>`;
+    store.putVersion(store.userForToken(token).id, slug, Buffer.from(html));
+  }
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto(base + '/review/standalone-draft?of=visual');
+  for (const [side, size] of [['before', '20px'], ['after', '30px']]) {
+    const text = page.frameLocator('#' + side + '-pane iframe').getByText('Conversion');
+    assert.deepEqual(await text.evaluate((e) => [innerWidth, getComputedStyle(e).fontSize]), [390, size]);
+  }
+  assert.equal(new URL(page.url()).pathname, '/review/' + slug);
+  assert.equal(await page.locator('#compare-files').isVisible(), false);
+  await page.frameLocator('#before-pane iframe').getByText('Inspect').click();
+  await page.frames().find((f) => f.url().includes('?v=1&preview=1')).waitForFunction(() => location.hash === '#detail');
+  await page.frames().find((f) => f.url().includes('?v=2&preview=1')).waitForFunction(() => scrollY > 0);
+  await page.getByRole('button', { name: 'Visible text' }).click();
+  await page.frameLocator('#frame').getByText('No differences between v1 and v2.').waitFor();
+  await page.locator('#hist').click();
+  await page.getByLabel('From version').selectOption('2');
+  await page.getByLabel('To version').selectOption('1');
+  await page.locator('#history button[value="visual"]').click();
+  await page.frameLocator('#after-pane iframe').getByText('Conversion').waitFor();
+  assert.equal(await page.locator('#after-version').inputValue(), '1');
+  assert.equal(await page.locator('#hist').getAttribute('aria-expanded'), 'false');
+});
+
+test('a missing version never silently substitutes a newer page into a visual pair', async () => {
+  await page.goto(base + '/review/versions.md?of=visual&from=1&to=999');
+  await page.getByRole('alert').filter({ hasText: 'That comparison is unavailable. Showing v2.' }).waitFor();
+  assert.equal(await page.locator('#comparison iframe').count(), 0);
+  await page.locator('#visual').click();
+  await page.frameLocator('#before-pane iframe').getByRole('heading', { name: 'Version one' }).waitFor();
+  await page.frameLocator('#after-pane iframe').getByRole('heading', { name: 'Version two' }).waitFor();
+  assert.equal(await page.locator('#compare-notice').isVisible(), false);
+});
+
+test('private review compares by token, keeps uploaded code out of the shell, and comments on the after version', async () => {
+  const slug = 'private-prototype.html';
+  const pageInfo = publishDashboard(slug, 1, 'private');
+  for (const n of [2, 3]) publishDashboard(slug, n, 'private');
+  const assets = [];
+  page.on('request', (request) => {
+    const path = new URL(request.url()).pathname;
+    if (/\/(ui\.(css|js)|data\.json)$/.test(path)) assets.push({ path, signed: !!request.headers().authorization });
+  });
+  await page.goto(base + '/review/' + slug + '?of=visual&from=1&to=2');
+  await page.locator('#err').filter({ hasText: 'no such artifact' }).waitFor();
+  assert.equal(await page.locator('#comparison iframe').count(), 0);
+  await page.locator('#signin summary').click();
+  await page.locator('#tok').fill(token);
+  await page.locator('#save').click();
+  await page.frameLocator('#before-pane iframe').getByText('Draft 1').waitFor();
+  await page.frameLocator('#after-pane iframe').getByText('Draft 2').waitFor();
+  assert.ok(assets.length >= 6);
+  assert.ok(assets.every((a) => a.path.startsWith('/_bundle/') && !a.signed), 'preloads use only version-scoped files');
+  for (const el of await page.locator('#compare-stage iframe').all()) {
+    assert.equal(await el.getAttribute('sandbox'), 'allow-scripts');
+    const probe = await el.contentFrame().locator('body').evaluate(() => {
+      const result = [window.origin];
+      try { result.push(parent.document.title); } catch (e) { result.push(e.name); }
+      try { result.push(localStorage.getItem('artifact_token')); } catch (e) { result.push(e.name); }
+      parent.postMessage({ htmlServer: 'go', href: 'https://example.invalid/' }, '*');
+      return result;
+    });
+    assert.deepEqual(probe, ['null', 'SecurityError', 'SecurityError']);
+    const html = await el.getAttribute('srcdoc');
+    assert.ok(!html.includes(token) && !html.includes(pageInfo.share_url.slice(3)));
+  }
+  await page.getByRole('button', { name: 'Swap versions' }).click();
+  await page.getByText('Comments on v1', { exact: true }).waitFor();
+  assert.equal(await page.locator('#ver').inputValue(), '1');
+  await page.frameLocator('#before-pane iframe').getByText('Draft 2').waitFor();
+  await page.locator('#compare-files summary').filter({ hasText: '<img' }).click();
+  await page.frameLocator('#compare-files iframe').getByText('<script>window.bad = 1</script>').waitFor();
+  assert.equal(await page.locator('#compare-files iframe').getAttribute('sandbox'), '');
+  assert.equal(await page.locator('#compare-files img').count(), 0);
+  assert.equal(await page.evaluate(() => window.bad), undefined);
+  await page.locator('#body').fill('Align the graph');
+  await page.getByRole('button', { name: 'Post', exact: true }).click();
+  await page.getByText('Align the graph', { exact: true }).waitFor();
+  assert.equal(store.comments(slug, store.userForToken(token).id, 1)[0].body, 'Align the graph');
+  await page.evaluate(() => { Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (link) => { window.copied = link; } } }); });
+  await page.getByRole('button', { name: 'Copy link' }).click();
+  const link = await page.evaluate(() => window.copied);
+  assert.equal(link, base + '/review/' + slug + '?of=visual&from=2&to=1&mode=side&viewport=desktop');
+  await page.locator('#comparison [data-diff-type="source"]').click();
+  await page.frameLocator('#frame').getByText('Changed files (4)').waitFor();
+  await page.locator('#visual').click();
+  await page.frameLocator('#after-pane iframe').getByText('Draft 1').waitFor();
+  await page.locator('#changes').click();
+  await page.frameLocator('#frame').getByText('Draft 1').waitFor();
+  assert.equal(await page.locator('#comparison iframe').count(), 0);
+});
+
+test('large bundle reviews filter by path and status, loading only the selected diff', async () => {
+  const name = 'many-files.html', owner = store.userForToken(token).id;
+  const entry = Buffer.from('<title>Components</title>');
+  const bundle = new Map([['index.html', entry], ['base.css', Buffer.from('body { color: navy }')]]);
+  store.putVersion(owner, name, entry, { bundle });
+  bundle.set('base.css', Buffer.from('body { color: blue }'));
+  for (let i = 0; i < 10; i++) bundle.set(`components/${i}.js`, Buffer.from(`render(${i})`));
+  bundle.set('components/card.css', Buffer.from('.card { margin: 12px }'));
+  store.putVersion(owner, name, entry, { bundle });
+  const reads = [];
+  page.on('request', (r) => {
+    const file = new URL(r.url()).searchParams.get('file');
+    if (file) reads.push(file);
+  });
+  await page.goto(base + '/review/' + name + '?of=visual');
+  const filter = page.getByRole('searchbox', { name: 'Filter changed files' });
+  const paths = page.locator('#compare-files summary:visible code');
+  await filter.fill('ADDED css');
+  assert.deepEqual(await paths.allTextContents(), ['components/card.css']);
+  assert.deepEqual(reads, []);
+  await paths.click();
+  await page.frameLocator('#compare-files iframe').getByText('.card { margin: 12px }').waitFor();
+  await filter.fill('missing');
+  await page.getByText('No matching files').waitFor();
+  await page.locator('#compare-files iframe').waitFor({ state: 'detached' });
+  await filter.clear();
+  assert.equal(await paths.count(), 12);
+  assert.deepEqual(reads, ['components/card.css']);
+});
+
+test('superseded comparison summaries cannot replace the latest pair or reopen the visual panel', async () => {
+  await deferReads(['/api/artifacts/versions.md/diff?']);
+  await page.goto(base + '/review/versions.md');
+  await page.locator('#visual').click();
+  await page.waitForFunction(() => testReads.length === 1);
+  await page.getByRole('button', { name: 'Swap versions' }).click();
+  await page.waitForFunction(() => testReads.length === 2);
+  await page.evaluate(() => testReads[1].respond(JSON.stringify({ bundled: true, files: [{ path: 'correct.css', status: 'modified' }] })));
+  await page.getByText('correct.css').waitFor();
+  await page.evaluate(() => testReads[0].respond(JSON.stringify({ bundled: true, files: [{ path: 'obsolete.js', status: 'added' }] })));
+  assert.deepEqual(await page.locator('#compare-files code').allTextContents(), ['correct.css']);
+  await page.locator('#after-version').selectOption('2');
+  await page.waitForFunction(() => testReads.length === 3);
+  await page.locator('#changes').click();
+  await page.evaluate(() => testReads[2].fail());
+  await page.frameLocator('#frame').getByRole('heading', { name: 'Version two', exact: true }).waitFor();
+  assert.equal(await page.locator('#comparison').isVisible(), false);
+  assert.equal(await page.locator('#comparison iframe').count(), 0);
+});
+
+test('the page menu compares a pinned dashboard with the current version and keeps the typed content diff', async () => {
+  const { renderTyped } = await import('../src/types.js');
+  const name = 'snapshots/signups.html', owner = store.userForToken(token).id;
+  const publish = (value) => store.putVersion(owner, name, renderTyped('dashboard', {
+    title: 'Launch', tiles: [{ label: 'Signups', value }],
+  }), { made: { model: 'Model ' + value, tool: 'Designer' } });
+  for (const n of [115, 123, 147]) publish(n);
+  await page.goto(base + '/pages/' + name + '?bar=1&v=1');
+  await page.locator('#page-menu-btn').click();
+  const link = page.getByRole('menuitem', { name: 'Compare visually' });
+  assert.equal(await link.getAttribute('href'), '/review/' + name + '?of=visual&from=1&to=3');
+  publish(199);
+  await link.click();
+  await page.frameLocator('#before-pane iframe').locator('.tile').getByText('115').waitFor();
+  await page.frameLocator('#after-pane iframe').locator('.tile').getByText('147').waitFor();
+  assert.match(await page.locator('#after-label').textContent(), /Model 147 · Designer/);
+  await page.locator('#comparison [data-diff-type="text"]').click();
+  const changes = await page.frameLocator('#frame').locator('table').innerText();
+  assert.match(changes, /"value": 115/);
+  assert.match(changes, /"value": 147/);
+  assert.doesNotMatch(changes, /199|<script>/);
+});
+
+test('a private visual review isolates page data, scopes drafts to After and clears both panes when accounts change', async () => {
+  const slug = 'live/forecast.html', owner = store.userForToken(token).id;
+  for (const n of [1, 2]) store.putVersion(owner, slug, Buffer.from(`<!doctype html><title>Forecast</title>
+    <meta name="html-server-data"><meta name="html-server-room"><p>Model ${n}</p>`), { visibility: 'private' });
+  await page.goto(base + '/docs');
+  await page.evaluate((t) => localStorage.setItem('artifact_token', t), token);
+  await page.goto(base + '/review/' + slug + '?of=visual&from=1&to=2');
+  for (const [pane, n] of [['before', 1], ['after', 2]]) {
+    const rendered = page.frameLocator('#' + pane + '-pane iframe').getByText('Model ' + n);
+    assert.deepEqual(await rendered.evaluate(async () => {
+      const { data, room, viewer } = window.htmlServer;
+      return [data.available, room.available, await viewer(), await data.set('review', 'changed').then(() => true, () => false)];
+    }), [false, false, null, false]);
+  }
+  await page.locator('#body').fill('Check the v2 scale');
+  await page.locator('#swap-versions').click();
+  assert.equal(await page.locator('#body').inputValue(), '');
+  await page.locator('#swap-versions').click();
+  assert.equal(await page.locator('#body').inputValue(), 'Check the v2 scale');
+  await page.locator('#share-links').click();
+  await page.locator('dialog.link-dialog').waitFor();
+  const other = await context.newPage();
+  await other.goto(base + '/docs');
+  await other.evaluate(() => localStorage.removeItem('artifact_token'));
+  await page.locator('#compare-notice').filter({ hasText: 'check your access' }).waitFor();
+  assert.equal(await page.locator('#comparison iframe, dialog.link-dialog').count(), 0);
+  assert.equal(await page.locator('#open').getAttribute('href'), null);
+  assert.equal(await page.locator('#body').inputValue(), '');
+  assert.ok(!(await page.locator('main').textContent()).includes('Forecast'));
+  await other.evaluate((t) => localStorage.setItem('artifact_token', t), token);
+  await page.frameLocator('#before-pane iframe').getByText('Model 1').waitFor();
+  assert.equal(await page.locator('#body').inputValue(), 'Check the v2 scale');
+});
+
+test('restoring After appends a complete bundle and leaves the original comparison link unchanged', async () => {
+  const slug = 'private/restore-dashboard.html', owner = store.userForToken(token).id;
+  for (const n of [1, 2, 3]) publishDashboard(slug, n, 'private');
+  await page.goto(base + '/docs');
+  await page.evaluate((t) => localStorage.setItem('artifact_token', t), token);
+  await page.goto(base + '/review/' + slug + '?of=visual&from=2&to=1&mode=slider&viewport=tablet&split=42');
+  const before = page.frameLocator('#before-pane iframe'), after = page.frameLocator('#after-pane iframe');
+  await after.getByText('Draft 1').waitFor();
+  const pinned = page.url();
+  await page.locator('#compare-zoom').selectOption('1');
+  assert.deepEqual(await page.locator('#before-pane').evaluate((e) => [e.offsetWidth, e.offsetHeight]), [768, 1024]);
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.getByRole('button', { name: 'Make v1 current' }).click();
+  await page.frameLocator('#frame').getByText('Draft 1').waitFor();
+  assert.equal(await page.locator('#ver').inputValue(), '4');
+  assert.equal(await page.locator('#comparison iframe').count(), 0);
+  assert.deepEqual(store.diff(slug, owner, 1, 4, 'files').files, []);
+  await page.goto(pinned);
+  await before.getByText('Draft 2').waitFor();
+  await after.getByText('Draft 1').waitFor();
+  assert.equal(await page.locator('#reveal').inputValue(), '42');
+  assert.equal(await page.locator('#after-version option').count(), 4);
+});
+
+test('visual comparison keeps unpublished proposals out of live previews and approval controls out of version diffs', async () => {
+  const name = 'work/maintained.html', owner = store.userForToken(token).id;
+  publishDashboard(name, 1, 'private');
+  publishDashboard(name, 2, 'private');
+  const plan = store.maintenance.configure(owner, name, {
+    purpose: 'Review metrics', data_sources: ['Weekly export'], instructions: 'Check totals',
+    freshness_days: 7, validation_criteria: ['Match the export'],
+  });
+  const pending = store.maintenance.propose(owner, name, {
+    ...plan, source: '<h1>Unpublished</h1><script>document.body.textContent="Ran"</script>',
+    summary: 'New report', checks: [{ passed: true, evidence: 'Checked totals' }],
+  });
+  await page.goto(base + '/docs');
+  await page.evaluate((t) => localStorage.setItem('artifact_token', t), token);
+  await page.goto(base + pending.review_url);
+  const frame = page.frameLocator('#frame');
+  await frame.getByText('Unpublished').waitFor();
+  await page.getByRole('button', { name: 'Compare published versions' }).click();
+  await page.frameLocator('#before-pane iframe').getByText('Draft 1').waitFor();
+  await page.frameLocator('#after-pane iframe').getByText('Draft 2').waitFor();
+  assert.equal(await page.locator('[data-decision], #frame').count(), 0);
+  assert.equal(await page.locator('#after-version option').count(), 2);
+  assert.doesNotMatch(page.url(), /proposal/);
+  await page.locator('[data-diff-type=source]').click();
+  await frame.getByText('Changed files (4)').waitFor();
+  assert.equal(await page.locator('[data-decision], #comparison iframe').count(), 0);
+  assert.doesNotMatch(await frame.locator('body').innerText(), /Unpublished|Proposed update/);
+  await page.getByRole('button', { name: 'Show page' }).click();
+  await frame.getByText('Draft 2').waitFor();
+  assert.equal(new URL(page.url()).searchParams.get('proposal'), pending.proposal_id);
+  await page.locator('#update-banner [data-mode=preview]').click();
+  await frame.getByText('Unpublished').waitFor();
+  assert.equal(await page.locator('#frame').getAttribute('sandbox'), '');
+  assert.equal(await page.locator('[data-decision=approve]').count(), 1);
+  assert.equal(store.find(name).latest_version, 2);
 });
 
 test('living artifact owners set a plan, inspect isolated proposals and publish only the revision they reviewed', async (t) => {

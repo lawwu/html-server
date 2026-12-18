@@ -32,7 +32,8 @@ apply to every operation.
 `--json` emits a single JSON value on stdout for `get`, `types`, `content`, `data`, `trash`, `share`, `assets`,
 `comments`, `ls`, `find`, `search`, `history`, `tags`, `diff`, `views`, and `whoami`.
 Errors go to stderr with a nonzero exit. `get --json` returns `{name, version, source}`;
-`diff --json` returns `{name, diff}`. With `get --output FILE --json`, the source is
+`diff --json` returns `{name, diff}`. With `--files --json` it returns
+`{name, from, to, bundled, files, visual_url}`. With `get --output FILE --json`, the source is
 also written to the file. `views` already uses JSON by default.
 
 MCP exposes `list_trash`, `restore_page`, `trash_page`, `get_share_link`,

@@ -397,6 +397,7 @@ test('MCP makes a page from a type, reads its content and changes it', async () 
   read.content.tiles[0].value = 133;
   const next = data(await call('update_page_content', { name: 'mcp-dash.html', content: read.content, base_version: read.version, note: 'week 48' }));
   assert.deepEqual([next.published, next.visibility], ['v2 of mcp-dash.html', 'private']);
+  assert.equal(next.visual_url, url + '/review/mcp-dash.html?of=visual&from=1&to=2');
   assert.equal((await call('update_page_content', { name: 'mcp-dash.html', content, base_version: 1 })).isError, true);
   const wrong = await call('create_from_type', { type: 'dashboard', name: 'mcp-bad.html', content: { tiles: [] } });
   assert.match(wrong.content[0].text, /content\.title is required/);
@@ -543,6 +544,20 @@ test('publish_page accepts a complete folder from an agent and keeps new pages p
   ] }));
   assert.equal(result.visibility, 'private');
   assert.match(await (await fetch(result.share_url)).text(), /<base href="\/_bundle\//);
+  assert.equal(result.visual_url, undefined);
+  const name = 'agent-folder.html';
+  const next = data(await call('publish_page', { name, base_version: 1, files: [
+    { path: 'index.html', base64: Buffer.from('<title>Agent site</title>').toString('base64') },
+    { path: 'chart.json', base64: Buffer.from('[1,3]').toString('base64') },
+  ] }));
+  const summary = data(await call('diff_versions', { name, files_only: true }));
+  assert.equal(summary.visual_url, url + '/review/' + name + '?of=visual&from=1&to=2');
+  assert.equal(next.visual_url, summary.visual_url);
+  assert.deepEqual(summary.files, [{ path: 'chart.json', status: 'modified', before: 5, after: 5, kind: 'text' }]);
+  assert.ok(!JSON.stringify(summary).includes(result.share_url));
+  const changed = await call('diff_versions', { name, file: 'chart.json' });
+  assert.match(changed.content[0].text, /-2\]\n\+3\]/);
+  assert.equal((await call('diff_versions', { name, file: 'missing.css' })).isError, true);
 });
 
 test('an agent updates one chart in a multi-file dashboard over MCP', async (t) => {
@@ -601,6 +616,7 @@ test('an agent updates one chart in a multi-file dashboard over MCP', async (t) 
   assert.deepEqual([preview.dry_run, preview.latest_version], [true, 2]);
   const result = data(await call('apply_bundle_changes', args));
   assert.deepEqual([result.version, result.visibility, result.changed], [3, 'private', preview.changed]);
+  assert.equal(result.visual_url, `${url}/review/${name}?of=visual&from=2&to=3`);
   assert.deepEqual(result.changed.map((f) => f.path), [path]);
   const after = data(await call('list_bundle_files', { name, version: result.version }));
   assert.deepEqual(after.files.filter((f) => f.path !== path), before.files.filter((f) => f.path !== path));

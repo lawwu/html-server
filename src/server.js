@@ -22,7 +22,8 @@ import { encodePath, pageUrl, parentPath, validatePath } from './paths.js';
 import { Store } from './store.js';
 import { TOOLS as MCP_TOOLS } from './mcp.js';
 import { PageDelivery } from './page-delivery.js';
-import { ApiError, unifiedDiff } from './text.js';
+import { unifiedComparison } from './comparison.js';
+import { ApiError } from './text.js';
 import { RateLimiter, clientAddress } from './rate-limit.js';
 import { attachRooms, roomHub } from './rooms.js';
 import { SearchLog } from './search-log.js';
@@ -142,11 +143,11 @@ export const ROUTES = [
     'A page by its `share_url`, or by a limited link (`/api/artifacts/<name>/links`); works for private pages. `?v=n` for an old version'],
   ['POST', '/v/(?<share>[\\w-]+)', 'openShare', 'anyone with the link', null],
   ['GET', `/review/${SLUG}`, 'review', 'anyone*',
-    'Review page in a browser: the page with its comments underneath, a version picker, changes and restore. `?edit=1`: edit a Markdown note beside its preview and save it as a new version'],
+    'Review a page with its comments, version picker, changes and restore. `?of=visual&from=1&to=3` compares two rendered versions. Choose `mode=side|toggle|slider` and `viewport=desktop|tablet|mobile`. `?edit=1`: edit a Markdown note beside its preview and save it as a new version'],
   ['GET', `/history/${SLUG}`, 'history', 'anyone*',
     'Every version of a page with its date, author and note; view any version, or compare any two'],
   ['GET', `/review/${SLUG}/changes`, 'reviewChanges', 'anyone*',
-    'Side-by-side changes page. `?from=1&to=3` (default previous vs latest), `?of=source` for HTML, `?proposal=ID` to compare a pending update with its base (owner only)'],
+    'Side-by-side changes for `?from=1&to=3` (default previous vs latest). Use `?of=source` for source, `?file=app.js` for a bundled file or `?of=visual` to open visual review. Owners can use `?proposal=ID` for a pending update'],
   ['GET', '/api/maintenance', 'stalePages', 'owner or agent key',
     'Overdue or unverified pages you own. Includes pending reviews. Use `?limit=50&offset=0` (up to 200) and follow `next_offset`'],
   ['GET', `/api/maintenance/pages/${SLUG}`, 'getMaintenance', 'owner or agent key',
@@ -219,7 +220,7 @@ export const ROUTES = [
   ['POST', `/api/artifacts/${SLUG}/duplicate`, 'duplicate', 'token',
     'Copy a page you can read into a new private page of your own: body `{"to": "my-copy.html"}`. The copy starts at v1 from the latest version, with its bundled files, and keeps the file extension'],
   ['GET', `/api/artifacts/${SLUG}/diff`, 'diff', 'anyone*',
-    'What changed, as a unified diff. `?from=1&to=3` (default: previous vs latest), `?of=source` for HTML instead of visible text'],
+    'Unified diff with bundled file changes. `?from=1&to=3` defaults to previous vs latest. Use `?of=source` for source, `?of=files` for a JSON summary of changed files or `?file=css/site.css` for one changed file'],
   ['POST', `/api/artifacts/${SLUG}/versions/(?<n>\\d+)/restore`, 'restoreVersion', 'owner',
     'Make version n current again. Adds a new version copied from n, so nothing is lost'],
   ['POST', `/api/artifacts/${SLUG}/visibility`, 'visibility', 'owner',
@@ -439,7 +440,10 @@ class Ctx {
       for (const k of ['bar', 'frame', 'embed', 'raw', 'preview']) md.searchParams.delete(k);
       headers.Link = `<${asciiLocation(md.pathname + md.search)}>; rel="alternate"; type="text/markdown"`;
     }
-    if (result.preview) {
+    if (kind === 'changes' || (result.preview && this.query.get('compare') === '1')) {
+      headers['Cache-Control'] = 'private, no-store';
+      headers['Referrer-Policy'] = 'no-referrer';
+    } else if (result.preview) {
       // A page of cards asks for every preview again on each visit. The browser may keep
       // one, but asks each time whether it still stands (no-cache), so who may read the
       // page is checked as ever; when the preview is the same, nothing is sent again.
@@ -1121,8 +1125,11 @@ const handlers = {
     });
   },
   diff(c, { slug }) {
-    const [from, to, a, b] = c.store.diff(slug, c.viewerId(), c.int('from'), c.int('to'), c.query.get('of') || 'text');
-    c.text(unifiedDiff(a, b, `v${from}`, `v${to}`));
+    const of = c.query.get('of') || 'text';
+    const result = c.store.diff(slug, c.viewerId(), c.int('from'), c.int('to'), of, { file: c.query.get('file') });
+    const headers = { 'Cache-Control': 'private, no-store' };
+    if (of === 'files') return c.json(200, result, headers);
+    c.send(200, 'text/plain; charset=utf-8', unifiedComparison(result), headers);
   },
   comments(c, { slug }) { c.json(200, c.store.comments(slug, c.viewerId(), c.int('version'))); },
 
