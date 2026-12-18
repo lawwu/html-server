@@ -29,7 +29,8 @@ jobs:
         with:
           node-version: 'lts/*'
           cache: 'true'
-      - run: npm test
+      # The full Node suite runs in test.yml. Gate publishing on the site checks here.
+      - run: node --test test/site.test.js
       - run: npm run site
       - uses: actions/upload-pages-artifact@v5.0.0
         with:

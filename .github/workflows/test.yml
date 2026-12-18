@@ -26,8 +26,9 @@ jobs:
           cache: 'true'
       - run: npm test
 
-  # Every test again with PostgreSQL as the database (test/fixture.js: a schema per test),
-  # the Cloudflare tests, the docs site build and the tests' own time-zone runs included.
+  # Repeat every suite that uses the PostgreSQL fixture, including the time-zone runs.
+  # Exclude only known database-independent files and the Durable Object cases that
+  # already run on Node 24. New test files run on both jobs by default.
   # REQUIRE_POSTGRES makes a missing URL or driver a failure, and the last step checks that
   # only the SQLite-only tests were skipped: a green run here has to have run against PostgreSQL.
   postgres:
@@ -59,8 +60,13 @@ jobs:
           cache: 'true'
       - name: The PostgreSQL driver loads
         run: npm ls pg-native libpq && node -e "require('pg-native'); console.log('pg-native loaded')"
-      - name: npm test, on PostgreSQL
-        run: node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=tap --test-reporter-destination=tap.txt "test/*.test.js"
+      - name: Test on PostgreSQL
+        run: >-
+          node --test
+          --test-reporter=spec --test-reporter-destination=stdout
+          --test-reporter=tap --test-reporter-destination=tap.txt
+          --test-skip-pattern='^durable • '
+          'test/!(async-state|audit-store|cloudflare|deploy|http-boundary|markdown|profile|publish|signin|site|sync|trace|units).test.js'
       - name: Only the SQLite-only tests were skipped
         run: |
           grep -E '^# (tests|pass|fail|skipped) ' tap.txt
@@ -73,7 +79,7 @@ jobs:
 
   # The site in a real browser (Chromium, through Playwright): page isolation, framed
   # navigation and spoofed messages, keyboard and focus, and accessibility at 375px in
-  # light and dark (test/browser.check.js).
+  # light and dark. Each browser test file gets an independent server and browser.
   browser:
     name: Browser
     runs-on: ubuntu-latest
