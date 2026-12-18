@@ -7,7 +7,7 @@ assert.ok(file1 && file2, 'usage: node bench/compare.js before.json after.json [
 const [before, after] = [file1, file2].map(f => JSON.parse(readFileSync(f, 'utf8')));
 for (const key of ['backend', 'encoding', 'browser']) assert.equal(before[key], after[key], 'different ' + key);
 for (const key of ['settle', 'reducedMotion', 'interactions', 'privateReaders']) assert.equal(!!before[key], !!after[key], 'different ' + key);
-for (const key of ['cpu', 'platform', 'arch', 'node', 'sqlite', 'iterations']) {
+for (const key of ['cpu', 'platform', 'arch', 'node', 'sqlite', 'iterations', 'chromium', 'repeats']) {
   if (before[key] !== after[key]) console.error('Warning, different', key, before[key], after[key]);
 }
 const round = x => Math.round(x * 100) / 100;
@@ -27,8 +27,22 @@ function median(xs) {
   return round(xs.length % 2 ? xs[mid] : (xs[mid - 1] + xs[mid]) / 2);
 }
 
-const sizes = after.sizes.filter(x => (!filter || x.size === Number(filter)) && before.sizes.some(y => y.size === x.size));
-assert.ok(sizes.length, 'no matching dataset size');
+const matchesSize = size => !filter || size === Number(filter);
+const sizes = (after.sizes ?? []).filter(x => matchesSize(x.size) && before.sizes?.some(y => y.size === x.size));
+if (after.gaps != null) {
+  assert.equal(before.gaps, after.gaps, 'different missing-value distributions');
+  assert.equal(!!before.chromium, !!after.chromium, 'different CSV runtimes');
+  console.log(`## Local CSV · ${after.chromium ? 'Chromium' : 'Node'} · gaps ${after.gaps}\n`);
+  table(['Rows', 'Measures', 'Open ms', 'Open speedup', 'Filter ms', 'Filter speedup'],
+    after.results.filter(y => matchesSize(y.rows)).flatMap(y => {
+      const x = before.results.find(r => r.rows === y.rows && r.columns === y.columns);
+      if (!x) return [];
+      assert.equal(x.bytes, y.bytes, 'different CSV sizes');
+      assert.equal(x.selected, y.selected, 'different selected row counts');
+      return [[y.rows, y.columns, change(x.openMs, y.openMs), ratio(x.openMs, y.openMs),
+        change(x.filterMs, y.filterMs), ratio(x.filterMs, y.filterMs)]];
+    }));
+} else assert.ok(sizes.length, 'no matching dataset size');
 if (after.backend === 'workerd') {
   // This fixture grows in place. Earlier edits stay in the next size.
   assert.equal(before.iterations, after.iterations, 'different number of Worker edits');
@@ -47,6 +61,19 @@ for (const b of sizes) {
       const x = a.cases[name], y = b.cases[name];
       return [name, change(x.p50, y.p50), round(x.p50 - y.p50), ratio(x.p50, y.p50),
         change(x.p95, y.p95), change(x.requests, y.requests)];
+    }));
+    continue;
+  }
+  if (a.result || b.result) {
+    assert.ok(a.result && b.result, 'different workloads');
+    console.log(`## Browser actions · ${b.size} artifacts · simulated delay per request\n`);
+    table(['Action', 'Delay ms', 'Median ready ms', 'Speedup', 'HTTP calls', 'SQL calls', 'Body bytes'], b.result.flatMap(y => {
+      const x = a.result.find(r => r.action === y.action && r.delay === y.delay);
+      if (!x) return [];
+      const name = y.probe.period ? `Popular ${y.action} weeks` : y.action;
+      return [[name, y.delay, change(x.readyMs, y.readyMs), ratio(x.readyMs, y.readyMs),
+        change(x.probe.fetches, y.probe.fetches), change(x.probe.sql, y.probe.sql),
+        change(x.probe.encodedBytes, y.probe.encodedBytes)]];
     }));
     continue;
   }

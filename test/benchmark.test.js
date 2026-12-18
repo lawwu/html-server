@@ -2,6 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createServer } from 'node:http';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { separateLoad } from '../bench/http.js';
 import { metricsCsv } from '../bench/analysis.js';
 import { readDataset } from '../public/dataset.js';
@@ -56,4 +59,28 @@ test('the benchmark CLI emits one JSON report with checked interactions and a co
     assert.equal(result.trace.order.length, result.sql);
     assert.equal(result.sampleMs.length, 1);
   }
+});
+
+test('the comparison CLI pairs CSV shapes and browser actions at the same delay', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'benchmark-test-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const compare = (a, b) => {
+    const files = [a, b].map((run, i) => {
+      const dest = join(dir, i + '.json');
+      writeFileSync(dest, JSON.stringify(run));
+      return dest;
+    });
+    return execFileSync(process.execPath, ['bench/compare.js', ...files, '1000'],
+      { cwd: new URL('../', import.meta.url), encoding: 'utf8', stdio: 'pipe' });
+  };
+  const csv = (openMs, selected = 750) => ({ gaps: 'none', results: [
+    { rows: 1000, columns: 8, selected, bytes: 123, openMs, filterMs: 1 },
+  ] });
+  assert.match(compare(csv(14), csv(7)), /1000 \| 8 \| 14 → 7 \| 2×/);
+  assert.throws(() => compare(csv(14), csv(7, 1)), /different selected row counts/);
+  const button = (delay, readyMs) => ({ action: 'pin', delay, readyMs, probe: { fetches: 2, sql: 9, encodedBytes: 720 } });
+  const actions = result => ({ backend: 'sqlite', sizes: [{ size: 1000, result }] });
+  const out = compare(actions([button(0, 5), button(40, 800)]), actions([button(40, 100)]));
+  assert.match(out, /pin \| 40 \| 800 → 100 \| 8×/);
+  assert.doesNotMatch(out, /pin \| 0/);
 });

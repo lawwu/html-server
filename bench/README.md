@@ -131,6 +131,7 @@ Gallery measurements also count total and preview requests through network idle.
 
 ```sh
 node bench/interactions.js --iterations=5 > interactions.json
+node bench/compare.js interactions-before.json interactions.json 10000
 node bench/interactions.js --sizes=100 --delays=0,10,40 --iterations=3 > delays.json
 ```
 
@@ -144,6 +145,7 @@ The default `--delays=0,40` runs once on loopback and once with a simulated 40 m
 
 ```sh
 node --expose-gc bench/analysis.js --iterations=5 > engine.json
+node bench/compare.js engine-before.json engine.json 10000
 node --expose-gc bench/analysis.js --browser --iterations=5 > explorer.json
 node --expose-gc bench/analysis.js --browser --rows=10000 --columns=128 --gaps=some > partial.json
 ```
