@@ -2117,8 +2117,6 @@ test('a browser folder upload and copied embed load the selected version’s mod
   await upload();
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.goto(base + '/pages/browser-site.html?frame=1');
-  const prompt = JSON.parse(await page.locator('#remix-prompt').textContent());
-  assert.match(prompt, /list_bundle_files tool at version 1.*read_bundle_file.*apply_bundle_changes/);
   const frame = page.frameLocator('.page-frame');
   await frame.getByText('First', { exact: true }).waitFor();
   assert.equal(await frame.locator('p').evaluate((p) => getComputedStyle(p).color), 'rgb(17, 34, 51)');

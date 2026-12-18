@@ -58,20 +58,6 @@ test('the store runs on a Durable Object-shaped database', () => {
   assert.equal(store.one('SELECT COUNT(*) AS n FROM versions WHERE artifact_id NOT IN (SELECT id FROM artifacts)').n, 0);
 });
 
-test('the Worker adapter reads bounded file slices and commits bundle edits in one transactionSync', () => {
-  const store = openWorkerStore(fakeStorage(), { ADMIN_NAME: 'owner', ADMIN_TOKEN: 'ak_test' });
-  const { id } = store.userForToken('ak_test'), name = 'board.html';
-  const bundle = new Map([['index.html', Buffer.from('entry')], ['app.js', Buffer.from('first')], ['data.bin', Buffer.from([255, 2])]]);
-  store.putVersion(id, name, bundle.get('index.html'), { bundle });
-  const changes = [{ op: 'edit', path: 'app.js', old_text: 'first', new_text: 'second' }];
-  const options = { base: 1, bundlePatch: { changes } };
-  assert.throws(() => store.putVersion(id, name, null, { ...options, made: { bad: true } }), /unknown field/);
-  assert.equal(store.putVersion(id, name, null, options).version, 2);
-  assert.equal(store.readBundleFile(name, id, { path: 'app.js', limit: 4 }).text, 'seco');
-  assert.equal(store.readBundleFile(name, id, { path: 'data.bin' }).base64, '/wI=');
-  assert.equal(store.listBundleFiles(name, id).file_count, 3);
-});
-
 test('a pending proposal survives reopening Worker storage and publishes through the normal version path', () => {
   const storage = fakeStorage();
   const env = { ADMIN_NAME: 'ann', ADMIN_TOKEN: 'ak_given' };
@@ -174,14 +160,18 @@ test('rooms on a Durable Object: a live note survives the object hibernating', a
   assert.equal(back.getText('source').toString(), 'hello world');
 });
 
-test('bundled comparisons on Durable Objects return source lines from versioned blobs', () => {
+test('Durable Objects roll back a rejected edit and compare the committed file against the original blob', () => {
   const store = openWorkerStore(fakeStorage(), {});
   const owner = store.userForToken(store.createUser('ann')).id;
   const entry = Buffer.from('<link rel="stylesheet" href="site.css">');
-  for (const color of ['red', 'blue']) {
-    const bundle = new Map([['index.html', entry], ['site.css', Buffer.from(`main{color:${color}}`)]]);
-    store.putVersion(owner, 'demo.html', entry, { visibility: 'private', bundle });
-  }
+  const bundle = new Map([['index.html', entry], ['site.css', Buffer.from('main{color:red}')], ['data.bin', Buffer.from([255, 2])]]);
+  store.putVersion(owner, 'demo.html', entry, { visibility: 'private', bundle });
+  const edit = (made) => store.putVersion(owner, 'demo.html', null, { base: 1, made,
+    bundlePatch: { changes: [{ op: 'edit', path: 'site.css', old_text: 'red', new_text: 'blue' }] } });
+  assert.throws(() => edit({ bad: true }), /unknown field/);
+  assert.equal(edit().version, 2);
+  assert.equal(store.readBundleFile('demo.html', owner, { path: 'site.css', offset: 11, limit: 4 }).text, 'blue');
+  assert.equal(store.readBundleFile('demo.html', owner, { path: 'data.bin' }).base64, '/wI=');
   assert.throws(() => store.diff('demo.html', null, 1, 2, 'files'), { status: 404 });
   const { files } = store.diff('demo.html', owner, 1, 2);
   assert.deepEqual(files, [{ path: 'site.css', status: 'modified', before: 15, after: 16,
