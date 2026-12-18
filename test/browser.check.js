@@ -1040,10 +1040,13 @@ const deferReads = (prefixes) => page.addInitScript((prefixes) => {
 }, prefixes);
 
 test('typing invalidates the pending preview before the next debounced request', async () => {
-  await deferReads(['/api/artifacts/versions.md/preview']);
+  // This draft may autosave after the tab closes. Keep versions.md at two versions for comparison tests.
+  const slug = 'typing-preview.md';
+  store.putVersion(store.userForToken(token).id, slug, Buffer.from('# Original'));
+  await deferReads([`/api/artifacts/${slug}/preview`]);
   await page.goto(base + '/docs');
   await page.evaluate((t) => localStorage.setItem('artifact_token', t), token);
-  await page.goto(base + '/review/versions.md?edit=1');
+  await page.goto(base + '/review/' + slug + '?edit=1');
   await page.waitForFunction(() => testReads.length === 1);
   await page.locator('#source').fill('# Changed');
   await page.evaluate(() => testReads[0].respond('<p>Obsolete</p>'));
@@ -3195,7 +3198,7 @@ function publishDashboard(slug, n, visibility = 'public') {
       window.revision = ${n};`)],
     ['<img src=x onerror=bad()>.txt', Buffer.from(`<script>window.bad = ${n}</script>`)],
   ]);
-  return store.putVersion(store.userForToken(token).id, slug, entry, { visibility, bundle: files, note: `Iteration ${n}` });
+  store.putVersion(store.userForToken(token).id, slug, entry, { visibility, bundle: files, note: `Iteration ${n}` });
 }
 
 test('visual History comparison keeps the same live frames at three real viewport sizes, with a draggable keyboard slider', async () => {
@@ -3657,7 +3660,8 @@ test('switching from owner to named editor clears the pending proposal and revie
 test('named comparison readers see only published files and lose both panes when access is revoked', async () => {
   const owner = store.userForToken(token).id, slug = 'metrics/compare-private.html';
   const name = 'private-comparison-reader', guest = store.createUser(name);
-  const first = publishDashboard(slug, 1, 'private');
+  publishDashboard(slug, 1, 'private');
+  const first = store.describe(slug, owner, { summary: true });
   publishDashboard(slug, 2, 'private');
   store.setCollaborator(owner, slug, name, 'viewer');
   await page.addInitScript((value) => { if (top === window) localStorage.setItem('artifact_token', value); }, guest);
