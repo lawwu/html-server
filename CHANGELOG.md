@@ -8,6 +8,25 @@ couldn't be migrated would be a major version.
 
 ## Unreleased
 
+## 0.38.0 (2026-12-18)
+
+- **Faster navigation and edits in large libraries.** On a local 10,000-page
+  library, the median time to save and reopen a note with 44 links fell from
+  168 to 19 ms on SQLite and from 391 to 23 ms on PostgreSQL. The gallery
+  waits to load distant public previews until you scroll near them. Large
+  graphs compute their layout in a background worker.
+- **Feature a selection in one request.** Admins can feature or unfeature up to
+  100 pages with [`POST /api/pins`](guide/api.md). The server checks each page
+  and returns its status or error in selection order.
+- Changing the **Popular** period in Stats now refreshes just that chart.
+  Tagging many pages, opening long discussions and profiling wide CSV files
+  also take less work.
+- **Upgrading.** The server creates new indexes on startup. Allow extra time
+  for the first start on a large database. Concurrent compression can raise
+  peak memory under heavy load. See the [performance report](https://github.com/lawwu/html-server/blob/main/docs/performance.md)
+  for measurements and [benchmarks](https://github.com/lawwu/html-server/blob/main/bench/README.md)
+  for 100, 1,000 and 10,000 pages.
+
 ## 0.37.1 (2026-12-18)
 
 - **Search is faster.** Typing in the search box and the first search after a
