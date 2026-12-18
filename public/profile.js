@@ -26,32 +26,48 @@ function asDate(value) {
   return Date.parse(text.replace(' ', 'T') + (/(Z|[+-]\d\d:?\d\d)$/i.test(text) ? '' : 'Z'));
 }
 
-function infer(values) {
+// Keep the parsed values where inference succeeds. If a late cell makes
+// this a text column, use the original spellings from rows.
+function infer(rows, index, values) {
   let count = 0, number = true, integer = true, date = true, bool = true;
-  for (const value of values) {
-    if (value == null) continue;
+  for (let i = 0; i < rows.length; i++) {
+    const value = rows[i][index];
+    if (value == null) { values[i] = value; continue; }
     count++;
     if (number) {
       const n = asNumber(value);
       number = Number.isFinite(n);
       integer &&= Number.isSafeInteger(n);
+      if (number) values[i] = n;
     }
     bool &&= /^(true|false)$/i.test(String(value).trim());
-    date &&= Number.isFinite(asDate(value));
+    if (date) {
+      const d = asDate(value);
+      date = Number.isFinite(d);
+      if (date) values[i] = d;
+    }
   }
   if (!count) return 'empty';
   if (number) return integer ? 'integer' : 'number';
   if (date) return 'date';
   if (bool) return 'boolean';
   const distinct = new Set();
-  for (const value of values) if (value != null && distinct.add(String(value)).size > categoryLimit) return 'text';
+  for (const row of rows) if (row[index] != null && distinct.add(String(row[index])).size > categoryLimit) return 'text';
   return distinct.size < count ? 'category' : 'text';
 }
 
-function field(name, index, values, type = infer(values)) {
+function field(name, index, rows, type) {
+  const values = new Array(rows.length);
+  if (type === undefined) {
+    type = infer(rows, index, values);
+    if (ordered(type) || type === 'empty') return { name, index, type, values };
+  }
   const parse = numeric(type) ? asNumber : type === 'date' ? asDate
     : type === 'boolean' ? (v) => String(v).trim().toLowerCase() : String;
-  for (let i = 0; i < values.length; i++) if (values[i] != null) values[i] = parse(values[i]);
+  for (let i = 0; i < rows.length; i++) {
+    const value = rows[i][index];
+    values[i] = value == null ? value : parse(value);
+  }
   return { name, index, type, values };
 }
 
@@ -134,23 +150,27 @@ function mostFrequent(levels, limit) {
   return top;
 }
 
-function describe({ name, index, type, values }, ids, flagged) {
+function describe({ name, index, type, values }, ids, flagged, scratch) {
   const frequencies = ordered(type) ? null : new Map();
-  const sorted = [];
-  let missing = 0;
+  let missing = 0, length = 0, signedZero = false;
   for (const id of ids) {
     const v = values[id];
     if (v == null) missing++;
-    else if (!frequencies) sorted.push(v);
-    else {
+    else if (!frequencies) {
+      scratch[length++] = v;
+      if (Object.is(v, -0)) signedZero = true;
+    } else {
       frequencies.set(v, (frequencies.get(v) || 0) + 1);
-      if (type === 'text') sorted.push(characters(v));
+      if (type === 'text') scratch[length++] = characters(v);
     }
   }
   const top = frequencies ? mostFrequent(frequencies, type === 'category' ? categoryLimit : 12) : [];
   const column = { name, index, type, missing, valid: ids.length - missing, distinct: frequencies?.size || 0, top, outliers: 0 };
-  if (sorted.length) {
-    sorted.sort((a, b) => a - b);
+  if (length) {
+    // Typed numeric sort normally avoids a JS call on every comparison.
+    // Its default order puts -0 first, so keep the stable tie rule there.
+    const sorted = scratch.subarray(0, length);
+    sorted.sort(signedZero ? (a, b) => a - b : undefined);
     if (type === 'text') {
       const { min, median, max, mean } = statistics(sorted);
       column.lengths = { min, median, max, mean };
@@ -170,6 +190,10 @@ function describe({ name, index, type, values }, ids, flagged) {
   return column;
 }
 
+function pearson(n, xx, yy, xy) {
+  return n > 1 && xx > 0 && yy > 0 ? Math.max(-1, Math.min(1, xy / Math.sqrt(xx * yy))) : null;
+}
+
 // Pairwise deletion. Center online so large offsets don't erase the variance.
 function correlate(a, b, ids, columns) {
   const scaleX = unit(columns[a.index].stats), scaleY = unit(columns[b.index].stats);
@@ -185,14 +209,55 @@ function correlate(a, b, ids, columns) {
     yy += dy * (y - meanY);
     xy += dx * (y - meanY);
   }
-  const r = n > 1 && xx > 0 && yy > 0 ? Math.max(-1, Math.min(1, xy / Math.sqrt(xx * yy))) : null;
+  const r = pearson(n, xx, yy, xy);
   return { x: a.index, y: b.index, n, r };
+}
+
+// Columns complete on this selection all use exactly the same rows. Update
+// their means and sums of squares once per row, sharing the deviations
+// across the upper triangle. Preserve the operation order in correlate().
+function completePairs(fields, ids, columns) {
+  const width = fields.length;
+  const values = fields.map(f => f.values), scales = fields.map(f => unit(columns[f.index].stats));
+  const means = new Float64Array(width), squares = new Float64Array(width);
+  const before = new Float64Array(width), after = new Float64Array(width);
+  const products = new Float64Array(width * (width - 1) / 2);
+  let n = 0;
+  for (const id of ids) {
+    n++;
+    for (let j = 0; j < width; j++) {
+      const value = values[j][id] / scales[j];
+      before[j] = value - means[j];
+      means[j] += before[j] / n;
+      after[j] = value - means[j];
+      squares[j] += before[j] * after[j];
+    }
+    let k = 0;
+    for (let i = 0; i < width; i++) {
+      const dx = before[i];
+      for (let j = i + 1; j < width; j++) products[k++] += dx * after[j];
+    }
+  }
+  const pairs = [];
+  for (let i = 0; i < width; i++) for (let j = i + 1; j < width; j++) {
+    const r = pearson(n, squares[i], squares[j], products[pairs.length]);
+    pairs.push({ x: fields[i].index, y: fields[j].index, n, r });
+  }
+  return pairs;
 }
 
 function correlations(fields, ids, columns) {
   const numbers = fields.filter((f) => numeric(f.type)), pairs = [];
+  const complete = numbers.filter(f => !columns[f.index].missing);
+  const shared = complete.length >= 4 && completePairs(complete, ids, columns);
+  if (shared && complete.length === numbers.length) return shared;
+  let k = 0;
   for (let i = 0; i < numbers.length; i++) {
-    for (let j = i + 1; j < numbers.length; j++) pairs.push(correlate(numbers[i], numbers[j], ids, columns));
+    for (let j = i + 1; j < numbers.length; j++) {
+      const a = numbers[i], b = numbers[j];
+      pairs.push(shared && !columns[a.index].missing && !columns[b.index].missing
+        ? shared[k++] : correlate(a, b, ids, columns));
+    }
   }
   return pairs;
 }
@@ -289,10 +354,30 @@ function cross(a, b, ids) {
 // All supported predicates depend on cell values, so a duplicate group can
 // only enter or leave a selection together.
 function duplicateIndex(rows) {
-  const first = new Map(), groups = new Map(), groupFor = new Map();
+  // Each leaf is an original row number. When different rows reach the
+  // same leaf, branch on a column where they differ. Each path can test
+  // a column at most once. The parser returns finite scalar cells or null.
+  const root = { column: 0, byValue: new Map() }, groups = new Map(), groupFor = new Map();
   for (let id = 0; id < rows.length; id++) {
-    const key = JSON.stringify(rows[id]), previous = first.get(key);
-    if (previous == null) { first.set(key, id); continue; }
+    const row = rows[id];
+    let node = root, previous = node.byValue.get(row[node.column]);
+    while (typeof previous === 'object') {
+      node = previous;
+      previous = node.byValue.get(row[node.column]);
+    }
+    if (previous === undefined) { node.byValue.set(row[node.column], id); continue; }
+    // Confirm every remaining cell in its original type. Column zero
+    // already matched at the root.
+    const other = rows[previous];
+    let column = 1;
+    while (column < row.length && row[column] === other[column]) column++;
+    if (column < row.length) {
+      const byValue = new Map();
+      byValue.set(other[column], previous);
+      byValue.set(row[column], id);
+      node.byValue.set(row[node.column], { column, byValue });
+      continue;
+    }
     if (!groups.has(previous)) {
       groups.set(previous, [previous + 1]);
       groupFor.set(previous, previous + 1);
@@ -333,7 +418,7 @@ function match(v, f) {
 export function createProfile({ headers, rows, types }) {
   // Infer once on the whole source. Filtering must never turn a date into
   // an empty/string column or change how existing range filters are evaluated.
-  const fields = headers.map((name, i) => field(name, i, rows.map((row) => row[i]), types?.[i]));
+  const fields = headers.map((name, i) => field(name, i, rows, types?.[i]));
   const all = rows.map((_, i) => i);
   const { groups, groupFor } = duplicateIndex(rows);
   const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
@@ -353,7 +438,10 @@ export function createProfile({ headers, rows, types }) {
     ids = filters.length || query ? all.filter((id) => filters.every((f) => accepts(id, f))
       && (!query || rows[id].some((v) => v != null && String(v).toLowerCase().includes(query)))) : all;
     const flagged = new Set();
-    const columns = fields.map((f) => describe(f, ids, flagged));
+    // The output stores scalars and bins only. One sort buffer serves
+    // every numeric, date and text column in the selection.
+    const scratch = fields.some(f => ordered(f.type) || f.type === 'text') && new Float64Array(ids.length);
+    const columns = fields.map((f) => describe(f, ids, flagged, scratch));
     const missing = columns.reduce((sum, c) => sum + c.missing, 0);
     const outliers = columns.reduce((sum, c) => sum + c.outliers, 0);
     let incomplete = 0;
