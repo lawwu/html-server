@@ -8,6 +8,8 @@ couldn't be migrated would be a major version.
 
 ## Unreleased
 
+## 0.37.0 (2026-12-17)
+
 - [Prompts and skills](guide/prompts-and-skills.md) have versioned pages. Attach
   agent traces and outputs to a specific version from the browser, CLI or MCP.
   Compare runs side by side and choose separately whether to share the trace.
@@ -22,7 +24,6 @@ couldn't be migrated would be a major version.
   server-side ranges, literal search, conditional reads and exact replacements
   with `patch_page`. Use `compact` to shorten lists, search results and open
   feedback, or `thread_id` to follow one discussion.
-
 - Owners can invite and independently remove viewers, commenters and editors on
   private artifacts. **Shared with me** and **Needs my review** are available in
   the library, CLI, MCP and API. See [Named collaborators](guide/collaborators.md).
@@ -48,6 +49,14 @@ couldn't be migrated would be a major version.
 - [SQL workspaces](guide/sql-workspace.md) run DuckDB-WASM in the reader's browser.
   Publish a dataset with saved queries and charts, or join local CSV, JSON and Parquet
   files. The gallery includes a year of synthetic sales at Summit Supply.
+- [Living artifacts](guide/living-artifacts.md) (prototype): give an HTML page a
+  maintenance plan with **Maintenance…**. An external agent with a restricted MCP
+  key proposes each refresh. Readers keep the published version until the owner
+  approves the proposal in Review. Run `npm run demo:living` from a checkout to try it.
+- [Folder sync](guide/sync.md#sync-changes-and-install-hooks) keeps a page, its share
+  link and its history when you rename a file or move a directory locally, and
+  redirects the old address. Sync looks pages up in bulk and caches local hashes in
+  `$HTML_SERVER_HOME/sync-cache`. Upgrade the server together with the CLI.
 
 ## 0.36.0 (2026-12-16)
 
