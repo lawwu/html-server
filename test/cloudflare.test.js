@@ -58,6 +58,20 @@ test('the store runs on a Durable Object-shaped database', () => {
   assert.equal(store.one('SELECT COUNT(*) AS n FROM versions WHERE artifact_id NOT IN (SELECT id FROM artifacts)').n, 0);
 });
 
+test('the Worker adapter reads bounded file slices and commits bundle edits in one transactionSync', () => {
+  const store = openWorkerStore(fakeStorage(), { ADMIN_NAME: 'owner', ADMIN_TOKEN: 'ak_test' });
+  const { id } = store.userForToken('ak_test'), name = 'board.html';
+  const bundle = new Map([['index.html', Buffer.from('entry')], ['app.js', Buffer.from('first')], ['data.bin', Buffer.from([255, 2])]]);
+  store.putVersion(id, name, bundle.get('index.html'), { bundle });
+  const changes = [{ op: 'edit', path: 'app.js', old_text: 'first', new_text: 'second' }];
+  const options = { base: 1, bundlePatch: { changes } };
+  assert.throws(() => store.putVersion(id, name, null, { ...options, made: { bad: true } }), /unknown field/);
+  assert.equal(store.putVersion(id, name, null, options).version, 2);
+  assert.equal(store.readBundleFile(name, id, { path: 'app.js', limit: 4 }).text, 'seco');
+  assert.equal(store.readBundleFile(name, id, { path: 'data.bin' }).base64, '/wI=');
+  assert.equal(store.listBundleFiles(name, id).file_count, 3);
+});
+
 test('a pending proposal survives reopening Worker storage and publishes through the normal version path', () => {
   const storage = fakeStorage();
   const env = { ADMIN_NAME: 'ann', ADMIN_TOKEN: 'ak_given' };

@@ -32,9 +32,10 @@ const clientLabel = () => callScope.getStore() || defaultClient;
 
 /** A mistake the user can fix (bad input, not signed in, server unreachable): one line, no stack. */
 export class ClientError extends Error {
-  constructor(message, status) {
+  constructor(message, status, details) {
     super(message);
     this.status = status;
+    this.details = details;
   }
 }
 
@@ -61,11 +62,16 @@ export async function api(method, path, { body, auth = 'optional', json = false,
       },
     });
   } catch {
-    throw new ClientError(`can't reach ${SERVER} (is the server running?)`);
+    throw new ClientError(`can't reach ${SERVER} (is the server running?)`, undefined, { code: 'transport_error' });
   }
-  if (r.ok && bytes) return Buffer.from(await r.arrayBuffer());
-  const text = await r.text();
-  const data = r.headers.get('content-type')?.includes('json') ? JSON.parse(text) : null;
-  if (!r.ok) throw new ClientError(data?.error || `HTTP ${r.status}`, r.status);
+  let text, data;
+  try {
+    if (r.ok && bytes) return Buffer.from(await r.arrayBuffer());
+    text = await r.text();
+    data = r.headers.get('content-type')?.includes('json') ? JSON.parse(text) : null;
+  } catch {
+    throw new ClientError(`could not read the server response (HTTP ${r.status})`, r.status, { code: 'invalid_response' });
+  }
+  if (!r.ok) throw new ClientError(data?.error || `HTTP ${r.status}`, r.status, data?.details);
   return data ?? text;
 }

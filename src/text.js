@@ -8,9 +8,10 @@ import {
 import { linkPath } from './paths.js';
 
 export class ApiError extends Error {
-  constructor(status, message) {
+  constructor(status, message, details) {
     super(message);
     this.status = status;
+    this.details = details; // optional public recovery information, never the underlying exception
   }
 }
 

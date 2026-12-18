@@ -33,7 +33,7 @@ export async function siteCategories() {
 }
 
 export async function sharePage(name, rotate = false) {
-  const page = await api(rotate ? 'POST' : 'GET', `/api/artifacts/${enc(name)}${rotate ? '/share' : ''}`, { auth: 'required' });
+  const page = await api(rotate ? 'POST' : 'GET', `/api/artifacts/${enc(name)}${rotate ? '/share' : '?summary=1'}`, { auth: 'required' });
   if (!page.share_url) throw new ClientError('only the owner can retrieve a share link');
   return { name: page.slug, share_url: SERVER + page.share_url };
 }
@@ -44,7 +44,9 @@ export const createShareLink = (name, limits) => api('POST', `/api/artifacts/${e
 export const revokeShareLink = (id) => api('DELETE', `/api/links/${Number(id)}`, { auth: 'required' });
 export async function readPage(name, version) {
   if (version != null) version = versionNumber(version);
-  const page = await api('GET', `/api/artifacts/${enc(name)}`);
+  // Only one version's attribution. Older servers ignore this summary mode
+  // and return their ordinary description with the complete version list.
+  const page = await api('GET', `/api/artifacts/${enc(name)}?summary=version${version == null ? '' : '&v=' + version}`);
   const n = version ?? page.latest_version;
   const source = await api('GET', `/api/artifacts/${enc(page.slug)}/versions/${n}`, { bytes: true });
   return { page, version: n, source };

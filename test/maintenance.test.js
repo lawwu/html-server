@@ -123,6 +123,27 @@ test('plans and evidence are bounded data, with optimistic checks for both the p
   assert.throws(() => propose(changed), { status: 409 });
 });
 
+test('a bundle edit supersedes a pending proposal only after successful publication', async (t) => {
+  const request = await client(t), entry = Buffer.from('<title>Weekly</title>');
+  store.putVersion(owner, name, entry, { bundle: new Map([['index.html', entry], ['chart.js', Buffer.from('42')]]) });
+  decide(propose(setup()));
+  const pending = propose(store.maintenance.read(owner, name));
+  const change = (options) => request(token, '/api/bundles/' + name, 'PATCH', {
+    base_version: 3, changes: [{ op: 'edit', path: 'chart.js', old_text: '42', new_text: '46' }], ...options,
+  });
+  assert.equal((await change({ dry_run: true })).body.dry_run, true);
+  assert.equal((await change({ made: { unknown: 'invalid' } })).status, 400);
+  assert.equal(store.maintenance.read(owner, name).pending.id, pending.proposal_id);
+  assert.equal(live().freshness.status, 'fresh');
+  assert.equal((await change()).body.version, 4);
+  assert.throws(() => decide(pending), { status: 409 });
+  assert.equal(store.maintenance.read(owner, name).pending, null);
+  assert.equal(live().freshness.status, 'unverified');
+  assert.equal(live().freshness.verified_version, 3);
+  assert.equal(live().versions[3].verified_at, undefined);
+  assert.equal(store.readBundleFile(name, owner, { path: 'chart.js' }).text, '46');
+});
+
 test('intervening uploads and restores supersede proposals without inheriting verification', () => {
   decide(propose(setup()));
   const plan = store.maintenance.read(owner, name);
@@ -272,6 +293,8 @@ test('an agent key reads only opted-in pages and can neither grant itself access
   const decision = { proposal_id, decision: 'approve' };
   for (const [path, method, body] of [
     ['/api/me'], ['/api/artifacts/' + name], ['/api/artifacts/' + name, 'PUT', 'publish'],
+    ['/api/bundles/' + name], ['/api/bundles/' + name + '?path=index.html'], ['/api/feedback/' + name],
+    ['/api/bundles/' + name, 'PATCH', { base_version, changes: [{ op: 'add', path: 'extra.js', text: 'x' }] }],
     [plan, 'PUT', { spec, spec_revision }], [plan + '?revision=' + spec_revision, 'DELETE'],
     [key, 'POST'], [key, 'DELETE'], [api + '/decisions/' + name, 'POST', decision],
     [api + '/preview/' + name + '?proposal=' + proposal_id],

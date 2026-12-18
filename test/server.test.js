@@ -3120,6 +3120,236 @@ test('published folders version all files, honor access changes and restore the 
   assert.equal((await req('GET', shared + 'js/main.js'))[0], 404);
 });
 
+const bundleBody = (contents) => JSON.stringify({ files: Object.entries(contents)
+  .map(([path, value]) => ({ path, base64: Buffer.from(value).toString('base64') })) });
+
+test('bundle reads are versioned, byte-bounded and subject to page access', async () => {
+  const route = '/api/bundles/reports/forecast.html';
+  const outsider = store.createUser('reader'), binary = Buffer.from([0, 255, 252, 12, 216, 255]);
+  const entry = '<title>First</title>';
+  const body = bundleBody({ 'index.html': entry, 'bin/raw.png': binary, 'empty.txt': '', 'invalid.js': binary, 'large.txt': 'z'.repeat(17000) });
+  const [, first] = await req('PUT', route + '?visibility=private', { token: admin, body });
+  await put(first.slug, '<title>Second</title>');
+  const read = (suffix = '') => req('GET', route + suffix, { token: admin });
+  for (const token of [undefined, outsider]) {
+    for (const path of [route, route + '?path=bin/raw.png', '/api/feedback/reports/forecast.html']) {
+      assert.equal((await req('GET', path, { token }))[0], 404);
+    }
+  }
+  const [, manifest] = await read('?v=1');
+  assert.deepEqual([manifest.version, manifest.latest_version, manifest.file_count, manifest.can_edit], [1, 2, 5, true]);
+  assert.doesNotMatch(JSON.stringify(manifest), /First|share_url|_bundle|base64|zzzz/);
+  const [, old] = await read('?path=index.html&v=1');
+  assert.deepEqual([old.text, old.size, old.truncated], [entry, entry.length, false]);
+  assert.equal(old.sha256, manifest.files.find((f) => f.path === 'index.html').sha256);
+  assert.equal((await read('?path=index.html'))[1].text, '<title>Second</title>');
+  const [, large] = await read('?path=large.txt');
+  assert.deepEqual([large.text.length, large.size, large.next_offset, large.truncated], [16384, 17000, 16384, true]);
+  const [, firstPart] = await read('?path=bin/raw.png&limit=4');
+  const [, rest] = await read(`?path=bin/raw.png&offset=${firstPart.next_offset}`);
+  assert.equal(firstPart.mime, 'image/png');
+  assert.deepEqual(Buffer.concat([firstPart, rest].map((p) => Buffer.from(p.base64, 'base64'))), binary);
+  assert.equal(rest.next_offset, null);
+  assert.equal((await read('?path=empty.txt'))[1].text, '');
+  assert.equal((await read('?path=invalid.js'))[1].base64, binary.toString('base64'));
+  assert.equal((await read('?path=invalid.js&encoding=utf8'))[0], 400);
+  for (const suffix of ['?v=3', '?path=missing.js', '?path=index.html&v=0']) assert.equal((await read(suffix))[0], 404);
+  for (const suffix of ['?limit=0', '?limit=101', '?offset=-1', '?path=', '?path=..%2Fx', '?path=index.html&limit=65537',
+    '?path=empty.txt&offset=1', '?path=index.html&encoding=url']) assert.equal((await read(suffix))[0], 400, suffix);
+  await req('POST', '/api/artifacts/reports/forecast.html/visibility?to=public', { token: admin });
+  assert.equal((await req('GET', route))[1].can_edit, false);
+  assert.equal((await req('GET', route + '?path=index.html&v=1'))[1].text, entry);
+});
+
+test('bundle patches add, edit, replace and delete atomically, preserving the other rows and undo history', async () => {
+  const route = '/api/bundles/overview.html', entry = '<title>Original</title>';
+  const body = bundleBody({ 'index.html': entry, 'before.js': 'x', 'remove.csv': 'x,y', 'keep.txt': 'old' });
+  const [, first] = await req('PUT', route + '?visibility=private', { token: admin, body });
+  const patch = (options) => req('PATCH', route, { token: admin, body: JSON.stringify(options) });
+  const read = async (path, v = 2) => (await req('GET', `${route}?path=${path}&v=${v}`, { token: admin }))[1];
+  const changes = [
+    { path: 'index.html', op: 'edit', old_text: 'Original', new_text: 'Changed $&' },
+    { path: 'before.js', op: 'replace', text: 'const x = 3;\r\n' },
+    { path: 'remove.csv', op: 'delete' }, { path: 'icons/mark.png', op: 'add', base64: 'AP8=' },
+    { path: 'empty.txt', op: 'add', text: '' },
+  ];
+  const options = { base_version: 1, changes, note: 'Revise', category: 'finance', made: { tool: 'Test agent' } };
+  const before = store.revision;
+  assert.equal((await patch({ ...options, dry_run: true }))[1].changed.length, 5);
+  // These validations run after the version and its files have been written.
+  for (const invalid of [{ category: '??' }, { made: { other: 'unknown' } }]) {
+    assert.equal((await patch({ ...options, ...invalid }))[0], 400);
+    assert.equal(store.find(first.slug).latest_version, 1);
+    assert.equal(store.one('SELECT COUNT(*) AS n FROM bundle_files WHERE n = 2').n, 0);
+  }
+  assert.equal(store.revision, before);
+  const [status, changed] = await patch(options);
+  assert.deepEqual([status, changed.file_count, changed.version, changed.visibility], [200, 5, 2, 'private']);
+  assert.equal(changed.versions, undefined);
+  assert.equal((await read('index.html')).text, '<title>Changed $&</title>');
+  assert.equal((await read('before.js')).text, 'const x = 3;\r\n');
+  assert.equal((await read('icons/mark.png')).base64, 'AP8=');
+  assert.equal((await read('keep.txt')).text, 'old');
+  assert.equal((await read('empty.txt')).text, '');
+  assert.equal((await read('remove.csv')).details.code, 'file_not_found');
+  assert.equal((await read('remove.csv', 1)).text, 'x,y');
+  const [, page] = await req('GET', '/api/artifacts/overview.html', { token: admin });
+  assert.deepEqual([page.title, page.category, page.versions[1].note, page.made.tool, page.share_url], ['Changed $&', 'finance', 'Revise', 'Test agent', first.share_url]);
+  assert.deepEqual(slugs((await req('GET', '/api/artifacts?q=Changed', { token: admin }))[1]), [first.slug]);
+  assert.match((await req('GET', '/api/artifacts/overview.html/diff', { token: admin }))[1], /icons\/mark.png/);
+  await req('POST', '/api/artifacts/overview.html/versions/1/restore', { token: admin });
+  assert.equal((await read('index.html', 3)).text, entry);
+  assert.equal((await read('remove.csv', 3)).text, 'x,y');
+  assert.equal((await read('icons/mark.png', 3)).details.code, 'file_not_found');
+});
+
+test('a bundle patch requires one current base, exact name, edit permission and an active bundle', async () => {
+  const reader = store.createUser('reader'), route = '/api/bundles/live.html';
+  const change = { op: 'replace', path: 'app.js', text: 'a' };
+  const body = JSON.stringify({ base_version: 1, changes: [change] });
+  await put('plain.html', 'plain');
+  assert.equal((await req('PATCH', '/api/bundles/plain.html', { token: admin, body }))[1].details.code, 'not_a_bundle');
+  assert.equal((await req('PATCH', route, { token: admin, body }))[0], 404);
+  assert.equal(store.find('live.html'), undefined);
+  await req('PUT', route, { token: admin, body: bundleBody({ 'index.html': 'A', 'app.js': 'base' }) });
+  assert.equal((await req('PATCH', route, { body }))[0], 401);
+  assert.equal((await req('PATCH', route, { token: reader, body }))[0], 403);
+  assert.equal((await req('PATCH', '/api/bundles/live', { token: admin, body }))[0], 404);
+  for (const base_version of [undefined, null, 0, -1, 1.5, '1']) {
+    assert.equal((await req('PATCH', route, { token: admin, body: JSON.stringify({ base_version, changes: [change] }) }))[0], 400);
+  }
+  const answers = await Promise.all(['one', 'two'].map((text) => req('PATCH', route, {
+    token: admin, body: JSON.stringify({ base_version: 1, changes: [{ ...change, text }, { op: 'add', path: text + '.js', text }] }),
+  })));
+  assert.deepEqual(answers.map(([s]) => s).sort(), [200, 409]);
+  assert.deepEqual(answers.find(([s]) => s === 409)[1].details, { code: 'version_conflict', base_version: 1, latest_version: 2 });
+  const winner = answers[0][0] === 200 ? 'one' : 'two';
+  assert.equal((await req('GET', route + '?path=app.js'))[1].text, winner);
+  assert.deepEqual((await req('GET', route))[1].files.map((f) => f.path), ['app.js', 'index.html', winner + '.js']);
+  assert.equal(store.find('live.html').latest_version, 2);
+  await req('DELETE', '/api/artifacts/live.html', { token: admin });
+  assert.equal((await req('PATCH', route, { token: admin, body: JSON.stringify({ base_version: 2, changes: [change] }) }))[0], 409);
+  assert.equal((await req('GET', route, { token: reader }))[0], 404);
+});
+
+test('the manifest check detects replacement pages and changes in sharing at the same version', async () => {
+  const route = '/api/bundles/shared.html', page = '/api/artifacts/shared.html';
+  const create = () => req('PUT', route, { token: admin, body: bundleBody({ 'index.html': 'entry', 'a.js': 'old' }) });
+  const manifest = async () => (await req('GET', route, { token: admin }))[1];
+  const patch = (base_check) => req('PATCH', route, { token: admin, body: JSON.stringify({
+    base_version: 1, base_check, changes: [{ op: 'replace', path: 'a.js', text: 'new' }],
+  }) });
+  await create();
+  const original = await manifest();
+  await req('POST', page + '/visibility?to=private', { token: admin });
+  assert.equal((await patch(original.base_check))[1].details.code, 'snapshot_conflict');
+  await req('POST', page + '/visibility?to=public', { token: admin });
+  const fresh = await manifest();
+  await req('DELETE', page, { token: admin });
+  await req('DELETE', page + '?purge=1', { token: admin });
+  assert.equal((await create())[0], 201);
+  const recreated = await manifest();
+  assert.deepEqual(recreated.files, original.files);
+  assert.equal(recreated.version, 1);
+  assert.equal((await patch(fresh.base_check))[0], 409);
+  assert.equal((await patch(recreated.base_check))[0], 200);
+});
+
+test('invalid bundle changes fail closed, including accumulated byte and file limits', async (t) => {
+  const route = '/api/bundles/checks.html', entry = 'index.html', path = 'data.js';
+  const seed = { [entry]: 'A'.repeat(256), [path]: 'aaaa', 'raw.png': Buffer.from([0xff, 2]) };
+  await req('PUT', route, { token: admin, body: bundleBody(seed) });
+  const patch = (changes, extra = {}) => req('PATCH', route, { token: admin, body: JSON.stringify({ base_version: 1, changes, ...extra }) });
+  const good = { op: 'add', path: 'new.js', text: 'ok' }, replace = { op: 'replace', path, text: 'new' };
+  for (const bad of [null, {}, good, { op: 'remove', path }, { op: 'delete', path, text: '' }, { op: 'delete', path: entry },
+    { ...replace, path: entry, text: '' }, { ...replace, text: 4 }, { ...replace, text: '\ud800' }, { ...replace, base64: '' },
+    { op: 'replace', path }, { op: 'replace', path, base64: 'AA' }, { ...replace, text: 'aaaa' }, { ...replace, if_sha256: 'bad' },
+    { op: 'edit', path, old_text: '', new_text: 'x' }, { op: 'edit', path: 'raw.png', old_text: 'a', new_text: 'b' },
+    ...['', '../a', 'a/../b', '.env', 'a/.b', 'a//b', 'node_modules/a', 'a\\b', 'a\0b', '/absolute', 'a'.repeat(1025)].map((path) => ({ ...good, path }))]) {
+    assert.equal((await patch([good, bad]))[0], 400, JSON.stringify(bad));
+  }
+  for (const [change, code] of [
+    [{ ...good, path }, 'file_exists'], [{ op: 'delete', path: 'missing' }, 'file_not_found'],
+    [{ op: 'edit', path, old_text: 'aaa', new_text: 'a' }, 'ambiguous_match'],
+    [{ op: 'edit', path, old_text: 'z', new_text: 'a' }, 'no_match'],
+  ]) assert.equal((await patch([good, change]))[1].details.code, code);
+  for (const changes of [[], 'bad', Array(513).fill(good), Array.from({ length: 510 }, (_, i) => ({ ...good, path: i + '.js' }))]) {
+    assert.equal((await patch(changes))[0], 400);
+  }
+  for (const extra of [{ visibility: 'public' }, { dry_run: 'false' }, { base_check: null }, { note: 1 }, { note: 'é'.repeat(513) }]) {
+    assert.equal((await patch([good], extra))[0], 400);
+  }
+  assert.equal((await patch([good], { note: 'é'.repeat(512), dry_run: true }))[0], 200);
+  const original = MAX_BODY_BYTES;
+  t.after(() => setUploadLimits({ body: original }));
+  setUploadLimits({ body: 300 });
+  const [status, error] = await patch([{ ...good, text: 'y'.repeat(50) }]);
+  assert.equal(status, 413);
+  assert.match(error.error, /resulting bundle/);
+  const [, current] = await req('GET', route);
+  assert.deepEqual([current.version, current.file_count], [1, 3]);
+  assert.equal((await req('GET', route + '?path=data.js'))[1].text, seed[path]);
+});
+
+test('typed bundle edits preserve the template pin and leave the generated entry to the content API', async () => {
+  const type = 'reports/type.html', name = 'week.html', route = '/api/bundles/' + name;
+  const send = (method, url, json) => req(method, url, { token: admin, body: JSON.stringify(json) });
+  await send('PUT', '/api/types/' + type, { definition: REPORT_DEFINITION, template: REPORT_TEMPLATE });
+  const [, receipt] = await send('POST', '/api/artifacts/week.html/content?summary=1', { type, content: REPORT_DEFINITION.example, files: [{ path: 'data.csv', text: 'A' }] });
+  assert.equal(receipt.bundled, true);
+  assert.ok(!('versions' in receipt));
+  const [, summary] = await req('GET', '/api/artifacts/week.html/content?summary=1');
+  assert.deepEqual(summary, { name, version: 1, latest_version: 1, type, type_version: 1 });
+  const a = store.find(name), pin = store.typePin(a, 1);
+  assert.ok(pin);
+  await send('PUT', '/api/types/' + type, { definition: REPORT_DEFINITION_V2, template: REPORT_TEMPLATE_V2 });
+  const update = (path) => send('PATCH', route, { base_version: 1, changes: [{ op: 'replace', path, text: 'B' }] });
+  assert.equal((await update('index.html'))[1].details.code, 'generated_entry');
+  assert.equal((await update('data.csv'))[0], 200);
+  assert.deepEqual(store.typePin(a, 2), pin);
+  assert.deepEqual(store.version(a, 2), store.version(a, 1));
+  const [, next] = await send('PUT', '/api/artifacts/week.html/content?base=2', { content: REPORT_DEFINITION.example });
+  assert.equal(next.type_version, 1);
+  assert.equal((await req('GET', route + '?path=data.csv'))[1].text, 'B');
+});
+
+test('open feedback follows reader permissions, anchor context and new activity on old threads', async () => {
+  const name = 'reviewed.html', route = '/api/feedback/' + name;
+  const author = store.userForToken(store.createUser('reviewer')).id;
+  await put(name, '<title>Sales</title>');
+  await put('reviewed/feedback.html', '<title>Comments</title>');
+  assert.equal((await req('GET', '/api/artifacts/reviewed/feedback'))[1].slug, 'reviewed/feedback.html');
+  const anchor = { quote: 'Sales', prefix: 'Q3 ', suffix: ' (USD)' };
+  const old = store.addComment(author, name, 'Original', 1, null, anchor);
+  const done = store.addComment(author, name, 'Closed');
+  store.resolveComment(author, done.id, true);
+  await put(name, '<title>Sales to date</title>');
+  const fresh = store.addComment(author, name, 'Current');
+  store.run('UPDATE comments SET created_at = ? WHERE id IN (?, ?)', 1, old.id, fresh.id);
+  const reply = store.addComment(author, name, 'Follow-up', null, old.id);
+  const [, page] = await req('GET', route + '?since=2');
+  assert.equal(page.can_edit, false);
+  assert.deepEqual(page.threads.map((r) => [r.id, r.can_resolve, r.stale, r.anchor, r.replies[0].id]), [[old.id, false, true, anchor, reply.id]]);
+  assert.deepEqual((await req('GET', route + '?version=2'))[1].threads.map((r) => r.id), [fresh.id]);
+  const [, batch] = await req('GET', route + '?limit=1', { token: admin });
+  assert.equal(batch.threads[0].can_resolve, true);
+  store.resolveComment(author, fresh.id, true);
+  const [, rest] = await req('GET', route + '?cursor=' + batch.next_cursor, { token: admin });
+  assert.deepEqual(rest.threads.map((r) => r.id), [old.id]);
+  assert.equal(rest.next_cursor, null);
+  const pastedLink = '/v/0123456789abcdef';
+  const pasted = store.addComment(author, name, 'See ' + pastedLink, 2, null, { quote: pastedLink });
+  store.addComment(author, name, 'Also ' + pastedLink, null, pasted.id);
+  const [, exported] = await req('GET', route + '?version=2');
+  assert.doesNotMatch(JSON.stringify(exported), /0123456789abcdef/);
+  assert.match(exported.threads[0].body, /share link omitted/);
+  assert.ok((await req('GET', '/api/artifacts/' + name + '/comments'))[1].some((c) => c.body === 'See ' + pastedLink));
+  for (const q of ['limit=0', 'limit=51', 'since=bogus', 'cursor=oops']) assert.equal((await req('GET', route + '?' + q))[0], 400);
+  assert.equal((await req('GET', route + '?version=3'))[0], 404);
+  await req('DELETE', '/api/artifacts/' + name, { token: admin });
+  assert.equal((await req('GET', route))[0], 404);
+});
+
 test('public link previews use the addressed version and escape author metadata', async () => {
   await put('preview.html', '<title>First &amp; best</title><meta name="description" content=\'A "quote"\'>');
   await put('preview.html', '<title>Second</title><p>Visible summary</p>');

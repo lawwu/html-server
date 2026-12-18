@@ -195,7 +195,7 @@ Whoever publishes a page can say how it was made: the **prompt**, the **model**,
   a page's menu, beside **Copy HTML** or **Copy markdown**, and on the panel. A page
   nobody described has it too, with the address alone.
 - **Saying it:**
-  - An agent passes `made` to `publish_page`, `create_from_type` or `update_page_content`.
+  - An agent passes `made` to `publish_page`, `apply_bundle_changes`, `create_from_type` or `update_page_content`.
   - `html-server put page.html --prompt "…" --model "…" --tool "…" --skill NAME --trace traces/session.html`,
     or `html-server made NAME` with the same options afterwards; with none, it prints what's said.
   - `PUT /api/artifacts/<name>/made` with JSON `{"prompt", "model", "tool", "skills", "trace"}`

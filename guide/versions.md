@@ -60,7 +60,7 @@ live page data or rooms and do not count as views.
 For large generated sites, start with `html-server diff dashboard.html 1 3 --files`
 to get a link and a list of changes. Then inspect one file with
 `html-server diff dashboard.html 1 3 --file css/site.css`. Over MCP, `publish_page`,
-`update_page_content` and `publish_page_type` return a `visual_url` when they add
+`apply_bundle_changes`, `update_page_content` and `publish_page_type` return a `visual_url` when they add
 a version to an existing page. Use `diff_versions` with `files_only: true` for the
 summary or `file: "css/site.css"` for a file’s diff.
 
@@ -79,6 +79,10 @@ between them are matched as if joined.
 It marks older threads as stale. Choose **Copy text** to copy the preview. Each link
 opens Review on the original revision and thread. A recipient still needs permission
 to read the page. Check the text before sharing it.
+
+An agent can use [`get_open_feedback`](mcp-maintenance.md) on a readable page.
+It includes the anchor, replies, original Review link, and whether the agent can
+resolve each thread. Its `since` filter includes activity on older threads.
 
 **Comments waiting on you.** `html-server comments open` lists the open comments on your own
 pages, newest first, each with its replies, the version it was made on and whether the page

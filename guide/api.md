@@ -38,7 +38,11 @@ that says `did you mean 'trip-plan.html'?`, and uploading a new `trip-plan` whil
 | Copy a page as your own · save its source | `curl -X POST -H "$H" -d '{"to":"my-plan.html"}' $A/api/artifacts/trip-plan.html/duplicate` · `curl -OJ "$A/api/artifacts/trip-plan.html/versions/1?download=1"` |
 | Search | `curl "$A/api/search?q=beach+shelling"` (`&tag=`, `&folder=`, `&owner=`, `&team=`, `&limit=`, `&offset=`) · a phrase, and pages to leave out: `curl -G $A/api/search --data-urlencode 'q="packing list" -draft'` · longer passages: `&excerpts=3` · see [Narrowing a search](site.md#navigation-and-search) · 300 searches a minute from one address, 900 with a token, then a 429 with `Retry-After` |
 | List | `curl $A/api/artifacts` · `?q=`, `&owner=alice`, `&category=`, `&limit=` (up to 500) and `&offset=` for the next ones |
-| Metadata and version history | `curl $A/api/artifacts/trip-plan.html` · `?summary=1` omits history, moves and attribution |
+| Metadata and version history | `curl $A/api/artifacts/trip-plan.html` · `?summary=1` for metadata, `?summary=version&v=2` for one attribution, `?summary=history&limit=5&before=20` for recent notes before v20 |
+| List versioned files | `curl -H "$H" "$A/api/bundles/reports/quarterly.html?v=2&prefix=charts/"` · `limit` and `offset` page through paths |
+| Read one file | `curl -H "$H" "$A/api/bundles/reports/quarterly.html?v=2&path=charts%2Frevenue.js&offset=0&limit=4096"` · returns JSON with text or base64 |
+| Publish a batch | `curl -X PATCH -H "$H" -H "Content-Type: application/json" --data-binary @changes.json "$A/api/bundles/reports/quarterly.html"` · use the [MCP example](mcp-maintenance.md) without `name`, which is in the URL |
+| Inspect open feedback | `curl -H "$H" "$A/api/feedback/reports/quarterly.html?limit=5"` · optional `version`, `since` and `cursor` |
 | Source of version n | `curl $A/api/artifacts/trip-plan.html/versions/2` |
 | What changed | `curl $A/api/artifacts/trip-plan.html/diff` (previous vs latest) · `?from=1&to=3` · `?of=source` |
 | Changed files | `curl -H "$H" "$A/api/artifacts/dashboard.html/diff?from=1&to=3&of=files"` · `?file=css/site.css` for one changed file |
@@ -65,8 +69,16 @@ same status and headers and no body; HEAD requests don't count as views.
 
 Pass options as headers with `curl -T`: curl only appends the file name when the URL ends
 in `/`, so `.../api/artifacts/?note=x` arrives without a name and gets a 400 that explains
-this. Query parameters work when the name is spelled out in the URL. Errors are JSON:
-`{"error": "..."}`.
+this. Query parameters work when the name is spelled out in the URL. On page, bundle,
+type and content uploads, `?summary=1` returns the committed page without its full history.
+On a typed content read, `?summary=1` returns just the page name, type and version numbers.
+
+Errors include a JSON `error` message and can include `details`. For example, a
+stale base returns HTTP 409 with
+`"details":{"code":"version_conflict","base_version":2,"latest_version":3}`.
+List the current files and compare changes before editing again. Pass the manifest's
+optional `base_check` with `base_version` to detect a replaced page or changes to sharing.
+See [conflict recovery](mcp-maintenance.md#feedback-and-recovery).
 
 Share capabilities appear only in responses authenticated as the page's owner. Making a
 public page private revokes its previous share link, including access to old versions;

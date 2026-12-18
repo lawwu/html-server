@@ -14,6 +14,11 @@ couldn't be migrated would be a major version.
 - **Changed files** lists added, modified and removed files in a published folder.
   Review a stylesheet, script, JSON file or other text file in the browser, through
   the API, with `html-server diff --file` or with the `diff_versions` MCP tool.
+- **Edit a published folder over MCP.** List files and hashes, read one file,
+  inspect unresolved feedback and publish a batch of changes as one version.
+  A stale base refuses the batch. See the [dashboard example](guide/mcp-maintenance.md).
+- `get_page` can return metadata alone and `page_history` can return recent
+  versions in batches. Tool failures include structured recovery information.
 - [SQL workspaces](guide/sql-workspace.md) run DuckDB-WASM in the reader's browser.
   Publish a dataset with saved queries and charts, or join local CSV, JSON and Parquet
   files. The gallery includes a year of synthetic sales at Summit Supply.
