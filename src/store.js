@@ -82,13 +82,18 @@ export function pageMeta(slug, text, { path = slug, root = '', kind } = {}) {
     };
   }
   const { title, body } = extractText(text);
-  const category = metaContent(text, 'category').toLowerCase();
+  const { category, tags } = htmlTags(text);
   return {
     kind: 'html', title, description: metaContent(text, 'description'), category,
-    tags: [normalizeTag(category)].filter(Boolean), body: `${body} ${scriptText(text).replace(/\n/g, ' ')}`.trim(),
+    tags, body: `${body} ${scriptText(text).replace(/\n/g, ' ')}`.trim(),
     links: extractLinks(text, { basePath: path, isSlug: isPagePath }),
     assets: assetPaths(text),
   };
+}
+
+function htmlTags(text) {
+  const category = metaContent(text, 'category').toLowerCase();
+  return { category, tags: [normalizeTag(category)].filter(Boolean) };
 }
 
 // Same schema as the Python version, so an existing artifacts.db keeps working.
@@ -507,6 +512,7 @@ const ADDED_COLUMNS = {
     ['anchor', 'TEXT'],
   ],
   versions: [
+    ['source_index', 'TEXT'], // sparse UTF-16 to UTF-8 offsets for large entries
     ['type_artifact_id', 'INTEGER REFERENCES artifacts(id) ON DELETE SET NULL'],
     ['type_version', 'INTEGER'], // retained after a type is purged to distinguish a broken pin from an unpinned upload
     ['base_path', "TEXT NOT NULL DEFAULT ''", "UPDATE versions SET base_path = (SELECT CASE WHEN path != '' AND (slug LIKE '%.md' OR slug LIKE '%.markdown' OR slug LIKE '%.ipynb') THEN path ELSE slug END FROM artifacts WHERE id = artifact_id)"],
@@ -766,6 +772,15 @@ export const sqliteSearch = {
   count: (s, { where, args, words, any = false }) => s.one('SELECT COUNT(*) AS n FROM artifacts_fts JOIN artifacts a ON a.id = artifacts_fts.rowid'
     + ` JOIN users u ON u.id = a.owner_id WHERE artifacts_fts MATCH ? AND ${where}`, ftsMatch(words, { any }), ...args).n,
 };
+
+// Explicit fields keep share links and local sync paths out of agent listings.
+export function projectPage(a, compact = false) {
+  const { slug, title, latest_version, role, needs_review, bundled, visibility, team, snippet, excerpts } = a;
+  const base = { slug, kind: a.kind, run_count: a.run_count, title, latest_version, role, needs_review, bundled, visibility, team, snippet, excerpts };
+  if (compact) return base;
+  const { url, owner, tags, state, pinned, updated_at, description, concept_type, title_highlight } = a;
+  return { ...base, url, owner, tags, state, pinned, updated_at, description, concept_type, title_highlight };
+}
 
 export class Store {
   /** `db`: a database file's path (node:sqlite), or an open database object (see the top of this file). */
@@ -1928,6 +1943,13 @@ export class Store {
     return this.#commitVersion(userId, slug, options, () => ({ page: this.#currentPage(slug), doc, typePin }));
   }
 
+  patchPage(userId, slug, { base_version: base, base_check: sourceCheck, note, edits, dry_run }) {
+    if (!Number.isSafeInteger(base) || base < 1) throw new ApiError(400, 'give a positive base_version');
+    return this.#commitVersion(userId, slug, { base, note, sourceCheck }, () => ({
+      page: this.editable(slug, userId), sourceEdit: { edits, dry_run },
+    }));
+  }
+
   /** Check and apply edits only after the shared destination and base checks. */
   patchBundle(userId, slug, { base, check, changes, dryRun, note, made, category }) {
     if (!Number.isSafeInteger(base) || base < 1) throw new ApiError(400, 'give the positive base_version from list_bundle_files');
@@ -2007,14 +2029,19 @@ export class Store {
         throw new ApiError(409, 'the destination, version or audience changed. Review this file before uploading again');
       }
       const { access } = destination;
+      if (options.sourceCheck != null && (!a || options.sourceCheck !== this.#bundleCheck(a, userId, a.latest_version, access))) {
+        throw new ApiError(409, 'the page, editor or sharing changed. Read the page again before editing',
+          { code: 'snapshot_conflict', latest_version: a?.latest_version });
+      }
       if (change.sync && access && !access.sync) {
         throw new ApiError(403, 'only the owner can change the sync source or address');
       }
-      const content = change.edit ? this.#bundleEdit(a, userId, previous, change.edit, access) : change;
+      const content = change.edit ? this.#bundleEdit(a, userId, previous, change.edit, access)
+        : change.sourceEdit ? previous.patchSource(change.sourceEdit) : change;
       if (content.preview) return content.preview;
       const { doc: input, typePin, basePath, inherit = previous, title = options.title, patch, kind = options.kind } = content;
       const doc = Buffer.isBuffer(input) ? input : Buffer.from(input);
-      const text = doc.toString('utf8');
+      const text = content.text ?? doc.toString('utf8');
       const sameSource = sync.source && a?.source === sync.source && a.path === sync.path;
       const authoredPath = basePath || (sameSource ? previous.basePath : slug.includes('/') ? slug : sync.path ?? a?.path ?? slug);
       if (kind != null && (!isMarkdown(slug) || !(isInstruction(kind) || kind === 'markdown'))) {
@@ -2032,11 +2059,13 @@ export class Store {
       const t = now();
       const { id, n } = this.#advancePage(a, userId, slug, destination, meta, title, t);
       if (a && (a.visibility !== destination.vis || a.team_id !== destination.teamId)) audienceChanged = id;
-      Version.append(this, id, n, { source: doc, note, at: t, author: userId, basePath: authoredPath, typePin, bundle, inherit, patch });
+      Version.append(this, id, n, { source: doc, text, note, at: t, author: userId, basePath: authoredPath, typePin, bundle, inherit, patch });
       if (a) this.maintenance.published(id, n, proposal);
       this.emit({ type: 'page.published', page: id, version: n, by: userId, created: !a, note });
       if (draft) this.saveLiveDraft(id, { ...draft, base: n, unsaved: false, by: userId });
-      this.#indexVersion(a, id, slug, doc, meta, { previous, authoredPath, sync, grants, namesBefore, choice: options.category });
+      this.#indexVersion(a, id, slug, text, meta, {
+        previous, original: content.original, authoredPath, sync, grants, namesBefore, choice: options.category,
+      });
       if (made !== undefined) this.#writeMade(id, n, made);
       this.setSetting('links_upto', String(t));
       if (patch) return { ...patch.summary, version: n, latest_version: n, url: pageUrl(slug), visibility: destination.vis };
@@ -2087,14 +2116,14 @@ export class Store {
     return { id, n };
   }
 
-  #indexVersion(a, id, slug, doc, meta, { previous, authoredPath, sync, grants, namesBefore, choice }) {
+  #indexVersion(a, id, slug, text, meta, { previous, original, authoredPath, sync, grants, namesBefore, choice }) {
     const { description, body, category } = meta;
     const okfRole = (sync.okf ?? !!a?.okf) ? bundleRole(authoredPath, { type: meta.conceptType }) : '';
     this.run('DELETE FROM aliases WHERE artifact_id = ?', id);
     for (const al of meta.aliases ?? []) this.run('INSERT OR IGNORE INTO aliases (artifact_id, alias) VALUES (?, ?)', id, al);
     if (sync.source != null) this.run('UPDATE artifacts SET source = ? WHERE id = ?', sync.source, id);
     // A type page is a page type for as long as its latest version is one.
-    const isType = meta.kind === 'html' && typeDefinition(doc) ? 1 : 0;
+    const isType = meta.kind === 'html' && typeDefinition(text) ? 1 : 0;
     if (isType !== (a?.is_type ?? 0)) this.run('UPDATE artifacts SET is_type = ? WHERE id = ?', isType, id);
     if (sync.path != null) this.run('UPDATE artifacts SET path = ? WHERE id = ?', sync.path, id);
     this.run('UPDATE artifacts SET concept_type = ?, okf = ? WHERE id = ?', meta.conceptType ?? '', okfRole, id);
@@ -2113,7 +2142,10 @@ export class Store {
     // Tags a page declares (HTML: its category; Markdown: frontmatter tags) follow
     // the page: newly declared ones are added, ones it stopped declaring are removed.
     // Tags added by hand, which the page never declared, are left alone.
-    const before = previous && pageMeta(a.slug, previous.source.toString('utf8'));
+    // Compare the declared category, not the owner's manually assigned one.
+    // No need to extract links, search text and scripts from a second large page.
+    const oldText = original ?? previous?.source.toString('utf8');
+    const before = previous && (meta.kind === 'html' ? htmlTags(oldText) : pageMeta(a.slug, oldText));
     const add = meta.tags.filter((t) => !before?.tags.includes(t));
     const remove = before?.tags.filter((t) => !meta.tags.includes(t)) ?? [];
     const listed = this.siteCategories().map((c) => c.name);
@@ -2424,6 +2456,37 @@ export class Store {
   }
 
   // --- reads -----------------------------------------------------------------------
+  publishReceipt(slug, viewerId) {
+    const viewer = this.access(viewerId);
+    const a = this.#readable(slug, viewer);
+    const { url, latest_version, visibility, team, share_url, category } = viewer.summary(a);
+    const sha256 = isInstruction(a.kind) ? this.readVersion(a).sourceInfo().sha256 : undefined;
+    return { slug: a.slug, kind: a.kind, sha256, url, latest_version, visibility, team, share_url, category };
+  }
+
+  readSource(slug, viewerId, options) {
+    const viewer = this.access(viewerId);
+    const a = this.#readable(slug, viewer);
+    const access = viewer.page(a);
+    const selected = this.readVersion(a, options.version);
+    const page = {
+      ...projectPage(viewer.summary(a, access)), bundled: selected.bundled, synced: !!a.source,
+      can_edit: access.publish, can_comment: access.comment, can_manage_collaborators: access.manage,
+    };
+    if (selected.n === a.latest_version) page.freshness = this.maintenance.status(a);
+    if (isInstruction(a.kind)) {
+      const counts = this.runs.counts([a], viewerId, { version: selected.n });
+      page.run_count = counts.get(a.id).get(selected.n) ?? 0;
+    }
+    if (!options.metadata_only) {
+      const check = this.one('SELECT verified_at FROM version_verifications WHERE artifact_id = ? AND n = ?', a.id, selected.n);
+      page.verified_at = check?.verified_at;
+      page.made = this.#made(a.id, viewer, selected.n).get(selected.n);
+    }
+    const base_check = access.publish ? this.#bundleCheck(a, viewerId, selected.n, access) : undefined;
+    return { page, base_check, ...selected.readSource(options) };
+  }
+
   describe(slug, viewerId, { summary: summaryOnly = false, version, limit, before } = {}) {
     const viewer = this.access(viewerId);
     const a = this.#readable(slug, viewer);
@@ -3855,19 +3918,20 @@ export class Store {
   }
 
   // --- comments --------------------------------------------------------------------
-  comments(slug, viewerId, n) {
+  comments(slug, viewerId, n, thread) {
     const a = this.readable(slug, viewerId);
     const access = this.access(viewerId).page(a);
-    return (n != null
-      ? this.all(`${COMMENT_SELECT} WHERE c.artifact_id = ? AND c.n = ? ORDER BY c.id`, a.id, n)
-      : this.all(`${COMMENT_SELECT} WHERE c.artifact_id = ? ORDER BY c.id`, a.id))
+    const where = ['c.artifact_id = ?'], args = [a.id];
+    if (n != null) { where.push('c.n = ?'); args.push(n); }
+    if (thread != null) { where.push('(c.id = ? OR c.parent_id = ?)'); args.push(thread, thread); }
+    return this.all(COMMENT_SELECT + ' WHERE ' + where.join(' AND ') + ' ORDER BY c.id', ...args)
       .map((c) => commentForViewer(c, viewerId, access));
   }
 
   /** The open threads a reader sees in Review. A cursor follows the last
    * (thread descending, reply ascending) pair, so even one long thread is
    * bounded and resolving a thread between requests never skips the next. */
-  openFeedback(slug, viewerId, { version, since, cursor, limit = 10 } = {}) {
+  openFeedback(slug, viewerId, { version, since, cursor, limit = 10, threadId, compact } = {}) {
     const viewer = this.access(viewerId);
     const a = this.#readable(slug, viewer);
     if (a.state !== ACTIVE) throw new ApiError(409, 'restore the page before reviewing feedback');
@@ -3875,6 +3939,7 @@ export class Store {
     if (limit < 1 || limit > 50) throw new ApiError(400, 'limit must be 1–50');
     const where = ['c.artifact_id = ?', 'c.parent_id IS NULL', 'c.resolved_at IS NULL'];
     const args = [a.id];
+    if (threadId != null) { where.push('c.id = ?'); args.push(threadId); }
     if (version != null) {
       if (version < 1 || version > a.latest_version) throw new ApiError(404, 'no such version');
       where.push('c.n = ?');
@@ -3915,6 +3980,13 @@ export class Store {
       if (row.reply != null) threads.at(-1).replies.push({ id: row.reply, author: displayName(row.respondent, viewerId), body: feedbackText(row.response), created_at: row.replied_at });
       used++;
       size += chars;
+    }
+    if (compact) {
+      for (const t of threads) {
+        delete t.review_url;
+        delete t.created_at;
+        for (const reply of t.replies) delete reply.created_at;
+      }
     }
     const last = rows[used - 1];
     return { name: a.slug, latest_version: a.latest_version, can_edit: access.publish, threads,

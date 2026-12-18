@@ -20,7 +20,8 @@ import { logSignInFailure } from './sso-log.js';
 import { VIEWS, aboutMarkdown, accountPage, claimPage, claimProblemPage, claimedPage, sharedLinkPage, countLabel, docsMarkdown, editPage, galleryMenus, galleryPage, landingPage, markdownPage, pagerNav, personSection, recentPage, resultsBody, reviewPage, runPage, statsPage, trashPage, usageSection } from './pages.js';
 import { exampleCategories, exampleHtml, findExamples } from './examples.js';
 import { encodePath, pageUrl, parentPath, validatePath } from './paths.js';
-import { Store } from './store.js';
+import { Store, projectPage } from './store.js';
+import { readOptions } from './page-source.js';
 import { TOOLS as MCP_TOOLS } from './mcp.js';
 import { PageDelivery } from './page-delivery.js';
 import { unifiedComparison } from './comparison.js';
@@ -223,8 +224,10 @@ export const ROUTES = [
     + ' Use `?summary=1` for current metadata without history on uploads, copies, version restores and approvals'],
   ['PUT', '/api/artifacts/?', 'putNoName', 'token', null],
   ['POST', `/api/artifacts/${SLUG}`, 'put', 'token', 'Upload a page or add a version with the same options as `PUT /api/artifacts/<slug>`'],
+  ['POST', `/api/source/${SLUG}`, 'source', 'anyone*', 'Read source with optional version, UTF-16 offset, limit and literal find. Use metadata_only or if_sha256 to skip unchanged content'],
+  ['PATCH', `/api/artifacts/${SLUG}`, 'patchPage', 'whoever may edit it', 'Apply 1–50 exact old_str/new_str edits to base_version atomically. Use dry_run for a preview'],
   ['GET', `/api/artifacts/${SLUG}`, 'describe', 'anyone*', 'Metadata and version history, including `role`, `needs_review`, `can_comment`, `can_edit`, `can_move` and `can_manage_collaborators`. Use `?summary=1` for metadata alone, `?summary=version&v=n` to include one version’s attribution or `?summary=history&limit=10&before=20` for recent history without moves or attribution'],
-  ['GET', `/api/artifacts/${SLUG}/versions/(?<n>\\d+)`, 'raw', 'anyone*', 'The source of version n as text. `?format=md` reads it as Markdown without recording a view. `?download=1` saves it as a file under the page\'s name'],
+  ['GET', `/api/artifacts/${SLUG}/versions/(?<n>\\d+)`, 'raw', 'anyone*', 'The source of version n as text. Supports `If-None-Match` on raw reads. `?format=md` reads it as Markdown without recording a view. `?download=1` saves it as a file under the page\'s name'],
   ['POST', `/api/artifacts/${SLUG}/duplicate`, 'duplicate', 'token',
     'Copy a page you can read into a new private page of your own: body `{"to": "my-copy.html"}`. The copy starts at v1 from the latest version, with its bundled files, and keeps the file extension'],
   ['GET', `/api/artifacts/${SLUG}/diff`, 'diff', 'anyone*',
@@ -250,7 +253,7 @@ export const ROUTES = [
     'Move to trash. `?purge=1` deletes permanently, and only works on something already trashed'],
   ['POST', `/api/artifacts/${SLUG}/restore`, 'restore', 'owner', 'Take out of the trash. Optional `?trashed_at=` must match the trashed page’s `updated_at`'],
   ['GET', `/api/feedback/${SLUG}`, 'openFeedback', 'anyone*',
-    'Open threads across versions with replies, anchors, stale flags and Review links. Optional `version`, `since` (thread or reply), `limit` (1–50 rows) and `cursor` from `next_cursor`. A continued thread repeats the parent'],
+    'Open threads across versions with replies, anchors, stale flags and Review links. Optional `version`, `thread_id`, `compact=true`, `since` (thread or reply), `limit` (1–50 rows) and `cursor` from `next_cursor`. A continued thread repeats the parent'],
   ['GET', `/api/artifacts/${SLUG}/runs`, 'runs', 'anyone*', 'Runs you can see, newest first. Filter by `?version=n`. Supports `limit` (default 50, max 90) and `offset`'],
   ['POST', `/api/artifacts/${SLUG}/runs`, 'addRun', 'comment permission',
     'Attach a run to this prompt or skill. Send JSON with an exact `version` and at least one of `outputs` (array), `trace` or `output_page`.'
@@ -261,7 +264,7 @@ export const ROUTES = [
   ['GET', `/api/runs/${RUN}/outputs/(?<slot>[1-9]\\d?)`, 'runFile', 'run reader', 'Download one output by its 1-based position'],
   ['POST', `/api/runs/${RUN}/visibility`, 'shareRun', 'run author', 'Set `visibility` to `private` or `shared`. Sharing a trace also requires `share_trace: true`'],
   ['DELETE', `/api/runs/${RUN}`, 'deleteRun', 'run author or page owner', 'Permanently remove a run and its uploaded files. Linked pages stay in place'],
-  ['GET', `/api/artifacts/${SLUG}/comments`, 'comments', 'anyone*', 'Comments, oldest first. `?version=n` for one version. `can_change` marks comments the viewer can resolve or delete, and replies they can delete'],
+  ['GET', `/api/artifacts/${SLUG}/comments`, 'comments', 'anyone*', 'Comments, oldest first. Filter by `version` or `thread_id`. `can_change` marks comments the viewer can resolve or delete, and replies they can delete'],
   ['POST', `/api/artifacts/${SLUG}/comments`, 'addComment', 'token with comment access',
     'Comment: body `{"body": "..."}`, optionally `"version": n` (default latest) or `"parent": id` to reply.'
     + ' `"quote": "text from the page"` says which words the comment is about (or `"anchor": {"quote", "prefix", "suffix"}`, with the text on either side when the words appear more than once); the page shows it there. `claim` names a report claim on that version'],
@@ -423,11 +426,19 @@ class Ctx {
     }
     this.status = status; // for the usage stats
     if (this.requestId) headers['X-Request-ID'] = this.requestId;
-    this.res.writeHead(status, { 'Content-Type': type, 'Content-Length': buf.length, ...headers });
+    this.res.writeHead(status, { 'Content-Type': type, ...(status === 304 ? {} : { 'Content-Length': buf.length }), ...headers });
     this.res.end(this.head ? undefined : buf); // HEAD: the same status and headers, no body
   }
 
-  json(status, obj, headers) { this.send(status, 'application/json', JSON.stringify(obj, null, 2) + '\n', headers); }
+  json(status, obj, headers) {
+    const compact = this.query.has('projection') || this.route?.handler === 'source';
+    this.send(status, 'application/json', JSON.stringify(obj, null, compact ? undefined : 2) + '\n', headers);
+  }
+
+  projectListing(items) {
+    const mode = this.query.get('projection');
+    return ['brief', 'compact'].includes(mode) ? items.map(a => projectPage(a, mode === 'compact')) : items;
+  }
   /** A page of the site's own. Signed in through SSO, its <body> says as whom, for its scripts (the top bar, Upload, comments). */
   html(body, headers = {}) {
     const u = this.sessionUser();
@@ -1067,7 +1078,7 @@ const handlers = {
       if (!source) throw new ApiError(400, 'a sync inventory needs a source folder');
       return c.json(200, c.store.syncInventory(viewer, source, state, limit, offset), PRIVATE_JSON);
     }
-    c.json(200, c.store.list(viewer, {
+    c.json(200, c.projectListing(c.store.list(viewer, {
       q: c.query.get('q') || undefined,
       kind: c.query.get('kind') || undefined,
       state, scope: c.query.get('scope'), pinnedFirst: state !== TRASHED,
@@ -1079,7 +1090,7 @@ const handlers = {
       folder: c.query.get('folder') ?? undefined,
       recursive: c.query.get('recursive') !== '0',
       sort: c.query.get('sort') || undefined,
-    }));
+    })));
   },
   recent(c) {
     const viewer = c.viewerId(), limit = Math.min(Math.max(c.int('limit') ?? RECENT_SHOWN, 1), RECENT_KEPT);
@@ -1186,6 +1197,7 @@ const handlers = {
     const tag = filter('tag'), offset = c.int('offset') ?? 0;
     const found = c.store.searchPages(viewer, {
       q, kind: filter('kind'), scope: filter('scope'), match: filter('match'), category: tag, conceptType: filter('concept_type'), folder: c.query.get('folder') ?? undefined, owner: filter('owner'), team: filter('team'), sort: filter('sort'),
+      snippets: c.query.get('projection') === 'compact' && !c.int('excerpts') ? 0 : undefined,
       limit: Math.min(c.int('limit') ?? 20, SEARCH_LIMIT), offset, excerpts: Math.min(c.int('excerpts') ?? 0, MAX_EXCERPTS),
     });
     const { results, ...rest } = found;
@@ -1193,7 +1205,7 @@ const handlers = {
     if (!offset) countSearches(c.store, (log) => log.note(client, q, !found.total));
     // Readable from sandboxed notes (their origin is opaque), whose ⌘K search calls this.
     // Anonymous there, so only public pages; a token can't ride along cross-origin.
-    c.send(200, 'application/json', JSON.stringify({ query: q, tag: tag ?? null, count: results.length, offset, ...rest, results }, null, 2) + '\n',
+    c.json(200, { query: q, tag: tag ?? null, count: results.length, offset, ...rest, results: c.projectListing(results) },
       viewer == null ? { 'Access-Control-Allow-Origin': '*' } : {});
   },
   tags(c) { c.json(200, c.store.tags(c.viewerId(), [], c.query.get('scope'))); },
@@ -1208,6 +1220,19 @@ const handlers = {
   },
   pin(c, { slug }) { c.json(200, c.store.pin(c.user({ admin: true }), slug, true)); },
   unpin(c, { slug }) { c.json(200, c.store.pin(c.user({ admin: true }), slug, false)); },
+  async source(c, { slug }) {
+    const viewer = c.viewerId();
+    const opts = readOptions(await c.jsonBody());
+    c.json(200, c.store.readSource(slug, viewer, opts), PRIVATE_JSON);
+  },
+  async patchPage(c, { slug }) {
+    const user = c.user();
+    const body = await c.jsonBody();
+    const { note = '', dry_run = false } = body;
+    if (Object.keys(body).some(k => !['base_version', 'base_check', 'edits', 'note', 'dry_run'].includes(k))) throw new ApiError(400, 'unknown patch fields');
+    if (typeof note !== 'string' || note.includes('\0') || typeof dry_run !== 'boolean') throw new ApiError(400, 'invalid note or dry_run');
+    c.json(200, c.store.patchPage(user.id, slug, body), PRIVATE_JSON);
+  },
   describe(c, { slug }) {
     const mode = c.query.get('summary');
     const options = mode === 'version' ? { summary: mode, version: c.int('v') }
@@ -1218,7 +1243,10 @@ const handlers = {
     const version = c.store.versionFor(slug, Number(n), c.viewerId());
     if (!['1', 'true'].includes(c.query.get('download'))) {
       if (c.query.get('format') === 'md') return c.send(200, 'text/markdown; charset=utf-8', version.markdown(c.origin()));
-      return c.text(version.source);
+      const etag = '"' + (c.req.headers['if-none-match'] ? version.sourceInfo().sha256 : version.sha256) + '"';
+      const tags = c.req.headers['if-none-match']?.split(',') ?? [];
+      const unchanged = tags.some(t => t.trim() === '*' || t.trim().replace(/^W\//, '') === etag);
+      return c.send(unchanged ? 304 : 200, 'text/plain; charset=utf-8', unchanged ? '' : version.source, { ...PRIVATE_JSON, ETag: etag });
     }
     // Saved under the page's own file name; the plain name for clients that read only that.
     const name = slug.split('/').at(-1);
@@ -1251,7 +1279,7 @@ const handlers = {
     c.store.runs.remove(rid, c.user().id);
     c.json(200, { deleted: rid }, PRIVATE_JSON);
   },
-  comments(c, { slug }) { c.json(200, c.store.comments(slug, c.viewerId(), c.int('version'))); },
+  comments(c, { slug }) { c.json(200, c.store.comments(slug, c.viewerId(), c.int('version'), c.int('thread_id'))); },
 
   // --- users ---
   me(c) {
@@ -1472,6 +1500,7 @@ const handlers = {
       bundle,
       kind: c.query.get('kind') ?? h['x-kind'],
       uploadCheck: h['x-upload-plan'],
+      sourceCheck: c.query.get('base_check'),
       ...metadata,
       title: c.query.get('title') || h['x-title'],
       note: c.query.get('note') || h['x-note'] || '',
@@ -1489,7 +1518,8 @@ const handlers = {
     const res = Object.values(sync).some((value) => value !== undefined)
       ? c.store.syncVersion(u.id, slug, doc, sync, options)
       : c.store.putVersion(u.id, slug, doc, options);
-    c.json(res.latest_version === 1 ? 201 : 200, c.pageDetails(res.slug, u.id));
+    const result = c.query.get('projection') === 'publish' ? c.store.publishReceipt(res.slug, u.id) : c.pageDetails(res.slug, u.id);
+    c.json(res.latest_version === 1 ? 201 : 200, result);
   },
   putNoName() {
     // curl -T only appends the file name when the URL ends in "/", so a query
@@ -1615,7 +1645,8 @@ const handlers = {
     for (const k of ['version', 'parent']) {
       if (data[k] != null && !Number.isInteger(data[k])) throw new ApiError(400, 'version and parent must be numbers');
     }
-    c.json(201, c.store.addComment(u.id, slug, data.body, data.version, data.parent, data.anchor ?? data.quote, data.claim));
+    const comment = c.store.addComment(u.id, slug, data.body, data.version, data.parent, data.anchor ?? data.quote, data.claim);
+    c.json(201, c.query.get('projection') === 'receipt' ? { id: comment.id, version: comment.version } : comment);
   },
   openComments(c) {
     const u = c.user();
@@ -1626,6 +1657,7 @@ const handlers = {
   },
   openFeedback(c, { slug }) {
     c.json(200, c.store.openFeedback(slug, c.viewerId(), {
+      threadId: c.int('thread_id'), compact: c.query.get('compact') === 'true',
       version: c.int('version'), since: c.since(), cursor: c.query.get('cursor'), limit: c.int('limit') ?? undefined,
     }));
   },

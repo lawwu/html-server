@@ -1687,7 +1687,7 @@ const TOOL_SECTIONS = [
 // a handler stay together.
 const ENDPOINT_SECTIONS = [
   ['Browsing and search', ['gallery', 'list', 'search', 'random', 'graphData']],
-  ['Publishing and versions', ['uploadPlan', 'put', 'publish', 'putBundle', 'readBundle', 'patchBundle', 'describe', 'duplicate', 'setMade', 'history', 'raw', 'diff', 'restoreVersion']],
+  ['Publishing and versions', ['uploadPlan', 'put', 'publish', 'putBundle', 'readBundle', 'patchBundle', 'source', 'patchPage', 'describe', 'duplicate', 'setMade', 'history', 'raw', 'diff', 'restoreVersion']],
   ['Viewing and sharing', ['render', 'preview', 'renderShare', 'visibility', 'rotateShare', 'collaborators', 'setCollaborator', 'revokeCollaborator', 'shareLinks', 'createShareLink', 'revokeShareLink']],
   ['Folders, tags and pins', ['folder', 'folders', 'movePages', 'syncLookup', 'syncMoves', 'tags', 'tagPages', 'categories', 'setCategories', 'setCategory', 'pin', 'unpin']],
   ['Reading history and favorites', ['recentPage', 'recent', 'clearRecent', 'pinMine', 'unpinMine', 'hearts', 'heart', 'unheart']],

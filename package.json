@@ -28,6 +28,7 @@
   "scripts": {
     "start": "node src/cli.js serve",
     "demo:runs": "node scripts/runs-demo/index.js",
+    "bench:mcp": "node scripts/bench-mcp.js",
     "demo:living": "node scripts/living-artifacts/demo.js",
     "bench:sync": "node scripts/bench-sync.js",
     "test": "node --test \"test/*.test.js\"",
