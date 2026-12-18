@@ -364,8 +364,9 @@ test('MCP lists the comments waiting on your pages, to answer and resolve', asyn
 
 test('returning to a page does not download earlier prompts or unrequested source', async (t) => {
   const name = 'long-running.html', prompt = 'x'.repeat(8000);
+  const source = (week) => `<title>Week ${week}</title><p>${'y'.repeat(prompt.length)}</p>`;
   for (let i = 1; i <= 3; i++) {
-    data(await call('publish_page', { name, html: '<p>Week ' + i + '</p>', made: { prompt } }));
+    data(await call('publish_page', { name, html: source(i), made: { prompt } }));
   }
   const requests = transfers(t);
   const current = data(await call('get_page', { name, metadata_only: true }));
@@ -378,9 +379,10 @@ test('returning to a page does not download earlier prompts or unrequested sourc
   assert.ok(data(await call('get_share_link', { name })).share_url);
   const history = requests.filter((r) => r.query.get('summary') === 'history');
   assert.deepEqual(history.map((r) => [r.query.get('limit'), r.query.get('before')]), [['2', null], ['2', '2']]);
-  assert.ok(requests.every((r) => r.received < prompt.length), 'even one prompt is too much');
+  assert.ok(requests.every((r) => r.received < prompt.length), 'no response should include a prompt or page source');
   const old = data(await call('get_page', { name, version: 2 }));
   assert.deepEqual([old.version, old.made.prompt], [2, prompt]);
+  assert.equal(old.html, source(2));
   const metadata = requests.find((r) => r.query.get('summary') === 'version');
   assert.ok(metadata.received < 2 * prompt.length, 'only one attribution');
   data(await call('trash_page', { name }));
