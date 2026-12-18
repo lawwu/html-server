@@ -3,7 +3,7 @@
 // frontmatter says, its folders' index.md and log.md. The bundle is published under a
 // folder (`sync --folder catalog`), where a link from the bundle's root is the hard case.
 import assert from 'node:assert/strict';
-import { cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
@@ -320,4 +320,21 @@ test('at the top of the server a bundle\'s root links are the server\'s own; a f
   assert.match(await page('/tables/'), /data-slug="tables\/index\.md"/);
   assert.doesNotMatch(await page('/tables/'), /folder-index/);
   assert.equal((await sync(copy)).counts.unchanged, 10);
+});
+
+test('sync moves change bundle roles without rewriting the version', async () => {
+  const root = join(dir, 'renames');
+  const chapter = join(root, 'chapter');
+  mkdirSync(chapter, { recursive: true });
+  writeFileSync(join(chapter, 'index.md'), '---\ntype: Table\n---\n# Inventory');
+  const run = () => sync(root, { folder: 'renames', okf: true, prune: true });
+  assert.equal((await run()).counts.new, 1);
+  const original = store.find('renames/chapter/index.md');
+  for (const [from, to, role, type] of [['index', 'inventory', 'concept', 'Table'], ['inventory', 'log', 'log', '']]) {
+    renameSync(join(chapter, from + '.md'), join(chapter, to + '.md'));
+    assert.equal((await run()).counts.renamed, 1);
+    const page = store.find('renames/chapter/' + to + '.md');
+    assert.deepEqual([page.id, page.latest_version, page.okf, page.concept_type], [original.id, 1, role, type]);
+  }
+  assert.equal((await run()).counts.unchanged, 1);
 });

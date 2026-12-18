@@ -854,7 +854,7 @@ const clientCommands = {
     const { FolderSync, SyncError } = await import('./sync.js');
     const { syncRemote } = await import('./sync-remote.js');
     try {
-      const sync = new FolderSync(dir, { remote: syncRemote(api), onEvent: printSyncEvent });
+      const sync = new FolderSync(dir, { remote: syncRemote(api), onEvent: printSyncEvent, cacheDir: join(HOME_DIR, 'sync-cache') });
       if (opts['install-hook']) return installHook(resolve(dir), opts);
       const { counts, flat, dryRun } = await sync.run({
         ...accessOptions(opts), folder: opts.folder, prune: opts.prune,

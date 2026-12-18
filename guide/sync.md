@@ -42,10 +42,21 @@ html-server sync ~/github/my-garden --install-hook   # re-sync on every git comm
 
 - **Re-runnable:** unchanged files are skipped, changed ones become new versions, and
   drafts stay out. In a git checkout, each new version's note is the commit message that
-  last touched the file.
+  last touched the file. Sync compares local hashes with the latest version hashes
+  in your server inventory. The CLI caches local file metadata, hashes and draft
+  flags in `$HTML_SERVER_HOME/sync-cache` (by default `~/.html-server/sync-cache`).
+  Removing this cache forces a fresh read. Dry runs leave it untouched.
+- **Renames and directory moves** keep the original page, share link and versions
+  when sync can match the file in the same source folder with the same extension.
+  A cached file identity can recognize a move with edits. Otherwise sync pairs
+  missing and new files only when their content matches uniquely. Copies get new
+  pages. Ambiguous matches and unrecognized edits follow the usual new-file and
+  optional prune rules. Check `--dry-run --prune` before reorganizing a folder,
+  especially after clearing the cache. Upgrade the server with the CLI for bulk
+  lookups and move detection.
 - **`--prune`** trashes pages that came from this folder but whose file is gone (they can
   be restored), however many the folder has; pages uploaded any other way are never
-  touched. An existing empty source folder can be pruned too. A file renamed only in case (`Notes.md` → `notes.md`) renames its page.
+  touched. A sync failure prevents pruning. An existing empty source folder can be pruned too. A file renamed only in case (`Notes.md` → `notes.md`) renames its page.
 - **`--install-hook`** adds `post-commit` and `post-merge` hooks, so every commit and every
   `git pull` re-syncs in the background (with `--prune`); output goes to
   `~/.html-server/sync.log`. Delete the hook files to stop. An existing hook of your own is

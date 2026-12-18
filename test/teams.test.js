@@ -612,3 +612,22 @@ test('a team\'s page type is its members\' to make pages from', async () => {
   // A member adds its next version, as with any team page.
   assert.equal((await req('PUT', '/api/types/docs-report.html', { token: bob, body }))[1].latest_version, 2);
 });
+
+test('sync respects team readers and rejects moves into another team’s folder', async () => {
+  await docsTeam();
+  const owner = store.userForToken(alice).id, source = '/notes';
+  store.syncVersion(owner, 'plans.md', '# Plans', { source, path: 'plans.md' }, { team: 'docs', visibility: 'team' });
+  const lookup = (token) => req('POST', '/api/sync/lookup', { body: '{"names":["plans.md"]}', token });
+  assert.deepEqual((await lookup(carol))[1], [null]);
+  const [, [page]] = await lookup(bob);
+  assert.equal(page.can_edit, true);
+  const boss = store.userForToken(admin);
+  store.createTeam(boss, 'ops');
+  store.setFolderTeam(boss, 'ops', 'ops');
+  const moves = [{ from: 'plans.md', to: 'ops/plans.md', previous_path: 'plans.md', path: 'ops/plans.md', sha256: page.latest_sha256 }];
+  for (const dry_run of [true, false]) {
+    const body = JSON.stringify({ source, moves, dry_run });
+    assert.equal((await req('POST', '/api/sync/moves', { body, token: alice }))[0], 403);
+  }
+  assert.equal(store.find('plans.md').path, 'plans.md');
+});

@@ -2548,6 +2548,93 @@ test('diffs: big versions with a few changes are quick; versions too far apart s
 
 const move = (moves, token = admin) => req('POST', '/api/moves', { token, body: JSON.stringify({ moves }) });
 
+test('sync moves validate ownership, source, snapshot and trash atomically, including previews', async () => {
+  const source = '/vault', owner = store.userForToken(admin).id;
+  const other = store.createUser('other');
+  const moves = ['one.md', 'two.md'].map((from) => {
+    store.syncVersion(owner, from, '# ' + from, { source, path: from }, { visibility: 'private' });
+    const page = store.describe(from, owner);
+    return { from, to: 'new/' + from, path: 'new/' + from, previous_path: from, sha256: page.versions.at(-1).sha256 };
+  });
+  const request = (data, token) => req('POST', '/api/sync/moves', { body: JSON.stringify({ source, moves, ...data }), token });
+  const original = store.find('one.md');
+  assert.equal((await request({}))[0], 401);
+  assert.equal((await request({}, other))[0], 409);
+  assert.equal((await request({ source: '/other' }, admin))[0], 409);
+  assert.equal((await request({ dry_run: 'false' }, admin))[0], 400);
+  assert.deepEqual((await request({ dry_run: true }, admin))[1], { count: 2, dry_run: true });
+  assert.equal((await request({ moves: [moves[0], { ...moves[1], previous_path: 'wrong.md' }] }, admin))[0], 409);
+  store.putVersion(owner, 'two.md', '# concurrent edit');
+  assert.equal((await request({}, admin))[0], 409);
+  store.apply(owner, 'one.md', 'trash');
+  assert.equal((await request({ moves: moves.slice(0, 1) }, admin))[0], 409);
+  store.apply(owner, 'one.md', 'restore');
+  assert.equal(store.find('one.md').path, 'one.md');
+  assert.equal(store.find('one.md').slug, 'one.md');
+  assert.equal(store.one('SELECT COUNT(*) AS n FROM moves').n, 0);
+  assert.equal(store.one('SELECT COUNT(*) AS n FROM page_addresses').n, 0);
+  assert.deepEqual((await request({ moves: moves.slice(0, 1) }, admin))[1], { count: 1, dry_run: false });
+  const page = store.find('new/one.md');
+  assert.equal(page.id, original.id);
+  assert.equal(page.share_id, original.share_id);
+  assert.equal(page.path, 'new/one.md');
+  assert.equal(page.latest_version, 1);
+  assert.equal(page.visibility, 'private');
+  assert.equal((await req('GET', '/pages/one.md'))[0], 404);
+});
+
+test('sync lookups return only readable addresses, in order, with case and latest hash intact', async () => {
+  const owner = store.userForToken(admin).id;
+  const other = store.createUser('reader');
+  const path = 'other/File.md';
+  store.syncVersion(owner, 'File.md', 'v1', { path, source: '/private/checkout' });
+  store.putVersion(owner, 'File.md', '---\naliases: [alias.md]\n---\nv2');
+  const page = store.describe('File.md', owner);
+  store.putVersion(owner, 'hidden.md', 'secret', { visibility: 'private' });
+  store.putVersion(owner, 'shared.md', 'shared', { visibility: 'private' });
+  store.setCollaborator(owner, 'shared.md', 'reader', 'editor');
+  store.putVersion(owner, 'gone.md', 'removed');
+  store.apply(owner, 'gone.md', 'trash');
+  const lookup = (names, token) => req('POST', '/api/sync/lookup', { body: JSON.stringify({ names }), token });
+  assert.equal((await lookup(['File.md']))[0], 401);
+  for (const invalid of [[], [42], Array(501).fill('File.md')]) assert.equal((await lookup(invalid, admin))[0], 400);
+  const names = ['file.md', 'gone.md', 'alias.md', 'hidden.md', 'missing.md', 'shared.md'];
+  const [status, results, headers] = await lookup(names, other);
+  assert.equal(status, 200);
+  assert.match(headers.get('cache-control'), /no-store/);
+  assert.deepEqual(results[0], { slug: 'File.md', state: 'active', okf: '', source_path: path, can_edit: false,
+    latest_sha256: page.versions.at(-1).sha256 });
+  assert.deepEqual(results.slice(1, 5), [null, null, null, null]);
+  assert.equal(results[5].can_edit, true);
+  const [, mine] = await lookup([...Array(494).fill('missing.md'), ...names], admin);
+  assert.equal(mine.length, 500);
+  assert.equal(mine[494].can_edit, true);
+  assert.equal(mine[495].state, 'trashed');
+  assert.equal(mine[495].can_edit, false);
+  assert.equal(mine[497].slug, 'hidden.md');
+});
+
+test('sync inventory lists only the owner’s files from that source, with the latest hash and no history', async () => {
+  const owner = store.userForToken(admin).id, other = store.createUser('other');
+  const source = '/my notes', path = 'Draft.md';
+  store.syncVersion(owner, 'draft.md', Buffer.from('v1'), { source, path }, { visibility: 'private' });
+  store.putVersion(owner, 'draft.md', Buffer.from('v2'));
+  const page = store.describe('draft.md', owner);
+  store.syncVersion(owner, 'unrelated.md', Buffer.from('other folder'), { source: '/other', path });
+  store.syncVersion(store.userForToken(other).id, 'public.md', Buffer.from('other owner'), { source, path });
+  const url = '/api/artifacts?inventory=1&source=' + encodeURIComponent(source);
+  const inventory = async (query = '') => (await req('GET', url + query, { token: admin }))[1];
+  assert.equal((await req('GET', url))[0], 401);
+  assert.equal((await req('GET', '/api/artifacts?inventory=1', { token: admin }))[0], 400);
+  assert.deepEqual(await inventory(), [
+    { slug: 'draft.md', source_path: path, state: 'active', okf: '', latest_sha256: page.versions.at(-1).sha256 },
+  ]);
+  assert.deepEqual(await inventory('&offset=1'), []);
+  store.apply(owner, 'draft.md', 'trash');
+  assert.deepEqual(await inventory(), []);
+  assert.deepEqual(slugs(await inventory('&state=trashed')), ['draft.md']);
+});
+
 test('folders: nested addresses, direct contents, descendants, scoped search and privacy', async () => {
   await put('research/report.html', '<title>Research report</title>');
   await put('research/deep/experiment.md', '# Unique experiment');
