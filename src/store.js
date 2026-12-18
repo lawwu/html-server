@@ -664,12 +664,13 @@ const PREVIEW_CHARS = 420; // how much of a page a hover preview shows
 const TEAM = '(SELECT tm.name FROM teams tm WHERE tm.id = a.team_id) AS team';
 const HEARTS = '(SELECT COUNT(*) FROM hearts h WHERE h.artifact_id = a.id) AS hearts';
 const BUNDLED = "EXISTS (SELECT 1 FROM bundle_files bf WHERE bf.artifact_id = a.id AND bf.n = a.latest_version AND bf.path = 'index.html') AS bundled";
-const PAGE_COLS = `a.*, u.name AS owner, ${TEAM}, ${VIEWS}, ${HEARTS}, ${TAGS}, ${BUNDLED}`;
-const selectPages = (hint = '') => `SELECT ${PAGE_COLS} FROM artifacts a${hint} JOIN users u ON u.id = a.owner_id`;
+const pageColumns = (views = VIEWS, hearts = HEARTS) =>
+  `a.*, u.name AS owner, ${TEAM}, ${views}, ${hearts}, ${TAGS}, ${BUNDLED}`;
+const PAGE_COLS = pageColumns();
+const selectPages = (hint = '', cols = PAGE_COLS) => `SELECT ${cols} FROM artifacts a${hint} JOIN users u ON u.id = a.owner_id`;
 const SELECT = selectPages();
 const CANDIDATE = 'SELECT a.id, a.slug, a.owner_id, a.state, a.visibility, a.team_id FROM artifacts a'; // what choosing among candidates needs
 const NO_TEAMS = new Set();
-// Featured (pinned) pages first, in the order they were pinned; then newest first.
 // Featured (pinned) pages first, in the order they were pinned; then the chosen sort.
 const PINNED_FIRST = 'a.pinned_at IS NULL, a.pinned_at';
 // Bound the SQLite index key even for very long document titles. Prefixes
@@ -682,6 +683,32 @@ const SORT_ORDER = {
   hearts: 'hearts DESC, a.updated_at DESC, a.id DESC', // counted with each page too (HEARTS)
   title: 'lower(a.title), a.id',
 };
+
+function listQuery(backend, where, filters, sort, pinnedFirst) {
+  const { owner, scope, team, source, category, conceptType, kind, folder, state } = filters;
+  // Keep recent and title orders indexable. Equivalent NULLS LAST keeps
+  // SQLite from scanning either index just for the pins on other sorts.
+  const byTitle = sort === 'title' && backend !== 'postgres';
+  const pins = !sort || sort === 'updated' || byTitle ? PINNED_FIRST : 'a.pinned_at ASC NULLS LAST';
+  const order = (pinnedFirst ? `${pins}, ` : '')
+    + (byTitle ? titlePrefix('a.title') + ', ' : '') + SORT_ORDER[sort || 'updated'];
+  const page = `WHERE ${where} ORDER BY ${order} LIMIT ? OFFSET ?`;
+
+  // PostgreSQL can sort just IDs and the requested measure. Fetch wide
+  // rows and owner names only for this page. An owner filter needs the
+  // user join before pagination. Reapply the order after the join.
+  if (backend === 'postgres' && !owner && ['views', 'hearts', 'title', 'created'].includes(sort)) {
+    const measure = sort === 'views' ? `, ${VIEWS}` : sort === 'hearts' ? `, ${HEARTS}` : '';
+    const cols = pageColumns(sort === 'views' ? 'hits.views' : VIEWS, sort === 'hearts' ? 'hits.hearts' : HEARTS);
+    return `${selectPages('', cols)} JOIN (SELECT a.id${measure} FROM artifacts a ${page}) hits ON hits.id = a.id ORDER BY ${order}`;
+  }
+
+  // An unfiltered popularity sort needs every visible row. Scanning a
+  // secondary index just to look up each row adds a random read per page.
+  const scan = backend !== 'postgres' && (sort === 'views' || sort === 'hearts')
+    && !scope && !owner && !team && !source && !category && !conceptType && !kind && folder == null && state === ACTIVE;
+  return `${scan ? selectPages(' NOT INDEXED') : SELECT} ${page}`;
+}
 
 function validateSort(sort, q) {
   if (sort && !Object.hasOwn(SORT_ORDER, sort) && !(q && sort === SEARCH_SORT)) {
@@ -2912,23 +2939,15 @@ export class Store {
     validateSort(sort, q);
     const ranked = q && (!sort || sort === SEARCH_SORT);
     const viewer = this.access(viewerId); // once for the whole list, not per page
-    const [where, args] = this.#listFilter(viewer, { state, scope, owner, team, kind, category, conceptType: type, listed, source, folder, recursive });
+    const filters = { state, scope, owner, team, kind, category, conceptType: type, listed, source, folder, recursive };
+    const [where, args] = this.#listFilter(viewer, filters);
     const words = q && (parsedWords ?? this.searchWords(q));
     // A one-letter search gets no snippets unless passages were requested.
     const needText = q && snippets !== 0 && (passages || requiredTerms(words).some((w) => w.word.length > 1));
-    // Keep recent and title orders indexable. Equivalent NULLS LAST keeps
-    // SQLite from scanning either index just for the pins on other sorts.
-    const byTitle = sort === 'title' && this.db.backend !== 'postgres';
-    const pins = !sort || sort === 'updated' || byTitle ? PINNED_FIRST : 'a.pinned_at ASC NULLS LAST';
-    const order = (byTitle ? titlePrefix('a.title') + ', ' : '') + SORT_ORDER[sort || 'updated'];
-    // An unfiltered popularity sort needs every visible row. Scanning a
-    // secondary index just to look up each row adds a random read per page.
-    const scan = this.db.backend !== 'postgres' && (sort === 'views' || sort === 'hearts')
-      && !scope && !owner && !team && !source && !category && !type && !kind && folder == null && state === ACTIVE;
     const rows = q ? this.searchRows({
       owner, scope, bodies: needText && limit > 0 && snippets >= limit,
       cols: PAGE_COLS, where, args, words, any, q: q.replace(/"/g, ''), ranked, order: SORT_ORDER[sort], limit, offset,
-    }) : this.all(`${scan ? selectPages(' NOT INDEXED') : SELECT} WHERE ${where} ORDER BY ${pinnedFirst ? `${pins}, ` : ''}${order} LIMIT ? OFFSET ?`, ...args, limit, offset);
+    }) : this.all(listQuery(this.db.backend, where, filters, sort, pinnedFirst), ...args, limit, offset);
     const counts = this.runs.counts(rows, viewerId);
     const texts = needText && rows.length && rows[0].search_body === undefined
       ? this.indexedText(rows.slice(0, snippets).map((r) => r.id)) : null;

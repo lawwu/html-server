@@ -827,6 +827,30 @@ for (const backend of ['node', 'durable']) {
     assert.equal(await read(), undefined);
   });
 
+  test(backend + ' popularity sorting applies permissions, pins and ties before the page boundary', async t => {
+    const { store, tokens } = await fixture(t, backend);
+    const owner = store.userForToken(tokens.owner).id, admin = store.userForToken(tokens.admin);
+    for (const [i, name] of ['pinned', 'first', 'second', 'private'].entries()) {
+      const slug = name + '.md';
+      store.putVersion(owner, slug, '# ' + name, { visibility: i === 3 ? 'private' : 'public' });
+      const page = store.find(slug);
+      for (let n = 0; n < i; n++) store.countView(page, 1, ['127.0.0.1', 'Mozilla/5.0'], 'url');
+      if (i) store.heart(owner, slug, true);
+    }
+    store.pin(admin, 'pinned.md', true);
+    for (const sort of ['views', 'hearts', 'created']) {
+      for (const viewer of [null, owner]) {
+        const list = opts => store.list(viewer, { sort, ...opts }).map(r => [r.slug, r.views, r.hearts]);
+        const expected = [['pinned.md', 0, 0], ['second.md', 2, 1], ['first.md', 1, 1]];
+        if (viewer) expected.splice(1, 0, ['private.md', 3, 1]);
+        assert.deepEqual(list({}), expected);
+        assert.deepEqual(list({ owner: 'owner' }), expected);
+        assert.deepEqual(list({ offset: 1, limit: 1 }), expected.slice(1, 2));
+        assert.deepEqual(list({ pinnedFirst: false, limit: 1 }), expected.slice(1, 2));
+      }
+    }
+  });
+
   test(backend + ' title pagination honors ties, full titles, Unicode, pins and access', async t => {
     const { store, tokens } = await fixture(t, backend);
     const owner = store.userForToken(tokens.owner);
