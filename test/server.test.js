@@ -3172,6 +3172,26 @@ test('bundle reads are versioned, byte-bounded and subject to page access', asyn
   assert.equal((await req('GET', route + '?path=index.html&v=1'))[1].text, entry);
 });
 
+test('bundle listings, comparison summaries and edit previews avoid reading unrelated bytes', (t) => {
+  const owner = store.userForToken(admin).id, slug = 'bounded.html';
+  const entry = Buffer.from('<title>Site</title>' + 'x'.repeat(65536));
+  const bundle = new Map([['index.html', entry], ['image.png', Buffer.alloc(65536)], ['main.css', Buffer.from('red')]]);
+  store.putVersion(owner, slug, entry, { bundle });
+  store.putVersion(owner, slug, entry, { bundle: new Map(bundle).set('main.css', Buffer.from('blue')) });
+  const reads = [t.mock.method(store, 'one'), t.mock.method(store, 'all')];
+  // Count byte arrays returned by either database, independent of the SQL used.
+  const bytes = () => reads.flatMap((read) => read.mock.calls.flatMap(({ result }) => [result].flat()))
+    .flatMap((row) => Object.values(row ?? {})).filter(ArrayBuffer.isView).map((v) => v.byteLength);
+  assert.equal(store.listBundleFiles(slug, owner).file_count, 3);
+  assert.deepEqual(store.diff(slug, owner, 1, 2, 'files').files.map((f) => f.path), ['main.css']);
+  const changes = [{ op: 'replace', path: 'main.css', text: 'green' }];
+  assert.ok(store.patchBundle(owner, slug, { base: 2, changes, dryRun: true }).dry_run);
+  assert.deepEqual(bytes(), []);
+  assert.equal(store.readBundleFile(slug, owner, { path: 'index.html', limit: 8 }).text, '<title>S');
+  assert.equal(store.readBundleFile(slug, owner, { path: 'image.png', limit: 8 }).size, 65536);
+  assert.ok(bytes().every((n) => n <= 9), 'a slice needs at most one extra byte for a UTF-8 boundary');
+});
+
 test('a multi-file edit and its metadata commit together or roll back together', async () => {
   const route = '/api/bundles/overview.html', entry = '<title>Original</title>';
   const body = bundleBody({ 'index.html': entry, 'before.js': 'x', 'remove.csv': 'x,y', 'keep.txt': 'old' });
@@ -4250,6 +4270,7 @@ test('Markdown keeps the selected version’s title and authored links after a m
   const raw = '/api/artifacts/' + moved + '/versions/1';
   assert.equal((await req('GET', raw + '?format=md'))[1], expected);
   assert.equal((await req('GET', raw))[1], html);
+  assert.equal((await req('GET', raw + '?download=1&format=md'))[1], html);
   assert.equal(store.views(owner, moved).views, before);
   store.restoreVersion(owner, moved, 1);
   assert.equal((await req('GET', '/' + moved + '?format=md'))[1], expected);

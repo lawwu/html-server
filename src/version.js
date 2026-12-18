@@ -1,9 +1,11 @@
 // An immutable version of an already authorized page. Hold it for one operation.
 // A file list never reads the source, and reading the source never loads a folder.
 import { createHash } from 'node:crypto';
+import { bundleMime, fileSlice, planBundleChanges } from './bundle.js';
 import { pageMarkdown } from './markdown-form.js';
 import { pageUrl } from './paths.js';
 import { ApiError } from './text.js';
+import { typeDefinition, typedContent } from './types.js';
 
 const ENTRY = 'index.html';
 const missing = () => new ApiError(404, 'no such version');
@@ -68,6 +70,7 @@ export class Version {
   }
 
   get bundled() {
+    if (this.n === this.#page.latest_version && this.#page.bundled != null) return !!this.#page.bundled;
     return !!this.#store.one('SELECT 1 FROM bundle_files WHERE artifact_id = ? AND n = ? AND path = ?', this.#page.id, this.n, ENTRY);
   }
 
@@ -88,18 +91,53 @@ export class Version {
       this.#page.id, this.n, ENTRY).map((row) => row.path);
   }
 
-  // The empty index.html row only marks a bundle. Use the real entry for
-  // both sides of a comparison, including a formerly standalone page.
+  // The entry in bundle_files is an empty marker. Use the real entry's
+  // metadata for comparisons, file lists and edits, even across a change
+  // from a standalone page to a folder.
   manifest() {
-    const rows = this.#store.all(`SELECT v.sha256 AS entry_hash, v.size AS entry_size, f.path, f.sha256, length(f.data) AS size
+    const rows = this.#store.all(`SELECT f.path,
+        CASE WHEN f.path <> 'index.html' THEN f.sha256 ELSE v.sha256 END AS sha256,
+        CASE WHEN f.path <> 'index.html' THEN length(f.data) ELSE v.size END AS size
       FROM versions v LEFT JOIN bundle_files f ON f.artifact_id = v.artifact_id AND f.n = v.n
-      WHERE v.artifact_id = ? AND v.n = ?`, this.#page.id, this.n);
+      WHERE v.artifact_id = ? AND v.n = ? ORDER BY f.path`, this.#page.id, this.n);
     if (!rows.length) throw missing();
-    const files = new Map([[ENTRY, { sha256: rows[0].entry_hash, size: rows[0].entry_size }]]);
-    for (const { path, sha256, size } of rows) {
-      if (path && path !== ENTRY) files.set(path, { sha256, size });
-    }
+    const files = new Map(rows.map(({ path, sha256, size }) => [path ?? ENTRY, { sha256, size }]));
     return { bundled: rows[0].path != null, files };
+  }
+
+  #noBundle() {
+    return new ApiError(409, `'${this.#page.slug}' v${this.n} has no bundle. Use get_page or get_page_content for a typed page`, { code: 'not_a_bundle' });
+  }
+
+  bundleManifest() {
+    const { bundled, files } = this.manifest();
+    if (!bundled) throw this.#noBundle();
+    return Array.from(files, ([path, file]) => ({ path, mime: bundleMime(path), ...file }));
+  }
+
+  // Read at most one extra byte so fileSlice can handle UTF-8 boundaries.
+  fileSlice(path, offset, limit, encoding) {
+    if (!this.bundled) throw this.#noBundle();
+    const id = this.#page.id;
+    const file = path === ENTRY
+      ? this.#store.one('SELECT size, sha256 FROM versions WHERE artifact_id = ? AND n = ?', id, this.n)
+      : this.#store.one('SELECT length(data) AS size, sha256 FROM bundle_files WHERE artifact_id = ? AND n = ? AND path = ?', id, this.n, path);
+    if (!file) throw new ApiError(404, `no such file: ${path} in v${this.n}. Check list_bundle_files for the exact path`, { code: 'file_not_found', path });
+    if (offset > file.size) throw new ApiError(400, `offset exceeds the file size of ${file.size} bytes`);
+    const row = path === ENTRY
+      ? this.#store.one('SELECT substr(html, ?, ?) AS part FROM versions WHERE artifact_id = ? AND n = ?', offset + 1, limit + 1, id, this.n)
+      : this.#store.one('SELECT substr(data, ?, ?) AS part FROM bundle_files WHERE artifact_id = ? AND n = ? AND path = ?', offset + 1, limit + 1, id, this.n, path);
+    return fileSlice({ path, mime: bundleMime(path), ...file }, Buffer.from(row.part ?? []), offset, limit, encoding);
+  }
+
+  planEdit(changes) {
+    const { writes, ...summary } = planBundleChanges(this.bundleManifest(), changes,
+      (path) => path === ENTRY ? this.source : this.bundleFile(path));
+    const entry = writes.get(ENTRY);
+    if (entry && (typedContent(this.source) || typeDefinition(this.source))) {
+      throw new ApiError(409, 'this entry is generated. Use update_page_content or publish_page_type to change it', { code: 'generated_entry' });
+    }
+    return { entry, writes, summary: { name: this.#page.slug, base_version: this.n, ...summary } };
   }
 
   // A missing path (added or removed in the other version) has no entry.

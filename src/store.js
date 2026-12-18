@@ -14,10 +14,10 @@ import {
   RECENT_KEPT, RECENT_SHOWN, COMMENT_QUOTE_MAX, COMMENT_ANCHOR_CONTEXT, SHARE_LINK_MAX_DAYS, SHARE_LINKS_PER_PAGE, MADE_FIELDS, MADE_PROMPT_MAX, MADE_FIELD_MAX, MADE_SKILLS_MAX, MAX_SITE_CATEGORIES, CATEGORY_DESCRIPTION_MAX,
 } from './config.js';
 import { encodePath, isPagePath, pageUrl, parentPath, validatePath } from './paths.js';
-import { bundleMime, checkPath, fileSlice, MAX_FILE_LIST, MAX_FILE_READ, planBundleChanges } from './bundle.js';
+import { checkPath, MAX_FILE_LIST, MAX_FILE_READ } from './bundle.js';
 import { ACTIVE, NONE, PURGED, TRASHED, transition } from './lifecycle.js';
 import { compareEntry, compareVersions } from './comparison.js';
-import { typeDefinition, typedContent } from './types.js';
+import { typeDefinition } from './types.js';
 import { Version } from './version.js';
 import { ViewerAccess, displayName } from './viewer-access.js';
 import { Maintenance } from './maintenance.js';
@@ -1842,24 +1842,21 @@ export class Store {
 
   /** Check and apply edits only after the shared destination and base checks. */
   patchBundle(userId, slug, { base, check, changes, dryRun, note, made, category }) {
-    return this.#commitVersion(userId, slug, { base, note, made, category }, () => {
-      const page = this.editable(slug, userId);
-      return { page, edit: (previous) => {
-        if (check !== undefined && check !== this.#bundleCheck(page, userId, base)) {
-          throw new ApiError(409, 'the page, editor or sharing changed. Check the destination and access before editing again',
-            { code: 'snapshot_conflict', latest_version: page.latest_version });
-        }
-        if (!Number.isSafeInteger(base) || base < 1) throw new ApiError(400, 'give the positive base_version from list_bundle_files');
-        const { writes, ...summary } = planBundleChanges(this.#bundleManifest(page, base), changes, (path) => previous.bundleFile(path));
-        const entry = writes.get('index.html');
-        if (entry && (typedContent(previous.source) || typeDefinition(previous.source))) {
-          throw new ApiError(409, 'this entry is generated. Use update_page_content or publish_page_type to change it', { code: 'generated_entry' });
-        }
-        const patch = { writes, dryRun, summary: { name: slug, base_version: base, ...summary } };
-        return { doc: entry ?? previous.source, title: entry ? undefined : page.title,
-          basePath: previous.basePath, typePin: previous.typePin, patch };
-      } };
-    });
+    if (!Number.isSafeInteger(base) || base < 1) throw new ApiError(400, 'give the positive base_version from list_bundle_files');
+    return this.#commitVersion(userId, slug, { base, note, made, category }, () => ({
+      page: this.editable(slug, userId), edit: { check, changes, dryRun },
+    }));
+  }
+
+  #bundleEdit(page, userId, previous, { check, changes, dryRun }) {
+    if (check !== undefined && check !== this.#bundleCheck(page, userId, previous.n)) {
+      throw new ApiError(409, 'the page, editor or sharing changed. Check the destination and access before editing again',
+        { code: 'snapshot_conflict', latest_version: page.latest_version });
+    }
+    const patch = previous.planEdit(changes);
+    if (dryRun) return { preview: { ...patch.summary, dry_run: true, latest_version: previous.n } };
+    return { doc: patch.entry ?? previous.source, title: patch.entry ? undefined : page.title,
+      basePath: previous.basePath, typePin: previous.typePin, patch };
   }
 
   saveLiveVersion(userId, slug, doc, { id, gen, state, base, note }) {
@@ -1919,8 +1916,9 @@ export class Store {
       if (uploadCheck != null && this.#pagePlan(userId, slug, bundle ? 'bundle' : 'page', a, destination).check !== uploadCheck) {
         throw new ApiError(409, 'the destination, version or audience changed. Review this file before uploading again');
       }
-      const { doc, typePin, basePath, inherit = previous, title = options.title, patch } = change.edit ? change.edit(previous) : change;
-      if (patch?.dryRun) return { ...patch.summary, dry_run: true, latest_version: base };
+      const content = change.edit ? this.#bundleEdit(a, userId, previous, change.edit) : change;
+      if (content.preview) return content.preview;
+      const { doc, typePin, basePath, inherit = previous, title = options.title, patch } = content;
       const sameSource = sync.source && a?.source === sync.source && a.path === sync.path;
       const authoredPath = basePath || (sameSource ? previous.basePath : slug.includes('/') ? slug : sync.path ?? a?.path ?? slug);
       const meta = pageMeta(slug, Buffer.from(doc).toString('utf8'), { path: authoredPath, root: publishedRoot(authoredPath, sync.path ?? a?.path) });
@@ -2315,11 +2313,11 @@ export class Store {
       if (review) details.pending_review_url = review;
     }
     if (summaryOnly === 'version') {
-      version ??= a.latest_version;
-      if (version < 1 || version > a.latest_version) throw new ApiError(404, 'no such version');
-      if (version !== a.latest_version) details.bundled = this.readVersion(a, version).bundled;
-      const check = this.one('SELECT verified_at FROM version_verifications WHERE artifact_id = ? AND n = ?', a.id, version);
-      return { ...details, version, made: this.madeFor(a, version, viewerId), ...check };
+      const selected = this.readVersion(a, version);
+      if (selected.n !== a.latest_version) details.bundled = selected.bundled;
+      const check = this.one('SELECT verified_at FROM version_verifications WHERE artifact_id = ? AND n = ?', a.id, selected.n);
+      const made = this.#made(a.id, viewer, selected.n).get(selected.n) ?? null;
+      return { ...details, version: selected.n, made, ...check };
     }
     const sql = 'SELECT v.n, v.sha256, v.size, v.note, v.created_at, u.name AS author, c.verified_at'
       + ' FROM versions v LEFT JOIN users u ON u.id = v.author_id LEFT JOIN version_verifications c ON c.artifact_id = v.artifact_id AND c.n = v.n'
@@ -3055,27 +3053,12 @@ export class Store {
     return createHmac('sha256', this.visitorSecret).update(`bundle/${page.id}/${page.share_id}/${n}/${!!sso}`).digest('hex');
   }
 
-  /** The index.html row is a marker. Its real bytes and hash live in versions. */
-  #bundleEntry(a, n) {
-    if (!Number.isSafeInteger(n) || n < 1 || n > a.latest_version) throw new ApiError(404, `no such version. Choose v1 through v${a.latest_version}`);
-    const entry = this.one("SELECT v.size, v.sha256 FROM versions v JOIN bundle_files f ON f.artifact_id = v.artifact_id AND f.n = v.n AND f.path = 'index.html'"
-      + ' WHERE v.artifact_id = ? AND v.n = ?', a.id, n);
-    if (!entry) throw new ApiError(409, `'${a.slug}' v${n} has no bundle. Use get_page or get_page_content for a typed page`, { code: 'not_a_bundle' });
-    return entry;
-  }
-
-  #bundleManifest(a, n) {
-    const entry = this.#bundleEntry(a, n);
-    return this.all('SELECT path, length(data) AS size, sha256 FROM bundle_files WHERE artifact_id = ? AND n = ? ORDER BY path', a.id, n)
-      .map((f) => ({ path: f.path, mime: bundleMime(f.path), ...(f.path === 'index.html' ? entry : f) }));
-  }
-
   listBundleFiles(slug, viewerId, { version, prefix = '', offset = 0, limit = 50 } = {}) {
     const viewer = this.access(viewerId);
     const a = this.#readable(slug, viewer);
     version ??= a.latest_version;
     if (limit < 1 || limit > MAX_FILE_LIST) throw new ApiError(400, `limit must be 1–${MAX_FILE_LIST} files`);
-    const all = this.#bundleManifest(a, version);
+    const all = this.readVersion(a, version).bundleManifest();
     const matches = all.filter((f) => f.path.startsWith(prefix));
     const files = matches.slice(offset, offset + limit);
     return {
@@ -3093,15 +3076,8 @@ export class Store {
     checkPath(path);
     if (limit < 4 || limit > MAX_FILE_READ) throw new ApiError(400, `limit must be 4–${MAX_FILE_READ} bytes`);
     if (!['auto', 'utf8', 'base64'].includes(encoding)) throw new ApiError(400, 'encoding must be auto, utf8 or base64');
-    const entry = this.#bundleEntry(a, version);
-    const file = path === 'index.html' ? entry : this.one('SELECT length(data) AS size, sha256 FROM bundle_files WHERE artifact_id = ? AND n = ? AND path = ?', a.id, version, path);
-    if (!file) throw new ApiError(404, `no such file: ${path} in v${version}. Check list_bundle_files for the exact path`, { code: 'file_not_found', path });
-    if (offset > file.size) throw new ApiError(400, `offset exceeds the file size of ${file.size} bytes`);
-    const row = path === 'index.html'
-      ? this.one('SELECT substr(html, ?, ?) AS part FROM versions WHERE artifact_id = ? AND n = ?', offset + 1, limit + 1, a.id, version)
-      : this.one('SELECT substr(data, ?, ?) AS part FROM bundle_files WHERE artifact_id = ? AND n = ? AND path = ?', offset + 1, limit + 1, a.id, version, path);
-    return { name: a.slug, version, latest_version: a.latest_version, base_check: this.#bundleCheck(a, viewerId, version),
-      ...fileSlice({ path, mime: bundleMime(path), ...file }, Buffer.from(row.part ?? []), offset, limit, encoding) };
+    const file = this.readVersion(a, version).fileSlice(path, offset, limit, encoding);
+    return { name: a.slug, version, latest_version: a.latest_version, base_check: this.#bundleCheck(a, viewerId, version), ...file };
   }
 
   bundleFile(id, n, key, path, sso) {
