@@ -2,11 +2,12 @@
 // Code starts it, talking to a real server.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
-import { TOOLS } from '../src/mcp.js';
+import { handle, TOOLS } from '../src/mcp.js';
 import { makeServer } from '../src/server.js';
 import { testDatabase } from './fixture.js';
 
@@ -22,22 +23,29 @@ before(async () => {
   server = makeServer(store);
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   url = `http://127.0.0.1:${server.address().port}`;
+  startMcp();
+});
+function startMcp() {
   mcp = spawn(process.execPath, [CLI, 'mcp'], {
     env: { ...process.env, HTML_SERVER_HOME: join(dir, 'home'), HTML_SERVER_URL: url, HTML_SERVER_TOKEN: token },
   });
   let buf = '';
-  mcp.stdout.on('data', (d) => {
+  mcp.stdout.setEncoding('utf8').on('data', (d) => {
     buf += d;
     for (let i; (i = buf.indexOf('\n')) >= 0;) {
       const msg = JSON.parse(buf.slice(0, i));
       buf = buf.slice(i + 1);
       waiting.get(msg.id)?.(msg);
+      waiting.delete(msg.id);
     }
   });
-});
-after(async () => {
+}
+async function stopMcp() {
   mcp.stdin.end();
   await new Promise((r) => mcp.on('exit', r)); // closes cleanly when the client hangs up
+}
+after(async () => {
+  await stopMcp();
   await new Promise((r) => server.close(r));
   await store.close();
   await db.drop();
@@ -61,17 +69,65 @@ test('search_pages accepts the response from a server without paging or expansio
   assert.deepEqual(result.results, []);
 });
 
+test('maintenance reads reject login HTML and missing endpoints with recovery guidance', async (t) => {
+  const mock = t.mock.method(globalThis, 'fetch', async () => new Response('<html>Sign in</html>'));
+  const read = async (name) => (await handle({ id: 1, method: 'tools/call', params: {
+    name, arguments: { name: 'a.html', ...(name === 'read_bundle_file' ? { path: 'index.html' } : {}) },
+  } })).result;
+  for (const name of ['list_bundle_files', 'read_bundle_file', 'get_open_feedback']) {
+    const result = await read(name);
+    assert.equal(result.isError, true);
+    assert.equal(result.structuredContent.code, 'invalid_response');
+    assert.match(result.content[0].text, /sign-in/);
+  }
+  mock.mock.mockImplementation(async () => Response.json({ error: 'no route' }, { status: 404 }));
+  assert.match((await read('list_bundle_files')).structuredContent.recovery, /upgrade/);
+});
+
+test('an unconfirmed bundle write tells the agent to reconcile instead of retrying', async (t) => {
+  const previous = process.env.HTML_SERVER_TOKEN;
+  process.env.HTML_SERVER_TOKEN = token;
+  t.after(() => {
+    if (previous === undefined) delete process.env.HTML_SERVER_TOKEN;
+    else process.env.HTML_SERVER_TOKEN = previous;
+  });
+  const responses = [
+    () => { throw new Error('offline'); },
+    () => ({ status: 200, ok: true, async text() { throw new Error('terminated'); } }),
+    () => new Response('{"broken":', { status: 502, headers: { 'content-type': 'application/json' } }),
+    () => new Response('<html>Login</html>'),
+    () => Response.json({}),
+    () => Response.json({ name: 'r.html', base_version: 1, version: 2, url: '/pages/r.html', changed: [] }),
+  ];
+  const mocked = t.mock.method(globalThis, 'fetch', async () => responses.shift()());
+  const args = { name: 'r.html', base_version: 1, changes: [{ op: 'add', path: 'x.js', text: 'x' }] };
+  for (const status of [undefined, 200, 502, undefined, undefined, undefined]) {
+    const { result } = await handle({ id: 1, method: 'tools/call', params: { name: 'apply_bundle_changes', arguments: args } });
+    assert.equal(result.isError, true);
+    assert.equal(result.structuredContent.status, status);
+    assert.match(result.content[0].text, /uncertain.*list_bundle_files.*page_history/);
+  }
+  assert.deepEqual(mocked.mock.calls.map((c) => c.arguments[1].method), Array(6).fill('PATCH'));
+});
+
 test('handshake and tool list', async () => {
   const init = await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
   assert.equal(init.result.protocolVersion, '2025-06-18');
   assert.equal(init.result.serverInfo.name, 'html-server');
   assert.ok(init.result.capabilities.tools);
+  assert.match(init.result.instructions, /list_bundle_files.*read_bundle_file.*apply_bundle_changes/);
   mcp.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n'); // no reply expected
   const { tools } = (await rpc('tools/list')).result;
   for (const t of ['publish_page', 'search_pages', 'get_page', 'page_history', 'diff_versions', 'tag_pages', 'add_comment', 'feature_page', 'list_categories', 'set_page_category']) {
     assert.ok(tools.some((x) => x.name === t), t);
   }
   assert.ok(tools.every((t) => t.inputSchema?.type === 'object'));
+  for (const name of ['list_bundle_files', 'read_bundle_file', 'get_open_feedback']) {
+    assert.equal(tools.find((t) => t.name === name).annotations.readOnlyHint, true);
+  }
+  const patch = tools.find((t) => t.name === 'apply_bundle_changes');
+  assert.ok(patch.inputSchema.required.includes('base_version'));
+  assert.match(patch.description, /atomic/);
   assert.equal((await rpc('nope')).error.code, -32601);
   assert.deepEqual((await rpc('ping')).result, {});
 });
@@ -271,6 +327,42 @@ test('MCP lists the comments waiting on your pages, to answer and resolve', asyn
   assert.equal(data(await call('list_open_comments', {})).comments.some((x) => x.id === c.id), false);
 });
 
+test('returning to a page can fetch metadata alone, one attribution or a short history', async (t) => {
+  const name = 'long-running.html';
+  for (let i = 1; i <= 4; i++) {
+    await call('publish_page', { name, html: `<title>Week ${i}</title>`, note: `Week ${i}`, made: { prompt: `Prompt ${i}` } });
+  }
+  const requests = [], record = (req) => requests.push(req.url);
+  server.on('request', record);
+  t.after(() => server.off('request', record));
+  const current = data(await call('get_page', { name, metadata_only: true }));
+  assert.deepEqual([current.name, current.version, current.can_edit], [name, 4, true]);
+  assert.ok(!('html' in current) && !('made' in current));
+  assert.deepEqual(requests, ['/api/artifacts/long-running.html?summary=1']);
+  const old = data(await call('get_page', { name, version: 2 }));
+  assert.deepEqual([old.version, old.latest_version, old.made.prompt], [2, 4, 'Prompt 2']);
+  assert.match(requests[1], /summary=version&v=2/);
+  const recent = data(await call('page_history', { name, limit: 2 }));
+  assert.deepEqual(recent.versions.map((v) => v.version), [3, 4]);
+  assert.equal(recent.next_before, 3);
+  const earlier = data(await call('page_history', { name, limit: 2, before: recent.next_before }));
+  assert.deepEqual(earlier.versions.map((v) => v.version), [1, 2]);
+  assert.equal(earlier.next_before, null);
+  const summary = await (await fetch(url + requests[1], { headers: { Authorization: 'Bearer ' + token } })).json();
+  assert.ok(!summary.versions && !summary.moves);
+  assert.equal(summary.made.prompt, 'Prompt 2');
+  assert.ok(data(await call('get_share_link', { name })).share_url);
+  assert.equal(requests.at(-1), '/api/artifacts/long-running.html?summary=1');
+  const count = requests.length;
+  const info = data(await call('server_info', { include_tags: false }));
+  assert.equal(info.signed_in_as, 'agent');
+  assert.ok(!('tags' in info));
+  assert.deepEqual(requests.slice(count), ['/api/me']);
+  await call('trash_page', { name });
+  const trashed = data(await call('get_page', { name, metadata_only: true }));
+  assert.deepEqual([trashed.state, trashed.can_edit], ['trashed', false]);
+});
+
 test('MCP reads and writes a page\'s data', async () => {
   data(await call('publish_page', { name: 'mcp-queue.html', html: '<title>Queue</title><meta name="html-server-data" content=""><p>q</p>', public: true }));
   const set = data(await call('set_page_data', { name: 'mcp-queue.html', key: 'items', value: [{ id: 1, text: 'first' }], if_rev: 0 }));
@@ -451,6 +543,161 @@ test('publish_page accepts a complete folder from an agent and keeps new pages p
   assert.match(await (await fetch(result.share_url)).text(), /<base href="\/_bundle\//);
 });
 
+test('an agent updates one chart in a multi-file dashboard over MCP', async (t) => {
+  const name = 'reports/quarterly.html', path = 'charts/revenue.js';
+  const html = '<title>Quarterly results</title><link rel="stylesheet" href="style.css">'
+    + '<h2>Revenue</h2><div id="sales"></div><h2>Orders</h2><div id="orders"></div>'
+    + '<script src="charts/revenue.js"></script><script src="charts/orders.js"></script><a href="data/export.csv">Download</a>';
+  const chart = (id, values) => `for(const v of [${values}]){const bar=document.createElement("meter");bar.max=100;bar.value=v;document.getElementById("${id}").append(bar)}`;
+  const original = {
+    'index.html': html, [path]: chart('sales', [42, 61, 75]), 'charts/orders.js': chart('orders', [25, 37, 82]),
+    'style.css': 'meter { display: block; width: 12rem }', 'data/export.csv': 'untouched,2026\n'.repeat(20000),
+    'assets/mark.png': Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X6vkAAAAASUVORK5CYII=', 'base64'),
+  };
+  const files = Object.entries(original).map(([path, content]) => ({ path, base64: Buffer.from(content).toString('base64') }));
+  const page = data(await call('publish_page', { name, files, note: 'Week one' }));
+  const issue = data(await call('add_comment', { name, quote: 'Revenue', body: 'Correct the last bar to 79.' }));
+  await call('add_comment', { name, reply_to: issue.id, body: 'Only the revenue chart needs changing.' });
+  const closed = data(await call('add_comment', { name, body: 'Update heading' }));
+  await call('resolve_comment', { id: closed.id });
+  original['index.html'] = html.replace('Quarterly results', 'Q3 results');
+  await call('publish_page', { name, base_version: 1, html: original['index.html'], note: 'Week two heading' });
+
+  // A later session knows just the name. Observe everything crossing the HTTP
+  // boundary for this edit, independently of what the MCP process returns.
+  await stopMcp();
+  startMcp();
+  await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'returning-agent', version: '1' } });
+  mcp.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
+  const requests = [];
+  const record = (req) => {
+    const location = new URL(req.url, url);
+    requests.push([req.method, req.headers['x-html-server-client'], location.searchParams.get('path'), Number(req.headers['content-length'] ?? 0)]);
+  };
+  server.on('request', record);
+  t.after(() => server.off('request', record));
+  const feedback = data(await call('get_open_feedback', { name }));
+  assert.equal(feedback.threads.length, 1);
+  const [thread] = feedback.threads;
+  assert.deepEqual([thread.id, thread.stale, thread.anchor.quote, thread.replies.length, thread.can_resolve], [issue.id, true, 'Revenue', 1, true]);
+  assert.equal(thread.review_url, `${url}/review/${name}?v=1#comment-${issue.id}`);
+  const before = data(await call('list_bundle_files', { name }));
+  assert.equal(before.version, 2);
+  assert.equal(before.file_count, files.length);
+  const target = before.files.find((f) => f.path === `charts/${thread.anchor.quote.toLowerCase()}.js`);
+  assert.equal(target.path, path);
+  const read = data(await call('read_bundle_file', { name, version: before.version, path: target.path }));
+  assert.equal(read.sha256, target.sha256);
+  assert.equal(read.text, original[path]);
+  const old_text = read.text.match(/of (\[[\d,]+\])/)[1];
+  const values = JSON.parse(old_text);
+  values[values.length - 1] = Number(thread.body.match(/to (\d+)/)[1]);
+  const changes = [{ op: 'edit', path: read.path, if_sha256: read.sha256, old_text, new_text: JSON.stringify(values) }];
+  assert.equal(read.base_check, before.base_check);
+  const args = { name: before.name, base_version: before.version, base_check: before.base_check, changes, note: 'Correct Q3 revenue' };
+  const preview = data(await call('apply_bundle_changes', { ...args, dry_run: true }));
+  assert.deepEqual([preview.dry_run, preview.latest_version], [true, 2]);
+  const result = data(await call('apply_bundle_changes', args));
+  assert.deepEqual([result.version, result.visibility, result.changed], [3, 'private', preview.changed]);
+  assert.deepEqual(result.changed.map((f) => f.path), [path]);
+  const after = data(await call('list_bundle_files', { name, version: result.version }));
+  assert.deepEqual(after.files.filter((f) => f.path !== path), before.files.filter((f) => f.path !== path));
+  assert.equal(after.files.find((f) => f.path === path).sha256, result.changed[0].sha256);
+  assert.deepEqual(requests.map(([method, label, file]) => [method, label, file]), [
+    ['GET', 'mcp/get_open_feedback', null], ['GET', 'mcp/list_bundle_files', null],
+    ['GET', 'mcp/read_bundle_file', path], ['PATCH', 'mcp/apply_bundle_changes', null],
+    ['PATCH', 'mcp/apply_bundle_changes', null], ['GET', 'mcp/list_bundle_files', null],
+  ]);
+  const upload = requests[4][3];
+  assert.ok(upload > 0 && upload < 512);
+  assert.ok(JSON.stringify([feedback, before, read, preview, result, after]).length < 10000);
+  server.off('request', record);
+
+  // Independent oracle: verify both immutable versions byte for byte, including
+  // the index marker, binary file and large export the agent never requested.
+  const artifact = store.find(name), corrected = { ...original, [path]: chart('sales', [42, 61, 79]) };
+  const replacement = Buffer.byteLength(JSON.stringify({ files: Object.entries(corrected).map(([path, content]) =>
+    ({ path, base64: Buffer.from(content).toString('base64') })) }));
+  t.diagnostic(`${before.file_count} files, ${before.total_bytes} bytes. Read ${read.bytes_read} source bytes. Preview ${requests[3][3]} bytes. Published ${upload} JSON bytes (full replacement ${replacement}). Only ${path} changed.`);
+  for (const [n, expected] of [[2, original], [3, corrected]]) {
+    const manifest = n === 2 ? before : after;
+    assert.deepEqual(manifest.files.map((f) => f.path), Object.keys(expected).sort());
+    for (const f of manifest.files) {
+      const bytes = Buffer.from(expected[f.path]);
+      assert.equal(f.size, bytes.length);
+      assert.equal(f.sha256, createHash('sha256').update(bytes).digest('hex'));
+      assert.deepEqual(store.bundleFile(artifact.id, n, store.bundleKey(artifact, n, false), f.path, false), bytes);
+    }
+  }
+  assert.equal(data(await call('get_share_link', { name })).share_url, page.share_url);
+  assert.deepEqual(data(await call('page_history', { name })).versions.map((v) => v.note), ['Week one', 'Week two heading', args.note]);
+  assert.equal(data(await call('get_open_feedback', { name })).threads[0].id, thread.id);
+  await call('add_comment', { name, reply_to: thread.id, body: 'Corrected the last bar in v3.' });
+  await call('resolve_comment', { id: thread.id });
+  assert.deepEqual(data(await call('get_open_feedback', { name })).threads, []);
+});
+
+test('MCP rejects stale or ambiguous edits and lets the agent merge a newer version', async () => {
+  const name = 'changes.html', path = 'charts/plot.js', entry = '<title>Plot</title>';
+  const files = [['index.html', entry], [path, 'let a=3,b=3;']].map(([path, text]) => ({ path, base64: Buffer.from(text).toString('base64') }));
+  await call('publish_page', { name, files });
+  assert.equal(data(await call('list_pages', { limit: 1 }))[0].bundled, true);
+  const change = { op: 'edit', path, old_text: 'a=3', new_text: 'a=5' };
+  const patch = (overrides) => call('apply_bundle_changes', { name, base_version: 1, changes: [change], ...overrides });
+  for (const args of [{ base_version: undefined }, { base_version: 0 }, { changes: [] }, { changes: [{ ...change, op: 'unknown' }] }, { dryrun: true }]) {
+    assert.equal((await patch(args)).isError, true);
+  }
+  const ambiguous = await patch({ changes: [{ ...change, old_text: '3' }] });
+  assert.equal(ambiguous.isError, true);
+  assert.equal(ambiguous.structuredContent.code, 'ambiguous_match');
+  assert.match(ambiguous.content[0].text, /surrounding text/);
+  const missing = await call('read_bundle_file', { name, path: 'bogus.js' });
+  assert.equal(missing.structuredContent.status, 404);
+  assert.match(missing.content[0].text, /list_bundle_files/);
+  const first = data(await call('read_bundle_file', { name, path }));
+  assert.equal(first.version, 1);
+  await patch({ changes: [{ ...change, old_text: 'b=3', new_text: 'b=7' }] });
+  const stale = await patch();
+  assert.equal(stale.isError, true);
+  const { code, status, base_version, latest_version } = stale.structuredContent;
+  assert.deepEqual([code, status, base_version, latest_version], ['version_conflict', 409, 1, 2]);
+  assert.match(stale.content[0].text, /list_bundle_files.*read_bundle_file/);
+  const current = data(await call('read_bundle_file', { name, path, version: latest_version }));
+  assert.equal(current.text, 'let a=3,b=7;');
+  assert.equal((await patch({ base_version: 2, changes: [{ ...change, if_sha256: first.sha256 }] })).structuredContent.code, 'hash_conflict');
+  assert.equal(data(await patch({ base_version: current.version, changes: [{ ...change, if_sha256: current.sha256 }] })).version, 3);
+  assert.equal(data(await call('read_bundle_file', { name, path })).text, 'let a=5,b=7;');
+  assert.equal(data(await call('read_bundle_file', { name, path, version: 1 })).text, first.text);
+});
+
+test('MCP follows file and feedback continuations without splitting UTF-8 or skipping replies', async () => {
+  const name = 'pages-of-files.html', path = 'nested/x ?&#+.js', text = '\ufeff💡=1;\r\n界';
+  const files = [path, 'index.html', 'nested/y.css'].map((path) => ({ path, base64: Buffer.from(text).toString('base64') }));
+  await call('publish_page', { name, files });
+  const first = data(await call('list_bundle_files', { name, prefix: 'nested/', limit: 1 }));
+  assert.deepEqual([first.total, first.file_count, first.files[0].path, first.next_offset], [2, 3, path, 1]);
+  const next = data(await call('list_bundle_files', { name, version: first.version, prefix: 'nested/', offset: first.next_offset }));
+  assert.deepEqual([next.files[0].path, next.next_offset], ['nested/y.css', null]);
+  let offset = 0, received = '';
+  do {
+    const part = data(await call('read_bundle_file', { name, version: first.version, path, offset, limit: 4 }));
+    assert.equal(part.encoding, 'utf8');
+    assert.ok(part.bytes_read > 0 && part.bytes_read <= 4);
+    assert.equal(part.truncated, part.next_offset != null);
+    received += part.text;
+    offset = part.next_offset;
+  } while (offset != null);
+  assert.equal(received, text);
+  const root = data(await call('add_comment', { name, body: 'Question' }));
+  for (const body of ['First', 'Second']) await call('add_comment', { name, reply_to: root.id, body });
+  const batch = (cursor) => call('get_open_feedback', { name, cursor, limit: 1 });
+  const a = data(await batch());
+  assert.deepEqual([a.threads[0].continued, a.threads[0].replies[0].body], [false, 'First']);
+  const b = data(await batch(a.next_cursor));
+  assert.deepEqual([b.threads[0].continued, b.threads[0].replies[0].body, b.next_cursor], [true, 'Second', null]);
+  assert.equal((await batch('wrong')).isError, true);
+});
+
 test('MCP publishes a page type of its own, makes a page from it and upgrades it', async () => {
   const { REPORT_DEFINITION, REPORT_DEFINITION_V2, REPORT_TEMPLATE, REPORT_TEMPLATE_V2 } = await import('./type-fixture.js');
   const made = data(await call('publish_page_type', { name: 'types/report.html', template: REPORT_TEMPLATE, definition: REPORT_DEFINITION }));
@@ -467,7 +714,7 @@ test('MCP publishes a page type of its own, makes a page from it and upgrades it
   assert.match(wrong.content[0].text, /must hold the content/);
 });
 
-test('MCP checks a name with a summary only for uploads that need the older visibility fallback', async (t) => {
+test('MCP requests compact receipts and checks a name only for the older visibility fallback', async (t) => {
   const requests = [];
   const record = (req) => {
     const { pathname, searchParams } = new URL(req.url, url);
@@ -484,10 +731,10 @@ test('MCP checks a name with a summary only for uploads that need the older visi
   assert.equal(data(await put({ html, base_version: 2, category: '' })).visibility, 'public');
   assert.equal(data(await put({ html, base_version: 3 })).published, 'v4 of compat.html');
   assert.deepEqual(requests, [
-    ['PUT', '/api/artifacts/compat.html', null],
-    ['PUT', '/api/publish/compat.html', null],
-    ['PUT', '/api/publish/compat.html', null],
+    ['PUT', '/api/artifacts/compat.html', '1'],
+    ['PUT', '/api/publish/compat.html', '1'],
+    ['PUT', '/api/publish/compat.html', '1'],
     ['GET', '/api/artifacts/compat.html', '1'],
-    ['PUT', '/api/artifacts/compat.html', null],
+    ['PUT', '/api/artifacts/compat.html', '1'],
   ]);
 });

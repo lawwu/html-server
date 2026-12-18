@@ -34,6 +34,10 @@ It marks older threads as stale. Choose **Copy text** to copy the preview. Each 
 opens Review on the original revision and thread. A recipient still needs permission
 to read the page. Check the text before sharing it.
 
+An agent can use [`get_open_feedback`](mcp-maintenance.md) on a readable page.
+It includes the anchor, replies, original Review link, and whether the agent can
+resolve each thread. Its `since` filter includes activity on older threads.
+
 **Comments waiting on you.** `html-server comments open` lists the open comments on your own
 pages, newest first, each with its replies, the version it was made on and whether the page
 has changed since (`v1 (now v3)`); `comments open NAME` does one page, which may be any you

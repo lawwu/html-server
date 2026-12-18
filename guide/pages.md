@@ -19,6 +19,10 @@ Publish the built output. The server serves static files, with the same sandbox 
 
 HTTP clients can send `PUT /api/bundles/<name>.html` with a body like `{"files":[{"path":"index.html","base64":"PHA+SGk8L3A+"}]}`. MCP clients can pass the same `files` array to `publish_page` with the published page name.
 
+Use [targeted file changes](mcp-maintenance.md) to keep unmentioned files. Over
+HTTP, `PATCH /api/bundles/<name>.html` takes a required `base_version` and an
+array of `changes`. The entire batch commits as one version or leaves the page untouched.
+
 ## Rich links and embeds
 
 Paste a public page URL into a chat or document that supports link previews to show its title and description. The server reads descriptions from HTML metadata, Markdown frontmatter, or notebook metadata. A URL with `?v=1` describes that version.

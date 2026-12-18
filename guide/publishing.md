@@ -64,7 +64,10 @@ paths, because apps don't see your shell's PATH:
 
 See **Docs → MCP → Tools** (`/docs#tools`) for the full list, grouped by task.
 
-- Use `search_pages` or `list_pages` to find a page, then `get_page` to read it.
+- Use `search_pages` or `list_pages` to find a page. For `bundled: true` follow
+  [Maintaining a published folder over MCP](mcp-maintenance.md). Use
+  `list_bundle_files`, `read_bundle_file` and `apply_bundle_changes` to change one
+  file without sending the rest. Use `get_open_feedback` to check unresolved threads.
 - Use `publish_page` for HTML, Markdown, notebooks and static folders. Include
   [how it was made](site.md#how-a-page-was-made) with `made` and choose a
   [category](site.md#browse-and-organize-pages) from `list_categories` with `category`.
@@ -77,11 +80,11 @@ See **Docs → MCP → Tools** (`/docs#tools`) for the full list, grouped by tas
 inherited team defaults to team visibility, except that a [trace](traces.md) stays
 private unless you explicitly name a team or make it public. Other new pages are private. To keep a new
 page owner-private in a team folder, pass `public: false` and omit `team`. A new version of
-an existing page keeps that page's visibility (`public: true` makes it public). Editing goes
-`get_page`, then `publish_page` with `base_version` under the exact name `get_page` gave, so
-two agents can't silently overwrite each other; a name that only finds another page
-(`report` while `report.html` exists) is refused with the name it may mean, rather than
-becoming a second page.
+an existing page keeps that page's visibility (`public: true` makes it public).
+For a standalone page, call `get_page`, then `publish_page` with `base_version`
+and the exact name `get_page` gave. If someone else has published since that
+version, read their changes and merge. A near match (`report` while `report.html`
+exists) is refused with the name it may mean.
 
 For compatibility with older servers, `publish_page` may check the exact name before
 sending a page or folder. If the server cannot confirm whether the name exists,

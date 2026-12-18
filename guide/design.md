@@ -156,6 +156,7 @@ ones change:
 | `src/notebook.js` | Jupyter notebooks: parsing, rendering cells and outputs |
 | `src/highlight.js` | Syntax highlighting for code in notes and notebooks |
 | `src/mcp.js` | The MCP server and its tools |
+| `src/bundle.js` | Validation of published folders, byte ranges for file reads and operations on one version's files |
 | `src/rate-limit.js` | How many requests a minute one client may make (`/api/search`), and which address a request counts under behind a proxy |
 | `src/search-log.js` | Which searches are counted for the search stats: typing in the search box as the search it ends on |
 | `src/rooms.js` | Rooms, the live channel of a page: tickets, presence, page data changes as they land; on Node through `ws`, on Cloudflare through `cloudflare/rooms.js` |

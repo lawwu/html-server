@@ -37,8 +37,10 @@ also written to the file. `views` already uses JSON by default.
 
 MCP exposes `list_trash`, `restore_page`, `trash_page`, `get_share_link`,
 `rotate_share_link`, `list_assets`, `upload_asset`, `delete_asset`, `list_open_comments`,
-`resolve_comment` and `reopen_comment`. Use the existing `get_page` and `list_comments` to read source
-and discussions. `upload_asset` takes a file name and standard base64 bytes, so the
+`resolve_comment` and `reopen_comment`. Use `get_open_feedback` for outstanding threads
+on one page or `list_comments` for the entire discussion. `get_page` reads the entry
+source. For a [published folder](mcp-maintenance.md), use `list_bundle_files`,
+`read_bundle_file` and `apply_bundle_changes`. `upload_asset` takes a file name and standard base64 bytes, so the
 MCP server does not need access to the client's filesystem. MCP results are already
 structured; no JSON flag is needed.
 

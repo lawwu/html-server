@@ -55,5 +55,5 @@ test('a failed typed content check stops MCP before it sends an update', async (
     throw new ClientError('not a typed page', 404);
   });
   await assert.rejects(publish.updateContent('plain.html', { title: 'New' }), /not a typed page/);
-  assert.deepEqual(seen, [['GET', '/api/artifacts/plain.html/content']]);
+  assert.deepEqual(seen, [['GET', '/api/artifacts/plain.html/content?summary=1']]);
 });

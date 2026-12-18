@@ -11,7 +11,7 @@ import {
   sso,
   RECENT_COOKIE, RECENT_KEPT, RECENT_PAGES, RECENT_SHOWN,
 } from './config.js';
-import { bundleMime, decodeBundle, typedFiles } from './bundle.js';
+import { bundleMime, decodeBundle, MAX_BUNDLE_NOTE_BYTES, typedFiles } from './bundle.js';
 import { ACTIVE, TRASHED } from './lifecycle.js';
 import { cliPackage } from './package.js';
 import { SESSION_COOKIE, clearLoginCookie, clearSessionCookie, finishLogin, logoutUrl, sessionCookie, startLogin } from './sso.js';
@@ -43,7 +43,12 @@ export const ROUTES = [
   ['POST', '/api/upload-plan', 'uploadPlan', 'token', 'Preview up to 100 destinations with the upload sharing options and JSON `{"files":[{"kind":"page","path":"report.html"}]}`. Use kind page, bundle or asset. Send each returned check as `X-Upload-Plan` on its PUT to reject a changed destination, version or audience'],
   ['PUT', `/api/publish/${SLUG}`, 'publish', 'token', 'Publish with attribution and category in one transaction. First line JSON {kind: "page", "bundle" or "content", made?, category?}, then LF and the ordinary upload body'],
   ['POST', `/api/publish/${SLUG}`, 'publish', 'token', 'Publish at a new name with the same options as `PUT /api/publish/<slug>`'],
-  ['PUT', `/api/bundles/${SLUG}`, 'putBundle', 'token', 'Publish a static folder as one version. Send JSON with a files array of relative path and base64 pairs, including index.html. Accepts the same options as a page upload'],
+  ['GET', `/api/bundles/${SLUG}`, 'readBundle', 'anyone*',
+    'List paths, sizes, MIME types and SHA-256 hashes. Optional `?v=` (default latest), `prefix`, `offset` and `limit` (1–100, default 50).'
+    + ' With `path` read one file. Then `offset` and `limit` count bytes (4–65536, default 16384) and `encoding` is auto, utf8 or base64. Continue at `next_offset` on the same version'],
+  ['PATCH', `/api/bundles/${SLUG}`, 'patchBundle', 'whoever may edit it',
+    'Publish one atomic version. JSON `{"base_version":3,"changes":[{"op":"edit","path":"chart.js","old_text":"Q2","new_text":"Q3"}]}`. Also add or replace (text or base64) and delete. Optional base_check, if_sha256 on existing files, note (1024 bytes), made, category and dry_run. A stale base returns 409'],
+  ['PUT', `/api/bundles/${SLUG}`, 'putBundle', 'token', 'Replace the entire static folder in one version. Send JSON with a files array of relative path and base64 pairs, including index.html. Accepts the same options as a page upload'],
   ['GET', '/_bundle/(?<id>[0-9]+)/(?<n>[0-9]+)/(?<key>[a-f0-9]{64})/(?<file>.*)', 'bundleFile', 'version file link', null],
   ['POST', `/api/artifacts/${SLUG}/preview`, 'preview', 'whoever may edit it',
     'A Markdown note as it would read with the Markdown in the body: the rendered note, for an editor\'s preview. Nothing is stored'],
@@ -68,7 +73,7 @@ export const ROUTES = [
     'Publish a page type of your own as a type page, or its next version: body `{"template": "<!doctype html>...", "definition": {"title", "description", "schema", "example"}}`.'
     + ' The template is one HTML page holding `<script type="application/json" id="page-content">{{content}}</script>` and `<meta name="html-server-type" content="{{type}}">`.'
     + ' The page shows the example, and whoever can read it can make pages from it. Accepts `?note=`, `?visibility=`, `?team=` and `?base=n` as a page upload does'],
-  ['GET', `/api/artifacts/${SLUG}/content`, 'content', 'anyone*', 'The content of a page made from a type, as JSON: `{type, version, content}`. `?v=n` for an old version'],
+  ['GET', `/api/artifacts/${SLUG}/content`, 'content', 'anyone*', 'The content of a page made from a type, as JSON: `{type, version, content}`. `?v=n` for an old version. `?summary=1` for the type and version without content or file paths'],
   ['POST', `/api/artifacts/${SLUG}/content`, 'putContent', 'token', 'Create a typed page at a new name. Accepts the same content as `PUT /api/artifacts/<slug>/content` and returns 409 if the name is taken'],
   ['PUT', `/api/artifacts/${SLUG}/content`, 'putContent', 'token',
     'Make a page from a type, or give it new content as its next version: body `{"type": "slides", "content": {...}}` (`type` only for a new page; a type page\'s path for a type of your server\'s).'
@@ -188,10 +193,11 @@ export const ROUTES = [
     'Upload a page, or add a version (yours, your team\'s, or anyone\'s public page under open editing). `?note=` / `X-Note`,'
     + ' `X-Title`, `X-Visibility: private` (or `team`), `?team=` / `X-Team` (a team you are in: its members may add versions; a new page in a team\'s folder is that team\'s unless you say otherwise, and only its members make one there); use `?new_visibility=team-or-private` or `private` in place of `visibility` to set access only on creation. The former uses team visibility when the new page has a team, otherwise private. `?base=n` refuses if the page has moved past version n. The name is exact: a'
     + ' new name that another page already answers to (`report` while `report.html` exists) is refused, naming that page.'
-    + ' `?rename_from=` your page whose name differs only in case renames it (what `sync` does when a file is renamed so)'],
+    + ' `?rename_from=` your page whose name differs only in case renames it (what `sync` does when a file is renamed so).'
+    + ' Use `?summary=1` for a receipt without history on page, bundle, content and type uploads'],
   ['PUT', '/api/artifacts/?', 'putNoName', 'token', null],
   ['POST', `/api/artifacts/${SLUG}`, 'put', 'token', 'Upload a page or add a version with the same options as `PUT /api/artifacts/<slug>`'],
-  ['GET', `/api/artifacts/${SLUG}`, 'describe', 'anyone*', 'Metadata and version history. Use ?summary=1 for metadata without versions, moves or attribution'],
+  ['GET', `/api/artifacts/${SLUG}`, 'describe', 'anyone*', 'Metadata and version history. Use `?summary=1` for metadata alone, `?summary=version&v=n` to include one version’s attribution or `?summary=history&limit=10&before=20` for recent history without moves or attribution'],
   ['GET', `/api/artifacts/${SLUG}/versions/(?<n>\\d+)`, 'raw', 'anyone*', 'The source of version n as text: HTML, or a note\'s Markdown. `?download=1` saves it as a file under the page\'s name'],
   ['POST', `/api/artifacts/${SLUG}/duplicate`, 'duplicate', 'token',
     'Copy a page you can read into a new private page of your own: body `{"to": "my-copy.html"}`. The copy starts at v1 from the latest version, with its bundled files, and keeps the file extension'],
@@ -212,6 +218,8 @@ export const ROUTES = [
   ['DELETE', `/api/artifacts/${SLUG}`, 'delete', 'owner',
     'Move to trash. `?purge=1` deletes permanently, and only works on something already trashed'],
   ['POST', `/api/artifacts/${SLUG}/restore`, 'restore', 'owner', 'Take out of the trash. Optional `?trashed_at=` must match the trashed page’s `updated_at`'],
+  ['GET', `/api/feedback/${SLUG}`, 'openFeedback', 'anyone*',
+    'Open threads across versions with replies, anchors, stale flags and Review links. Optional `version`, `since` (thread or reply), `limit` (1–50 rows) and `cursor` from `next_cursor`. A continued thread repeats the parent'],
   ['GET', `/api/artifacts/${SLUG}/comments`, 'comments', 'anyone*', 'Comments, oldest first. `?version=n` for one version. `can_change` marks comments the viewer can resolve or delete, and replies they can delete'],
   ['POST', `/api/artifacts/${SLUG}/comments`, 'addComment', 'token',
     'Comment: body `{"body": "..."}`, optionally `"version": n` (default latest) or `"parent": id` to reply.'
@@ -530,6 +538,11 @@ class Ctx {
     if (v == null || v === '') return null;
     if (!/^\d+$/.test(v) || !Number.isSafeInteger(Number(v))) throw new ApiError(400, `${name} must be a number within the safe integer range`);
     return Number(v);
+  }
+
+  since() {
+    const raw = this.query.get('since');
+    return raw == null || raw === '' ? undefined : /^\d+(\.\d+)?$/.test(raw) ? Number(raw) : Date.parse(raw) / 1000;
   }
 
   async body(extra = 0) {
@@ -1038,7 +1051,12 @@ const handlers = {
   },
   pin(c, { slug }) { c.json(200, c.store.pin(c.user({ admin: true }), slug, true)); },
   unpin(c, { slug }) { c.json(200, c.store.pin(c.user({ admin: true }), slug, false)); },
-  describe(c, { slug }) { c.json(200, c.store.describe(slug, c.viewerId(), { summary: c.query.get('summary') === '1' })); },
+  describe(c, { slug }) {
+    const mode = c.query.get('summary');
+    const options = mode === 'version' ? { summary: mode, version: c.int('v') }
+      : mode === 'history' ? { summary: mode, limit: c.int('limit'), before: c.int('before') } : { summary: mode === '1' };
+    c.json(200, c.store.describe(slug, c.viewerId(), options));
+  },
   raw(c, { slug, n }) {
     const body = c.store.versionHtml(slug, Number(n), c.viewerId());
     if (!['1', 'true'].includes(c.query.get('download'))) return c.text(body);
@@ -1240,6 +1258,27 @@ const handlers = {
     return handlers.put(c, params, kind === 'bundle', bytes, meta);
   },
   putBundle(c, params) { return handlers.put(c, params, true); },
+  readBundle(c, { slug }) {
+    const viewer = c.viewerId(), options = { version: c.int('v'), offset: c.int('offset') ?? 0, limit: c.int('limit') ?? undefined };
+    if (c.query.has('path')) {
+      return c.json(200, c.store.readBundleFile(slug, viewer, { ...options, path: c.query.get('path'), encoding: c.query.get('encoding') ?? undefined }));
+    }
+    c.json(200, c.store.listBundleFiles(slug, viewer, { ...options, prefix: c.query.get('prefix') ?? '' }));
+  },
+  async patchBundle(c, { slug }) {
+    const u = c.user();
+    const body = await c.jsonBody();
+    const { base_version: base, base_check: check, changes, note = '', dry_run: dryRun = false, made, category } = body;
+    const unknown = Object.keys(body).filter((k) => !['base_version', 'base_check', 'changes', 'note', 'dry_run', 'made', 'category'].includes(k));
+    if (unknown.length) throw new ApiError(400, `unknown bundle fields: ${unknown.join(', ')}`);
+    if (!Number.isSafeInteger(base) || base < 1) throw new ApiError(400, 'give the positive base_version from list_bundle_files');
+    if (check !== undefined && (typeof check !== 'string' || !check)) throw new ApiError(400, 'base_check must be the value returned by the bundle manifest');
+    if (typeof note !== 'string' || note.includes('\0') || Buffer.byteLength(note) > MAX_BUNDLE_NOTE_BYTES) {
+      throw new ApiError(400, `note must be text up to ${MAX_BUNDLE_NOTE_BYTES} UTF-8 bytes`);
+    }
+    if (typeof dryRun !== 'boolean') throw new ApiError(400, 'dry_run must be a boolean');
+    c.json(200, c.store.putVersion(u.id, slug, null, { base, bundlePatch: { check, changes, dryRun }, note, made, category }));
+  },
   async put(c, { slug }, folder = false, bytes, metadata) {
     const u = c.user();
     bytes ??= await c.body();
@@ -1250,6 +1289,7 @@ const handlers = {
     const h = c.req.headers;
     const res = c.store.putVersion(u.id, slug, doc, {
       bundle,
+      summary: c.query.get('summary') === '1',
       uploadCheck: h['x-upload-plan'],
       ...metadata,
       title: c.query.get('title') || h['x-title'],
@@ -1311,6 +1351,7 @@ const handlers = {
     // A page that isn't a type page is someone's work: a type isn't published over it.
     if (a && !typeDefinition(c.store.version(a, a.latest_version))) throw new ApiError(409, `'${slug}' is a page already, not a page type; pick another name`);
     const res = c.store.putVersion(u.id, slug, buildTypePage(body), {
+      summary: c.query.get('summary') === '1',
       note: c.query.get('note') || c.req.headers['x-note'] || '',
       ...c.uploadAccess(),
       base: c.int('base'),
@@ -1322,8 +1363,10 @@ const handlers = {
     const n = c.int('v') ?? a.latest_version;
     const typed = typedContent(c.store.version(a, n));
     if (!typed) throw new ApiError(404, `'${a.slug}' was not made from a page type; its source is at /api/artifacts/<name>/versions/${n}`);
+    const info = { name: a.slug, version: n, latest_version: a.latest_version, type: typed.type, type_version: typed.type_version };
+    if (c.query.get('summary') === '1') return c.json(200, info);
     const files = c.store.bundlePaths(a, n).filter((f) => f !== 'index.html');
-    c.json(200, { name: a.slug, version: n, latest_version: a.latest_version, ...typed, ...(files.length ? { files } : {}) });
+    c.json(200, { ...info, content: typed.content, ...(files.length ? { files } : {}) });
   },
   async putContent(c, { slug }, bytes, metadata) {
     const u = c.user();
@@ -1347,6 +1390,7 @@ const handlers = {
     const doc = renderTemplate(type, body.content);
     const res = c.store.putVersion(u.id, slug, doc, {
       typePin: type.pin,
+      summary: c.query.get('summary') === '1',
       ...metadata,
       bundle: typedFiles(body.files, doc),
       create: c.req.method === 'POST',
@@ -1386,10 +1430,13 @@ const handlers = {
     const u = c.user();
     const state = c.query.get('state') || 'open';
     if (state !== 'open') throw new ApiError(400, 'state must be open: resolved comments are listed with their page (/api/artifacts/<name>/comments)');
-    const raw = c.query.get('since');
-    const since = raw == null || raw === '' ? undefined : /^\d+(\.\d+)?$/.test(raw) ? Number(raw) : Date.parse(raw) / 1000;
-    const comments = c.store.openComments(u.id, { slug: c.query.get('page') || undefined, since });
+    const comments = c.store.openComments(u.id, { slug: c.query.get('page') || undefined, since: c.since() });
     c.json(200, { count: comments.length, comments });
+  },
+  openFeedback(c, { slug }) {
+    c.json(200, c.store.openFeedback(slug, c.viewerId(), {
+      version: c.int('version'), since: c.since(), cursor: c.query.get('cursor'), limit: c.int('limit') ?? undefined,
+    }));
   },
   resolveComment(c, { cid }) {
     const undo = ['1', 'true'].includes(c.query.get('undo'));
@@ -1457,7 +1504,7 @@ export async function handleRequest(store, req, res, { csp = RENDER_CSP, accessL
       // The OIDC library and the account store can attach sensitive data to errors.
       if (c.signInStage) c.requestId = logSignInFailure(c.signInStage, e.status || 500, e);
       else if (!e.status) console.error(e);
-      if (!res.headersSent) c.json(e.status || 500, { error: e.status ? e.message : 'internal error' });
+      if (!res.headersSent) c.json(e.status || 500, { error: e.status ? e.message : 'internal error', ...(e instanceof ApiError && e.details ? { details: e.details } : {}) });
     } finally {
       // Health checks come every few seconds: neither logged nor counted as API use.
       if (c.route?.handler !== 'health') {

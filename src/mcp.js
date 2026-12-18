@@ -5,34 +5,65 @@
 // HTML_SERVER_URL / HTML_SERVER_TOKEN). Plain JSON-RPC: no MCP SDK needed.
 //
 // Publication defaults, including the stricter rule for traces, live in publish.js.
-import { SERVER, api, withClient } from './client.js';
+import { ClientError, SERVER, api, token, withClient } from './client.js';
 import { publisher } from './publish.js';
 import { setCategory, siteCategories, listTrash, restorePage, sharePage, shareLinks, createShareLink, revokeShareLink, readPage, restoreVersion, listAssets, putAsset, deleteAsset, resolveComment, listTypes, getType, pageContent, pageData, setPageData, setPageDataMany, deletePageData, openComments } from './manage.js';
-import { MAX_ASSET_BYTES, VERSION } from './config.js';
+import { LIST_LIMIT, MAX_ASSET_BYTES, VERSION } from './config.js';
+import { MAX_BUNDLE_FILES, MAX_BUNDLE_NOTE_BYTES, MAX_FILE_LIST, MAX_FILE_READ } from './bundle.js';
+import { encodePath } from './paths.js';
 import { pageMarkdown } from './markdown-form.js';
 
 const PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05']; // newest first
 const MAX_SOURCE_CHARS = 200_000; // get_page truncates past this, so one call can't flood the context
 
 const enc = encodeURIComponent;
-const pageArg = { type: 'string', description: 'The page name (its file name, e.g. "trip-plan.html"; ".html" is optional)' };
+const pageArg = { type: 'string', description: 'Page path, e.g. reports/trip.html (.html optional).' };
 // Tools that change a page take its exact name: a near miss is refused with the name it may have meant.
 // How a version was made: the same on every tool that publishes one.
 const madeArg = {
   type: 'object',
-  description: 'How this version was made, shown to everyone who may read the page (with a "Make it my own" button that hands the prompt to their own agent). Fill in what you know: it is your word, nothing checks it.',
+  description: 'Attribution visible to all readers. Exclude private details.',
   properties: {
-    prompt: { type: 'string', description: 'What the person asked for, in their words: the request that led to this page, with later changes they asked for. Leave out anything private (secrets, people\'s details, internal paths), and leave the prompt out altogether if they would not want it shown.' },
-    model: { type: 'string', description: 'The model you are, e.g. "Claude Opus 4.5" or its id' },
-    tool: { type: 'string', description: 'The app you are running in, e.g. "Claude Code", "Codex", "Claude Desktop"' },
-    skills: { type: 'array', items: { type: 'string' }, description: 'Names of the skills you used to make it, if any' },
-    trace: { type: 'string', description: 'The name of a trace page of this session (make one with publish_trace first), when the person wants the whole session shown. A trace shows everything said and run, so only with their say-so.' },
+    prompt: { type: 'string', description: 'The user’s request, only if safe and intended to be shared.' },
+    model: { type: 'string', description: 'Model name or ID.' },
+    tool: { type: 'string', description: 'App name.' },
+    skills: { type: 'array', items: { type: 'string' }, description: 'Skills used.' },
+    trace: { type: 'string', description: 'Trace page name. Only with permission to share the full session.' },
   },
 };
-const categoryArg = { type: 'string', description: 'One of this site\'s categories, by name: call list_categories and choose the one whose description fits the page best. Leave it out if the site lists none, or none fits.' };
-const exactPageArg = { type: 'string', description: 'The page\'s exact name, as get_page or list_pages give it (e.g. "trip-plan.html")' };
+const categoryArg = { type: 'string', description: 'Name from list_categories. Omit if none fits.' };
+const exactPageArg = { type: 'string', description: 'Exact path as listed, with any extension.' };
 
 const publish = publisher('mcp', api);
+const versionArg = { type: 'integer', minimum: 1, description: 'Pin to this version, including when following next_offset. Omit for latest.' };
+const bundlePathArg = { type: 'string', minLength: 1, description: 'Exact, case-sensitive relative path, e.g. charts/sales.js. No leading slash, hidden files, .. or node_modules.' };
+const changeArg = {
+  type: 'object', required: ['op', 'path'], additionalProperties: false,
+  properties: {
+    op: { type: 'string', enum: ['add', 'replace', 'edit', 'delete'], description: 'add requires a new path. replace, edit and delete require an existing path.' },
+    path: bundlePathArg,
+    text: { type: 'string', description: 'Complete UTF-8 file for add or replace. Give text or base64, never both.' },
+    base64: { type: 'string', description: 'Standard padded base64 bytes for add or replace.' },
+    old_text: { type: 'string', minLength: 1, description: 'For edit, match this exact text once, including whitespace.' },
+    new_text: { type: 'string', description: 'For edit, substitute this literal string. Empty removes the match.' },
+    if_sha256: { type: 'string', description: 'Optional whole-file SHA-256 from the manifest, for existing paths only.' },
+  },
+};
+
+function query(params) {
+  const q = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) if (value !== undefined) q.set(key, value);
+  return q.size ? '?' + q : '';
+}
+
+// A login screen or an older server's response is never a file or an empty inbox.
+async function readSnapshot(path, valid) {
+  const page = await api('GET', path);
+  if (typeof page?.name !== 'string' || !Number.isSafeInteger(page.latest_version) || !valid(page)) {
+    throw new ClientError('unexpected response. Check the HTML Server URL, sign-in and server version', undefined, { code: 'invalid_response' });
+  }
+  return page;
+}
 
 /** Each tool: JSON Schema for its arguments, and a handler returning text (or an object, sent as JSON). */
 export const TOOLS = [
@@ -59,21 +90,21 @@ export const TOOLS = [
   },
   {
     name: 'get_share_link',
-    description: 'Retrieve the current share link without changing it. Owner only; anyone allowed into the deployment with this link can read the page.',
+    description: 'Get the existing share link as owner or authorized team reader. Anyone with it and deployment access can read the page.',
     inputSchema: { type: 'object', properties: { name: exactPageArg }, required: ['name'] },
     annotations: { readOnlyHint: true },
     async run({ name }) { return sharePage(name, false); },
   },
   {
     name: 'rotate_share_link',
-    description: 'Revoke the previous share link and return a new one. Owner only; anyone allowed into the deployment with this link can read the page.',
+    description: 'Revoke the current share link and return a new one. Owner only. Anyone with the link and deployment access can read the page.',
     inputSchema: { type: 'object', properties: { name: exactPageArg }, required: ['name'] },
     annotations: { destructiveHint: true, idempotentHint: false },
     async run({ name }) { return sharePage(name, true); },
   },
   {
     name: 'create_share_link',
-    description: 'Make a limited link to a page: it opens the page like the share link, but stops working after a time or so many views, can ask a password, and can stay on one version. Use it to hand a private page to someone for a while. Owner only. At least one of expires_in, max_views, password and version.',
+    description: 'As owner, create a revocable link to read a page. Set expires_in, max_views, password or version. Anyone who meets its limits and deployment access rules can use it.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -91,7 +122,7 @@ export const TOOLS = [
   },
   {
     name: 'list_share_links',
-    description: 'A page\'s limited links, newest first: where each leads, when it expires, how often it was opened, and whether it still works (active). Owner only.',
+    description: 'List your limited links for a page, newest first, with constraints, use counts and active status.',
     inputSchema: { type: 'object', properties: { name: exactPageArg }, required: ['name'] },
     annotations: { readOnlyHint: true },
     async run({ name }) { return (await shareLinks(name)).map((l) => ({ ...l, created: iso(l.created_at), created_at: undefined, expires: l.expires_at == null ? null : iso(l.expires_at), expires_at: undefined })); },
@@ -105,7 +136,7 @@ export const TOOLS = [
   },
   {
     name: 'list_assets',
-    description: 'List your uploaded images and PDFs; admins see all assets.',
+    description: 'List separately uploaded images and PDFs. Admins see all assets. For files versioned with a page use list_bundle_files.',
     inputSchema: { type: 'object', properties: {}, required: [] },
     annotations: { readOnlyHint: true },
     async run() { return listAssets(); },
@@ -131,9 +162,29 @@ export const TOOLS = [
     async run({ name }) { return deleteAsset(name); },
   },
   {
+    name: 'get_open_feedback',
+    title: 'Inspect unresolved feedback',
+    description: 'Read unresolved threads on one page with anchors, replies and Review links. Stale threads refer to older versions. Follow next_cursor. A continued thread repeats its parent. After verifying a fix, use add_comment to reply, then resolve_comment if can_resolve.',
+    inputSchema: { type: 'object', required: ['name'], additionalProperties: false, properties: {
+      name: pageArg, version: { type: 'integer', minimum: 1, description: 'Only threads opened on this version. Omit to include older feedback.' },
+      since: { type: 'string', description: 'Only threads opened or replied to after this ISO date or time.' },
+      limit: { type: 'integer', minimum: 1, maximum: 50, description: 'Up to this many replies or threads without replies per batch (default 10). Long discussions can return fewer.' },
+      cursor: { type: 'string', description: 'The last next_cursor. Keep name, version and since unchanged.' },
+    } },
+    annotations: { readOnlyHint: true },
+    async run({ name, ...options }) {
+      const page = await readSnapshot(`/api/feedback/${enc(name)}${query(options)}`,
+        (p) => Array.isArray(p.threads) && p.threads.every((t) => Array.isArray(t?.replies)));
+      const dated = ({ created_at, ...c }) => ({ ...c, created: iso(created_at) });
+      return { ...page, threads: page.threads.map((c) => ({
+        ...dated(c), review_url: SERVER + c.review_url, replies: c.replies.map(dated),
+      })) };
+    },
+  },
+  {
     name: 'list_open_comments',
     title: 'List comments waiting on you',
-    description: 'The feedback waiting on your pages: every open (unresolved) comment on pages you own, newest first, with its replies, the version it was made on and whether the page has changed since (stale). Give name for one page (any you may edit), since (an ISO date) for only newer ones. To work through them: read the page (get_page, or get_page_content for a typed page), publish the fix, reply with add_comment (reply_to the comment\'s id) saying what changed, then resolve_comment. Leave a comment open when it asks a question only the page\'s owner can answer.',
+    description: 'List the newest 500 open threads on pages you own, or one page you can edit, with all replies. since filters by thread creation. For bounded batches on one readable page, including new replies on older threads, use get_open_feedback.',
     inputSchema: {
       type: 'object',
       properties: { name: exactPageArg, since: { type: 'string', description: 'Only comments made after this time, e.g. "2026-11-30" or "2026-11-30T09:00:00Z"' } },
@@ -164,7 +215,7 @@ export const TOOLS = [
   {
     name: 'get_page_data',
     title: 'Read a page\'s data',
-    description: 'Read what a page keeps of what its readers do (a page with <meta name="html-server-data"> that calls htmlServer.data): votes, sign-ups, checked items, answers, labels. scope "shared" (the default) is one value a key that everyone reads and writes; "each" is every reader\'s own value at a key, with whose it is (`by`); "mine" is your own alone. Give a key for one, or none for all of the scope. Use it to collect what people answered on a page you published.',
+    description: 'Read stored reader activity, such as votes or whiteboard elements. Specify key to avoid the full scope. shared is common to all, each returns per-reader values with by, and mine returns only yours.',
     inputSchema: {
       type: 'object',
       properties: { name: exactPageArg, scope: { type: 'string', enum: ['shared', 'each', 'mine'] }, key: { type: 'string' } },
@@ -176,7 +227,7 @@ export const TOOLS = [
   {
     name: 'set_page_data',
     title: 'Write a page\'s data',
-    description: 'Set a value in a page\'s data, as yourself: any JSON, up to 64 KB. Use scope "shared" (the default) to give a page something to show all its readers without publishing a new version: the numbers behind a live dashboard, the items of a queue, the options of a poll, the elements of a whiteboard (keys el/<id>, see the whiteboard type). Pass if_rev (the rev you read, or 0 for "only if it isn\'t there") so a change made meanwhile isn\'t lost. To write several at once, all or none, send items instead of key and value: up to 100 of {key, value, if_rev} or {key, delete: true}. Readers with the page open see the change at once. A page\'s owner may always write; others only where the page allows it.',
+    description: 'Write live page data without publishing a version. Pass if_rev to guard against concurrent edits. Supply one key and value (up to 64 KiB) or up to 100 atomic items. Readers see updates live. Owners may always write, others only where the page permits.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -204,7 +255,7 @@ export const TOOLS = [
   {
     name: 'delete_page_data',
     title: 'Delete a page\'s data',
-    description: 'Delete one value from a page\'s data: the shared value at a key, or your own in "each" or "mine". With no key, the page\'s owner empties the whole scope, every reader\'s values included; that cannot be undone.',
+    description: 'Permanently delete one shared value or your own value in each or mine. With no key, the page owner empties that scope for everyone.',
     inputSchema: {
       type: 'object',
       properties: { name: exactPageArg, key: { type: 'string' }, scope: { type: 'string', enum: ['shared', 'each', 'mine'] } },
@@ -216,7 +267,7 @@ export const TOOLS = [
   {
     name: 'list_page_types',
     title: 'List page types',
-    description: 'Page types are ready-made pages that draw a small JSON document, their content: the server\'s own (builtin: true), a slide deck (slides), a dashboard of numbers, charts and tables (dashboard), an agent\'s session as a readable timeline of messages, thinking and tool calls with their results, times and tokens (trace), and an Excalidraw whiteboard people draw on together live (whiteboard: its content is a starting layout; the board itself is page data, written with set_page_data items, keys el/<id>, each an Excalidraw element skeleton such as {id, type: "rectangle", x, y, width, height, label: {text}}, format in the docs page Whiteboards); and type pages people on this server have published, named by their path (e.g. templates/weekly-report.html) with their owner. Returns each type with the schema its content must follow and an example. Prefer a type to writing HTML when one fits: it is a fraction of the output, looks consistent, and later changes send only the content. Call this before create_from_type.',
+    description: 'List available types with schemas and examples for create_from_type. Built-ins include slides, dashboard, trace and whiteboard. For one known type use get_page_type. Live whiteboard edits use set_page_data.',
     inputSchema: { type: 'object', properties: {}, required: [] },
     annotations: { readOnlyHint: true },
     async run() { return listTypes(); },
@@ -224,7 +275,7 @@ export const TOOLS = [
   {
     name: 'create_from_type',
     title: 'Make a page from a type',
-    description: 'Make a new page from a page type by sending only its content (see list_page_types for each type\'s schema and example). The server writes the page from the type\'s template. The name must be new and end in .html. A trace is private unless you name a team or set public to true. Other page types also inherit team access from the folder. To change the page later, use update_page_content.',
+    description: 'Create a new .html page from a type and its JSON content. Traces require explicit sharing. Other types can inherit team access. To change content later use update_page_content.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -249,7 +300,7 @@ export const TOOLS = [
   {
     name: 'publish_trace',
     title: 'Publish an agent\'s session as a trace',
-    description: 'Make a trace page (a readable timeline of messages, thinking, tool calls with their full input and output, sub-agents, times and tokens) from a coding agent\'s transcript on this machine: a Claude Code session (~/.claude/projects/<project>/<session>.jsonl) or a Codex one (~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl). The format is detected. Long output is kept whole in files beside the page. Creates a new page only. If the name is taken, choose a fresh name. The page is private unless public: true or a team is explicitly given. Its text includes everything the session showed, file contents and command output among it: check with the person before making it public.',
+    description: 'Publish a local Claude Code or Codex JSONL transcript as a new trace page. Long outputs become bundled files. A trace includes prompts, reasoning, file contents and command output. Get permission before sharing. Private unless a team or public access is explicit.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -275,7 +326,7 @@ export const TOOLS = [
   {
     name: 'get_page_content',
     title: 'Read a typed page\'s content',
-    description: 'The content of a page made from a page type, as JSON, with its type and version. Read it before update_page_content, and pass the version back as base_version.',
+    description: 'Read the JSON for a typed page before update_page_content. Pass its version as base_version. For a file beside the page, use read_bundle_file and apply_bundle_changes.',
     inputSchema: { type: 'object', properties: { name: exactPageArg, version: { type: 'integer', description: 'An old version (default: latest)' } }, required: ['name'] },
     annotations: { readOnlyHint: true },
     async run({ name, version }) { return pageContent(name, version); },
@@ -283,7 +334,7 @@ export const TOOLS = [
   {
     name: 'update_page_content',
     title: 'Change a typed page\'s content',
-    description: 'Give a page made from a page type new content, as its next version. Send the whole content, not a patch: get_page_content, change what is needed, send it back with base_version set to the version read, so two editors can\'t silently overwrite each other. The page keeps its type and visibility. A page made from a type page also keeps the version of that type it was made with (type_version in get_page_content); upgrade: true moves it to the type\'s newest version, whose schema the content must then follow.',
+    description: 'Publish the complete JSON from get_page_content with your edits and base_version. Keeps the audience, supporting files and pinned template unless upgrade is requested. To change supporting files alone use apply_bundle_changes.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -305,7 +356,7 @@ export const TOOLS = [
   {
     name: 'get_page_type',
     title: 'Read a page type',
-    description: 'One page type, by a built-in\'s name or a type page\'s path: its schema and example, and with template: true its template. Read a type page this way before publish_page_type to change it.',
+    description: 'Read one type’s schema and example. Include template before editing with publish_page_type.',
     inputSchema: {
       type: 'object',
       properties: { name: { type: 'string', description: 'A built-in\'s name ("slides") or a type page\'s path' }, version: { type: 'integer', description: 'An old version of a type page (default: latest)' }, template: { type: 'boolean', description: 'Include the template' } },
@@ -317,10 +368,10 @@ export const TOOLS = [
   {
     name: 'publish_page_type',
     title: 'Publish a page type',
-    description: 'Publish a page type of your own, so you and others can make pages from it with create_from_type by sending only content. It is stored as a type page at name (ending in .html), which shows the example and has versions like any page; publishing to the same name again makes its next version. Pages made from it keep the version they were made with until updated with upgrade: true.'
-      + ' template is one whole HTML page that reads its content with JSON.parse(document.getElementById(\'page-content\').textContent) and draws it; it must hold <script type="application/json" id="page-content">{{content}}</script> and, in its head, <meta name="html-server-type" content="{{type}}">; {{title}}, {{description}} and {{category}} are filled in too.'
-      + ' Draw every value with textContent, never as markup: content is written by whoever makes a page. The template runs sandboxed like any page, so it holds its styles and scripts inline.'
-      + ' definition is {title, description, schema, example}: schema is the subset of JSON Schema the server checks (type, enum, required, properties, items, minItems, maxItems, maxLength; a property the schema does not name is refused), with type "object" at the top; example follows it.',
+    description: 'Publish or revise a reusable page type for create_from_type. Existing pages stay pinned until upgraded.'
+      + ' Include <script type="application/json" id="page-content">{{content}}</script> and <meta name="html-server-type" content="{{type}}"> in the HTML. Optional slots include {{title}}, {{description}} and {{category}}.'
+      + ' Parse the script’s textContent as JSON and use textContent for untrusted values. Inline styles and scripts.'
+      + ' Supply title, description, an object schema and a matching example. Allowed schema keys are type, enum, required, properties, items, minItems, maxItems and maxLength. Unknown fields fail.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -344,7 +395,7 @@ export const TOOLS = [
   {
     name: 'duplicate_page',
     title: 'Duplicate a page',
-    description: 'Copy a page you can read into a new private page of your own, starting at v1 from its latest version (with any files published beside it). Use it to start from someone else\'s page, or to try changes without adding versions to the original. The new name must be free and keep the file extension.',
+    description: 'Copy the latest version and all bundled files to a new private page you own. Keep the extension. The copy starts at v1 with no prior history or comments.',
     inputSchema: {
       type: 'object',
       properties: { name: exactPageArg, to: { type: 'string', description: 'Path for the copy, e.g. "drafts/q3-report-copy.html"' } },
@@ -359,7 +410,7 @@ export const TOOLS = [
   {
     name: 'set_page_visibility',
     title: 'Change page visibility',
-    description: 'Change an existing page to public, team or private without uploading content or creating a version. Owner only. Public pages appear in the gallery and can be read by anyone allowed into the deployment; single sign-on restrictions still apply. A team page is read only by the members of its team and the server\'s admins; its members can also add versions to it: pass `team` (one of the user\'s, see list_teams) if the page has none yet. When fewer people may read a page than before, its old share links are revoked. Only make a page public when the user asks to share it publicly.',
+    description: 'Change access without adding a version. Owner only. Narrowing access revokes old share links. Team members and admins read team pages. Only make a page public when explicitly asked. Deployment sign-in still applies.',
     inputSchema: {
       type: 'object',
       properties: { name: exactPageArg, visibility: { type: 'string', enum: ['public', 'team', 'private'] },
@@ -377,21 +428,79 @@ export const TOOLS = [
   {
     name: 'list_teams',
     title: 'List teams',
-    description: 'The teams the signed-in user is in: groups of users a page can belong to. A page given to a team (publish_page or create_from_type with `team`, or set_page_visibility) can be edited by its members, and read only by them and the server\'s admins when its visibility is "team". Returns each team with the user\'s role, and how many members and pages it has.',
+    description: 'List your teams, roles, membership counts and page counts. Members can edit their team’s public and team-visible pages.',
     inputSchema: { type: 'object', properties: {}, required: [] },
     annotations: { readOnlyHint: true },
     async run() { return api('GET', '/api/teams', { auth: 'required' });
     },
   },
   {
+    name: 'list_bundle_files',
+    title: 'List versioned files',
+    description: 'List file metadata and hashes without bodies, including index.html. Pin version while paging. Pass the exact name, version and base_check to apply_bundle_changes. The next sync may overwrite a synced page.',
+    inputSchema: { type: 'object', required: ['name'], additionalProperties: false, properties: {
+      name: pageArg, version: versionArg, prefix: { type: 'string', description: 'Only paths starting with this literal prefix, e.g. charts/.' },
+      limit: { type: 'integer', minimum: 1, maximum: MAX_FILE_LIST, description: 'Files per batch (default 50).' },
+      offset: { type: 'integer', minimum: 0, description: 'Skip this many matching paths. Continue at next_offset.' },
+    } },
+    annotations: { readOnlyHint: true },
+    async run({ name, version, ...options }) {
+      return readSnapshot(`/api/bundles/${enc(name)}${query({ v: version, ...options })}`,
+        (p) => Number.isSafeInteger(p.version) && (version == null || p.version === version) && Array.isArray(p.files));
+    },
+  },
+  {
+    name: 'read_bundle_file',
+    title: 'Read one versioned file',
+    description: 'Read one file or byte range from list_bundle_files. Returns text or base64 and the whole file’s hash. Follow next_offset at the same version. Decode each base64 chunk separately.',
+    inputSchema: { type: 'object', required: ['name', 'path'], additionalProperties: false, properties: {
+      name: pageArg, path: bundlePathArg, version: versionArg,
+      offset: { type: 'integer', minimum: 0, description: 'Byte offset from zero. For text, start on a UTF-8 boundary.' },
+      limit: { type: 'integer', minimum: 4, maximum: MAX_FILE_READ, description: 'Maximum bytes to return, default 16384. Text stops at a character boundary.' },
+      encoding: { type: 'string', enum: ['auto', 'utf8', 'base64'], description: 'auto uses the file type. Choose base64 for exact bytes or utf8 for unrecognized text files.' },
+    } },
+    annotations: { readOnlyHint: true },
+    async run({ name, version, ...options }) {
+      return readSnapshot(`/api/bundles/${enc(name)}${query({ v: version, ...options })}`,
+        (p) => Number.isSafeInteger(p.version) && (version == null || p.version === version) && p.path === options.path
+          && (p.encoding === 'utf8' ? typeof p.text === 'string' : p.encoding === 'base64' && typeof p.base64 === 'string'));
+    },
+  },
+  {
+    name: 'apply_bundle_changes',
+    title: 'Publish targeted file changes',
+    description: 'Publish all changes to an existing bundle as one atomic version, keeping every unmentioned file and the current audience. For a small fix use edit with a unique old_text and its new_text. Keep a nonempty index.html. Use update_page_content for generated entries. On conflict, inspect the latest manifest and reread affected files before merging. Never just increase base_version.',
+    inputSchema: { type: 'object', required: ['name', 'base_version', 'changes'], additionalProperties: false, properties: {
+      name: exactPageArg,
+      base_version: { type: 'integer', minimum: 1, description: 'Required version you read. A newer version rejects the entire batch.' },
+      base_check: { type: 'string', minLength: 1, description: 'Pass the manifest’s base_check to detect page replacement or changes in access.' },
+      changes: { type: 'array', minItems: 1, maxItems: MAX_BUNDLE_FILES, items: changeArg, description: 'One operation per path. Omit unchanged files.' },
+      dry_run: { type: 'boolean', description: 'Check the base and file changes and return the proposed hashes without publishing. Nothing is staged. Resend the changes to publish.' },
+      note: { type: 'string', description: `History note up to ${MAX_BUNDLE_NOTE_BYTES} UTF-8 bytes.` },
+      made: madeArg, category: categoryArg,
+    } },
+    annotations: { destructiveHint: true, idempotentHint: false },
+    async run({ name, ...body }) {
+      const result = await api('PATCH', `/api/bundles/${enc(name)}`, { auth: 'required', json: true, body: JSON.stringify(body) });
+      if (result?.name !== name || result.base_version !== body.base_version || !Array.isArray(result.changed)
+          || result.changed.length !== body.changes.length || result.changed.some((c, i) => c?.path !== body.changes[i].path || c.op !== body.changes[i].op)
+          || (body.dry_run ? result.dry_run !== true : result.dry_run || result.version !== body.base_version + 1 || typeof result.url !== 'string')) {
+        throw new ClientError('the server did not confirm the requested bundle changes', undefined, { code: 'invalid_response' });
+      }
+      if (result.dry_run) return result;
+      return { ...result, published: `v${result.version} of ${result.name}`, url: SERVER + result.url,
+        review_url: `${SERVER}/review/${encodePath(result.name)}?v=${result.version}` };
+    },
+  },
+  {
     name: 'publish_page',
     title: 'Publish an HTML page',
-    description: 'Upload a static folder (files with relative paths and base64 bytes, including index.html, under a .html name), a single-file HTML page, or a Markdown note (name ending in .md, content in `markdown`; a Jupyter notebook: .ipynb, its JSON in `notebook`; frontmatter title/tags/description, [[wikilinks]] to other pages, > [!note] callouts). If the name is new it creates the page; if a page has exactly that name (and you may edit it) it adds a new version, keeping every old one and the page\'s visibility. A new name that another page already answers to (e.g. "report" while "report.html" exists) is refused with the name it may mean. Returns the page URL. New pages default to team visibility with a named or inherited team, otherwise private; set public: true to list it in the gallery. Add <meta name="description"> and <meta name="category"> to the HTML for a good gallery card, and use h2/h3 headings for a contents sidebar.',
+    description: 'Publish HTML, Markdown, a notebook or a complete static folder. Sending files replaces the entire folder and drops omitted paths from the new version. Use apply_bundle_changes for targeted changes. Sending html alone keeps existing supporting files. For updates pass the exact name and base_version you read. Existing pages retain their audience unless changed explicitly. New pages default to a named or inherited team, otherwise private. Use public: true only when requested.',
     inputSchema: {
       type: 'object',
       properties: {
         name: { type: 'string', description: 'Path to publish as (folders supported, e.g. research/report.html; in a folder, keep the file extension), which becomes the URL: lowercase-with-dashes, e.g. "q3-report.html"' },
-        files: { type: 'array', description: 'Publish this complete static folder as one version, instead of inline page content.',
+        files: { type: 'array', minItems: 1, maxItems: MAX_BUNDLE_FILES, description: 'All files, including nonempty index.html. Use relative paths and standard base64, under a .html page name.',
           items: { type: 'object', properties: { path: { type: 'string' }, base64: { type: 'string' } }, required: ['path', 'base64'] } },
         html: { type: 'string', description: 'The complete, self-contained HTML document (for .html names)' },
         markdown: { type: 'string', description: 'The note\'s Markdown, including any frontmatter (for .md names)' },
@@ -412,6 +521,7 @@ export const TOOLS = [
       if (!source) throw new Error('give the page content as `html` (`markdown` for a .md note, `notebook` for an .ipynb)');
       const a = await publish.page(name, source, { note, public: isPublic, team, base: baseVersion, made, category });
       return {
+        name: a.slug, version: a.latest_version,
         published: `v${a.latest_version} of ${a.slug}`,
         ...(category !== undefined ? { category: a.category } : {}),
         visibility: a.visibility,
@@ -426,7 +536,7 @@ export const TOOLS = [
   {
     name: 'move_pages',
     title: 'Move pages',
-    description: 'Move or rename your pages atomically. Give exact current and destination paths, keeping file extensions. Versions, comments and share links survive; old URLs redirect. Refuses occupied destinations.',
+    description: 'Move or rename your pages atomically. Keep file extensions. Occupied destinations fail. Old URLs redirect and versions, comments and sharing survive.',
     inputSchema: { type: 'object', properties: { moves: { type: 'array', minItems: 1, maxItems: 500,
       items: { type: 'object', properties: { from: { type: 'string' }, to: { type: 'string' } }, required: ['from', 'to'] } } }, required: ['moves'] },
     annotations: { destructiveHint: false, idempotentHint: false },
@@ -435,9 +545,7 @@ export const TOOLS = [
   {
     name: 'search_pages',
     title: 'Search pages',
-    description: 'Search page titles, file names and text. Typo-tolerant; pages whose title has the words rank first, whatever the sort, then pages with the words whole and close together. A question can be asked as it is: words like "how" and "the" aren\'t insisted on. "Quoted words" match as a phrase and -word leaves pages out. '
-      + 'Returns matches with highlighted snippets, and `total`, every match there is (use offset for the next ones). When no page has every word, pages with any of them are returned and `match` says "any". '
-      + 'Ask for excerpts to read the matching passages without opening each page.',
+    description: 'Search page titles, names and indexed text with typo tolerance. Use quotes for a phrase and -word to exclude. Results include snippets, total and match. Follow offset for more. For files inside a bundle use list_bundle_files.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -468,19 +576,21 @@ export const TOOLS = [
   {
     name: 'list_pages',
     title: 'List pages',
-    description: 'List pages, featured first, then recently updated (or another order). Optionally only those with a tag.',
+    description: 'List pages, featured first. For a page marked bundled, use list_bundle_files to inspect its files.',
     inputSchema: {
       type: 'object',
       properties: {
         tag: { type: 'string', description: 'Only pages with this tag' },
         folder: { type: 'string', description: 'Only pages under this folder, including subfolders' },
         limit: { type: 'integer', description: 'Default 25, max 200' },
+        offset: { type: 'integer', minimum: 0, description: 'Skip this many pages for the next batch.' },
         sort: { type: 'string', enum: ['updated', 'created', 'views', 'hearts', 'title'], description: 'After featured pages: recently updated (default), newest, most viewed, most hearts, or title' },
       },
     },
     annotations: { readOnlyHint: true },
-    async run({ tag, folder, limit = 25, sort }) {
+    async run({ tag, folder, limit = 25, offset, sort }) {
       const q = new URLSearchParams({ limit: String(Math.min(Math.max(limit, 1), 200)) });
+      if (offset != null) q.set('offset', offset);
       if (tag) q.set('category', tag);
       if (sort) q.set('sort', sort);
       if (folder != null) q.set('folder', folder);
@@ -490,13 +600,19 @@ export const TOOLS = [
   {
     name: 'get_page',
     title: 'Read a page',
-    description: 'Get a page\'s HTML source (latest version, or a given one) with its details and version list. Use it before editing a page, then publish_page with base_version.',
+    description: 'Read one page’s source or Markdown view, up to 200,000 characters. For bundles this reads only index.html. Use list_bundle_files and read_bundle_file instead for a specific file. Never republish truncated source. Use page_history for versions or get_page_content for typed pages.',
     inputSchema: { type: 'object', properties: {
       name: pageArg, version: { type: 'integer', description: 'Version number (default: latest)' },
+      metadata_only: { type: 'boolean', description: 'Get current details and edit permissions without source or history. Omit version and markdown.' },
       markdown: { type: 'boolean', description: 'Return what a reader sees, as Markdown (`markdown`), instead of the HTML source: shorter, for reading rather than editing' },
     }, required: ['name'] },
     annotations: { readOnlyHint: true },
-    async run({ name, version, markdown }) {
+    async run({ name, version, markdown, metadata_only }) {
+      if (metadata_only) {
+        if (version != null || markdown) throw new Error('omit version and markdown when requesting current metadata_only');
+        const page = await api('GET', `/api/artifacts/${enc(name)}?summary=1`);
+        return { ...brief(page), latest_version: page.latest_version, can_edit: page.can_edit };
+      }
       const { page, version: n, source } = await readPage(name, version);
       if (markdown) {
         let text = pageMarkdown(page, source, { url: `${SERVER}${page.url}` });
@@ -507,28 +623,34 @@ export const TOOLS = [
       let html = source.toString('utf8');
       const truncated = html.length > MAX_SOURCE_CHARS;
       if (truncated) html = html.slice(0, MAX_SOURCE_CHARS);
-      const made = page.versions?.find((v) => v.n === n)?.made; // how its publisher says this version was made
+      const made = page.versions ? page.versions.find((v) => v.n === n)?.made : page.made;
       return { ...brief(page), version: n, latest_version: page.latest_version, can_edit: page.can_edit, ...(made ? { made } : {}), truncated, html };
     },
   },
   {
     name: 'page_history',
     title: 'Page history',
-    description: 'Every version of a page: number, date, author and note.',
-    inputSchema: { type: 'object', properties: { name: pageArg }, required: ['name'] },
+    description: 'Read version numbers, dates, authors, entry sizes and notes. Use limit for recent history. Results are oldest first within each batch. Omit limit for the whole history.',
+    inputSchema: { type: 'object', properties: { name: pageArg,
+      limit: { type: 'integer', minimum: 1, maximum: LIST_LIMIT, description: 'Most recent versions to return.' },
+      before: { type: 'integer', minimum: 1, description: 'Only earlier versions. Pass the first version of the previous batch.' },
+    }, required: ['name'] },
     annotations: { readOnlyHint: true },
-    async run({ name }) {
-      const a = await api('GET', `/api/artifacts/${enc(name)}`);
+    async run({ name, limit, before }) {
+      const a = await api('GET', `/api/artifacts/${enc(name)}${query({ summary: 'history', limit, before })}`);
+      // Older servers return every version even with limit and before.
+      const versions = a.versions.filter((v) => before == null || v.n < before).slice(-(limit ?? a.versions.length));
       return {
         page: a.slug, title: a.title, owner: a.owner, history_url: `${SERVER}/history/${enc(a.slug)}`,
-        versions: a.versions.map((v) => ({ version: v.n, uploaded: iso(v.created_at), author: v.author, note: v.note, bytes: v.size })),
+        latest_version: a.latest_version, next_before: versions[0]?.n > 1 ? versions[0].n : null,
+        versions: versions.map((v) => ({ version: v.n, uploaded: iso(v.created_at), author: v.author, note: v.note, bytes: v.size })),
       };
     },
   },
   {
     name: 'diff_versions',
     title: 'Compare versions',
-    description: 'What changed between two versions of a page, as a unified diff of the visible text (or of the HTML source). Default: previous version vs latest.',
+    description: 'Compare two versions by visible text or entry source. Bundled files appear as paths and hashes only. Use read_bundle_file at each version to inspect a changed file. Defaults to previous vs latest.',
     inputSchema: {
       type: 'object',
       properties: { name: pageArg, from: { type: 'integer' }, to: { type: 'integer' }, source: { type: 'boolean', description: 'Diff the HTML source instead of visible text' } },
@@ -547,7 +669,7 @@ export const TOOLS = [
   {
     name: 'restore_version',
     title: 'Restore a version',
-    description: 'Make an old version current again. This adds a new version that copies it; nothing is deleted.',
+    description: 'Append a copy of an old version, including its entire file set. For a one-file rollback use read_bundle_file on the old version and apply_bundle_changes on the current base.',
     inputSchema: { type: 'object', properties: { name: exactPageArg, version: { type: 'integer' } }, required: ['name', 'version'] },
     annotations: { destructiveHint: false },
     async run({ name, version }) {
@@ -558,7 +680,7 @@ export const TOOLS = [
   {
     name: 'list_comments',
     title: 'Read comments',
-    description: 'Reviewers\' comments on a page, oldest first, with replies and whether each is resolved. quote: the words of the page a comment points at, when its author chose some.',
+    description: 'Read all comments on a page or version, oldest first, including resolved threads and replies. For outstanding work use get_open_feedback.',
     inputSchema: { type: 'object', properties: { name: pageArg, version: { type: 'integer', description: 'Only comments on this version' } }, required: ['name'] },
     annotations: { readOnlyHint: true },
     async run({ name, version }) {
@@ -586,7 +708,7 @@ export const TOOLS = [
   {
     name: 'list_categories',
     title: 'The site\'s categories',
-    description: 'The categories this site sorts its pages into, each with a line saying what belongs in it and how many pages it has. Call it before publishing, and pass the best fit as `category`. An empty list means the site keeps none: publish without one.',
+    description: 'List the site’s categories, descriptions and page counts. Omit category when no choice fits.',
     inputSchema: { type: 'object', properties: {} },
     annotations: { readOnlyHint: true },
     async run() { return { categories: await siteCategories() }; },
@@ -594,7 +716,7 @@ export const TOOLS = [
   {
     name: 'set_page_category',
     title: 'Put a page in a category',
-    description: 'Put a page you may edit in one of the site\'s categories (see list_categories), or in none with an empty `category`. A page has one category at most; its other tags stay. Use it to sort pages published without one: list_pages shows each page\'s tags.',
+    description: 'Set the category of a page you can edit. Use a name from list_categories or an empty string to clear it. Other tags stay.',
     inputSchema: { type: 'object', properties: { name: exactPageArg, category: { type: 'string', description: 'A category\'s name from list_categories, or "" for none' } }, required: ['name', 'category'] },
     annotations: { destructiveHint: false, idempotentHint: true },
     async run({ name, category }) {
@@ -632,13 +754,14 @@ export const TOOLS = [
   {
     name: 'server_info',
     title: 'Which server, as whom',
-    description: 'The HTML Server this connects to, the signed-in user, and the tags in use.',
-    inputSchema: { type: 'object', properties: {} },
+    description: 'Check the server address and signed-in user. Set include_tags to false to skip the site-wide tag list.',
+    inputSchema: { type: 'object', properties: { include_tags: { type: 'boolean' } } },
     annotations: { readOnlyHint: true },
-    async run() {
-      const me = await api('GET', '/api/me', { auth: 'required' }).catch(() => null);
-      const tags = await api('GET', '/api/tags').catch(() => []);
-      return { server: SERVER, signed_in_as: me ? `${me.name}${me.is_admin ? ' (admin)' : ''}` : null, client_version: VERSION, tags };
+    async run({ include_tags = true }) {
+      const me = token() ? await api('GET', '/api/me', { auth: 'required' }) : null;
+      const info = { server: SERVER, signed_in_as: me ? `${me.name}${me.is_admin ? ' (admin)' : ''}` : null, client_version: VERSION };
+      if (include_tags) info.tags = await api('GET', '/api/tags');
+      return info;
     },
   },
 ];
@@ -647,6 +770,8 @@ const iso = (t) => new Date(t * 1000).toISOString();
 function brief(a) {
   return {
     name: a.slug, title: a.title, url: `${SERVER}${a.url}`, owner: a.owner, tags: a.tags, version: a.latest_version,
+    ...(a.bundled ? { bundled: true } : {}), ...(a.synced ? { synced: true } : {}),
+    ...(a.state === 'trashed' ? { state: a.state } : {}),
     visibility: a.visibility, ...(a.team ? { team: a.team } : {}), featured: a.pinned, updated: iso(a.updated_at),
     ...(a.description ? { description: a.description } : {}),
     ...(a.concept_type ? { concept_type: a.concept_type } : {}),
@@ -663,16 +788,46 @@ function validateArguments(value, schema, path = 'arguments') {
     : type === 'array' ? Array.isArray(value) : type === 'integer' ? Number.isSafeInteger(value) : typeof value === type;
   if (!valid) throw new Error(`${path} must be ${type}`);
   if (schema.enum && !schema.enum.includes(value)) throw new Error(`${path} must be one of ${schema.enum.join(', ')}`);
+  if (type === 'integer' && value < schema.minimum) throw new Error(`${path} must be at least ${schema.minimum}`);
+  if (type === 'integer' && value > schema.maximum) throw new Error(`${path} must be at most ${schema.maximum}`);
+  if (type === 'string' && value.length < schema.minLength) throw new Error(`${path} must not be empty`);
   if (type === 'object') {
     for (const key of schema.required || []) if (!Object.hasOwn(value, key)) throw new Error(`${path}.${key} is required`);
+    if (schema.additionalProperties === false) {
+      for (const key of Object.keys(value)) if (!Object.hasOwn(schema.properties, key)) throw new Error(`${path}.${key} is not supported`);
+    }
     for (const [key, child] of Object.entries(schema.properties || {})) {
       if (Object.hasOwn(value, key)) validateArguments(value[key], child, `${path}.${key}`);
     }
   }
   if (type === 'array') {
-    if (value.length < (schema.minItems ?? 0) || value.length > (schema.maxItems ?? Infinity)) throw new Error(`${path} has an invalid number of items`);
+    if (value.length < schema.minItems) throw new Error(`${path} needs at least ${schema.minItems} item(s)`);
+    if (value.length > schema.maxItems) throw new Error(`${path} accepts at most ${schema.maxItems} items`);
     value.forEach((item, i) => validateArguments(item, schema.items, `${path}[${i}]`));
   }
+}
+
+/** Keep the text usable by older clients and the status and preconditions
+ * machine-readable. A failed response is never a reason to retry a write blind. */
+function toolFailure(tool, e, args) {
+  const { status, details } = e;
+  let recovery;
+  if (tool === 'apply_bundle_changes' && !args?.dry_run && (status >= 500 || ['transport_error', 'invalid_response'].includes(details?.code))) {
+    recovery = 'Publication is uncertain. Check list_bundle_files and page_history before retrying.';
+  } else if (details?.code === 'version_conflict') {
+    recovery = tool === 'apply_bundle_changes'
+      ? 'Call list_bundle_files for the latest version, then read_bundle_file for affected paths. Merge before retrying with that base_version.'
+      : 'Use diff_versions and reread the current version before merging. Retry with the version you just read.';
+  } else if (details?.code === 'snapshot_conflict') recovery = 'Check server_info and list_bundle_files. Verify the page and its audience before starting a new edit.';
+  else if (status === 401) recovery = 'Sign in with html-server login or check HTML_SERVER_TOKEN.';
+  else if (status === 403) recovery = 'Check server_info and your permissions on this page.';
+  else if (status === 404 && e.message === 'no route') recovery = 'Check the page name and upgrade the HTML Server if it lacks this endpoint.';
+  else if (status === 404 && e.message === 'no such artifact') recovery = 'Check the exact name with list_pages or search_pages and check your access.';
+  else if (status === 413) recovery = 'Reduce the upload size. Only send changed files to apply_bundle_changes.';
+  const text = `Error: ${e.message}${recovery ? ' ' + recovery : ''}`;
+  return { content: [{ type: 'text', text }], isError: true, structuredContent: {
+    error: e.message, ...(status ? { status } : {}), ...details, ...(recovery ? { recovery } : {}),
+  } };
 }
 
 /** Handle one JSON-RPC request; returns the response object, or null for a notification. */
@@ -692,8 +847,9 @@ export async function handle(msg) {
         serverInfo: { name: 'html-server', title: 'HTML Server', version: VERSION },
         instructions: `Publish and manage versioned, searchable pages on ${SERVER}. New pages default to team visibility with a named or inherited team, `
           + 'otherwise private. Traces never inherit team visibility. Only public: true makes a new page public. '
-          + 'Before changing an existing page, read it with '
-          + 'get_page and pass its version as base_version to publish_page, under the exact name get_page gave.',
+          + 'Inspect unresolved threads with get_open_feedback. For bundles start with list_bundle_files, read only needed paths with read_bundle_file, '
+          + 'then apply_bundle_changes in one batch. publish_page with files replaces the entire folder. For single pages use get_page then publish_page, '
+          + 'or get_page_content then update_page_content for typed pages. Edit the exact name with base_version set to the version read. On conflict reread and merge.',
       });
     }
     case 'ping': return reply({});
@@ -706,11 +862,12 @@ export async function handle(msg) {
         const args = msg.params.arguments === undefined ? {} : msg.params.arguments;
         validateArguments(args, tool.inputSchema);
         const out = await withClient(`mcp/${tool.name}`, () => tool.run(args)); // labelled for usage stats
-        const text = typeof out === 'string' ? out : JSON.stringify(out, null, 2);
+        // Keep a compact JSON fallback for clients that only display text.
+        const text = typeof out === 'string' ? out : JSON.stringify(out);
         return reply({ content: [{ type: 'text', text }], ...(typeof out === 'object' && !Array.isArray(out) ? { structuredContent: out } : {}) });
       } catch (e) {
         // Tool failures go back to the model as a result it can read and act on, not a protocol error.
-        return reply({ content: [{ type: 'text', text: `Error: ${e.message}` }], isError: true });
+        return reply(toolFailure(tool.name, e, msg.params.arguments));
       }
     }
     default: return error(-32601, `method not found: ${msg.method}`);
