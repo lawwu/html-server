@@ -168,6 +168,7 @@ export function similarity(a, b) {
 // Per call to closeMatches: how many of each character the typed word has, and how many
 // of those the word being tried has used.
 const NEED = new Int32Array(65536), USED = new Int32Array(65536);
+const better = (score, term, hit) => !hit || score > hit[0] || (score === hit[0] && term > hit[1]);
 
 /**
  * Up to n words from vocab at least `cutoff` similar to word, best first, leaving out any
@@ -178,24 +179,52 @@ const NEED = new Int32Array(65536), USED = new Int32Array(65536);
  */
 export function closeMatches(word, vocab, n = FUZZY_MAX_EXPANSIONS, cutoff = FUZZY_CUTOFF, skip = null) {
   const len = word.length, hits = [];
+  const limit = n < 0 ? Infinity : Math.trunc(n);
+  if (!limit) return [];
+  let prefix, prefixScore;
   for (let i = 0; i < len; i++) NEED[word.charCodeAt(i)]++;
   for (const w of vocab) {
+    // Even a perfect subsequence can't match more than the shorter length.
+    // Very long terms can still match at the start. Never scan their tails.
+    if (!len && !w.length) continue;
+    const last = hits[limit - 1];
+    const longest = w.length === len && word !== w ? len - 1 : Math.min(len, w.length);
+    const wholeMax = (2 * longest) / (len + w.length);
+    const startMax = w.length > len && len >= 4 ? (w.startsWith(word) ? 1 : (len - 1) / len) * 0.98 : 0;
+    const bound = Math.max(wholeMax, startMax);
+    if (bound < cutoff || !better(bound, w, last)) continue;
+    const end = wholeMax >= cutoff ? w.length : len;
     let shared = 0, sharedStart = 0;
-    for (let i = 0; i < w.length; i++) {
+    for (let i = 0; i < end; i++) {
       const c = w.charCodeAt(i);
       if (USED[c] < NEED[c]) { USED[c]++; shared++; }
       if (i === len - 1) sharedStart = shared;
     }
-    for (let i = 0; i < w.length; i++) USED[w.charCodeAt(i)] = 0;
-    const whole = (2 * shared) / (len + w.length) >= cutoff;
-    const start = w.length > len && len >= 4 && ((2 * sharedStart) / (2 * len)) * 0.98 >= cutoff;
-    if ((!whole && !start) || skip?.(w)) continue;
-    let r = whole ? similarity(word, w) : 0;
-    if (r < cutoff && start) r = similarity(word, w.slice(0, len)) * 0.98;
-    if (r >= cutoff) hits.push([r, w]);
+    for (let i = 0; i < end; i++) USED[w.charCodeAt(i)] = 0;
+    const whole = Math.min(wholeMax, (2 * shared) / (len + w.length));
+    const start = startMax && Math.min(startMax, (sharedStart / len) * 0.98);
+    const upper = Math.max(whole, start);
+    if (upper < cutoff || !better(upper, w, last) || skip?.(w)) continue;
+    // The prefix is only a fallback. Never raise the whole-word cutoff
+    // to the current best score, or the fallback can change the ranking.
+    let r = whole >= cutoff ? similarity(word, w) : 0;
+    if (r < cutoff && start >= cutoff) {
+      if (!prefix || !w.startsWith(prefix)) {
+        prefix = w.slice(0, len);
+        prefixScore = similarity(word, prefix) * 0.98;
+      }
+      r = prefixScore;
+    }
+    if (r >= cutoff && better(r, w, last)) {
+      // Only the best few are needed. Preserve descending lexical tie breaks.
+      let i = hits.length;
+      while (i && better(r, w, hits[i - 1])) i--;
+      hits.splice(i, 0, [r, w]);
+      if (hits.length > limit) hits.pop();
+    }
   }
   for (let i = 0; i < len; i++) NEED[word.charCodeAt(i)] = 0;
-  return hits.sort((x, y) => y[0] - x[0] || (y[1] > x[1] ? 1 : -1)).slice(0, n).map(([, w]) => w);
+  return hits.slice(0, n).map(([, w]) => w);
 }
 
 /**
@@ -226,25 +255,117 @@ export function wordForms(word) {
   return [...forms];
 }
 
-/**
- * The words in the search index, for matching typos and other forms of a word. Built
- * again whenever the index changes; it remembers its answers, because live search asks
- * about the same words with every key pressed.
- */
+// One bit per distinct UTF-16 code unit, modulo 32. Collisions only admit
+// extra candidates. similarity() uses UTF-16 code units too.
+function letters(word) {
+  let mask = 0;
+  for (let i = 0; i < word.length; i++) mask |= 1 << (word.charCodeAt(i) & 31);
+  return mask;
+}
+
+// Bulk vocabulary reads avoid allocating a database result object for every
+// term. Neither tokenizer includes whitespace in a term. A missing count is 1.
+export function unpackTerms(text, counts) {
+  if (!text) return [];
+  const terms = text.split('\n');
+  for (let i = 0; i < terms.length; i++) {
+    const term = terms[i], space = term.indexOf(' ');
+    if (space === -1) counts?.push(1);
+    else {
+      counts?.push(Number(term.slice(space + 1)));
+      terms[i] = term.slice(0, space);
+    }
+  }
+  return terms;
+}
+
+/** Indexed words, with optional document frequencies for incremental updates. */
 export class Vocabulary {
-  constructor(terms) {
-    this.terms = terms;
-    this.known = null; // a Set of the terms, made when first needed
+  constructor(terms, counts) {
+    this.terms = Array.isArray(terms) ? terms : [...terms];
+    this.counts = counts;
+    this.positions = null;
+    this.masks = null;
     this.memo = new Map();
   }
 
-  /** Whether some page has this word, as the index keeps words (lowercase, accents off). */
-  has(word) { return (this.known ??= new Set(this.terms)).has(fold(word)); }
+  // A Map entry for every string costs more to build than all the masks.
+  // Keep small buckets of array offsets and compare the full term on lookup.
+  bucket(word) {
+    let hash = 0;
+    for (let i = 0; i < word.length; i++) hash = (31 * hash + word.charCodeAt(i)) | 0;
+    return this.positions[hash & 4095] ??= [];
+  }
+
+  position(word) {
+    if (!this.positions) {
+      this.positions = [];
+      for (let i = 0; i < this.terms.length; i++) this.bucket(this.terms[i]).push(i);
+    }
+    return this.bucket(word).find((i) => this.terms[i] === word);
+  }
+
+  has(word) { return this.position(fold(word)) != null; }
+
+  /** Each input contains a page's distinct terms, as tokenized by the database. */
+  replace(before, after) {
+    for (const term of before) {
+      if (after.has(term)) continue;
+      const i = this.position(term);
+      if (--this.counts[i]) continue;
+      // Keep the scan dense. Order doesn't matter, as ties compare the words.
+      const last = this.terms.length - 1;
+      const bucket = this.bucket(term);
+      bucket.splice(bucket.indexOf(i), 1);
+      if (i !== last) {
+        const moved = this.bucket(this.terms[last]);
+        moved[moved.indexOf(last)] = i;
+      }
+      this.terms[i] = this.terms[last];
+      this.counts[i] = this.counts[last];
+      if (this.masks) { this.masks[i] = this.masks[last]; this.masks.pop(); }
+      this.terms.pop();
+      this.counts.pop();
+      this.memo.clear();
+    }
+    for (const term of after) {
+      if (before.has(term)) continue;
+      const i = this.position(term);
+      if (i != null) { this.counts[i]++; continue; }
+      this.bucket(term).push(this.terms.length);
+      this.terms.push(term);
+      this.counts.push(1);
+      this.masks?.push(letters(term));
+      this.memo.clear();
+    }
+  }
+
+  *candidates(word) {
+    const masks = this.masks ??= this.terms.map(letters);
+    const len = word.length, mask = letters(word);
+    // A candidate is at least len - 1 long. A whole match thus needs at
+    // least cutoff * (2*len - 1) / 2 characters. A prefix needs even more.
+    // Each missing bit rules out at least one character from both matches.
+    const missing = len - Math.ceil(FUZZY_CUTOFF * (2 * len - 1) / 2);
+    // Visit likely tie winners first. Neither pruning nor correctness depends
+    // on the ordering (incremental removals can move terms).
+    const reverse = this.terms[0] < this.terms[masks.length - 1];
+    for (let j = 0; j < masks.length; j++) {
+      const i = reverse ? masks.length - j - 1 : j;
+      let bits = mask & ~masks[i], left = missing;
+      while (bits && left-- > 0) bits &= bits - 1;
+      if (bits) continue;
+      const t = this.terms[i];
+      if (t.length >= len - 1 && !t.startsWith(word)) yield t;
+    }
+  }
 
   /** Whether some page has this word or a longer word it starts: what the prefix query finds as typed. */
   begins(word) {
     const w = fold(word);
-    return this.has(w) || this.terms.some((t) => t.startsWith(w));
+    if (this.has(w)) return true;
+    for (const t of this.terms) if (t.startsWith(w)) return true;
+    return false;
   }
 
   /**
@@ -259,9 +380,9 @@ export class Vocabulary {
     let alts = this.memo.get(word);
     if (!alts) {
       const forms = wordForms(word).filter((w) => !w.startsWith(word) && this.has(w)).slice(0, MAX_WORD_FORMS);
-      const skip = (w) => w.length < word.length - 1 || w.startsWith(word) || forms.includes(w);
       const typos = word.length >= TYPO_MIN_LEN && !this.begins(word);
-      alts = [...forms, ...(typos ? closeMatches(word, this.terms, FUZZY_MAX_EXPANSIONS, FUZZY_CUTOFF, skip) : [])];
+      alts = [...forms, ...(typos ? closeMatches(word, this.candidates(word), FUZZY_MAX_EXPANSIONS, FUZZY_CUTOFF,
+        forms.length ? (w) => forms.includes(w) : null) : [])];
       if (this.memo.size >= 1000) this.memo.clear();
       this.memo.set(word, alts);
     }
@@ -298,9 +419,8 @@ const QUERY_PART = /(?:(?<=^|\s)(-))?(?:"([^"]*)"|([\p{L}\p{N}_]+))/gu;
  * (`-draft`, `-"first draft"`); it matches whole words only. `optional` marks a plain
  * word the search doesn't insist on (STOPWORDS), when it has other words to find.
  */
-export function queryWords(q, vocab = [], { typos = true } = {}) {
+export function queryWords(q, vocab = [], { typos = true, hasTerm } = {}) {
   if (q.length > MAX_QUERY_CHARS) throw new ApiError(400, `a search is at most ${MAX_QUERY_CHARS} characters`);
-  const v = vocab instanceof Vocabulary ? vocab : new Vocabulary(vocab);
   const terms = [];
   let count = 0;
   for (const [, minus, quoted, plain] of q.toLowerCase().matchAll(QUERY_PART)) {
@@ -322,12 +442,32 @@ export function queryWords(q, vocab = [], { typos = true } = {}) {
     for (const t of terms) if (plain(t) && STOPWORDS.has(t.word)) t.optional = true;
   }
   if (!typos) return terms;
-  for (const t of terms) if (plain(t) && !t.optional && t.word.length >= FUZZY_MIN_LEN) t.also = [...v.alternatives(t.word), ...v.splits(t.word)];
+  // A store can supply the vocabulary on demand. Parse and validate first.
+  // A joined pair of short words may still need an exact membership check.
+  let v;
+  const vocabulary = () => {
+    if (!v) {
+      const value = typeof vocab === 'function' ? vocab() : vocab;
+      v = value instanceof Vocabulary ? value : new Vocabulary(value);
+    }
+    return v;
+  };
+  const has = (word) => !v && hasTerm ? hasTerm(fold(word)) : vocabulary().has(word);
+  for (const t of terms) {
+    if (!plain(t) || t.optional || t.word.length < FUZZY_MIN_LEN) continue;
+    if (t.word.length < TYPO_MIN_LEN && t.word.length < SPLIT_MIN_LEN) {
+      // Nothing to scan. Only a handful of possible grammatical forms.
+      t.also = wordForms(t.word).filter((w) => !w.startsWith(t.word) && has(w)).slice(0, MAX_WORD_FORMS);
+    } else {
+      const words = vocabulary();
+      t.also = [...words.alternatives(t.word), ...words.splits(t.word)];
+    }
+  }
   // Two words typed next to each other that pages write as one: either may be it. (With
   // both taking it, a page matches by having the two words or the one, as it should.)
   terms.forEach((t, i) => {
     const next = terms[i + 1];
-    if (!plain(t) || !plain(next) || !v.has(t.word + next.word)) return;
+    if (!plain(t) || !plain(next) || (t.optional && next.optional) || !has(t.word + next.word)) return;
     for (const one of [t, next]) if (!one.optional && !one.also.includes(t.word + next.word)) one.also = [...one.also, t.word + next.word];
   });
   return terms;
@@ -466,7 +606,71 @@ function cut(text, { at, hit }, start, end) {
  * snippet() gives. Where nothing matches, its opening words.
  */
 export function snippet(text, words, size = SNIPPET_WORDS) {
-  const found = locate(text, words);
+  const matchers = [];
+  for (const term of words) {
+    if (term.not || term.optional) continue;
+    const word = fold(term.word);
+    if (term.phrase || !/^[\p{L}\p{N}\p{Co}]+$/u.test(word) || term.also.some((a) => a.includes(' '))) {
+      return locatedSnippet(text, words, size, locate(text, words));
+    }
+    matchers.push({ word, also: term.also.map(fold) });
+  }
+  return simpleSnippet(text, matchers, size);
+}
+
+function simpleSnippet(text, words, size) {
+  if (!text) return '';
+  if (size <= 0) {
+    const i = text.search(WORD);
+    return i === -1 ? '' : text.slice(0, i) + '…';
+  }
+  const match = (t) => {
+    for (let i = 0; i < words.length; i++) {
+      if (t.startsWith(words[i].word) || words[i].also.includes(t)) return i;
+    }
+    return -1;
+  };
+  // ASCII folding never changes offsets. For all other text fold individual
+  // tokens, keeping the indices of the original string for highlighting.
+  const ascii = !/[^\x00-\x7f]/.test(text);
+  const input = ascii ? text.toLowerCase() : text;
+  const tokens = ascii ? /[a-z0-9]+/g : WORD;
+  const width = Math.min(size, text.length);
+  const hit = new Int32Array(width), at = new Int32Array(width), count = new Int32Array(words.length);
+  let n = 0, first = 0, best = 0, distinct = 0, total = 0;
+  let start = 0, from = 0, to = 0;
+  // Only keep the last window, and the character bounds of the winner.
+  // A score can only improve on a hit, which is then its rightmost hit.
+  for (let m; (m = tokens.exec(input)); n++) {
+    const k = n % width;
+    if (n >= width && hit[k] >= 0) { if (!--count[hit[k]]) distinct--; total--; }
+    at[k] = m.index;
+    hit[k] = match(ascii ? m[0] : fold(m[0]));
+    if (hit[k] >= 0) {
+      if (!count[hit[k]]++) distinct++;
+      total++;
+      const score = distinct * (width + 1) + total;
+      if (score > best) {
+        best = score;
+        first = Math.max(first, n - width + 1);
+        while (hit[first % width] < 0) first++;
+        start = Math.max(0, first - Math.floor((width - (n - first + 1)) / 2));
+        from = start ? at[start % width] : 0;
+      }
+    }
+    if (n === start + width - 1) to = tokens.lastIndex;
+  }
+  if (!n) return '';
+  if (start + width > n) { // End of text: shift the winner back to fill the window.
+    start = Math.max(0, n - width);
+    from = start ? at[start % width] : 0;
+  }
+  const cut = start + width < n;
+  const marked = text.slice(from, cut ? to : text.length).replace(WORD, (w) => match(fold(w)) >= 0 ? '\u0001' + w + '\u0002' : w);
+  return (start ? '…' : '') + marked + (cut ? '…' : '');
+}
+
+function locatedSnippet(text, words, size, found) {
   if (!found.hit.length) return '';
   const { start, end } = bestWindow(found.hit, words.length, size);
   return cut(text, found, start, end);
@@ -477,8 +681,7 @@ export function snippet(text, words, size = SNIPPET_WORDS) {
  * them: the best one, then the best of what is left on either side of those taken, so no
  * two overlap. In the order the page has them; none where nothing matches.
  */
-export function excerpts(text, words, count, size = EXCERPT_WORDS) {
-  const found = locate(text, words);
+export function excerpts(text, words, count, size = EXCERPT_WORDS, found = locate(text, words)) {
   const free = [[0, found.hit.length]], taken = [];
   while (taken.length < count) {
     let best = null;
@@ -492,6 +695,14 @@ export function excerpts(text, words, count, size = EXCERPT_WORDS) {
     taken.push(best);
   }
   return taken.sort((a, b) => a.start - b.start).map((w) => cut(text, found, w.start, w.end));
+}
+
+/** A card and its longer passages can share one scan of the body. */
+export function searchPassages(text, words, count) {
+  if (!count) return { snippet: snippet(text, words) || null, excerpts: [] };
+  const found = locate(text, words);
+  return { snippet: locatedSnippet(text, words, SNIPPET_WORDS, found) || null,
+    excerpts: excerpts(text, words, count, EXCERPT_WORDS, found) };
 }
 
 /**

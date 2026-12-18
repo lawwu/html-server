@@ -92,6 +92,7 @@ beforeEach(async () => {
 afterEach(async () => { if (onPostgres) await db.drop(); });
 
 test('a preview checks both sides and imports nothing', { skip: live }, () => {
+  dest.db.raw('DELETE FROM tags WHERE false'); // fires the access revision trigger without changing any content
   const before = fileSha(source);
   const r = importSqlite(source, dest);
   assert.deepEqual([r.applied, r.problems], [false, []]);

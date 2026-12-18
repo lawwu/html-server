@@ -530,6 +530,50 @@ test('gallery keeps the latest results when older reads fail, and recovers from 
   assert.equal(await page.locator('#results').getAttribute('aria-busy'), 'false');
 });
 
+test('search coalesces pending queries, clears stale selections and reuses public hits only until close', async () => {
+  await deferReads(['/api/search?']);
+  await page.goto(base + '/docs');
+  await page.keyboard.press('Control+k');
+  const input = page.locator('.search-modal input');
+  const results = page.locator('.search-results');
+  await input.fill('Alpha');
+  await page.waitForFunction(() => testReads.length === 1);
+  await input.fill(' Alpha ');
+  await page.evaluate(() => testReads[0].respond(JSON.stringify({ results: [
+    { visibility: 'public', title: 'Alpha notes', title_highlight: '[Alpha] notes', snippet: 'one [alpha] hit', url: '/pages/alpha.md' },
+    { visibility: 'public', title: 'Plain title', url: '/pages/beta.md' },
+  ] })));
+  await results.locator('mark').first().waitFor();
+  assert.deepEqual(await results.locator('mark').allTextContents(), ['Alpha', 'alpha']);
+  await input.press('ArrowDown');
+  assert.deepEqual(await results.locator('[aria-selected=true]').allTextContents(), ['Plain title']);
+  await input.fill('Beta');
+  assert.equal(await results.locator('li').count(), 0);
+  await page.waitForFunction(() => testReads.length === 2);
+  await input.fill('Alpha');
+  await page.evaluate(() => testReads[1].fail());
+  assert.equal(await results.locator('.r-title').first().textContent(), 'Alpha notes');
+  assert.equal(await page.evaluate(() => testReads.length), 2);
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Control+k');
+  await input.fill('Alpha');
+  await page.waitForFunction(() => testReads.length === 3);
+  await page.evaluate(() => {
+    const tree = document.createElement('div');
+    tree.className = 'tree';
+    for (let i = 0; i < 30; i++) {
+      const link = document.createElement('a');
+      link.href = '/item-' + Math.floor(i / 2);
+      link.textContent = 'MyAlphaPage ' + i;
+      tree.append(link);
+    }
+    document.body.prepend(tree);
+    testReads[2].fail();
+  });
+  await results.locator('li').first().waitFor();
+  assert.deepEqual(await results.locator('.r-title').allTextContents(), Array.from({ length: 12 }, (_, i) => 'MyAlphaPage ' + 2 * i));
+});
+
 test('closing and reopening search invalidates old results, including the same query', async () => {
   await deferReads(['/api/search?']);
   await page.goto(base + '/docs');

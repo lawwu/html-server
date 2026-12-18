@@ -16,7 +16,7 @@
 import { Buffer } from 'node:buffer';
 import { createRequire } from 'node:module';
 import { PROXIMITY_WORDS } from './config.js';
-import { ApiError, foldWord, highlightTitle, proximityTerms } from './text.js';
+import { ApiError, foldWord, highlightTitle, proximityTerms, unpackTerms } from './text.js';
 
 // --- assumptions, in one place ------------------------------------------------------
 /** Seconds to wait for a connection, added to DATABASE_URL only when it sets none itself. */
@@ -501,6 +501,64 @@ export function tsNear(words) {
   return terms.slice(1).map((b, i) => `(${gaps.flatMap((d) => [`${terms[i]} <${d}> ${b}`, `${b} <${d}> ${terms[i]}`]).join(' | ')})`).join(' & ');
 }
 
+// PostgreSQL has no per-connection data_version. Publish revisions in the
+// writer's transaction, including for a CLI or an older server that doesn't
+// know about this cache. Install after filling the index, or on first opening
+// an existing one. Rebuilding the index drops its triggers.
+function watchSearch(s) {
+  const watching = () => s.db.raw("SELECT 1 FROM pg_trigger WHERE tgrelid = 'artifacts_fts'::regclass AND tgname = 'html_server_words'").length;
+  if (watching()) return;
+  s.tx(() => {
+    s.db.raw(`SELECT pg_advisory_xact_lock(${SETUP_LOCK})`);
+    if (watching()) return;
+    const bump = 'ON CONFLICT (key) DO UPDATE SET value = (meta.value::bigint + 1)::text';
+    // FOR EACH ROW counts an upsert once even though it fires statement
+    // triggers for both INSERT and UPDATE. A rebuild can leave zero rows.
+    s.db.raw(`CREATE OR REPLACE FUNCTION html_server_search_changed() RETURNS trigger
+      LANGUAGE plpgsql SET search_path FROM CURRENT AS $f$
+      BEGIN
+        INSERT INTO meta VALUES (TG_ARGV[0], '1') ${bump};
+        RETURN NULL;
+      END
+      $f$;
+      CREATE TRIGGER html_server_words AFTER INSERT OR UPDATE OR DELETE ON artifacts_fts
+        FOR EACH ROW EXECUTE FUNCTION html_server_search_changed('search_revision');
+      CREATE TRIGGER html_server_clear AFTER TRUNCATE ON artifacts_fts
+        EXECUTE FUNCTION html_server_search_changed('search_revision');
+      INSERT INTO meta VALUES ('search_revision', '1') ${bump}`);
+    for (const [table, events] of [
+      // A page can move into a filtered result when any new field becomes
+      // searchable. Keep the trigger independent of individual page columns.
+      ['artifacts', 'UPDATE'],
+      ['collaborators', 'INSERT OR UPDATE OR DELETE OR TRUNCATE'],
+      ['team_members', 'INSERT OR UPDATE OR DELETE OR TRUNCATE'],
+      ['teams', 'UPDATE'],
+      ['users', 'UPDATE OF is_admin'],
+      ['tags', 'INSERT OR UPDATE OR DELETE OR TRUNCATE'],
+    ]) {
+      s.db.raw(`DROP TRIGGER IF EXISTS html_server_access ON ${table};
+        CREATE TRIGGER html_server_access AFTER ${events} ON ${table}
+        EXECUTE FUNCTION html_server_search_changed('search_access')`);
+    }
+  });
+}
+
+// Access changes can admit a higher-ranked page without changing any words.
+// Read both revisions in the same snapshot as the matching rows. Unrelated
+// writes (notably the API log for every search) leave these revisions alone.
+const RANK_VERSION = "(SELECT coalesce(string_agg(key || value, ',' ORDER BY key), '0')"
+  + " FROM meta WHERE key IN ('search_revision', 'search_access'))";
+
+function writeDocument(s, sql, args, track, removed = false) {
+  if (!track) { s.db.raw(sql, args); return; }
+  // The subquery reads the old snapshot. RETURNING sees the new vector
+  // for an upsert and the original vector for a delete.
+  const terms = removed ? 'tsvector_to_array(doc) AS previous'
+    : '(SELECT tsvector_to_array(doc) FROM artifacts_fts WHERE id = $1) AS previous, tsvector_to_array(doc) AS current_terms';
+  const [change] = s.db.raw(sql + ' RETURNING ' + terms, args);
+  return { revision: s.search.revision(s), before: new Set(change?.previous), after: new Set(change?.current_terms) };
+}
+
 /**
  * The search index in PostgreSQL: each page's title, name and body as indexed (the whole
  * text, kept for snippets and previews), and a weighted tsvector generated from the first
@@ -519,20 +577,36 @@ export const postgresSearch = {
       doc tsvector GENERATED ALWAYS AS (${field('title', 'A')} || ${field('name', 'B')} || ${field('body', 'C')}) STORED)`);
     s.db.raw('CREATE INDEX artifacts_fts_doc ON artifacts_fts USING gin (doc)');
   },
-  put(s, id, { title, name, body }) {
+  put(s, id, { title, name, body }, track) {
     const clean = (t) => String(t ?? '').replace(/\0/g, ' '); // derived text: a NUL may become a space
-    s.db.raw('INSERT INTO artifacts_fts (id, title, name, body) VALUES ($1, $2, $3, $4)'
+    return writeDocument(s, 'INSERT INTO artifacts_fts (id, title, name, body) VALUES ($1, $2, $3, $4)'
       + ' ON CONFLICT (id) DO UPDATE SET title = excluded.title, name = excluded.name, body = excluded.body',
-    [id, clean(title), clean(name), clean(body)]);
+    [id, clean(title), clean(name), clean(body)], track);
   },
-  remove(s, id) { s.db.raw('DELETE FROM artifacts_fts WHERE id = $1', [id]); },
+  remove(s, id, track) {
+    return writeDocument(s, 'DELETE FROM artifacts_fts WHERE id = $1', [id], track, true);
+  },
+  bodyColumn: () => ', (SELECT body FROM artifacts_fts WHERE id = a.id) AS search_body',
   bodies(s, ids) {
     if (!ids.length) return new Map();
-    return new Map(s.db.raw(`SELECT id, body FROM artifacts_fts WHERE id IN (${ids.map(Number).join(',')})`).map((r) => [r.id, r.body]));
+    const rows = s.db.raw('SELECT id, body FROM artifacts_fts WHERE id = ANY($1::integer[])', ['{' + ids.map(Number).join(',') + '}']);
+    return new Map(rows.map((r) => [r.id, r.body]));
   },
-  terms(s) { return s.db.raw("SELECT word AS term FROM ts_stat('SELECT doc FROM artifacts_fts')").map((r) => r.term); },
+  terms(s, counts) {
+    // A tsvector already holds each lexeme just once per document. A hash
+    // aggregate of those keys avoids computing ts_stat's occurrence totals.
+    const [{ words }] = s.db.raw("SELECT string_agg(CASE WHEN ndoc = 1 THEN word ELSE word || ' ' || ndoc END, chr(10)) AS words"
+      + ' FROM (SELECT word COLLATE "C" AS word, count(*) AS ndoc'
+      + ' FROM (SELECT unnest(tsvector_to_array(doc)) AS word FROM artifacts_fts) t GROUP BY word COLLATE "C") vocabulary');
+    return unpackTerms(words, counts);
+  },
+  watch: watchSearch,
+  revision: (s) => Number(s.setting('search_revision', '0')),
+  sameSnapshot: ` AND ${RANK_VERSION} = ?`,
+  // A bound, quoted lexeme tests one folded word, without prefix expansion.
+  has: (s, term) => !!s.db.raw('SELECT 1 FROM artifacts_fts WHERE doc @@ $1::tsquery LIMIT 1', ["'" + term + "'"]).length,
   /** Search rows (Store.list's columns `cols`, plus title_hits), filtered by `where`/`args` (Store's SQL, translated). */
-  search(s, { cols, where, args, words, any = false, q, ranked, order, limit, offset }) {
+  search(s, { cols, where, args, words, any = false, q, ranked, order, limit, offset, owner, bodies }) {
     const all = tsQuery(words, { any });
     if (!all) return [];
     const exact = tsQuery(words, { exact: true, positive: true });
@@ -541,16 +615,36 @@ export const postgresSearch = {
     // Every word whole first. With `any`, a page need only have one of the words: those with
     // all of them still come first. Then the pages where the words are close together.
     const first = [tsQuery(words, { whole: true, positive: true }), ...(near ? [exact] : []), ...(any ? [tsQuery(words, { positive: true })] : []), tsNear(words)].filter(Boolean);
-    const rows = s.all(`SELECT ${cols} FROM artifacts_fts f JOIN artifacts a ON a.id = f.id JOIN users u ON u.id = a.owner_id`
-      + ` WHERE f.doc @@ ?::tsquery AND ${where} ORDER BY strpos(lower(a.title), lower(?)) > 0 DESC, ${titled ? '(f.doc @@ ?::tsquery) DESC, ' : ''}`
-      + (ranked ? `${first.map(() => '(f.doc @@ ?::tsquery) DESC, ').join('')}ts_rank(${RANK_WEIGHTS}, f.doc, ?::tsquery) DESC, a.id` : order) + ' LIMIT ? OFFSET ?',
-    all, ...args, q.trim(), ...(titled ? [titled] : []), ...(ranked ? [...first, all] : []), limit, offset);
-    return rows.map((r) => ({ ...r, title_hits: highlightTitle(r.title, words) }));
+    const users = ' JOIN users u ON u.id = a.owner_id';
+    const body = bodies ? this.bodyColumn(s) : '';
+    let rows;
+    if (ranked) {
+      // Carry only the ID and ranking keys through the sort. Read metadata
+      // and text for the winning page, restoring the exact order after the join.
+      const tests = titled ? [titled, ...first] : first;
+      const keys = tests.map((_, i) => `priority_${i}`);
+      const priorities = keys.map((key) => `f.doc @@ ?::tsquery AS ${key}, `).join('');
+      const by = ['literal', ...keys, 'score'].map((key) => key + ' DESC').join(', ') + ', page_id';
+      rows = s.all(`SELECT ${cols}${body}, ${RANK_VERSION} AS search_snapshot FROM (SELECT f.id AS page_id,`
+        + ' strpos(lower(a.title), lower(?)) > 0 AS literal, ' + priorities
+        + `ts_rank(${RANK_WEIGHTS}, f.doc, query) AS score`
+        + ` FROM artifacts_fts f JOIN artifacts a ON a.id = f.id${owner ? users : ''}`
+        + ` CROSS JOIN (SELECT ?::tsquery AS query) terms WHERE f.doc @@ query AND ${where}`
+        + ` ORDER BY ${by} LIMIT ? OFFSET ?) hits JOIN artifacts a ON a.id = hits.page_id${users} ORDER BY ${by}`,
+      q.trim(), ...tests, all, ...args, limit, offset);
+    } else {
+      rows = s.all(`SELECT ${cols}${body} FROM artifacts_fts f JOIN artifacts a ON a.id = f.id${users}`
+        + ` WHERE f.doc @@ ?::tsquery AND ${where} ORDER BY strpos(lower(a.title), lower(?)) > 0 DESC, ${titled ? '(f.doc @@ ?::tsquery) DESC, ' : ''}`
+        + order + ' LIMIT ? OFFSET ?', all, ...args, q.trim(), ...(titled ? [titled] : []), limit, offset);
+    }
+    for (const row of rows) row.title_hits = highlightTitle(row.title, words);
+    return rows;
   },
-  count(s, { where, args, words, any = false }) {
+  count(s, { where, args, words, owner, any = false }) {
     const all = tsQuery(words, { any });
     if (!all) return 0;
-    return s.one('SELECT COUNT(*) AS n FROM artifacts_fts f JOIN artifacts a ON a.id = f.id JOIN users u ON u.id = a.owner_id'
+    return s.one('SELECT COUNT(*) AS n FROM artifacts_fts f JOIN artifacts a ON a.id = f.id'
+      + (owner ? ' JOIN users u ON u.id = a.owner_id' : '')
       + ` WHERE f.doc @@ ?::tsquery AND ${where}`, all, ...args).n;
   },
 };

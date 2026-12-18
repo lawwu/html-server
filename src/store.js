@@ -28,8 +28,8 @@ import {
 import { bundleInfo, bundleRole, conceptType, frontmatter, indexSections, RESERVED_RE } from './okf.js';
 import { isNotebook, markdownCells, notebookMarkdown, parseNotebook } from './notebook.js';
 import {
-  ApiError, HIT, Vocabulary, bracketHits, excerpts, expansions, extractLinks, extractText, ftsMatch, ftsNear, metaContent, queryWords, requiredTerms, scriptText,
-  searchName, snippet,
+  ApiError, HIT, Vocabulary, bracketHits, expansions, extractLinks, extractText, ftsMatch, ftsNear, metaContent, queryWords, requiredTerms, scriptText,
+  searchName, searchPassages, unpackTerms,
 } from './text.js';
 
 /**
@@ -735,17 +735,56 @@ export const sqliteSearch = {
       + " CREATE VIRTUAL TABLE artifacts_fts USING fts5(title, name, body, prefix='1 2 3');"
       + " CREATE VIRTUAL TABLE artifacts_vocab USING fts5vocab(artifacts_fts, 'row');");
   },
-  put(s, id, { title, name, body }) {
+  put(s, id, { title, name, body }, track) {
+    const before = track && this.pageTerms(s, id);
+    s.run('INSERT OR REPLACE INTO artifacts_fts (rowid, title, name, body) VALUES (?,?,?,?)', id, title, name, body);
+    if (track) return { before, after: this.pageTerms(s, id) };
+  },
+  remove(s, id, track) {
+    const before = track && this.pageTerms(s, id);
     s.run('DELETE FROM artifacts_fts WHERE rowid = ?', id);
-    s.run('INSERT INTO artifacts_fts (rowid, title, name, body) VALUES (?,?,?,?)', id, title, name, body);
+    if (track) return { before, after: new Set() };
   },
-  remove: (s, id) => s.run('DELETE FROM artifacts_fts WHERE rowid = ?', id),
-  /** The text indexed for these pages, by id. (Ids are written into the SQL: some databases bind at most 100 values.) */
+  // On a Durable Object, keep the text and metadata in separate rows so
+  // even a large description and its matching body fit the row limit.
+  bodyColumn: (s) => s.db.transaction ? '' : ', (SELECT body FROM artifacts_fts WHERE rowid = a.id) AS search_body',
+  /** Reuse statements across result pages. Durable Objects allow 100 bindings. */
   bodies(s, ids) {
-    if (!ids.length) return new Map();
-    return new Map(s.all(`SELECT rowid AS id, body FROM artifacts_fts WHERE rowid IN (${ids.map(Number).join(',')})`).map((r) => [r.id, r.body]));
+    const texts = new Map();
+    for (let i = 0; i < ids.length; i += 100) {
+      const batch = ids.slice(i, i + 100);
+      const sql = `SELECT rowid AS id, body FROM artifacts_fts WHERE rowid IN (${batch.map(() => '?').join(',')})`;
+      for (const row of s.all(sql, ...batch)) texts.set(row.id, row.body);
+    }
+    return texts;
   },
-  terms: (s) => s.all('SELECT term FROM artifacts_vocab').map((r) => r.term),
+  terms(s, counts) {
+    // A Durable Object limits each row to 2 MB. Keep its result in rows.
+    if (!s.db.transaction) {
+      const { words } = s.one("SELECT group_concat(CASE WHEN doc = 1 THEN term ELSE term || ' ' || doc END, char(10)) AS words FROM artifacts_vocab");
+      return unpackTerms(words, counts);
+    }
+    return s.all('SELECT term, doc FROM artifacts_vocab').map(({ term, doc }) => {
+      counts?.push(doc);
+      return term;
+    });
+  },
+  pageTerms(s, id) {
+    // fts5vocab has no index by document. Tokenize just this row with the
+    // identical native tokenizer (JS accent folding differs from unicode61).
+    // Only membership matters, so omit positions and column sizes. Durable
+    // Objects forbid temp tables. There the empty scratch index lives in the
+    // main database, filled and cleared inside the write transaction.
+    const schema = s.db.transaction ? '' : 'temp.';
+    s.db.exec(`CREATE VIRTUAL TABLE IF NOT EXISTS ${schema}search_page USING fts5(title, name, body, content='', detail=none, columnsize=0);`
+      + ` CREATE VIRTUAL TABLE IF NOT EXISTS ${schema}search_words USING fts5vocab(search_page, 'row');`);
+    s.run('INSERT INTO search_page(rowid, title, name, body) SELECT 1, title, name, body FROM artifacts_fts WHERE rowid = ?', id);
+    const terms = s.db.transaction ? s.all('SELECT term FROM search_words').map((r) => r.term)
+      : s.one('SELECT group_concat(term, char(10)) AS words FROM search_words').words?.split('\n');
+    s.run("INSERT INTO search_page(search_page) VALUES ('delete-all')");
+    return new Set(terms);
+  },
+  has: (s, term) => !!s.one('SELECT 1 FROM artifacts_vocab WHERE term = ? LIMIT 1', term),
   /**
    * Titles first, in any order: pages whose title holds the whole query ("ACC-18"), then
    * pages whose title has every word as typed (or a longer word it starts: "ACC 18",
@@ -769,8 +808,9 @@ export const sqliteSearch = {
     ftsMatch(words, { any }), ...args, q.trim(), `title : (${exact})`,
     ...(ranked ? [...first, SEARCH_WEIGHTS.title, SEARCH_WEIGHTS.name, SEARCH_WEIGHTS.body] : []), limit, offset);
   },
-  count: (s, { where, args, words, any = false }) => s.one('SELECT COUNT(*) AS n FROM artifacts_fts JOIN artifacts a ON a.id = artifacts_fts.rowid'
-    + ` JOIN users u ON u.id = a.owner_id WHERE artifacts_fts MATCH ? AND ${where}`, ftsMatch(words, { any }), ...args).n,
+  count: (s, { where, args, words, owner, any = false }) => s.one('SELECT COUNT(*) AS n FROM artifacts_fts JOIN artifacts a ON a.id = artifacts_fts.rowid'
+    + (owner ? ' JOIN users u ON u.id = a.owner_id' : '')
+    + ` WHERE artifacts_fts MATCH ? AND ${where}`, ftsMatch(words, { any }), ...args).n,
 };
 
 // Explicit fields keep share links and local sync paths out of agent listings.
@@ -805,7 +845,7 @@ export class Store {
     });
     this.db.prepare("INSERT OR IGNORE INTO meta VALUES ('visitor_secret', ?)").run(randomBytes(16).toString('hex'));
     this.visitorSecret = this.db.prepare("SELECT value FROM meta WHERE key = 'visitor_secret'").get().value;
-    this.vocab = null; // indexed words for fuzzy search; reset whenever the index changes
+    this.vocab = null; // built on the first fuzzy search, then updated one page at a time
     // Bumped by every change to pages (see changed): what's worked out from them (the link
     // graph, the explorer, hover previews) is kept until then. Node connections also
     // watch SQLite's data_version, so another process cannot leave private data cached.
@@ -861,13 +901,18 @@ export class Store {
 
   /** Create the search index, or rebuild it from every page's latest version if its layout changed. */
   ensureSearchIndex({ force = false } = {}) {
-    if (!force && this.search.exists(this) && this.setting('search_index', '1') === this.search.version) return;
+    if (!force && this.search.exists(this) && this.setting('search_index', '1') === this.search.version) {
+      this.search.watch?.(this);
+      return;
+    }
+    this.vocab = null;
+    this.memo.delete('rankings');
     this.tx(() => {
       this.search.create(this);
       this.eachVersion('a.id, a.slug, a.description, v.html', {}, (r) => this.index(r.id, `${r.description} ${pageMeta(r.slug, Buffer.from(r.html).toString('utf8')).body}`));
+      this.search.watch?.(this);
       this.setSetting('search_index', this.search.version);
     });
-    this.vocab = null;
   }
 
   /**
@@ -1027,8 +1072,24 @@ export class Store {
     text ??= this.search.bodies(this, [id]).get(id) ?? '';
     const names = [...this.all('SELECT alias FROM aliases WHERE artifact_id = ?', id).map((r) => r.alias),
       ...this.all('SELECT tag FROM tags WHERE artifact_id = ?', id).map((r) => r.tag)];
-    this.search.put(this, id, { title: a.title, name: searchName(a.slug, a.title, names), body: text.trim() });
-    this.vocab = null;
+    this.updateIndex(id, { title: a.title, name: searchName(a.slug, a.title, names), body: text.trim() });
+  }
+
+  /** Keep only a warm vocabulary up to date. A missing page contributes no terms. */
+  updateIndex(id, fields) {
+    this.memo.delete('rankings');
+    if (this.vocab) this.refreshCaches();
+    const track = !!this.vocab;
+    const change = fields ? this.search.put(this, id, fields, track) : this.search.remove(this, id, track);
+    if (!track) return;
+    // A concurrent writer may have committed since our last read. Only
+    // apply the delta when it follows our snapshot without a gap.
+    if (!change?.before || (this.search.revision && change.revision !== this.searchRevision + 1)) {
+      this.vocab = null;
+      return;
+    }
+    this.searchRevision = change.revision;
+    this.vocab.replace(change.before, change.after);
   }
 
   tx(fn) {
@@ -1046,6 +1107,9 @@ export class Store {
         throw e;
       }
     } catch (e) {
+      // A rolled-back index change may have already updated our local caches.
+      this.vocab = null;
+      this.memo?.delete('rankings');
       if (this.events) this.events.length = Math.min(this.events.length, mark);
       throw e;
     }
@@ -1649,11 +1713,10 @@ export class Store {
       // when a member leaves, those links are replaced. Their own pages go with them.
       if (u.is_admin) for (const { id } of this.all("SELECT id FROM artifacts WHERE visibility = 'team' AND owner_id <> ?", u.id)) this.replaceShare(id);
       else for (const { team_id: teamId } of this.all('SELECT team_id FROM team_members WHERE user_id = ?', u.id)) this.#replaceTeamShares(teamId);
-      for (const { id } of this.all('SELECT id FROM artifacts WHERE owner_id = ?', u.id)) this.search.remove(this, id);
+      for (const { id } of this.all('SELECT id FROM artifacts WHERE owner_id = ?', u.id)) this.updateIndex(id);
       this.run('DELETE FROM page_data WHERE reader = ?', `u${u.id}`);
       this.run('DELETE FROM users WHERE id = ?', u.id);
     });
-    this.vocab = null;
     this.changed({ access: 'all' });
   }
 
@@ -2392,10 +2455,9 @@ export class Store {
     const next = transition(a.state, event);
     if (next === PURGED) {
       this.tx(() => {
-        this.search.remove(this, a.id);
+        this.updateIndex(a.id);
         this.run('DELETE FROM artifacts WHERE id = ?', a.id); // versions, views, comments and links to and from it cascade
       });
-      this.vocab = null;
       this.changed({ access: a.id });
       return { slug: a.slug, state: PURGED };
     }
@@ -2612,25 +2674,66 @@ export class Store {
     const ranked = q && (!sort || sort === SEARCH_SORT);
     const viewer = this.access(viewerId); // once for the whole list, not per page
     const [where, args] = this.#listFilter(viewer, { state, scope, owner, team, kind, category, conceptType: type, listed, source, folder, recursive });
-    const words = q && (parsedWords ?? queryWords(q, this.vocabulary()));
-    const rows = q ? this.search.search(this, {
+    const words = q && (parsedWords ?? this.searchWords(q));
+    // A one-letter search gets no snippets unless passages were requested.
+    const needText = q && snippets !== 0 && (passages || requiredTerms(words).some((w) => w.word.length > 1));
+    const rows = q ? this.searchRows({
+      owner, scope, bodies: needText && limit > 0 && snippets >= limit,
       cols: PAGE_COLS, where, args, words, any, q: q.replace(/"/g, ''), ranked, order: SORT_ORDER[sort], limit, offset,
     }) : this.all(`${SELECT} WHERE ${where} ORDER BY ${pinnedFirst ? `${PINNED_FIRST}, ` : ''}${SORT_ORDER[sort || 'updated']} LIMIT ? OFFSET ?`, ...args, limit, offset);
     const counts = this.runs.counts(rows, viewerId);
-    // A one-letter search gets no snippets: nearly every word would be marked.
-    const texts = q && (passages || requiredTerms(words).some((w) => w.word.length > 1)) ? this.indexedText(rows.slice(0, snippets).map((r) => r.id)) : new Map();
+    const texts = needText && rows.length && rows[0].search_body === undefined
+      ? this.indexedText(rows.slice(0, snippets).map((r) => r.id)) : null;
+    // The SQL checked current membership. Discard any older role information
+    // before summarizing a shared result on a backend without data_version.
+    if (q && viewerId != null && this.search.revision) {
+      this.memo.delete(`teams:${viewerId}`);
+      this.memo.delete(`collaborators:${viewerId}`);
+    }
     return rows.map((r) => {
       const item = viewer.summary(r);
       if (isInstruction(r.kind)) item.run_count = counts.get(r.id).get(r.latest_version) ?? 0;
       if (!q) return item;
-      const snip = texts.has(r.id) ? snippet(texts.get(r.id), words) || null : null;
+      const text = r.search_body ?? texts?.get(r.id);
+      const { snippet: snip, excerpts: parts } = text ? searchPassages(text, words, passages) : { snippet: null, excerpts: [] };
       // The API gets [brackets] around matched words; cards get the raw markers (HIT, not serialized).
       Object.assign(item, { snippet: snip && bracketHits(snip), title_highlight: bracketHits(r.title_hits) });
-      const parts = passages && texts.has(r.id) ? excerpts(texts.get(r.id), words, passages) : [];
       if (passages) item.excerpts = parts.map(bracketHits);
       item[HIT] = { title: r.title_hits, snippet: snip, excerpts: parts };
       return item;
     });
+  }
+
+  /** Reuse only the order and native title marks of a small, full ranked
+   * page. Views, permissions, reviews, counts and text always come from
+   * the database. Review membership and account names can change without
+   * a page change, so don't cache queries filtered by either. */
+  searchRows(options) {
+    const { cols, where, args, words, any, q, ranked, limit, offset, owner, scope } = options;
+    if (!ranked || owner || scope === 'review' || !(limit > 0 && limit <= 64)) {
+      return this.search.search(this, options);
+    }
+    const cache = this.cached('rankings', () => new Map());
+    const key = JSON.stringify([q, words, any, where, args, limit, offset]);
+    const hit = cache.get(key);
+    if (hit) {
+      const ids = hit.rows.map(([id]) => id);
+      const body = options.bodies ? this.search.bodyColumn?.(this) ?? '' : '';
+      const rows = this.all(`SELECT ${cols}${body} FROM artifacts a JOIN users u ON u.id = a.owner_id`
+        + ` WHERE ${where} AND a.id IN (${ids.map(() => '?').join(',')})`
+        + (hit.snapshot ? this.search.sameSnapshot : ''),
+      ...args, ...ids, ...(hit.snapshot ? [hit.snapshot] : []));
+      if (rows.length === ids.length) {
+        const byId = new Map(rows.map((r) => [r.id, r]));
+        return hit.rows.map(([id, title_hits]) => ({ ...byId.get(id), title_hits }));
+      }
+    }
+    const rows = this.search.search(this, options);
+    if (rows.length === limit && key.length + rows.reduce((n, r) => n + r.title_hits.length, 0) < 32768) {
+      if (cache.size >= 32) cache.delete(cache.keys().next().value);
+      cache.set(key, { rows: rows.map((r) => [r.id, r.title_hits]), snapshot: rows[0].search_snapshot });
+    } else cache.delete(key);
+    return rows;
   }
 
   /**
@@ -2764,7 +2867,7 @@ export class Store {
   searchPages(viewerId, { q, match, ...opts } = {}) {
     validateSort(opts.sort, q);
     if (match && !SEARCH_MATCH.includes(match)) throw new ApiError(400, `match must be one of ${SEARCH_MATCH.join(', ')}`);
-    const words = queryWords(q, this.vocabulary());
+    const words = this.searchWords(q);
     let any = match === 'any';
     let total = this.count(viewerId, { ...opts, q, any }, words);
     if (!total && !match && requiredTerms(words).length > 1) {
@@ -2819,7 +2922,7 @@ export class Store {
   count(viewerId, { q, any = false, ...filters } = {}, parsedWords) {
     const [where, args] = this.#listFilter(this.access(viewerId), filters);
     if (!q) return this.one(`SELECT COUNT(*) AS n FROM artifacts a JOIN users u ON u.id = a.owner_id WHERE ${where}`, ...args).n;
-    return this.search.count(this, { where, args, words: parsedWords ?? queryWords(q, this.vocabulary()), any });
+    return this.search.count(this, { where, args, owner: filters.owner, words: parsedWords ?? this.searchWords(q), any });
   }
 
   /**
@@ -3324,10 +3427,22 @@ export class Store {
     return this.describe(a.slug, user.id);
   }
 
+  searchWords(q) {
+    return queryWords(q, () => this.vocabulary(), { hasTerm: (term) => this.search.has(this, term) });
+  }
+
   /** Every indexed word. Only steers matching; results are still visibility-filtered. */
   vocabulary() {
     this.refreshCaches();
-    this.vocab ??= new Vocabulary(this.search.terms(this));
+    if (this.search.revision) {
+      const revision = this.search.revision(this);
+      if (revision !== this.searchRevision) this.vocab = null;
+      this.searchRevision = revision;
+    }
+    if (!this.vocab) {
+      const counts = [];
+      this.vocab = new Vocabulary(this.search.terms(this, counts), counts);
+    }
     return this.vocab;
   }
 
