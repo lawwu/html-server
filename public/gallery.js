@@ -420,18 +420,16 @@ if (selectBtn && bulk) {
           failures = out.filter((r) => r.error).map((r) => `${r.slug}: ${r.error}`);
           say(`${act === 'add' ? 'Tagged' : 'Untagged'} ${out.length - failures.length} of ${out.length}.`);
         } else if (act === 'pin' || act === 'unpin') {
-          for (const slug of pages) {
-            try { await call(act === 'pin' ? 'POST' : 'DELETE', `/api/artifacts/${encodeURIComponent(slug)}/pin`); } catch (err) {
-              if (err.status === 401) throw err;
-              if (err.status === 403) { showPinButtons(false); throw err; }
-              failures.push(`${slug}: ${err.message}`);
-            }
+          for (let i = 0; i < pages.length; i += 100) {
+            const { results } = await call('POST', '/api/pins', { pages: pages.slice(i, i + 100), pinned: act === 'pin' });
+            for (const r of results) if (r.error) failures.push(`${r.slug}: ${r.error}`);
           }
           say(`${act === 'pin' ? 'Featured' : 'Unfeatured'} ${pages.length - failures.length} of ${pages.length}.`);
         }
         if (failures.length) say(`${msg.textContent} Not changed: ${failures.join('; ')}`, true);
       } catch (err) {
         if (err.status === 401) return askToken();
+        if (err.status === 403 && (act === 'pin' || act === 'unpin')) showPinButtons(false);
         say(err.message, true);
       } finally { await search({ fresh: true, keepPage: true }); } // include partial successes before a 401
     });

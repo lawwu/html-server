@@ -658,6 +658,21 @@ test('an admin can sign in from Select, feature a page and unfeature it on a lat
   await page.locator('.card[data-slug="spotlight.md"]:not(.pinned)').waitFor();
 });
 
+test('bulk feature and unfeature each send one request for the selection', async () => {
+  await page.addInitScript(t => { if (window === window.top) localStorage.setItem('artifact_token', t); }, token);
+  const sent = [];
+  page.on('request', r => { if (['POST', 'DELETE'].includes(r.method()) && /\/pins?$/.test(r.url())) sent.push(new URL(r.url()).pathname); });
+  for (const slug of ['feature-one.md', 'feature-two.md']) store.putVersion(store.userForToken(token).id, slug, '# Spotlight');
+  await page.goto(base + '/');
+  await page.locator('#select').click();
+  for (const slug of ['feature-one.md', 'feature-two.md']) await page.locator(`.card[data-slug="${slug}"] .pick input`).check();
+  await page.locator('#bulk [data-act="pin"]').click();
+  await page.getByText('Featured 2 of 2.', { exact: true }).waitFor();
+  await page.locator('#bulk [data-act="unpin"]').click();
+  await page.getByText('Unfeatured 2 of 2.', { exact: true }).waitFor();
+  assert.deepEqual(sent, ['/api/pins', '/api/pins']);
+});
+
 test('bulk actions recover from rejected credentials and hide pin controls for the next non-admin', async () => {
   const expiring = store.createUser('temporary-admin', true);
   await page.addInitScript((t) => { if (window === window.top) localStorage.setItem('artifact_token', t); }, expiring);

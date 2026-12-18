@@ -341,4 +341,34 @@ for (const backend of ['node', 'durable']) {
     assert.ok(count < 68, `repeated links took ${count} statements`);
     assert.ok(search.count < 100, `indexing took ${search.count} statements`);
   });
+
+  test(backend + ' bulk feature preserves selection order and exact-name, owner and admin rules', async t => {
+    const { store, tokens, request, invite } = await fixture(t, backend);
+    const owner = store.userForToken(tokens.owner).id;
+    const pin = (who, pages, pinned = true, status = 200) => request(who, 'POST', '/api/pins', { pages, pinned }, status);
+    const pages = Array.from({ length: 45 }, (_, i) => `plans/${i}.md`);
+    for (const slug of pages) store.putVersion(owner, slug, '# Example');
+    store.putVersion(owner, 'draft.md', '# Private draft', { visibility: 'private' });
+    await invite('editor');
+    await pin(null, pages, true, 401);
+    await pin('ci', pages, true, 403);
+    for (const who of ['owner', 'editor', 'viewer']) await pin(who, pages, true, 403);
+    await pin('admin', [], true, 400);
+    await pin('admin', Array(101).fill('draft.md'), true, 400);
+    await pin('admin', ['draft.md'], 'false', 400);
+    const { result: { results } } = await statements(store, () => pin('admin', [...pages, 'draft.md', 'draft', pages[0]]));
+    assert.deepEqual(results.slice(0, pages.length), pages.map(slug => ({ slug, pinned: true })));
+    assert.deepEqual(results.slice(-3, -1).map(r => r.error), ['no such artifact', 'no such artifact']);
+    assert.deepEqual(results.at(-1), results[0]);
+    assert.deepEqual(store.list(null).map(r => r.slug), pages);
+    const first = store.find(pages[0]).pinned_at;
+    await invite('admin', 'editor');
+    assert.match((await pin('admin', ['draft.md'])).results[0].error, /private invitation/);
+    assert.equal(store.find('draft.md').pinned_at, null);
+    await pin('admin', [pages[0]]);
+    assert.equal(store.find(pages[0]).pinned_at, first);
+    const { count } = await statements(store, () => pin('admin', pages, false));
+    assert.ok(count < 10, `unpin took ${count} statements`);
+    assert.ok(store.list(null).every(r => !r.pinned));
+  });
 }

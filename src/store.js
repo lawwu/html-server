@@ -1026,6 +1026,17 @@ export class Store {
     }
   }
 
+  // Only fixed identifiers from the Store and its search adapters. Up to
+  // 96 bindings per update, within the Durable Object limit.
+  updateById(table, key, column, pairs) {
+    for (let i = 0; i < pairs.length; i += 32) {
+      const part = pairs.slice(i, i + 32);
+      const value = `CASE ${key} ${part.map(() => 'WHEN ? THEN ?').join(' ')} ELSE ${column} END`;
+      this.run(`UPDATE ${table} SET ${column} = ${value} WHERE ${key} IN (${part.map(() => '?').join(',')})`,
+        ...part.flat(), ...part.map(([id]) => id));
+    }
+  }
+
   /** Store links and their possible targets. Return false when all targets can be kept. */
   setLinks(id, links, reuse = false) {
     const next = new Set(links);
@@ -3580,15 +3591,61 @@ export class Store {
     this.changed();
   }
 
+  // Bulk actions still check each exact name, in input order. Fall back to
+  // exact() for a miss so a visible near match gets the same suggestion.
+  #selection(userId, slugs, visit, tags = false) {
+    const found = new Map();
+    for (let i = 0; i < slugs.length; i += 90) {
+      const part = slugs.slice(i, i + 90);
+      const rows = this.all(`SELECT a.id, a.slug, a.title, a.owner_id, a.visibility, a.state, a.team_id, a.category, a.pinned_at, u.name AS owner${tags ? ', ' + TAGS : ''}
+        FROM artifacts a JOIN users u ON u.id = a.owner_id WHERE a.slug IN (${part.map(() => '?').join(',')})`, ...part);
+      for (const row of rows) found.set(row.slug, row);
+    }
+    const viewer = this.access(userId);
+    return slugs.map(slug => {
+      try {
+        const a = found.get(slug) ?? this.#exact(slug, viewer);
+        const access = viewer.page(a);
+        if (!access.read) throw new ApiError(404, 'no such artifact');
+        return visit(a, access);
+      } catch (e) {
+        if (!e.status) throw e;
+        return { slug, error: e.message };
+      }
+    });
+  }
+
+  #requireFeature(access) {
+    if (!access.feature) throw new ApiError(403, 'a private invitation does not grant featuring rights');
+  }
+
   /** Only admins can change the home page's Featured section, and only for pages they can see. */
   pin(user, slug, on) {
     if (!user?.is_admin) throw new ApiError(403, 'admin only');
     const a = this.exact(slug, user.id);
-    if (!this.access(user.id).page(a).feature) throw new ApiError(403, 'a private invitation does not grant featuring rights');
+    this.#requireFeature(this.access(user.id).page(a));
     if (on && a.pinned_at == null) this.run('UPDATE artifacts SET pinned_at = ? WHERE id = ?', now(), a.id);
     if (!on) this.run('UPDATE artifacts SET pinned_at = NULL WHERE id = ?', a.id);
     this.changed();
     return this.describe(a.slug, user.id);
+  }
+
+  pinPages(user, slugs, pinned) {
+    if (!user?.is_admin) throw new ApiError(403, 'admin only');
+    const results = this.tx(() => {
+      const changed = new Set();
+      const out = this.#selection(user.id, slugs, (a, access) => {
+        this.#requireFeature(access);
+        if (pinned !== (a.pinned_at != null)) changed.add(a.id);
+        return { slug: a.slug, pinned };
+      });
+      // Keep the selection order even when a batch fits in a millisecond.
+      const at = now();
+      this.updateById('artifacts', 'id', 'pinned_at', [...changed].map((id, i) => [id, pinned ? at + i / 1e6 : null]));
+      return out;
+    });
+    this.changed();
+    return results;
   }
 
   searchWords(q) {

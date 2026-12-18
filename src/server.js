@@ -207,6 +207,8 @@ export const ROUTES = [
   ['POST', '/api/tags', 'tagPages', 'token',
     'Tag many pages at once: body `{"pages": ["a.html", "b"], "add": ["trips"], "remove": ["draft"]}`.'
     + ' Each page needs edit rights; the result reports each page\'s tags or its error'],
+  ['POST', '/api/pins', 'pinPages', 'admin',
+    'Feature or unfeature up to 100 pages in selection order. Send `{"pages":["a.html","b.md"],"pinned":true}`. Each page returns its status or error.'],
   ['POST', `/api/artifacts/${SLUG}/pin`, 'pin', 'admin', 'Pin a page to the Featured section of the home page'],
   ['DELETE', `/api/artifacts/${SLUG}/pin`, 'unpin', 'admin', 'Unpin a featured page'],
   ['POST', `/api/artifacts/${SLUG}/my-pin`, 'pinMine', 'token', 'Pin a page you may read for yourself: only you see your pins (`pinned` in `/api/recent`, `pinned_by_you` on a page)'],
@@ -1262,6 +1264,13 @@ const handlers = {
       return v;
     };
     c.json(200, { results: c.store.tagPages(u.id, list(pages ?? [], 'pages'), { add: list(add, 'add'), remove: list(remove, 'remove') }) });
+  },
+  async pinPages(c) {
+    const user = c.user({ admin: true });
+    const { pages, pinned } = await c.jsonBody();
+    if (!Array.isArray(pages) || !pages.length || pages.length > 100 || pages.some(p => typeof p !== 'string')
+      || typeof pinned !== 'boolean') throw new ApiError(400, 'give 1 to 100 page names and a boolean pinned');
+    c.json(200, { results: c.store.pinPages(user, pages, pinned) });
   },
   pin(c, { slug }) { c.json(200, c.store.pin(c.user({ admin: true }), slug, true)); },
   unpin(c, { slug }) { c.json(200, c.store.pin(c.user({ admin: true }), slug, false)); },

@@ -59,6 +59,7 @@ that says `did you mean 'trip-plan.html'?`, and uploading a new `trip-plan` whil
 | Revoke a share link | `curl -X POST -H "$H" $A/api/artifacts/trip-plan.html/share` returns a replacement; the old link stops working |
 | Tag | `POST /api/tags` with `{"pages": [...], "add": [...], "remove": [...]}` |
 | Feature or unfeature (admin) | `POST /api/artifacts/<name>/pin` to pin a page · `DELETE /api/artifacts/<name>/pin` to unpin it |
+| Feature or unfeature a selection (admin) | `POST /api/pins` with `{"pages":["a.html","b.md"],"pinned":true}` or `false` for `pinned`. Send 1 to 100 exact names. Each entry in `results` gives the page’s status or error in selection order. |
 | Pin or unpin for yourself | `POST /api/artifacts/<name>/my-pin` · `DELETE /api/artifacts/<name>/my-pin` |
 | Images and PDFs for notes | `curl -T diagram.png -H "$H" $A/api/assets/` · served at `/assets/diagram.png` to those who may see it · yours: `curl -H "$H" $A/api/assets` |
 | Comments | `curl $A/api/artifacts/trip-plan.html/comments` · waiting on your pages: `curl -H "$H" $A/api/comments` · add: `curl -X POST -H "$H" -d '{"body":"..."}' $A/api/artifacts/trip-plan.html/comments` |
