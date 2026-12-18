@@ -337,6 +337,7 @@ export function openUpload({ files = [], analyze = false, folder = '', reserved 
     let path, body = row.file;
     if (row.kind !== 'asset') {
       const q = sharing(options);
+      q.set('summary', '1');
       if (note) q.set('note', note);
       if (row.kind === 'bundle') {
         const files = [];
@@ -351,7 +352,7 @@ export function openUpload({ files = [], analyze = false, folder = '', reserved 
         }
         body = JSON.stringify({ files });
       }
-      path = `/api/${row.kind === 'bundle' ? 'bundles' : 'artifacts'}/${encodePath(plan.path)}${q.size ? `?${q}` : ''}`;
+      path = `/api/${row.kind === 'bundle' ? 'bundles' : 'artifacts'}/${encodePath(plan.path)}?${q}`;
     } else {
       path = `/api/assets/${encodeURIComponent(plan.path)}`;
     }

@@ -1899,184 +1899,206 @@ export class Store {
     return this.#pagePlan(userId, path, kind, a, this.#destination(userId, path, a, options));
   }
 
-  /**
-   * Add a version to the page of exactly this name, or create it. A name that is new but
-   * already finds another page (a different case or extension, a note's file name or alias)
-   * is refused with a "did you mean": that's almost always the page the uploader meant.
-   * `base`: the version the uploader started from; refuse if someone has added one since.
-   * `renameFrom`: the uploader's page that this is, renamed in case only (sync sends it).
-   * `create`: refuse if a page of this name exists (duplicate or typed-page creation).
-   */
-  putVersion(userId, slug, doc, { title, note = '', visibility, team, newVisibility, base, source, nameKey, path, renameFrom, basePath, bundle, bundlePatch, restoreFilesFrom, typePin, draft, okf, create = false, uploadCheck, made, category: choice, approve, summary = false } = {}) {
-    this.#uploadAddress(slug, { visibility, newVisibility });
-    const t = now();
-    const result = this.tx(() => {
-      const proposal = approve ? this.maintenance.pending(userId, slug, approve, { approving: true }) : null;
-      let a = proposal?.page ?? (bundlePatch ? this.editable(slug, userId) : this.one(`${SELECT} WHERE a.slug = ?`, slug));
-      if (proposal) {
-        doc = proposal.source;
-        note = proposal.summary;
-        base = proposal.base_version;
-        ({ basePath, typePin } = this.readVersion(a, base));
-      }
-      if (draft && (a?.id !== draft.id || a.state !== ACTIVE || a.source || !isMarkdown(a.slug)
-          || !this.one('SELECT 1 AS ok FROM live_drafts WHERE artifact_id = ? AND gen = ?', a.id, draft.gen))) {
-        throw new ApiError(409, 'this note or its draft has been replaced');
-      }
-      if (!a && renameFrom != null) { // the same page, renamed in case only (what sync sends when a file is)
-        const old = this.owned(renameFrom, userId);
+  #currentPage(slug) { return this.one(`${SELECT} WHERE a.slug = ?`, slug); }
+
+  /** Upload a page or folder. The server derives version-specific metadata for other operations. */
+  putVersion(userId, slug, doc, options = {}) {
+    return this.#commitVersion(userId, slug, options, () => ({ page: this.#currentPage(slug), doc }));
+  }
+
+  /** A sync may rename the same page in case only. Resolve the old name and change it atomically. */
+  syncVersion(userId, slug, doc, sync, options = {}) {
+    return this.#commitVersion(userId, slug, options, () => {
+      let page = this.#currentPage(slug);
+      if (!page && sync.renameFrom != null) {
+        const old = this.owned(sync.renameFrom, userId);
         if (!this.sameName(old.slug, slug)) throw new ApiError(400, `'${old.slug}' can only be renamed in case, e.g. to '${old.slug.toLowerCase()}'`);
         this.run('UPDATE artifacts SET slug = ? WHERE id = ?', slug, old.id);
-        a = this.one(`${SELECT} WHERE a.slug = ?`, slug);
+        page = this.#currentPage(slug);
       }
-      const destination = this.#destination(userId, slug, a, { visibility, newVisibility, team, base, create });
+      return { page, doc, sync };
+    });
+  }
+
+  /** The renderer supplies the resolved template pin alongside its generated HTML. */
+  putTypedVersion(userId, slug, { doc, typePin }, options = {}) {
+    return this.#commitVersion(userId, slug, options, () => ({ page: this.#currentPage(slug), doc, typePin }));
+  }
+
+  /** Check and apply edits only after the shared destination and base checks. */
+  patchBundle(userId, slug, { base, check, changes, dryRun, note, made, category }) {
+    return this.#commitVersion(userId, slug, { base, note, made, category }, () => {
+      const page = this.editable(slug, userId);
+      return { page, edit: (previous) => {
+        if (check !== undefined && check !== this.#bundleCheck(page, userId, base)) {
+          throw new ApiError(409, 'the page, editor or sharing changed. Check the destination and access before editing again',
+            { code: 'snapshot_conflict', latest_version: page.latest_version });
+        }
+        if (!Number.isSafeInteger(base) || base < 1) throw new ApiError(400, 'give the positive base_version from list_bundle_files');
+        const { writes, ...summary } = planBundleChanges(this.#bundleManifest(page, base), changes, (path) => previous.bundleFile(path));
+        const entry = writes.get('index.html');
+        if (entry && (typedContent(previous.source) || typeDefinition(previous.source))) {
+          throw new ApiError(409, 'this entry is generated. Use update_page_content or publish_page_type to change it', { code: 'generated_entry' });
+        }
+        const patch = { writes, dryRun, summary: { name: slug, base_version: base, ...summary } };
+        return { doc: entry ?? previous.source, title: entry ? undefined : page.title,
+          basePath: previous.basePath, typePin: previous.typePin, patch };
+      } };
+    });
+  }
+
+  saveLiveVersion(userId, slug, doc, { id, gen, state, base, note }) {
+    return this.#commitVersion(userId, slug, { base, note }, () => {
+      const page = this.#currentPage(slug);
+      if (!page || page.id !== id || page.state !== ACTIVE || page.source || !isMarkdown(page.slug)
+          || !this.one('SELECT 1 AS ok FROM live_drafts WHERE artifact_id = ? AND gen = ?', id, gen)) {
+        throw new ApiError(409, 'this note or its draft has been replaced');
+      }
+      return { page, doc, draft: { state, gen } };
+    });
+  }
+
+  approveUpdate(userId, slug, proposalId) {
+    return this.#commitVersion(userId, slug, {}, () => {
+      const proposal = this.maintenance.pending(userId, slug, proposalId, { approving: true });
+      const { page, source, summary, base_version: base } = proposal;
+      const previous = this.readVersion(page, base);
+      return { page, doc: source, previous, basePath: previous.basePath, typePin: previous.typePin,
+        proposal, base, note: summary };
+    });
+  }
+
+  /** Append the selected version with its own links, template and files, even if it was standalone. */
+  restoreVersion(userId, slug, n) {
+    return this.#commitVersion(userId, slug, {}, () => {
+      const page = this.editable(slug, userId);
+      const version = this.readVersion(page, n);
+      return { page, doc: version.source, basePath: version.basePath, typePin: version.typePin, inherit: version,
+        note: `restored from v${version.n}` };
+    });
+  }
+
+  /** A private copy starts at v1 in its new location, with the original's latest files and template. */
+  duplicate(userId, slug, to) {
+    return this.#commitVersion(userId, to, { visibility: 'private', create: true }, () => {
+      const a = this.readable(slug, userId);
+      if (a.state !== ACTIVE) throw new ApiError(409, 'restore the page before copying it');
+      const [was, will] = [a.slug, to].map((s) => (s.match(PAGE_EXT_RE)?.[0] || '').toLowerCase());
+      if (was !== will && !(was === '' && /^\.html?$/.test(will))) throw new ApiError(400, `a copy keeps the file extension: name it like '${a.slug.split('/').at(-1)}'`);
+      const version = this.readVersion(a);
+      return { page: this.#currentPage(to), doc: version.source, typePin: version.typePin, inherit: version,
+        note: `copied from ${a.slug} v${version.n}` };
+    });
+  }
+
+  // Resolve the exact inputs under the same transaction as the write. Only the
+  // operation above can supply a draft, proposal or version to inherit from.
+  #commitVersion(userId, slug, options, prepare) {
+    const result = this.tx(() => {
+      this.#uploadAddress(slug, options);
+      const { uploadCheck, bundle, made } = options;
+      const change = prepare();
+      const { page: a, sync = {}, proposal, draft, base = options.base, note = options.note ?? '',
+        previous = a && this.readVersion(a) } = change;
+      const destination = this.#destination(userId, slug, a, { ...options, base });
       if (uploadCheck != null && this.#pagePlan(userId, slug, bundle ? 'bundle' : 'page', a, destination).check !== uploadCheck) {
         throw new ApiError(409, 'the destination, version or audience changed. Review this file before uploading again');
       }
-      const { vis, teamId, state } = destination;
-      // An edit is relative to this exact, active version. Read, check and
-      // apply it inside the publication transaction, including the entry page.
-      let patch;
-      if (bundlePatch) {
-        if (bundlePatch.check !== undefined && bundlePatch.check !== this.#bundleCheck(a, userId, base)) {
-          throw new ApiError(409, 'the page, editor or sharing changed. Check the destination and access before editing again',
-            { code: 'snapshot_conflict', latest_version: a.latest_version });
-        }
-        patch = this.#prepareBundlePatch(a, base, bundlePatch.changes);
-        if (bundlePatch.dryRun) return { ...patch.summary, dry_run: true, latest_version: base };
-        doc = patch.doc;
-        if (!patch.writes.has('index.html')) title = a.title;
-        ({ basePath, typePin } = this.readVersion(a, base));
-      }
-      const text = Buffer.from(doc).toString('utf8');
-      const authoredPath = basePath || (source && a?.source === source && a.path === path ? this.readVersion(a).basePath : slug.includes('/') ? slug : path ?? a?.path ?? slug);
-      const meta = pageMeta(slug, text, { path: authoredPath, root: publishedRoot(authoredPath, path ?? a?.path) });
-      const { title: htmlTitle, body, description, category } = meta;
-      // A page of a bundle stays one through versions made any other way (an edit, a restore).
-      const okfRole = okf ?? !!a?.okf ? bundleRole(authoredPath, { type: meta.conceptType }) : '';
-      const grants = [];
-      for (const name of meta.assets) {
-        if (!a || (a.owner_id === userId && !proposal)) { grants.push(name); continue; }
-        const asset = this.asset(name, { data: false });
-        if (asset?.owner_id !== a.owner_id) continue;
-        // An editor adds no reader to a file: the page shows it already, or everyone may have it.
-        // Reading it through another page (a team's) isn't leave to show it on this one.
-        const shown = this.one('SELECT 1 AS ok FROM asset_grants WHERE artifact_id = ? AND name IN (?, ?)', a.id, name, asset.name);
-        if (!shown && !this.canReadAsset(asset, null)) throw new ApiError(403, 'an editor cannot publish a private asset');
-        grants.push(asset.name);
-      }
+      const { doc, typePin, basePath, inherit = previous, title = options.title, patch } = change.edit ? change.edit(previous) : change;
+      if (patch?.dryRun) return { ...patch.summary, dry_run: true, latest_version: base };
+      const sameSource = sync.source && a?.source === sync.source && a.path === sync.path;
+      const authoredPath = basePath || (sameSource ? previous.basePath : slug.includes('/') ? slug : sync.path ?? a?.path ?? slug);
+      const meta = pageMeta(slug, Buffer.from(doc).toString('utf8'), { path: authoredPath, root: publishedRoot(authoredPath, sync.path ?? a?.path) });
+      const grants = this.#versionGrants(a, userId, meta.assets, !!proposal);
       const namesBefore = a ? this.namesOf(a.id) : [];
-      let id, n;
-      if (!a) {
-        title = title || htmlTitle || slug;
-        id = Number(this.run(
-          'INSERT INTO artifacts (owner_id, slug, title, state, share_id, visibility, team_id, latest_version,'
-          + ' created_at, updated_at, description, category) VALUES (?,?,?,?,?,?,?,1,?,?,?,?)',
-          userId, slug, title, state, randomBytes(12).toString('base64url'), vis, teamId,
-          t, t, description, category,
-        ).lastInsertRowid);
-        n = 1;
-      } else {
-        ({ id } = a);
-        n = a.latest_version + 1;
-        title = title || htmlTitle || a.title;
-        const updated = this.run('UPDATE artifacts SET title=?, state=?, visibility=?, team_id=?, latest_version=?, updated_at=?,'
-          + ' description=?, category=? WHERE id=? AND latest_version=?',
-        title, state, vis, teamId, n, t, description, category, id, a.latest_version);
-        if (!updated.changes) throw this.#versionConflict(this.editable(slug, userId), a.latest_version);
-        if (fewerReaders(a, vis, teamId)) this.replaceShare(id);
-      }
-      this.run('INSERT INTO versions (artifact_id, n, html, sha256, size, note, created_at, author_id, base_path, type_artifact_id, type_version) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
-        id, n, doc, sha256(doc), doc.length, note, t, userId, authoredPath, typePin?.id ?? null, typePin?.version ?? null);
+      const t = now();
+      const { id, n } = this.#advancePage(a, userId, slug, destination, meta, title, t);
+      Version.append(this, id, n, { source: doc, note, at: t, author: userId, basePath: authoredPath, typePin, bundle, inherit, patch });
       if (a) this.maintenance.published(id, n, proposal);
       this.emit({ type: 'page.published', page: id, version: n, by: userId, created: !a, note });
-      if (draft) this.saveLiveDraft(id, { state: draft.state, gen: draft.gen, base: n, unsaved: false, by: userId });
-      if (bundle) {
-        for (const [file, bytes] of bundle) {
-          // The entry already lives in versions.html for source, review and search.
-          this.run('INSERT INTO bundle_files (artifact_id, n, path, data, sha256) VALUES (?,?,?,?,?)',
-            id, n, file, file === 'index.html' ? Buffer.alloc(0) : bytes, file === 'index.html' ? '' : sha256(bytes));
-        }
-      } else if (a) {
-        // Editing just the entry page keeps its supporting files. A restore takes
-        // precisely the selected version’s files, even if it was a standalone page.
-        this.run('INSERT INTO bundle_files (artifact_id, n, path, data, sha256) SELECT artifact_id, ?, path, data, sha256 FROM bundle_files WHERE artifact_id = ? AND n = ?',
-          n, id, restoreFilesFrom ?? a.latest_version);
-        if (patch) {
-          for (const { path, op, sha256 } of patch.summary.changed) {
-            if (path === 'index.html') continue; // its marker was copied above
-            if (op !== 'add') this.run('DELETE FROM bundle_files WHERE artifact_id = ? AND n = ? AND path = ?', id, n, path);
-            if (op !== 'delete') this.run('INSERT INTO bundle_files (artifact_id, n, path, data, sha256) VALUES (?,?,?,?,?)',
-              id, n, path, patch.writes.get(path), sha256);
-          }
-        }
-      }
-      this.run('DELETE FROM aliases WHERE artifact_id = ?', id);
-      for (const al of meta.aliases ?? []) this.run('INSERT OR IGNORE INTO aliases (artifact_id, alias) VALUES (?, ?)', id, al);
-      if (source != null) this.run('UPDATE artifacts SET source = ? WHERE id = ?', source, id);
-      // A type page is a page type for as long as its latest version is one.
-      const isType = meta.kind === 'html' && typeDefinition(doc) ? 1 : 0;
-      if (isType !== (a?.is_type ?? 0)) this.run('UPDATE artifacts SET is_type = ? WHERE id = ?', isType, id);
-      if (path != null) this.run('UPDATE artifacts SET path = ? WHERE id = ?', path, id);
-      this.run('UPDATE artifacts SET concept_type = ?, okf = ? WHERE id = ?', meta.conceptType ?? '', okfRole, id);
-      // The bare name [[wikilinks]] find it by: what sync says, else the name without its
-      // extension. Kept when not given, so a version from `put` or a restore keeps sync's.
-      if (nameKey || !a) this.run('UPDATE artifacts SET name_key = ? WHERE id = ?', (nameKey || pageNameKey(slug)).toLowerCase(), id);
-      this.setLinks(id, meta.links);
-      this.setAssetRefs(id, meta.assets);
-      for (const name of grants) this.run('INSERT OR IGNORE INTO asset_grants VALUES (?, ?)', id, name);
-      // A new page, or one answering to other names now, may be what other pages' links mean.
-      const names = this.namesOf(id);
-      if (!a || [...namesBefore].sort().join('\n') !== [...names].sort().join('\n')) {
-        const changed = [...namesBefore, ...names];
-        this.resolveLinks(this.linkersOf(changed).filter((x) => x !== id), changed);
-      }
-      // Tags a page declares (HTML: its category; Markdown: frontmatter tags) follow
-      // the page: newly declared ones are added, ones it stopped declaring are removed.
-      // Tags added by hand, which the page never declared, are left alone.
-      const before = a && pageMeta(a.slug, this.readVersion(a).source.toString('utf8'));
-      const add = meta.tags.filter((t) => !before?.tags.includes(t));
-      const remove = before?.tags.filter((t) => !meta.tags.includes(t)) ?? [];
-      const listed = this.siteCategories().map((c) => c.name);
-      if (choice === undefined) this.#oneCategory(meta.tags, listed);
-      this.#writeTags(a ?? { id }, listed, { add, remove, choice, source: category === before?.category ? a.category : category, stored: category });
+      if (draft) this.saveLiveDraft(id, { ...draft, base: n, unsaved: false, by: userId });
+      this.#indexVersion(a, id, slug, doc, meta, { previous, authoredPath, sync, grants, namesBefore, choice: options.category });
       if (made !== undefined) this.#writeMade(id, n, made);
-      this.index(id, `${description} ${body}`); // last: its aliases and tags are searchable
-      this.setSetting('links_upto', String(t)); // the links reflect this version
-      if (patch) return { ...patch.summary, version: n, latest_version: n, url: pageUrl(slug), visibility: vis };
+      this.setSetting('links_upto', String(t));
+      if (patch) return { ...patch.summary, version: n, latest_version: n, url: pageUrl(slug), visibility: destination.vis };
+      return { slug, latest_version: n, visibility: destination.vis, team: destination.teamName };
     });
-    if (!result?.dry_run) this.changed();
-    return result ?? this.describe(slug, userId, { summary });
+    if (!result.dry_run) this.changed();
+    return result;
   }
 
-  #prepareBundlePatch(a, base, changes) {
-    if (!Number.isSafeInteger(base) || base < 1) throw new ApiError(400, 'give the positive base_version from list_bundle_files');
-    const files = this.#bundleManifest(a, base);
-    const original = this.readVersion(a, base).source;
-    const { writes, ...summary } = planBundleChanges(files, changes, (path) => path === 'index.html' ? original :
-      Buffer.from(this.one('SELECT data FROM bundle_files WHERE artifact_id = ? AND n = ? AND path = ?', a.id, base, path).data));
-    if (writes.has('index.html') && (typedContent(original) || typeDefinition(original))) {
-      throw new ApiError(409, 'this entry is generated. Use update_page_content or publish_page_type to change it', { code: 'generated_entry' });
+  #versionGrants(a, userId, assets, proposed) {
+    const grants = [];
+    for (const name of assets) {
+      if (!a || (a.owner_id === userId && !proposed)) { grants.push(name); continue; }
+      const asset = this.asset(name, { data: false });
+      if (asset?.owner_id !== a.owner_id) continue;
+      // An editor adds no reader to a file: the page shows it already, or everyone may have it.
+      // Reading it through another page (a team's) isn't leave to show it on this one.
+      const shown = this.one('SELECT 1 AS ok FROM asset_grants WHERE artifact_id = ? AND name IN (?, ?)', a.id, name, asset.name);
+      if (!shown && !this.canReadAsset(asset, null)) throw new ApiError(403, 'an editor cannot publish a private asset');
+      grants.push(asset.name);
     }
-    return { doc: writes.get('index.html') ?? original, writes, summary: { name: a.slug, base_version: base, ...summary } };
+    return grants;
   }
 
-  /**
-   * A copy of a page the user can read, as a new private page of their own: v1 is the
-   * source's latest version with the files published beside it. History, comments, tags
-   * added by hand, views and the share link stay with the original. Never a new version of
-   * a page that exists: the name must be free.
-   */
-  duplicate(userId, slug, to) {
-    const a = this.readable(slug, userId);
-    if (a.state !== ACTIVE) throw new ApiError(409, 'restore the page before copying it');
-    validatePath(to);
-    const [was, will] = [a.slug, to].map((s) => (s.match(PAGE_EXT_RE)?.[0] || '').toLowerCase());
-    if (was !== will && !(was === '' && /^\.html?$/.test(will))) throw new ApiError(400, `a copy keeps the file extension: name it like '${a.slug.split('/').at(-1)}'`);
-    const { n, source: doc, typePin } = this.readVersion(a);
-    const files = this.all('SELECT path, data FROM bundle_files WHERE artifact_id = ? AND n = ?', a.id, n);
-    const bundle = files.length ? new Map(files.map((f) => [f.path, f.path === 'index.html' ? doc : Buffer.from(f.data)])) : null;
-    return this.putVersion(userId, to, doc, { note: `copied from ${a.slug} v${n}`, visibility: 'private', bundle, typePin, create: true });
+  #advancePage(a, userId, slug, { vis, teamId, state }, { title: htmlTitle, description, category }, title, t) {
+    let id, n;
+    if (!a) {
+      title = title || htmlTitle || slug;
+      id = Number(this.run(
+        'INSERT INTO artifacts (owner_id, slug, title, state, share_id, visibility, team_id, latest_version,'
+        + ' created_at, updated_at, description, category) VALUES (?,?,?,?,?,?,?,1,?,?,?,?)',
+        userId, slug, title, state, randomBytes(12).toString('base64url'), vis, teamId,
+        t, t, description, category,
+      ).lastInsertRowid);
+      n = 1;
+    } else {
+      ({ id } = a);
+      n = a.latest_version + 1;
+      title = title || htmlTitle || a.title;
+      const updated = this.run('UPDATE artifacts SET title=?, state=?, visibility=?, team_id=?, latest_version=?, updated_at=?,'
+        + ' description=?, category=? WHERE id=? AND latest_version=?',
+      title, state, vis, teamId, n, t, description, category, id, a.latest_version);
+      if (!updated.changes) throw this.#versionConflict(this.editable(slug, userId), a.latest_version);
+      if (fewerReaders(a, vis, teamId)) this.replaceShare(id);
+    }
+    return { id, n };
+  }
+
+  #indexVersion(a, id, slug, doc, meta, { previous, authoredPath, sync, grants, namesBefore, choice }) {
+    const { description, body, category } = meta;
+    const okfRole = (sync.okf ?? !!a?.okf) ? bundleRole(authoredPath, { type: meta.conceptType }) : '';
+    this.run('DELETE FROM aliases WHERE artifact_id = ?', id);
+    for (const al of meta.aliases ?? []) this.run('INSERT OR IGNORE INTO aliases (artifact_id, alias) VALUES (?, ?)', id, al);
+    if (sync.source != null) this.run('UPDATE artifacts SET source = ? WHERE id = ?', sync.source, id);
+    // A type page is a page type for as long as its latest version is one.
+    const isType = meta.kind === 'html' && typeDefinition(doc) ? 1 : 0;
+    if (isType !== (a?.is_type ?? 0)) this.run('UPDATE artifacts SET is_type = ? WHERE id = ?', isType, id);
+    if (sync.path != null) this.run('UPDATE artifacts SET path = ? WHERE id = ?', sync.path, id);
+    this.run('UPDATE artifacts SET concept_type = ?, okf = ? WHERE id = ?', meta.conceptType ?? '', okfRole, id);
+    // The bare name [[wikilinks]] find it by: what sync says, else the name without its
+    // extension. Kept when not given, so a version from `put` or a restore keeps sync's.
+    if (sync.nameKey || !a) this.run('UPDATE artifacts SET name_key = ? WHERE id = ?', (sync.nameKey || pageNameKey(slug)).toLowerCase(), id);
+    this.setLinks(id, meta.links);
+    this.setAssetRefs(id, meta.assets);
+    for (const name of grants) this.run('INSERT OR IGNORE INTO asset_grants VALUES (?, ?)', id, name);
+    // A new page, or one answering to other names now, may be what other pages' links mean.
+    const names = this.namesOf(id);
+    if (!a || [...namesBefore].sort().join('\n') !== [...names].sort().join('\n')) {
+      const changed = [...namesBefore, ...names];
+      this.resolveLinks(this.linkersOf(changed).filter((x) => x !== id), changed);
+    }
+    // Tags a page declares (HTML: its category; Markdown: frontmatter tags) follow
+    // the page: newly declared ones are added, ones it stopped declaring are removed.
+    // Tags added by hand, which the page never declared, are left alone.
+    const before = previous && pageMeta(a.slug, previous.source.toString('utf8'));
+    const add = meta.tags.filter((t) => !before?.tags.includes(t));
+    const remove = before?.tags.filter((t) => !meta.tags.includes(t)) ?? [];
+    const listed = this.siteCategories().map((c) => c.name);
+    if (choice === undefined) this.#oneCategory(meta.tags, listed);
+    this.#writeTags(a ?? { id }, listed, { add, remove, choice, source: category === before?.category ? a.category : category, stored: category });
+    this.index(id, `${description} ${body}`); // last: its aliases and tags are searchable
   }
 
   /** All moves are atomic, including a bulk selection. Old addresses remain reserved. */
@@ -2301,13 +2323,6 @@ export class Store {
     return this.describe(a.slug, userId);
   }
 
-  /** Make version n current again by appending a copy of it; history is never rewritten. */
-  restoreVersion(userId, slug, n) {
-    const a = this.editable(slug, userId);
-    const { source, basePath, typePin } = this.readVersion(a, n);
-    return this.putVersion(userId, a.slug, source, { note: `restored from v${n}`, basePath, restoreFilesFrom: n, typePin });
-  }
-
   /**
    * Say how a version was made (the latest, unless `n`): the prompt, the model, the tool and
    * a trace page. Whoever may add versions may; all of it empty takes it away. It is what
@@ -2348,9 +2363,13 @@ export class Store {
     const out = new Map();
     const sql = 'SELECT n, prompt, model, tool, skills, trace FROM version_made WHERE artifact_id = ?';
     const rows = n == null ? this.all(sql, id) : this.all(sql + ' AND n = ?', id, n);
+    const traces = new Map();
     for (const r of rows) {
-      const page = r.trace ? this.find(r.trace, { exact: true }) : null;
-      const trace = page && this.sees(page, viewerId) ? page.slug : '';
+      if (r.trace && !traces.has(r.trace)) {
+        const page = this.find(r.trace, { exact: true });
+        traces.set(r.trace, page && this.sees(page, viewerId) ? page.slug : '');
+      }
+      const trace = traces.get(r.trace);
       const made = Object.fromEntries(Object.entries({ prompt: r.prompt, model: r.model, tool: r.tool, skills: r.skills ? r.skills.split(', ') : '', trace }).filter(([, v]) => v));
       if (Object.keys(made).length) out.set(Number(r.n), made);
     }

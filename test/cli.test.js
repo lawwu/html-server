@@ -106,7 +106,7 @@ test('client commands: put, ls, find, diff, restore, views, rm, whoami', async (
   writeFileSync(first, Buffer.from([60, 112, 62, 255, 0, 97]));
   const userId = store.userForToken(token).id;
   const afterWrite = (req, res) => {
-    if (req.method === 'PUT' && req.url === '/api/publish/first.html') {
+    if (req.method === 'PUT' && req.url === '/api/publish/first.html?summary=1') {
       res.once('finish', () => store.putVersion(userId, 'first.html', Buffer.from('second publisher')));
     }
   };
@@ -547,7 +547,7 @@ test('sync --prune finds every page from the folder, past the 500 one request li
   mkdirSync(folder);
   writeFileSync(join(folder, 'kept.md'), '# Kept');
   // 510 pages synced from this folder earlier whose files are gone (made here directly: quicker than syncing them).
-  for (let i = 0; i < 510; i++) store.putVersion(me, `gone-${i}.md`, Buffer.from(`# Gone ${i}`), { source: folder, path: `gone-${i}.md` });
+  for (let i = 0; i < 510; i++) store.syncVersion(me, `gone-${i}.md`, Buffer.from(`# Gone ${i}`), { source: folder, path: `gone-${i}.md` });
   const r = await cli(['sync', folder, '--prune'], env);
   assert.equal(r.code, 0, r.err);
   assert.match(r.out, /1 new, 510 trashed/);
@@ -560,8 +560,8 @@ test('sync refuses colliding asset names before uploading, moving or pruning any
   const owner = store.userForToken(token).id;
   const root = join(dir, 'asset-collisions');
   for (const part of ['a', 'b']) mkdirSync(join(root, part), { recursive: true });
-  store.putVersion(owner, 'collision-kept.md', Buffer.from('# Keep me'), { source: root, path: 'gone.md' });
-  store.putVersion(owner, 'a-note.md', Buffer.from('# Before migration'), { source: root, path: 'a/note.md' });
+  store.syncVersion(owner, 'collision-kept.md', Buffer.from('# Keep me'), { source: root, path: 'gone.md' });
+  store.syncVersion(owner, 'a-note.md', Buffer.from('# Before migration'), { source: root, path: 'a/note.md' });
   const original = Buffer.from('original asset');
   store.putAsset(owner, 'collision-chart.png', original);
   writeFileSync(join(root, '0-new.md'), '# New page');
@@ -661,7 +661,7 @@ test('folder publishing, mv, sync after moving, and explicit legacy path migrati
 
   // Seed a page as an older version of sync would, with a flat URL and source provenance.
   writeFileSync(join(root, 'source', 'legacy.md'), '# Legacy');
-  store.putVersion(user, 'source-legacy.md', Buffer.from('# Legacy'), { source: root, path: 'source/legacy.md' });
+  store.syncVersion(user, 'source-legacy.md', Buffer.from('# Legacy'), { source: root, path: 'source/legacy.md' });
   const oldId = store.find('source-legacy.md').id;
   r = await cli(['sync', root], env);
   assert.equal(r.code, 0, r.err);
@@ -700,12 +700,12 @@ test("sync from another checkout of a vault keeps the pages a sync before folder
     for (const f of ['notes/plan.md', 'notes/stranger.md', 'notes/theirs.md', 'topics/index.md']) writeFileSync(join(root, f), `# ${f}`);
   }
   // As sync named them before folders, from the first checkout: flat names, each with its file's path.
-  store.putVersion(user, 'notes-plan.md', Buffer.from('# notes/plan.md'), { source: first, path: 'notes/plan.md' });
-  store.putVersion(user, 'topics.md', Buffer.from('# topics/index.md'), { source: first, path: 'topics/index.md' });
+  store.syncVersion(user, 'notes-plan.md', Buffer.from('# notes/plan.md'), { source: first, path: 'notes/plan.md' });
+  store.syncVersion(user, 'topics.md', Buffer.from('# topics/index.md'), { source: first, path: 'topics/index.md' });
   const ids = ['notes-plan.md', 'topics.md'].map((n) => store.find(n).id);
   // Pages with a name like that which aren't: made from another file, or someone else's.
-  store.putVersion(user, 'notes-stranger.md', Buffer.from('# Stranger'), { source: first, path: 'elsewhere/stranger.md' });
-  store.putVersion(store.userForToken(store.createUser('someone-else')).id, 'notes-theirs.md', Buffer.from('# Theirs'), { source: first, path: 'notes/theirs.md' });
+  store.syncVersion(user, 'notes-stranger.md', Buffer.from('# Stranger'), { source: first, path: 'elsewhere/stranger.md' });
+  store.syncVersion(store.userForToken(store.createUser('someone-else')).id, 'notes-theirs.md', Buffer.from('# Theirs'), { source: first, path: 'notes/theirs.md' });
 
   let r = await cli(['sync', second], env);
   assert.equal(r.code, 0, r.err);

@@ -166,8 +166,8 @@ test('Durable Objects roll back a rejected edit and compare the committed file a
   const entry = Buffer.from('<link rel="stylesheet" href="site.css">');
   const bundle = new Map([['index.html', entry], ['site.css', Buffer.from('main{color:red}')], ['data.bin', Buffer.from([255, 2])]]);
   store.putVersion(owner, 'demo.html', entry, { visibility: 'private', bundle });
-  const edit = (made) => store.putVersion(owner, 'demo.html', null, { base: 1, made,
-    bundlePatch: { changes: [{ op: 'edit', path: 'site.css', old_text: 'red', new_text: 'blue' }] } });
+  const edit = (made) => store.patchBundle(owner, 'demo.html', { base: 1, made,
+    changes: [{ op: 'edit', path: 'site.css', old_text: 'red', new_text: 'blue' }] });
   assert.throws(() => edit({ bad: true }), /unknown field/);
   assert.equal(edit().version, 2);
   assert.equal(store.readBundleFile('demo.html', owner, { path: 'site.css', offset: 11, limit: 4 }).text, 'blue');

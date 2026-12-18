@@ -1195,7 +1195,7 @@ test('upload freezes a batch, refuses repeated submission and closing, and queue
   await dialog.getByLabel('Folder for artifacts').fill('batch');
   let release;
   const held = new Promise((r) => { release = r; });
-  await page.route('**/api/artifacts/batch/batch-one.md', async (route) => { await held; await route.continue(); });
+  await page.route('**/api/artifacts/batch/batch-one.md?summary=1', async (route) => { await held; await route.continue(); });
   await dialog.locator('[type="submit"]').click();
   await page.waitForFunction(() => document.querySelector('.upload-dialog form').getAttribute('aria-busy') === 'true');
   assert.equal(await dialog.getByLabel('Folder for artifacts').isDisabled(), true);
@@ -1217,7 +1217,7 @@ test('upload refreshes partial successes after sign-in fails and retries only un
   await page.goto(base + '/');
   await drop([['partial-one.md', '# Partial one'], ['partial-two.md', '# Partial two']]);
   let attempts = 0;
-  await page.route('**/api/artifacts/partial-two.md', (route) => ++attempts === 1
+  await page.route('**/api/artifacts/partial-two.md?summary=1', (route) => ++attempts === 1
     ? route.fulfill({ status: 401, contentType: 'application/json', body: '{"error":"expired token"}' }) : route.continue());
   const dialog = page.locator('.upload-dialog');
   await dialog.locator('[type="submit"]').click();
@@ -2632,7 +2632,7 @@ test('a change of account stops an upload batch after the current request withou
   await page.goto(base + '/');
   let release;
   const gate = new Promise((resolve) => { release = resolve; });
-  await page.route('**/api/artifacts/' + first, async (route) => {
+  await page.route('**/api/artifacts/' + first + '?summary=1', async (route) => {
     const response = await route.fetch();
     await gate;
     await route.fulfill({ response });
@@ -2640,7 +2640,7 @@ test('a change of account stops an upload batch after the current request withou
   await drop([[first, '<title>First</title>'], [second, '<title>Second</title>']]);
   const d = page.locator('.upload-dialog');
   const submit = d.locator('button[type=submit]');
-  await Promise.all([page.waitForRequest('**/api/artifacts/' + first), submit.click()]);
+  await Promise.all([page.waitForRequest('**/api/artifacts/' + first + '?summary=1'), submit.click()]);
   try {
     await change(other);
     await page.waitForFunction(() => document.querySelector('[data-session-who]').textContent === 'other-uploader');
@@ -2977,7 +2977,8 @@ test('a missing version never silently substitutes a newer page into a visual pa
 
 test('private review compares by token, keeps uploaded code out of the shell, and comments on the after version', async () => {
   const slug = 'private-prototype.html';
-  const pageInfo = publishDashboard(slug, 1, 'private');
+  publishDashboard(slug, 1, 'private');
+  const pageInfo = store.describe(slug, store.userForToken(token).id);
   for (const n of [2, 3]) publishDashboard(slug, n, 'private');
   const assets = [];
   page.on('request', (request) => {

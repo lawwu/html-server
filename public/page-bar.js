@@ -119,7 +119,7 @@ const ACTIONS = {
     const to = prompt('Name for your copy', at > 0 ? `${meta.slug.slice(0, at)}-copy${meta.slug.slice(at)}` : `${meta.slug}-copy`);
     if (!to) return null;
     return writing.run(async () => {
-      const copy = await api(`/api/artifacts/${S}/duplicate`, { method: 'POST', body: JSON.stringify({ to: to.trim() }) });
+      const copy = await api(`/api/artifacts/${S}/duplicate?summary=1`, { method: 'POST', body: JSON.stringify({ to: to.trim() }) });
       location.href = auth.session ? `${pageUrl(copy.slug)}?bar=1` : copy.share_url;
     });
   },

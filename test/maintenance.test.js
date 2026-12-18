@@ -129,7 +129,7 @@ test('only a committed bundle edit supersedes a pending proposal', () => {
   decide(propose(setup()));
   const pending = propose(store.maintenance.read(owner, name));
   const changes = [{ op: 'replace', path: 'chart.js', text: '46' }];
-  const edit = (dryRun, made) => store.putVersion(owner, name, null, { base: 3, bundlePatch: { changes, dryRun }, made });
+  const edit = (dryRun, made) => store.patchBundle(owner, name, { base: 3, changes, dryRun, made });
   edit(true);
   assert.throws(() => edit(false, { unknown: 'invalid' }), { status: 400 });
   assert.equal(store.maintenance.read(owner, name).pending.id, pending.proposal_id);
@@ -158,7 +158,8 @@ test('intervening uploads and restores supersede proposals without inheriting ve
   assert.throws(() => decide(next), { status: 409 });
   assert.equal(live().freshness.status, 'unverified');
   assert.equal(live().versions[3].verified_at, undefined);
-  assert.equal(store.duplicate(owner, name, 'copy.html').freshness, undefined);
+  const copy = store.duplicate(owner, name, 'copy.html');
+  assert.equal(store.describe(copy.slug, owner).freshness, undefined);
 });
 
 test('expired evidence or a changed audience prevents approval but permits rejection', (t) => {

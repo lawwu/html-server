@@ -151,7 +151,9 @@ export function attachLiveNotes(hub, { draftMs = DRAFT_SAVE_MS, autosaveMs = AUT
     const body = text(n).toString();
     const a = store.artifactById(room.id);
     if (!isLiveNote(a)) throw new ApiError(409, 'this note is no longer live');
-    const res = store.putVersion(userId, a.slug, Buffer.from(body), { note, base: n.base, draft: { id: room.id, gen: n.gen, state: Y.encodeStateAsUpdate(n.doc) } });
+    const res = store.saveLiveVersion(userId, a.slug, Buffer.from(body), {
+      note, base: n.base, id: room.id, gen: n.gen, state: Y.encodeStateAsUpdate(n.doc),
+    });
     n.latest = n.base = res.latest_version; n.saved = body; n.unsaved = false;
     clearTimeout(n.idleTimer); n.idleTimer = null;
     clearTimeout(n.draftTimer); n.draftTimer = null;

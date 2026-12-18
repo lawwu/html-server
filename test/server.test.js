@@ -2211,7 +2211,8 @@ test('rendering an untrusted note never lends it the viewer\'s private data, eve
   store.putAsset(viewer, 'secret.svg', secret);
   store.putAsset(owner, 'allowed.svg', allowed);
   const source = Buffer.from('# Untrusted\n\n[[secret]] ![[secret.svg]] ![[allowed.svg]]');
-  const shared = store.putVersion(owner, 'untrusted.md', source, { visibility: 'private' });
+  store.putVersion(owner, 'untrusted.md', source, { visibility: 'private' });
+  const shared = store.describe('untrusted.md', owner);
   store.putVersion(owner, 'untrusted.md', Buffer.concat([source, Buffer.from('\n\nVersion two')]));
   const leaked = /Private title canary|Private preview canary/;
   for (const token of [undefined, admin]) {
@@ -3679,6 +3680,49 @@ test('how a page was made: its publisher says, readers see it, and "Make it my o
   for (const tool of ['list_bundle_files', 'read_bundle_file', 'apply_bundle_changes']) assert.ok(bundled.includes(tool));
   assert.doesNotMatch(copied(await open('/pages/made/chart.html?frame=1&v=2')), /list_bundle_files/);
 
+});
+
+test('publishing and summary responses skip history, even when every version names a trace', async (t) => {
+  const owner = store.userForToken(admin).id, slug = 'weekly.html', trace = 'trace.html';
+  const doc = Buffer.from('<title>Weekly</title>');
+  store.putVersion(owner, trace, doc, { visibility: 'private' });
+  for (let i = 0; i < 100; i++) store.putVersion(owner, slug, doc, { made: { trace } });
+  const find = t.mock.method(store, 'find');
+  const traceReads = () => find.mock.calls.filter((c) => c.arguments[0] === trace).length;
+  const receipt = store.putVersion(owner, slug, doc);
+  assert.equal(traceReads(), 0);
+  assert.deepEqual(receipt, { slug, latest_version: 101, visibility: 'public', team: null });
+  const [status, page] = await put(slug, doc, admin, '?base=101&summary=1');
+  assert.equal(status, 200);
+  assert.equal(page.latest_version, 102);
+  assert.deepEqual(page, (await req('GET', '/api/artifacts/' + slug + '?summary=1', { token: admin }))[1]);
+  const [, restored] = await req('POST', '/api/artifacts/' + slug + '/versions/1/restore?summary=1', { token: admin });
+  assert.equal(restored.latest_version, 103);
+  assert.equal(restored.versions, undefined);
+  assert.equal(traceReads(), 0);
+  const [, full] = await put(slug, doc);
+  assert.equal(full.versions.length, 104);
+  assert.deepEqual(full.moves, []);
+  assert.equal(full.versions[0].made.trace, trace);
+  assert.equal(traceReads(), 1, 'a full history resolves the same trace only once');
+  assert.equal((await req('GET', '/api/artifacts/' + slug))[1].versions[0].made, undefined, 'another reader cannot see that trace');
+});
+
+test('a failed sync rename rolls back the address, version, files and publish event together', async () => {
+  const user = store.userForToken(admin).id, slug = 'Home.html', doc = Buffer.from('<title>Home</title>');
+  const bundle = new Map([['index.html', doc], ['style.css', Buffer.from('body{}')]]);
+  store.putVersion(user, slug, doc, { bundle });
+  const before = store.describe(slug, user);
+  await Promise.resolve();
+  const events = [];
+  store.notify = (batch) => events.push(...batch);
+  assert.throws(() => store.syncVersion(user, 'home.html', Buffer.from('after'), {
+    source: '/docs', path: 'home.html', renameFrom: slug,
+  }, { made: { unknown: 'fails after writing the version' } }), /unknown field/);
+  await Promise.resolve();
+  assert.deepEqual(store.describe(slug, user), before);
+  assert.deepEqual(events, []);
+  assert.deepEqual(store.readVersion(store.find(slug)).supportingPaths(), ['style.css']);
 });
 
 test('publishing limits the metadata line separately from the exact bytes of the page', async (t) => {

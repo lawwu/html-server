@@ -207,6 +207,7 @@ test('publication defaults to a private, self-contained summary with no labels, 
   const html = await reportSource('work/survey-report.html');
   assert.match(writes[0].headers()['content-type'], /^text\/html/);
   assert.equal(new URL(writes[0].url()).pathname, '/api/artifacts/work/survey-report.html');
+  assert.equal(new URL(writes[0].url()).searchParams.get('summary'), '1');
   assert.equal(html.includes(token), false);
   assert.doesNotMatch(html, /Secret Harbor|Secret Lake|Excluded Town|SECRET|<script[^>]+src=|<link[^>]*stylesheet/);
   const response = await page.goto(base + path);

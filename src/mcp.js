@@ -480,7 +480,7 @@ export const TOOLS = [
     },
     annotations: { destructiveHint: false, idempotentHint: false },
     async run({ name, to }) {
-      const a = await api('POST', `/api/artifacts/${enc(name)}/duplicate`, { body: JSON.stringify({ to }), auth: 'required', json: true });
+      const a = await api('POST', `/api/artifacts/${enc(name)}/duplicate?summary=1`, { body: JSON.stringify({ to }), auth: 'required', json: true });
       return { name: a.slug, copied_from: name, visibility: a.visibility, url: `${SERVER}${a.url}`, share_url: `${SERVER}${a.share_url}` };
     },
   },

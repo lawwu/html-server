@@ -98,7 +98,7 @@ export async function diffVersions(name, { from, to, source, files, file }) {
   if (!Array.isArray(result.files)) throw new ClientError('this server does not support changed-file summaries');
   return { name, ...result, visual_url: visualUrl(name, result.from, result.to) };
 }
-export const restoreVersion = (name, version) => api('POST', `/api/artifacts/${enc(name)}/versions/${versionNumber(version)}/restore`, { auth: 'required' });
+export const restoreVersion = (name, version) => api('POST', `/api/artifacts/${enc(name)}/versions/${versionNumber(version)}/restore?summary=1`, { auth: 'required' });
 export const listAssets = () => api('GET', '/api/assets', { auth: 'required' });
 export const putAsset = (name, body) => api('PUT', `/api/assets/${enc(name)}`, { body, auth: 'required' });
 export const deleteAsset = (name) => api('DELETE', `/api/assets/${enc(name)}`, { auth: 'required' });
