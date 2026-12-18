@@ -658,6 +658,21 @@ test('an admin can sign in from Select, feature a page and unfeature it on a lat
   await page.locator('.card[data-slug="spotlight.md"]:not(.pinned)').waitFor();
 });
 
+test('bulk feature and unfeature each send one request for the selection', async () => {
+  await page.addInitScript(t => { if (window === window.top) localStorage.setItem('artifact_token', t); }, token);
+  const sent = [];
+  page.on('request', r => { if (['POST', 'DELETE'].includes(r.method()) && /\/pins?$/.test(r.url())) sent.push(new URL(r.url()).pathname); });
+  for (const slug of ['feature-one.md', 'feature-two.md']) store.putVersion(store.userForToken(token).id, slug, '# Spotlight');
+  await page.goto(base + '/');
+  await page.locator('#select').click();
+  for (const slug of ['feature-one.md', 'feature-two.md']) await page.locator(`.card[data-slug="${slug}"] .pick input`).check();
+  await page.locator('#bulk [data-act="pin"]').click();
+  await page.getByText('Featured 2 of 2.', { exact: true }).waitFor();
+  await page.locator('#bulk [data-act="unpin"]').click();
+  await page.getByText('Unfeatured 2 of 2.', { exact: true }).waitFor();
+  assert.deepEqual(sent, ['/api/pins', '/api/pins']);
+});
+
 test('bulk actions recover from rejected credentials and hide pin controls for the next non-admin', async () => {
   const expiring = store.createUser('temporary-admin', true);
   await page.addInitScript((t) => { if (window === window.top) localStorage.setItem('artifact_token', t); }, expiring);
@@ -1546,4 +1561,60 @@ test('a delayed upload preview cannot replace a new name and an unavailable chec
   await d.getByText('Uploaded 1.').waitFor();
   assert.equal(store.find('earlier.html'), undefined);
   assert.equal(store.find('later.html').latest_version, 1);
+});
+
+test('long explorers keep link order and keyboard navigation across offscreen lists', async () => {
+  const owner = store.userForToken(token).id;
+  for (let i = 100; i < 356; i++) store.putVersion(owner, `catalog-${i}.md`, `# Catalog ${i}`);
+  await page.goto(base + '/pages/catalog-299.md');
+  const links = page.locator('.tree a[href^="/pages/catalog-"]');
+  assert.deepEqual(await links.allTextContents(), Array.from({ length: 256 }, (_, i) => 'Catalog ' + (i + 100)));
+  assert.equal(await page.locator('.tree [aria-current="page"]').textContent(), 'Catalog 299');
+  assert.equal(await links.locator('svg').count(), 0);
+  const icon = await links.first().evaluate(a => {
+    const style = getComputedStyle(a, '::before');
+    return [style.width, style.maskImage.startsWith('url("data:image/svg+xml,')];
+  });
+  assert.deepEqual(icon, ['16px', true]);
+  const lists = page.locator('.explorer > ul.tree');
+  assert.ok(await lists.count() >= 3);
+  await lists.first().locator('a').last().focus();
+  await page.keyboard.press('Tab');
+  assert.equal(await lists.nth(1).locator('a').first().evaluate(a => a === document.activeElement), true);
+  await links.last().focus();
+  assert.equal(await links.last().evaluate(a => {
+    const { top, bottom } = a.getBoundingClientRect();
+    return top >= 0 && bottom <= innerHeight;
+  }), true);
+  await page.keyboard.press('Enter');
+  await page.waitForURL(base + '/pages/catalog-355.md');
+});
+
+test('gallery holds offscreen previews until scroll and keeps native previews without JavaScript', async () => {
+  const owner = store.userForToken(token).id;
+  for (let i = 10; i < 34; i++) {
+    store.putVersion(owner, `viewport-${i}.html`, `<meta name="category" content="viewport"><title>Scene ${i}</title><p>Preview ${i}</p>`);
+  }
+  const url = base + '/?category=viewport&sort=title';
+  const reads = [];
+  page.on('request', r => { if (r.url().includes('?preview=1')) reads.push(r.url()); });
+  await page.goto(url);
+  const last = '.card[data-slug="viewport-33.html"]';
+  await page.frameLocator('.card[data-slug="viewport-10.html"] iframe').getByText('Preview 10').waitFor();
+  assert.equal(await page.locator('.card').count(), 24);
+  assert.equal(await page.locator(last + ' iframe').count(), 0);
+  assert.ok(reads.length < 18);
+  await page.locator(last).scrollIntoViewIfNeeded();
+  await page.frameLocator(last + ' iframe').getByText('Preview 33').waitFor();
+  await page.locator('#q').fill('Scene 33');
+  await page.locator(last + ' mark').first().waitFor();
+  await page.frameLocator(last + ' iframe').getByText('Preview 33').waitFor();
+  assert.equal(reads.filter(url => url.includes('/viewport-33.html?')).length, 1);
+
+  const plain = await browser.newPage({ javaScriptEnabled: false });
+  try {
+    await plain.goto(url);
+    assert.equal(await plain.locator('.card iframe').count(), 24);
+    await plain.frameLocator(last + ' iframe').getByText('Preview 33').waitFor();
+  } finally { await plain.close(); }
 });

@@ -28,6 +28,7 @@
   "scripts": {
     "start": "node src/cli.js serve",
     "demo:runs": "node scripts/runs-demo/index.js",
+    "bench": "node --expose-gc bench/run.js",
     "bench:mcp": "node scripts/bench-mcp.js",
     "demo:living": "node scripts/living-artifacts/demo.js",
     "bench:search": "node --expose-gc scripts/bench-search.js",

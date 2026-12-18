@@ -107,6 +107,23 @@ function fragmentUrl(q = box.value.trim()) {
   return `${BASE}?${params}`;
 }
 
+// Native lazy loading starts several screens ahead. Keep distant public
+// thumbnails inert until they approach the viewport. The private preview
+// loader below has its own credential and cancellation lifecycle.
+const thumbnail = card => card.querySelector('.thumb iframe') ?? card.querySelector('.thumb template')?.content.firstElementChild;
+const deferred = new IntersectionObserver(entries => {
+  for (const { target, isIntersecting } of entries) {
+    if (!isIntersecting || !target.isConnected) continue;
+    deferred.unobserve(target);
+    const template = target.querySelector('template');
+    if (template) target.replaceChildren(template.content);
+  }
+}, { rootMargin: '200px' });
+function observeThumbnails() {
+  deferred.disconnect();
+  for (const template of results.querySelectorAll('.card:not([hidden]) .thumb template')) deferred.observe(template.parentElement);
+}
+
 // Results already fetched on this visit, so going back to an earlier query (backspace) is instant.
 const cache = new Map();
 let cached = 0;
@@ -115,8 +132,11 @@ function remember(key, html) {
   if (personal || team || auth.session) return;
   // Keep lightweight version information with the bounded HTML cache. Moves
   // and republishes must still invalidate a query after its frames are evicted.
-  const previews = new Map([...results.querySelectorAll('.card:not([hidden]) iframe[data-created]')].map((frame) =>
-    [frame.closest('.card').dataset.slug, { created: frame.dataset.created, src: frame.getAttribute('src') }]));
+  const previews = new Map();
+  for (const card of results.querySelectorAll('.card:not([hidden])')) {
+    const frame = thumbnail(card);
+    if (frame?.dataset.created) previews.set(card.dataset.slug, { created: frame.dataset.created, src: frame.getAttribute('src') });
+  }
   cached -= cache.get(key)?.html.length || 0;
   cache.set(key, { html, previews });
   cached += html.length;
@@ -185,7 +205,7 @@ function show(html) {
   const seen = new Set();
   [...(next.content.querySelector('.cards')?.children ?? [])].forEach((el, i) => {
     let cur = shown.get(key(el));
-    const nextPreview = el.querySelector('.thumb iframe');
+    const nextPreview = thumbnail(el);
     const previous = known.get(key(el));
     if (previous ? previous !== nextPreview?.getAttribute('src') : creations.has(nextPreview?.dataset.created)) clearCache();
     if (cur && cur.dataset.kind !== el.dataset.kind) {
@@ -196,9 +216,9 @@ function show(html) {
       grid.append(cur = el);
     } else if (el.matches('.card')) {
       cur.classList.toggle('pinned', el.classList.contains('pinned'));
-      const preview = cur.querySelector('.thumb iframe');
+      const preview = thumbnail(cur);
       if (preview && preview.getAttribute('src') !== nextPreview.getAttribute('src')) {
-        preview.replaceWith(nextPreview); // re-pointing a live iframe would add a Back entry
+        cur.querySelector('.thumb').replaceWith(el.querySelector('.thumb')); // re-pointing a live iframe would add a Back entry
         clearCache(); // older queries may still describe this page before the change
       }
       const [now, then] = [parts(cur), parts(el)];
@@ -220,6 +240,7 @@ function show(html) {
   if (empty) results.append(empty);
   const pager = next.content.querySelector('.pager');
   if (pager) results.append(pager);
+  observeThumbnails();
   syncLinks();
   syncWelcome();
   return label ?? `${cardCount} match${cardCount === 1 ? '' : 'es'}`;
@@ -267,6 +288,7 @@ async function search({ fresh = false, keepPage = false } = {}) {
 }
 
 remember(fragmentUrl(), results.innerHTML); // what's on show now
+observeThumbnails();
 // Fragments hold the server's heart counts. After a successful click, discard
 // older counts and restart any in-flight read that could bring them back.
 document.addEventListener('heart-changed', () => {
@@ -420,18 +442,16 @@ if (selectBtn && bulk) {
           failures = out.filter((r) => r.error).map((r) => `${r.slug}: ${r.error}`);
           say(`${act === 'add' ? 'Tagged' : 'Untagged'} ${out.length - failures.length} of ${out.length}.`);
         } else if (act === 'pin' || act === 'unpin') {
-          for (const slug of pages) {
-            try { await call(act === 'pin' ? 'POST' : 'DELETE', `/api/artifacts/${encodeURIComponent(slug)}/pin`); } catch (err) {
-              if (err.status === 401) throw err;
-              if (err.status === 403) { showPinButtons(false); throw err; }
-              failures.push(`${slug}: ${err.message}`);
-            }
+          for (let i = 0; i < pages.length; i += 100) {
+            const { results } = await call('POST', '/api/pins', { pages: pages.slice(i, i + 100), pinned: act === 'pin' });
+            for (const r of results) if (r.error) failures.push(`${r.slug}: ${r.error}`);
           }
           say(`${act === 'pin' ? 'Featured' : 'Unfeatured'} ${pages.length - failures.length} of ${pages.length}.`);
         }
         if (failures.length) say(`${msg.textContent} Not changed: ${failures.join('; ')}`, true);
       } catch (err) {
         if (err.status === 401) return askToken();
+        if (err.status === 403 && (act === 'pin' || act === 'unpin')) showPinButtons(false);
         say(err.message, true);
       } finally { await search({ fresh: true, keepPage: true }); } // include partial successes before a 401
     });

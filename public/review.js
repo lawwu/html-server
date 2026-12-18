@@ -68,7 +68,8 @@ async function whoami() {
   const request = identity.start();
   if (!auth.signedIn) { $('signin').hidden = false; $('who').textContent = 'Reading as a guest.'; request.finish(); return; }
   try {
-    const me = await api('/api/me', { signal: request.signal }); // verify access here; the top bar may use a cached name
+    // Ignore a stale result without cancelling the top bar's shared request.
+    const me = await auth.identity({ verify: true });
     if (!request.current) return;
     $('who').textContent = `Signed in as ${me.name}`; // Sign out is in the top bar
     $('signin').hidden = true;

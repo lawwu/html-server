@@ -123,6 +123,39 @@ test('Pearson r uses pairwise complete observations, preserves sign and reports 
   assert.equal(engine.pair({ x: 0, y: 1 }).points.length, 1);
 });
 
+test('duplicate groups preserve scalar types, row order and null positions without serializing full rows', () => {
+  const rows = [[1, null], ['1', null], [0, 'x'], [-0, 'x'], [1, null], [null, 1],
+    [false, 'x'], ['false', 'x'], ['1', null], [null, 1], [1, null]];
+  let serialized = 0;
+  for (const row of rows) Object.defineProperty(row, 'toJSON', { value() { serialized++; return this; } });
+  const engine = createProfile({ headers: ['one', 'two'], rows });
+  const all = engine.select();
+  assert.deepEqual(all.duplicates, { extra: 5, groups: 4, repeated: 9, examples: [[1, 5, 11], [2, 9], [3, 4], [6, 10]] });
+  assert.equal(engine.select({filters: [{op:'duplicate', group:2}]}).count, 2);
+  assert.equal(serialized, 0);
+  assert.equal(createProfile({ headers: ['one'], rows: [[null]] }).select().duplicates.groups, 0);
+});
+
+test('wide correlation matrices match individual plots exactly across filters, gaps and extreme values', () => {
+  const headers = ['time', 'sometimes', 'segment', 'large', 'small', 'constant', 'adjusted', 'offset', 'last'];
+  const rows = Array.from({ length: 301 }, (_, i) => [
+    i, i % 7 ? i * -3.5 : null, i % 2 ? 'Odd' : 'Even', (i % 15 - 7) * 1e306,
+    (i * 3 % 100) * 1e-270, 4, i * 9.2 % 71, 1e14 + i % 23, i % 4 ? i * .2 : null,
+  ]);
+  const engine = createProfile({ headers, rows });
+  for (const opts of [{}, { search: 'Odd' }, { filters: [{ column: 1, op: 'present' }, { column: 8, op: 'present' }] },
+    { filters: [{ column: 0, op: 'equals', value: 1 }] }, { search: 'no-such-segment' }]) {
+    const { pairs } = engine.select(opts);
+    const expected = [];
+    for (const x of [0, 1, 3, 4, 5, 6, 7]) for (let y = x + 1; y < headers.length; y++) {
+      if (y === 2) continue;
+      const { n, r } = engine.pair({ x, y });
+      expected.push({ x, y, n, r });
+    }
+    assert.deepEqual(pairs, expected);
+  }
+});
+
 test('categorical pairs expose group means or a table of joint counts for non-missing pairs', async () => {
   const engine = createProfile(await csv('price,city,mode\n10,Oslo,bus\n20,Rome,walk\n30,Oslo,bus\n5,Rome,bus\n,Oslo,walk'));
   engine.select();
@@ -193,6 +226,37 @@ test('comparisons use actual group means, ignore tiny groups, recompute after fi
   });
   assert.doesNotMatch(JSON.stringify(engine.snapshot()), /frequent|rare|contrast/);
   assert.equal(engine.select({ search: 'frequent' }).contrast, undefined);
+});
+
+test('late type changes retain the original cells and numeric and date filters survive reopening', async () => {
+  const table = await csv('mixed,day,metric,date-like\n1.00,,0,2024-01-01\n1,2024-01-02,3e2,2024-01-02\n1.00,2024-01-03,,not-a-date\nx,2024-01-04,-1,2024-01-01');
+  const original = structuredClone(table);
+  const engine = createProfile(table);
+  const { columns } = engine.select();
+  assert.deepEqual(columns.map(c => c.type), ['category', 'date', 'integer', 'category']);
+  assert.equal(columns[0].distinct, 3);
+  assert.equal(columns[3].top[0].value, '2024-01-01');
+  assert.equal(columns[2].stats.max, 300);
+  const saved = engine.snapshot({ includeRows: true }).table;
+  const opts = { filters: [{column: 1, op: 'range', lo: Date.parse('2024-01-02')}, {column: 2, op: 'present'}] };
+  const selected = engine.select(opts);
+  assert.equal(selected.count, 2);
+  assert.deepEqual(createProfile(saved).select(opts), selected);
+  assert.deepEqual(table, original);
+});
+
+test('numeric sorting preserves equal signed zeros and ignores unused values after missing cells', () => {
+  const engine = createProfile({ headers: ['many', 'zeros', 'gaps', 'constant'],
+    rows: [[100, 0, null, -5], [200, -0, 2, -5], [300, 0, null, -5], [400, -0, 1, -5]] });
+  const result = engine.select();
+  assert.equal(result.columns[1].stats.min, 0);
+  assert.equal(result.columns[1].stats.max, -0);
+  assert.equal(result.columns[1].distinct, 1);
+  assert.equal(result.columns[2].stats.median, 1.5);
+  assert.equal(result.columns[2].stats.max, 2);
+  assert.equal(result.columns[3].stats.max, -5);
+  assert.equal(engine.select({ filters: [{ op: 'missing', column: 2 }] }).columns[2].stats, undefined);
+  assert.equal(result.columns[0].stats.max, 400);
 });
 
 test('scientific measurements retain the same correlation, sample deviation and histogram across scales', async () => {

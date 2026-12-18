@@ -482,6 +482,51 @@ test('rendered Markdown and notebook tables sort in the sandbox and keep formatt
   assert.deepEqual(await table.locator('tbody th').allTextContents(), ['1', '0']);
 });
 
+test('dense graph overlays preserve links, focus and highlights with and without a worker', async t => {
+  const { store: db, base: url, owner } = await isolatedSite(t);
+  for (let i = 0; i < 300; i++) {
+    db.putVersion(owner, `doc-${i}.md`, `# Note ${i}\n\n[[doc-${(i + 1) % 300}]]`);
+  }
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto(url + '/pages/doc-0.md');
+  const expand = page.locator('.graph-expand');
+  await expand.click();
+  assert.equal(await page.locator('.graph-stage .node[role=link]').count(), 300);
+  assert.ok(await page.locator('.graph-stage .edges path').count() < 12);
+  const dot = page.locator('.graph-stage .node').first();
+  await dot.dispatchEvent('pointerenter');
+  assert.equal(await page.locator('.graph-stage .node.on').count(), 3);
+  assert.equal((await page.locator('.graph-stage .edges path.on').first().getAttribute('d')).match(/M/g).length, 2);
+  await dot.dispatchEvent('pointerleave');
+  assert.equal(await page.locator('.graph-stage .edges path.on').count(), 0);
+  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('.graph-stage .node').count(), 0);
+  assert.equal(await expand.evaluate(el => el === document.activeElement), true);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const overlayWorker = page.waitForEvent('worker', { predicate: w => w.url().startsWith('blob:'), timeout: 4000 });
+  await expand.click();
+  await overlayWorker;
+  await page.setViewportSize({ width: 1170, height: 760 });
+  const fitted = () => page.waitForFunction(() => {
+    const view = document.querySelector('.graph-stage .live-graph > g');
+    return view && !view.getAttribute('transform')?.includes('scale(1)');
+  });
+  await fitted();
+  assert.equal(await page.locator('.graph-stage .node[transform]').count(), 300);
+  await page.keyboard.press('Escape');
+  // A sandbox or a browser policy can refuse a worker even after construction.
+  await page.evaluate(() => {
+    window.Worker = class {
+      postMessage() { queueMicrotask(() => this.onerror(new Event('error'))); }
+      terminate() {}
+    };
+  });
+  await expand.click();
+  await fitted();
+  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('.graph-stage .node').count(), 0);
+});
+
 test('the graph beside a note opens the graph of all pages in a dialog that restores focus', async () => {
   await page.goto(base + '/pages/alpha.md');
   const expand = page.locator('.graph-expand'); await expand.click();
@@ -564,6 +609,18 @@ test('pinned private pages open from Recent through an authenticated review with
   await page.frameLocator('#frame').getByRole('heading', { name: 'Pinned private note' }).first().waitFor();
   assert.equal(new URL(page.url()).pathname, '/review/' + name);
   store.pinFor(owner, name, false);
+});
+
+test('review and the account menu verify a saved token once per visit', async () => {
+  await page.addInitScript(value => { if (window === window.top) localStorage.setItem('artifact_token', value); }, token);
+  let lookups = 0;
+  page.on('request', r => { if (new URL(r.url()).pathname === '/api/me') lookups++; });
+  for (let visit = 1; visit <= 2; visit++) {
+    await page.goto(base + '/review/alpha.md');
+    await page.locator('#who', { hasText: 'Signed in as browser-owner' }).waitFor();
+    await page.getByTitle('Signed in as browser-owner').waitFor();
+    assert.equal(lookups, visit);
+  }
 });
 
 test('changing the token invalidates the page bar’s pending identity lookup', async () => {

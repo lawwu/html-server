@@ -31,8 +31,9 @@ export class DurableSqlite {
       run: (...args) => {
         const cursor = db.exec(sql, ...fixArgs(args));
         cursor.toArray(); // run it to the end
-        // rowsWritten also counts index writes: callers only test it for zero.
-        return { changes: cursor.rowsWritten, lastInsertRowid: db.exec('SELECT last_insert_rowid() AS id').one().id };
+        // rowsWritten also counts index writes. Callers only test it for zero.
+        // Inserts needing the new key use get() with RETURNING id.
+        return { changes: cursor.rowsWritten };
       },
     };
   }

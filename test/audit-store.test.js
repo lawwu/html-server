@@ -15,6 +15,7 @@ test('an interrupted column migration rolls back and completes its backfill on r
     store.putVersion(owner, 'old.html', Buffer.from('<p>Old</p>'));
     store.close();
     const db = new DatabaseSync(file);
+    db.exec('DROP INDEX versions_by_activity');
     db.exec('ALTER TABLE versions DROP COLUMN author_id');
     const wrapped = { prepare: (sql) => db.prepare(sql), exec(sql) {
       if (sql.startsWith('UPDATE versions SET author_id')) throw new Error('interrupted backfill');
@@ -25,6 +26,7 @@ test('an interrupted column migration rolls back and completes its backfill on r
     db.close();
     store = new Store(file);
     assert.equal(store.describe('old.html', owner).versions[0].author, 'owner');
+    assert.ok(store.one("SELECT 1 FROM sqlite_master WHERE type='index' AND name='versions_by_activity'"));
     store.close();
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

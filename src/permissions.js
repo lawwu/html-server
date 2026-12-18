@@ -29,7 +29,7 @@ export function displayName(name, viewerId) {
 
 // One viewer per operation. Recheck access on the next request or room change.
 export class ViewerAccess {
-  #store; #id; #admin; #teams; #editing; #grants; #pending;
+  #store; #id; #admin; #teams; #editing; #grants;
 
   constructor(store, id) {
     this.#store = store;
@@ -56,9 +56,8 @@ export class ViewerAccess {
   }
 
   #needsReview(page) {
-    // Comments can change independently of permissions. Reuse only within this operation.
-    this.#pending ??= new Set(this.#store.all(REVIEW_IDS, this.id).map((r) => r.artifact_id));
-    return this.#pending.has(page.id);
+    // A detail, page bar or comment action needs exactly one live status.
+    return !!this.#store.one(`${REVIEW_IDS} AND c.artifact_id = ?`, this.id, page.id);
   }
 
   page(a) {
@@ -124,8 +123,22 @@ export class ViewerAccess {
       [ACTIVE, this.id, ...args, this.id]];
   }
 
+  // Only reporting review status needs this check. Visibility and roles
+  // still come from pageFilter and page. A review queue already applied
+  // REVIEW_IDS in the listing statement, including for ranked searches.
+  pendingFor(rows, scope) {
+    if (scope === 'review') return new Set(rows.map(row => row.id));
+    if (this.id == null) return;
+    const ids = rows.filter(a => a.visibility === 'private' && !this.owns(a)).map(a => a.id);
+    if (!ids.length) return;
+    // For a long list, read the queue once and stay below the binding limit.
+    if (ids.length > 90) return new Set(this.#store.all(REVIEW_IDS, this.id).map(r => r.artifact_id));
+    return new Set(this.#store.all(`${REVIEW_IDS} AND c.artifact_id IN (${ids.map(() => '?').join(',')})`,
+      this.id, ...ids).map(r => r.artifact_id));
+  }
+
   // An API summary must never include an invitation's file credentials.
-  summary(a, access = this.page(a)) {
+  summary(a, access = this.page(a), pending) {
     return {
       slug: a.slug,
       kind: a.kind,
@@ -145,7 +158,7 @@ export class ViewerAccess {
       ...(a.bundled ? { bundled: true } : {}),
       role: access.role,
       ...(a.visibility === 'private' ? { can_edit: access.publish } : {}),
-      needs_review: access.needsReview,
+      needs_review: pending ? access.reviewer && pending.has(a.id) : access.needsReview,
       ...(access.share ? { share_url: `/v/${a.share_id}` } : {}),
       created_at: a.created_at,
       updated_at: a.updated_at,

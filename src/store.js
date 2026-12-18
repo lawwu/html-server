@@ -18,6 +18,8 @@ import { checkPath, MAX_FILE_LIST, MAX_FILE_READ } from './bundle.js';
 import { ACTIVE, NONE, PURGED, TRASHED, transition } from './lifecycle.js';
 import { compareEntry, compareVersions } from './comparison.js';
 import { typeDefinition } from './types.js';
+import { graphIndex } from './graph.js';
+import { candidateLists, linkNames } from './link-targets.js';
 import { Version } from './version.js';
 import { ROLES, ViewerAccess, displayName } from './permissions.js';
 import { AgentRuns, RUN_SCHEMA } from './runs.js';
@@ -32,6 +34,34 @@ import {
   searchName, searchPassages, unpackTerms,
 } from './text.js';
 
+const notebookOf = (slug, text) => isNotebook(slug) ? parseNotebook(text) : null;
+const linkText = (slug, text, nb = notebookOf(slug, text)) => nb ? markdownCells(nb) : isMarkdown(slug) ? text : null;
+const linkedPages = (text, md, path, root) => md == null ? extractLinks(text, { basePath: path, isSlug: isPagePath }) : noteLinks(md, { path, root });
+const linkedAssets = (text, md) => md == null ? assetPaths(text) : noteAssets(md);
+
+function searchBody(slug, text, nb = notebookOf(slug, text), html = null) {
+  if (nb || isMarkdown(slug)) return extractText(renderMarkdown(nb ? notebookMarkdown(nb) : text)).body;
+  return `${(html ?? extractText(text)).body} ${scriptText(text).replace(/\n/g, ' ')}`.trim();
+}
+
+// Reading a note needs its own version's title and tags, without rendering
+// the whole document once for search and a second time for display.
+export function noteHeader(slug, text, kind, nb = notebookOf(slug, text)) {
+  const { data, body } = nb ? { data: { ...nb.metadata, ...nb.front }, body: markdownCells(nb) } : parseFrontmatter(text);
+  const tags = noteTags(nb ? { tags: data.tags ?? data.keywords ?? [] } : data).map(normalizeTag).filter(Boolean);
+  const category = normalizeTag(data.category);
+  if (category && !tags.includes(category)) tags.push(category);
+  kind ??= isInstruction(data.kind) ? data.kind : slug.match(/(?:^|[/.])(skill|prompt)\.(md|markdown)$/i)?.[1].toLowerCase() ?? 'markdown';
+  const title = nb ? (data.title ? String(data.title) : noteTitle({}, body, slug.replace(/\.ipynb$/i, '.md')))
+    : noteTitle(isInstruction(kind) && !data.title && data.name ? { title: data.name } : data, body, slug);
+  return {
+    kind: nb ? 'notebook' : kind, title, description: String(data.description ?? data.summary ?? ''),
+    category: category || tags[0] || '', tags,
+    aliases: (Array.isArray(data.aliases) ? data.aliases : data.aliases ? [data.aliases] : []).map(x => String(x).trim()).filter(Boolean),
+    draft: data.draft === true || data.publish === false,
+  };
+}
+
 /**
  * What a page says about itself, for HTML and Markdown alike: title, description,
  * category, tags it declares, its searchable text, and the pages it links to (a note's
@@ -39,53 +69,19 @@ import {
  * whose frontmatter names a `type` is a concept (src/okf.js), and `conceptType` is that type.
  */
 export function pageMeta(slug, text, { path = slug, root = '', kind } = {}) {
-  if (isNotebook(slug)) {
-    // Title, tags and description: frontmatter cell, else notebook metadata; else the first
-    // # heading of a Markdown cell, else the file name.
-    const nb = parseNotebook(text);
-    const data = { ...nb.metadata, ...nb.front };
-    const tags = noteTags({ tags: data.tags ?? data.keywords ?? [] }).map(normalizeTag).filter(Boolean);
-    const category = normalizeTag(data.category);
-    if (category && !tags.includes(category)) tags.push(category);
-    const md = notebookMarkdown(nb);
+  const nb = notebookOf(slug, text), md = linkText(slug, text, nb);
+  if (md != null) {
+    const header = noteHeader(slug, text, kind, nb);
     return {
-      kind: 'notebook',
-      title: data.title ? String(data.title) : noteTitle({}, markdownCells(nb), slug.replace(/\.ipynb$/i, '.md')),
-      description: String(data.description ?? data.summary ?? ''),
-      category: category || tags[0] || '',
-      tags,
-      body: extractText(renderMarkdown(md)).body,
-      links: noteLinks(markdownCells(nb), { path, root }),
-      assets: noteAssets(markdownCells(nb)),
-      aliases: (Array.isArray(data.aliases) ? data.aliases : data.aliases ? [data.aliases] : []).map((x) => String(x).trim()).filter(Boolean),
-      draft: data.draft === true || data.publish === false,
+      ...header, body: searchBody(slug, text, nb), links: linkedPages(text, md, path, root), assets: linkedAssets(text, md),
+      ...(!nb && { conceptType: conceptType(frontmatter(text) ?? parseFrontmatter(text).data, path) }),
     };
   }
-  if (isMarkdown(slug)) {
-    const { data, body } = parseFrontmatter(text);
-    const tags = noteTags(data).map(normalizeTag).filter(Boolean);
-    const category = normalizeTag(data.category);
-    if (category && !tags.includes(category)) tags.push(category);
-    kind ??= isInstruction(data.kind) ? data.kind : slug.match(/(?:^|[/.])(skill|prompt)\.(md|markdown)$/i)?.[1].toLowerCase() ?? 'markdown';
-    return {
-      kind,
-      title: noteTitle(isInstruction(kind) && !data.title && data.name ? { title: data.name } : data, body, slug),
-      description: String(data.description ?? data.summary ?? ''),
-      category: category || tags[0] || '',
-      tags,
-      body: extractText(renderMarkdown(text)).body,
-      links: noteLinks(text, { path, root }),
-      conceptType: conceptType(frontmatter(text) ?? data, path),
-      assets: noteAssets(text),
-      aliases: (Array.isArray(data.aliases) ? data.aliases : data.aliases ? [data.aliases] : []).map((x) => String(x).trim()).filter(Boolean),
-      draft: data.draft === true || data.publish === false,
-    };
-  }
-  const { title, body } = extractText(text);
+  const html = extractText(text);
   const { category, tags } = htmlTags(text);
   return {
-    kind: 'html', title, description: metaContent(text, 'description'), category,
-    tags, body: `${body} ${scriptText(text).replace(/\n/g, ' ')}`.trim(),
+    kind: 'html', title: html.title, description: metaContent(text, 'description'), category,
+    tags, body: searchBody(slug, text, null, html),
     links: extractLinks(text, { basePath: path, isSlug: isPagePath }),
     assets: assetPaths(text),
   };
@@ -534,12 +530,18 @@ const ADDED_INDEXES = [
   'CREATE UNIQUE INDEX IF NOT EXISTS users_by_github_id ON users (github_id)',
   'CREATE UNIQUE INDEX IF NOT EXISTS users_by_oidc ON users (oidc_issuer, oidc_sub)',
   'CREATE INDEX IF NOT EXISTS artifacts_by_name_key ON artifacts (name_key)',
+  'CREATE INDEX IF NOT EXISTS artifacts_by_recent ON artifacts ((pinned_at IS NULL), pinned_at, updated_at DESC, id DESC)',
+  // Report on versions without reading the documents stored alongside them.
+  'CREATE INDEX IF NOT EXISTS versions_by_activity ON versions (created_at, author_id, artifact_id, n, size)',
   // Match the inventory order so OFFSET pages don't each sort the whole vault.
   // Index a bounded prefix (source paths can exceed PostgreSQL's index key limit).
   'CREATE INDEX IF NOT EXISTS artifacts_by_source ON artifacts (owner_id, state, substr(source, 1, 256), (pinned_at IS NULL), pinned_at, updated_at DESC, id DESC)',
   // Backlink names are compared as the database compares names (see linkersOf).
   'CREATE INDEX IF NOT EXISTS link_names_by_name_nocase ON link_names (name COLLATE NOCASE)',
-  'CREATE INDEX IF NOT EXISTS views_by_viewer ON views (viewer_id, at)',
+  // Only signed-in activity needs this lookup. Include the page so the
+  // People report can count distinct pages without reading the table.
+  // Existing databases can keep the old two-column index on startup.
+  'CREATE INDEX IF NOT EXISTS views_by_viewer ON views (viewer_id, at, artifact_id) WHERE viewer_id IS NOT NULL',
   'CREATE INDEX IF NOT EXISTS team_members_by_user ON team_members (user_id)',
   'CREATE INDEX IF NOT EXISTS artifacts_by_team ON artifacts (team_id)',
 ];
@@ -624,19 +626,56 @@ function recentIds(views) {
   }
   return { at, ids: [...at.keys()] };
 }
+// At most two bindings per period and seven more for the retention query. Keep
+// the complete statement below the Durable Object limit of 100.
+const CALENDAR_PERIODS = 45;
+
+// For rows on or after start, find the local day or Monday with a binary
+// search over local midnights. A 23- or 25-hour day still has one label.
+// Bind the cutoffs so prepared statements work across days.
+function calendarGroup(field, start, count, { step = 1, positions = false } = {}) {
+  const date = `date(${field}, 'unixepoch', 'localtime')`;
+  if (!Number.isInteger(count) || count < 1 || count > CALENDAR_PERIODS) return [date, [], []];
+  const at = i => new Date(start.getFullYear(), start.getMonth(), start.getDate() + i * step);
+  const params = [], labels = [];
+  function pick(lo, hi) {
+    if (lo === count) return date; // future dates beyond the chart
+    if (lo === hi) {
+      const label = at(lo).toLocaleDateString('en-CA');
+      if (positions) {
+        labels[lo] = label;
+        return String(lo);
+      }
+      params.push(label);
+      return 'CAST(? AS TEXT)';
+    }
+    const mid = Math.ceil((lo + hi) / 2);
+    params.push(at(mid).getTime() / 1000);
+    return `CASE WHEN ${field} < ? THEN ${pick(lo, mid - 1)} ELSE ${pick(mid, hi)} END`;
+  }
+  return [pick(0, count), params, labels];
+}
+
 const VIEWS = '(SELECT COUNT(*) FROM views v WHERE v.artifact_id = a.id) AS views';
 const TAGS = "(SELECT group_concat(t.tag, ',') FROM tags t WHERE t.artifact_id = a.id) AS tags_csv";
+const RELINK_BATCH = 90; // pending source IDs per reader, below the Worker binding limit
+const MAX_VIEW_COUNTS = 20000;
 const PREVIEW_CHARS = 420; // how much of a page a hover preview shows
 const TEAM = '(SELECT tm.name FROM teams tm WHERE tm.id = a.team_id) AS team';
 const HEARTS = '(SELECT COUNT(*) FROM hearts h WHERE h.artifact_id = a.id) AS hearts';
 const BUNDLED = "EXISTS (SELECT 1 FROM bundle_files bf WHERE bf.artifact_id = a.id AND bf.n = a.latest_version AND bf.path = 'index.html') AS bundled";
-const PAGE_COLS = `a.*, u.name AS owner, ${TEAM}, ${VIEWS}, ${HEARTS}, ${TAGS}, ${BUNDLED}`;
-const SELECT = `SELECT ${PAGE_COLS} FROM artifacts a JOIN users u ON u.id = a.owner_id`;
+const pageColumns = (views = VIEWS, hearts = HEARTS) =>
+  `a.*, u.name AS owner, ${TEAM}, ${views}, ${hearts}, ${TAGS}, ${BUNDLED}`;
+const PAGE_COLS = pageColumns();
+const selectPages = (hint = '', cols = PAGE_COLS) => `SELECT ${cols} FROM artifacts a${hint} JOIN users u ON u.id = a.owner_id`;
+const SELECT = selectPages();
 const CANDIDATE = 'SELECT a.id, a.slug, a.owner_id, a.state, a.visibility, a.team_id FROM artifacts a'; // what choosing among candidates needs
 const NO_TEAMS = new Set();
-// Featured (pinned) pages first, in the order they were pinned; then newest first.
 // Featured (pinned) pages first, in the order they were pinned; then the chosen sort.
 const PINNED_FIRST = 'a.pinned_at IS NULL, a.pinned_at';
+// Bound the SQLite index key even for very long document titles. Prefixes
+// preserve binary order. Always compare full titles and ids within a tie.
+const titlePrefix = column => `substr(lower(${column}), 1, 24)`;
 const SORT_ORDER = {
   updated: 'a.updated_at DESC, a.id DESC',
   created: 'a.created_at DESC, a.id DESC',
@@ -644,6 +683,32 @@ const SORT_ORDER = {
   hearts: 'hearts DESC, a.updated_at DESC, a.id DESC', // counted with each page too (HEARTS)
   title: 'lower(a.title), a.id',
 };
+
+function listQuery(backend, where, filters, sort, pinnedFirst) {
+  const { owner, scope, team, source, category, conceptType, kind, folder, state } = filters;
+  // Keep recent and title orders indexable. Equivalent NULLS LAST keeps
+  // SQLite from scanning either index just for the pins on other sorts.
+  const byTitle = sort === 'title' && backend !== 'postgres';
+  const pins = !sort || sort === 'updated' || byTitle ? PINNED_FIRST : 'a.pinned_at ASC NULLS LAST';
+  const order = (pinnedFirst ? `${pins}, ` : '')
+    + (byTitle ? titlePrefix('a.title') + ', ' : '') + SORT_ORDER[sort || 'updated'];
+  const page = `WHERE ${where} ORDER BY ${order} LIMIT ? OFFSET ?`;
+
+  // PostgreSQL can sort just IDs and the requested measure. Fetch wide
+  // rows and owner names only for this page. An owner filter needs the
+  // user join before pagination. Reapply the order after the join.
+  if (backend === 'postgres' && !owner && ['views', 'hearts', 'title', 'created'].includes(sort)) {
+    const measure = sort === 'views' ? `, ${VIEWS}` : sort === 'hearts' ? `, ${HEARTS}` : '';
+    const cols = pageColumns(sort === 'views' ? 'hits.views' : VIEWS, sort === 'hearts' ? 'hits.hearts' : HEARTS);
+    return `${selectPages('', cols)} JOIN (SELECT a.id${measure} FROM artifacts a ${page}) hits ON hits.id = a.id ORDER BY ${order}`;
+  }
+
+  // An unfiltered popularity sort needs every visible row. Scanning a
+  // secondary index just to look up each row adds a random read per page.
+  const scan = backend !== 'postgres' && (sort === 'views' || sort === 'hearts')
+    && !scope && !owner && !team && !source && !category && !conceptType && !kind && folder == null && state === ACTIVE;
+  return `${scan ? selectPages(' NOT INDEXED') : SELECT} ${page}`;
+}
 
 function validateSort(sort, q) {
   if (sort && !Object.hasOwn(SORT_ORDER, sort) && !(q && sort === SEARCH_SORT)) {
@@ -657,6 +722,9 @@ export function normalizeTag(t) {
   return TAG_RE.test(s) ? s : null;
 }
 const ASSET_META = 'id, name, mime, sha256, size, owner_id, updated_at'; // an asset's columns but its file
+const assetGrant = (visible, name, owner, via = '?') => `SELECT 1 AS ok FROM asset_grants r JOIN artifacts a ON a.id = r.artifact_id
+  WHERE r.name = ${name} AND a.owner_id = ${owner}
+  AND ((${visible}) OR (a.state = 'active' AND (a.share_id = ${via} OR a.id = ?))) LIMIT 1`;
 const assetInfo = (a) => ({ name: a.name, mime: a.mime, size: a.size, sha256: a.sha256, url: `/assets/${encodeURIComponent(a.name)}`, updated_at: a.updated_at });
 const COMMENT_SELECT = 'SELECT c.id, c.n AS version, c.parent_id AS parent, c.author_id, u.name AS author, c.body,'
   + ' c.created_at, c.resolved_at, c.anchor FROM comments c JOIN users u ON u.id = c.author_id';
@@ -769,7 +837,9 @@ export const sqliteSearch = {
       return term;
     });
   },
-  pageTerms(s, id) {
+  retag(s, names) { s.updateById('artifacts_fts', 'rowid', 'name', names); },
+  pageTerms(s, id) { return this.batchTerms(s, [id], true); },
+  batchTerms(s, ids, single = false) {
     // fts5vocab has no index by document. Tokenize just this row with the
     // identical native tokenizer (JS accent folding differs from unicode61).
     // Only membership matters, so omit positions and column sizes. Durable
@@ -778,11 +848,17 @@ export const sqliteSearch = {
     const schema = s.db.transaction ? '' : 'temp.';
     s.db.exec(`CREATE VIRTUAL TABLE IF NOT EXISTS ${schema}search_page USING fts5(title, name, body, content='', detail=none, columnsize=0);`
       + ` CREATE VIRTUAL TABLE IF NOT EXISTS ${schema}search_words USING fts5vocab(search_page, 'row');`);
-    s.run('INSERT INTO search_page(rowid, title, name, body) SELECT 1, title, name, body FROM artifacts_fts WHERE rowid = ?', id);
-    const terms = s.db.transaction ? s.all('SELECT term FROM search_words').map((r) => r.term)
-      : s.one('SELECT group_concat(term, char(10)) AS words FROM search_words').words?.split('\n');
+    s.run(`INSERT INTO search_page(rowid, title, name, body) SELECT rowid, title, name, body
+      FROM artifacts_fts WHERE rowid IN (${ids.map(() => '?').join(',')})`, ...ids);
+    let terms;
+    if (single) {
+      terms = new Set(s.db.transaction ? s.all('SELECT term FROM search_words').map((r) => r.term)
+        : s.one('SELECT group_concat(term, char(10)) AS words FROM search_words').words?.split('\n'));
+    } else {
+      terms = new Map(s.all('SELECT term, doc FROM search_words').map(r => [r.term, r.doc]));
+    }
     s.run("INSERT INTO search_page(search_page) VALUES ('delete-all')");
-    return new Set(terms);
+    return terms;
   },
   has: (s, term) => !!s.one('SELECT 1 FROM artifacts_vocab WHERE term = ? LIMIT 1', term),
   /**
@@ -842,6 +918,11 @@ export class Store {
         }
       }
       for (const sql of ADDED_INDEXES) this.db.exec(sql);
+      if (this.db.backend === 'postgres') {
+        this.db.exec("CREATE INDEX IF NOT EXISTS artifacts_by_folder ON artifacts ((split_part(slug, '/', 1)) COLLATE NOCASE)");
+      } else {
+        this.db.exec(`CREATE INDEX IF NOT EXISTS artifacts_by_title ON artifacts ((pinned_at IS NULL), pinned_at, ${titlePrefix('title')})`);
+      }
     });
     this.db.prepare("INSERT OR IGNORE INTO meta VALUES ('visitor_secret', ?)").run(randomBytes(16).toString('hex'));
     this.visitorSecret = this.db.prepare("SELECT value FROM meta WHERE key = 'visitor_secret'").get().value;
@@ -886,14 +967,32 @@ export class Store {
    * The passes below read every page's content; all of it in one query is all of it in
    * memory, which on a large site is more than the server is given.
    */
-  eachVersion(columns, { latest = true, where = '' } = {}, fn) {
+  eachVersion(columns, { latest = true, where = '', source = false, search = false } = {}, fn) {
+    // A batch holds at most 20 small bodies. Stream larger ones one by one.
+    if (source) columns += ', CASE WHEN v.size <= 65536 THEN v.html END AS html';
     let id = 0, n = 0;
     for (;;) {
       const rows = this.all(`SELECT ${columns}, v.artifact_id AS batch_id, v.n AS batch_n FROM artifacts a`
         + ` JOIN versions v ON v.artifact_id = a.id${latest ? ' AND v.n = a.latest_version' : ''}`
-        + ` WHERE (v.artifact_id > ? OR (v.artifact_id = ? AND v.n > ?))${where ? ` AND (${where})` : ''}`
-        + ` ORDER BY v.artifact_id, v.n LIMIT ${STARTUP_BATCH}`, id, id, n);
-      for (const r of rows) fn(r);
+        + ` WHERE (v.artifact_id, v.n) > (?, ?)${where ? ` AND (${where})` : ''}`
+        + ` ORDER BY v.artifact_id, v.n LIMIT ${STARTUP_BATCH}`, id, n);
+      if (search && rows.length) {
+        const ids = rows.map(r => r.id), marks = ids.map(() => '?').join(',');
+        const names = new Map(rows.map(r => [r.id, []]));
+        for (const { artifact_id, alias } of this.all(`SELECT artifact_id, alias FROM aliases WHERE artifact_id IN (${marks})`, ...ids)) {
+          names.get(artifact_id).push(alias);
+        }
+        for (const { artifact_id, tag } of this.all(`SELECT artifact_id, tag FROM tags WHERE artifact_id IN (${marks})`, ...ids)) {
+          names.get(artifact_id).push(tag);
+        }
+        for (const row of rows) row.names = names.get(row.id);
+      }
+      for (const r of rows) {
+        if (source && r.html == null) {
+          const { html } = this.one('SELECT html FROM versions WHERE artifact_id = ? AND n = ?', r.batch_id, r.batch_n);
+          fn({ ...r, html });
+        } else fn(r);
+      }
       if (rows.length < STARTUP_BATCH) return;
       ({ batch_id: id, batch_n: n } = rows.at(-1));
     }
@@ -909,7 +1008,21 @@ export class Store {
     this.memo.delete('rankings');
     this.tx(() => {
       this.search.create(this);
-      this.eachVersion('a.id, a.slug, a.description, v.html', {}, (r) => this.index(r.id, `${r.description} ${pageMeta(r.slug, Buffer.from(r.html).toString('utf8')).body}`));
+      // The index is empty. Insert up to 96 bindings at once, flushing a
+      // large body immediately so an upgrade can't accumulate many of them.
+      const batch = [];
+      const flush = () => {
+        if (!batch.length) return;
+        if (this.search.fill) this.search.fill(this, batch);
+        else for (const [id, title, name, body] of batch) this.search.put(this, id, { title, name, body });
+        batch.length = 0;
+      };
+      this.eachVersion('a.id, a.slug, a.title, a.description', { source: true, search: true }, (r) => {
+        const body = `${r.description} ${searchBody(r.slug, Buffer.from(r.html).toString('utf8'))}`.trim();
+        batch.push([r.id, r.title, searchName(r.slug, r.title, r.names), body]);
+        if (batch.length === 24 || body.length > 65536) flush();
+      });
+      flush();
       this.search.watch?.(this);
       this.setSetting('search_index', this.search.version);
     });
@@ -927,12 +1040,31 @@ export class Store {
     if (!force && this.setting('links_resolved') === LINKS_VERSION && Number(this.setting('links_upto', '0')) >= newest) return;
     this.tx(() => {
       this.db.exec('DELETE FROM links; DELETE FROM link_targets; DELETE FROM link_names; DELETE FROM asset_refs;');
-      this.eachVersion('a.id, a.slug, a.path, v.base_path, v.html', {}, (r) => {
-        const path = r.base_path || r.path || r.slug;
-        const meta = pageMeta(r.slug, Buffer.from(r.html).toString('utf8'), { path, root: publishedRoot(path, r.path) });
-        this.setLinks(r.id, meta.links);
-        this.setAssetRefs(r.id, meta.assets);
+      // The tables are already empty. Combine inserts and resolve a repeated
+      // destination once per batch, independent of the page linking to it.
+      const links = [], names = [], refs = [], sources = new Map();
+      const flush = () => {
+        this.insertPairs('INSERT INTO links (from_id, to_slug)', links);
+        this.insertPairs('INSERT INTO link_names (from_id, name)', names);
+        this.insertPairs('INSERT OR IGNORE INTO asset_refs (artifact_id, name)', refs);
+        this.insertTargets(sources);
+        links.length = names.length = refs.length = 0;
+        sources.clear();
+      };
+      this.eachVersion('a.id, a.slug, a.path, v.base_path', { source: true }, r => {
+        const text = Buffer.from(r.html).toString('utf8');
+        const md = linkText(r.slug, text), path = r.base_path || r.path || r.slug;
+        const out = new Set(linkedPages(text, md, path, publishedRoot(path, r.path)));
+        for (const to of out) {
+          links.push([r.id, to]);
+          if (!sources.has(to)) sources.set(to, []);
+          sources.get(to).push(r.id);
+        }
+        for (const name of linkNames(out)) names.push([r.id, name]);
+        for (const name of linkedAssets(text, md)) refs.push([r.id, name]);
+        if (links.length + names.length + refs.length >= 450) flush();
       });
+      flush();
       for (const [k, v] of [['links_resolved', LINKS_VERSION], ['links_index', '1'], ['links_upto', String(newest)]]) this.setSetting(k, v);
     });
   }
@@ -941,7 +1073,7 @@ export class Store {
   ensureConceptTypes() {
     if (this.setting('concept_types') === '1') return;
     this.tx(() => {
-      this.eachVersion('a.id, a.slug, v.base_path, v.html', { where: "a.slug LIKE '%.md' OR a.slug LIKE '%.markdown'" }, (r) => {
+      this.eachVersion('a.id, a.slug, v.base_path', { source: true, where: "a.slug LIKE '%.md' OR a.slug LIKE '%.markdown'" }, (r) => {
         const text = Buffer.from(r.html).toString('utf8');
         const type = conceptType(frontmatter(text) ?? parseFrontmatter(text).data, r.base_path || r.slug);
         if (type) this.run('UPDATE artifacts SET concept_type = ? WHERE id = ?', type, r.id);
@@ -953,36 +1085,91 @@ export class Store {
   /** The images and PDFs a page's latest version shows (see canReadAsset). */
   setAssetRefs(id, names) {
     this.run('DELETE FROM asset_refs WHERE artifact_id = ?', id);
-    for (const n of names) this.run('INSERT OR IGNORE INTO asset_refs (artifact_id, name) VALUES (?, ?)', id, n);
+    this.insertPairs('INSERT OR IGNORE INTO asset_refs (artifact_id, name)', Array.from(names, name => [id, name]));
   }
 
   ensureAssetGrants() {
     if (this.setting('asset_grants') === '1') return;
     this.tx(() => {
       // Do not turn pre-upgrade edits by other users into owner-authorized grants.
-      this.eachVersion('a.id, a.slug, v.base_path, v.html', { latest: false, where: 'v.author_id = a.owner_id' }, (r) => {
-        for (const name of pageMeta(r.slug, Buffer.from(r.html).toString('utf8'), { path: r.base_path || r.slug }).assets) {
-          this.run('INSERT OR IGNORE INTO asset_grants VALUES (?, ?)', r.id, name);
-        }
+      this.eachVersion('a.id, a.slug', { source: true, latest: false, where: 'v.author_id = a.owner_id' }, (r) => {
+        const text = Buffer.from(r.html).toString('utf8');
+        const names = linkedAssets(text, linkText(r.slug, text));
+        this.insertPairs('INSERT OR IGNORE INTO asset_grants (artifact_id, name)', Array.from(names, name => [r.id, name]));
       });
       this.setSetting('asset_grants', '1');
     });
   }
 
-  /** A page's links, as pageMeta gives them: kept, and what each may mean worked out. */
-  setLinks(id, links) {
-    for (const t of ['links', 'link_targets', 'link_names']) this.run(`DELETE FROM ${t} WHERE from_id = ?`, id);
-    for (const to of new Set(links)) {
-      this.run('INSERT INTO links (from_id, to_slug) VALUES (?, ?)', id, to);
-      for (const n of linkCandidates(to)) this.run('INSERT OR IGNORE INTO link_names (from_id, name) VALUES (?, ?)', id, n.toLowerCase());
-      this.resolveLink(id, to);
+  // Two bindings per row, within the Durable Object limit.
+  insertPairs(sql, rows) {
+    for (let i = 0; i < rows.length; i += 45) {
+      const part = rows.slice(i, i + 45);
+      this.run(`${sql} VALUES ${part.map(() => '(?,?)').join(',')}`, ...part.flat());
     }
   }
 
-  /** Work out what one link may mean (link_targets), best first. */
-  resolveLink(id, to) {
-    this.run('DELETE FROM link_targets WHERE from_id = ? AND to_slug = ?', id, to);
-    this.candidates(to).forEach((a, rank) => this.run('INSERT INTO link_targets (from_id, to_slug, target_id, rank) VALUES (?,?,?,?)', id, to, a.id, rank));
+  // Only fixed identifiers from the Store and its search adapters. Up to
+  // 96 bindings per update, within the Durable Object limit.
+  updateById(table, key, column, pairs) {
+    for (let i = 0; i < pairs.length; i += 32) {
+      const part = pairs.slice(i, i + 32);
+      const value = `CASE ${key} ${part.map(() => 'WHEN ? THEN ?').join(' ')} ELSE ${column} END`;
+      this.run(`UPDATE ${table} SET ${column} = ${value} WHERE ${key} IN (${part.map(() => '?').join(',')})`,
+        ...part.flat(), ...part.map(([id]) => id));
+    }
+  }
+
+  /** Store links and their possible targets. Return false when all targets can be kept. */
+  setLinks(id, links, reuse = false) {
+    const next = new Set(links);
+    const previous = new Set(reuse ? this.all('SELECT to_slug FROM links WHERE from_id = ?', id).map(r => r.to_slug) : []);
+    const added = [...next].filter(to => !previous.has(to));
+    const removed = [...previous].filter(to => !next.has(to));
+    if (reuse && !removed.length && !added.length) return false;
+
+    // Different links can share a fallback name. Compare their unions so
+    // removing one link doesn't orphan the others or rewrite a whole index.
+    const before = linkNames(previous), after = linkNames(next);
+    const remove = (table, column, values) => {
+      for (let i = 0; i < values.length; i += 90) {
+        const part = values.slice(i, i + 90);
+        this.run(`DELETE FROM ${table} WHERE from_id = ? AND ${column} IN (${part.map(() => '?').join(',')})`, id, ...part);
+      }
+    };
+    if (reuse) {
+      for (const table of ['links', 'link_targets']) remove(table, 'to_slug', removed);
+      remove('link_names', 'name', [...before].filter(name => !after.has(name)));
+    } else {
+      for (const table of ['links', 'link_targets', 'link_names']) this.run(`DELETE FROM ${table} WHERE from_id = ?`, id);
+    }
+
+    this.insertPairs('INSERT INTO links (from_id, to_slug)', added.map(to => [id, to]));
+    this.insertPairs('INSERT INTO link_names (from_id, name)', [...after].filter(name => !before.has(name)).map(name => [id, name]));
+    this.insertTargets(new Map(added.map(to => [to, [id]])));
+    return true;
+  }
+
+  /** Rank links in batches and insert up to 24 targets (96 bindings) at a time. */
+  insertTargets(sources) {
+    const links = [...sources.keys()];
+    let rows = [];
+    const flush = () => {
+      if (rows.length) this.run('INSERT INTO link_targets (from_id, to_slug, target_id, rank) VALUES '
+        + rows.map(() => '(?,?,?,?)').join(','), ...rows.flat());
+      rows = [];
+    };
+    for (let i = 0; i < links.length; i += 45) {
+      const part = links.slice(i, i + 45);
+      candidateLists(this, part).forEach((targets, j) => {
+        const to = part[j];
+        for (const id of sources.get(to)) targets.forEach((a, rank) => {
+          rows.push([id, to, a.id, rank]);
+          if (rows.length === 24) flush();
+        });
+      });
+    }
+    flush();
   }
 
   /**
@@ -992,10 +1179,20 @@ export class Store {
    */
   resolveLinks(ids, names) {
     const wanted = new Set(names.filter(Boolean).map(nameKey));
-    for (const id of ids) {
-      for (const { to_slug: to } of this.all('SELECT to_slug FROM links WHERE from_id = ?', id)) {
-        if (linkCandidates(to).some((n) => wanted.has(nameKey(n)))) this.resolveLink(id, to);
+    for (let i = 0; i < ids.length; i += 90) {
+      const part = ids.slice(i, i + 90), sources = new Map();
+      const rows = this.all(`SELECT from_id, to_slug FROM links WHERE from_id IN (${part.map(() => '?').join(',')})`, ...part);
+      for (const { from_id, to_slug: to } of rows) {
+        if (!linkCandidates(to).some((n) => wanted.has(nameKey(n)))) continue;
+        if (!sources.has(to)) sources.set(to, []);
+        sources.get(to).push(from_id);
       }
+      // One alias may have hundreds of incoming links. Its target ranking
+      // is the same for each occurrence of the same name.
+      for (const [to, from] of sources) {
+        this.run(`DELETE FROM link_targets WHERE to_slug = ? AND from_id IN (${from.map(() => '?').join(',')})`, to, ...from);
+      }
+      this.insertTargets(sources);
     }
   }
 
@@ -1036,6 +1233,46 @@ export class Store {
     return this.memo.get(key);
   }
 
+  // A viewer's explorer and graph can hold the entire catalog. Evict whole
+  // snapshots in least-recently-used order, budgeting by rows and edges as
+  // well as readers. Keep the current reader even for a single larger site.
+  catalog(viewerId, section, build) {
+    const cache = this.cached('catalogs', () => ({ readers: new Map(), rows: 0 }));
+    const touch = id => {
+      const reader = cache.readers.get(id) ?? { rows: 0 };
+      cache.readers.delete(id);
+      cache.readers.set(id, reader);
+      return reader;
+    };
+    let id = viewerId ?? null;
+    let reader = touch(id);
+    if (id != null && (section === 'graph' || section === 'explorer')) {
+      // Apply the same policy as the real query. This covers team members,
+      // admins, private owners and named grants. Even if a signed-in user
+      // arrives first, build a shared entry only with anonymous SQL.
+      if (reader.publicOnly == null) {
+        const [visible, args] = this.access(id).pageFilter();
+        reader.publicOnly = !this.one(`SELECT 1 AS found FROM artifacts a WHERE ${visible} AND a.visibility <> 'public' LIMIT 1`, ...args);
+      }
+      if (reader.publicOnly) { id = null; reader = touch(null); }
+    }
+    const previous = reader[section];
+    if (!previous || (section === 'graph' && previous.relink)) {
+      const value = reader[section] = build(id, reader.graph);
+      // Count the previous graph until its replacement succeeds.
+      const size = section === 'graph' ? value.nodes.length + value.edges.length : value.length;
+      const rows = size - (previous ? previous.nodes.length + previous.edges.length : 0);
+      reader.rows += rows;
+      cache.rows += rows;
+    }
+    while (cache.readers.size > 1 && (cache.rows > 100_000 || cache.readers.size > 64)) {
+      const oldest = cache.readers.keys().next().value;
+      cache.rows -= cache.readers.get(oldest).rows;
+      cache.readers.delete(oldest);
+    }
+    return reader[section];
+  }
+
   refreshCaches() {
     // Durable Objects serialize their one Store; on PostgreSQL one server process per
     // database is assumed (see src/postgres.js), so neither has data_version to watch.
@@ -1048,10 +1285,26 @@ export class Store {
     }
   }
 
-  /** Pages, their links, names, visibility, tags or assets changed: forget what was worked out from them. */
-  changed({ access } = {}) {
+  // Default to dropping every snapshot, including on any visibility, grant
+  // or address change. A pin or body-only edit can retain the same reader's
+  // navigation and public compression blocks (always checked byte for byte).
+  // Never retain a rendered page, search results or previews across an edit.
+  changed({ access, keepCatalog = false, relink } = {}) {
+    if (access) keepCatalog = false;
+    const catalog = keepCatalog && this.memo.get('catalogs');
+    const blocks = keepCatalog && this.memo.get('gzip-blocks');
     this.revision++;
     this.memo.clear();
+    if (catalog && relink != null) {
+      for (const { graph } of catalog.readers.values()) if (graph) {
+        // One extra ID requests a full scan. Do not accumulate an
+        // unbounded edit history for a reader who never returns.
+        const pending = graph.relink ??= new Set();
+        if (pending.size <= RELINK_BATCH) pending.add(relink);
+      }
+    }
+    if (catalog) this.memo.set('catalogs', catalog);
+    if (blocks) this.memo.set('gzip-blocks', blocks);
     // Access changes have to reach open rooms before another edit or page
     // data broadcast. Other changes (e.g. tag updates) can be coalesced.
     for (const fn of this.changeListeners ?? []) fn(access);
@@ -1263,7 +1516,7 @@ export class Store {
     if (n === 'none') throw new ApiError(400, "'none' means no team (team page PAGE none): pick another name");
     let id;
     try {
-      id = Number(this.run('INSERT INTO teams (name, created_at) VALUES (?, ?)', n, now()).lastInsertRowid);
+      id = Number(this.one('INSERT INTO teams (name, created_at) VALUES (?, ?) RETURNING id', n, now()).id);
     } catch (e) {
       if (/UNIQUE/.test(e.message) || e.sqlState === '23505') throw new ApiError(409, `team '${n}' already exists`);
       throw e;
@@ -1734,24 +1987,24 @@ export class Store {
    * features/index.md, as when sync named it features.md). Rows are light (id, slug,
    * owner_id, state, visibility): which of them a viewer gets is up to the caller.
    */
-  candidates(name) {
-    const out = new Map();
-    for (const n of linkCandidates(name)) {
-      const forms = [n, `${n}.html`, `${n}.md`, `${n}.ipynb`, ...(PAGE_EXT_RE.test(n) ? [] : [`${n}/index.md`, `${n}/index.markdown`])];
-      const lower = forms.map((f) => f.toLowerCase()), marks = forms.map(() => '?').join(', ');
-      const rows = this.all(`${CANDIDATE} WHERE a.slug COLLATE NOCASE IN (${marks})`, ...forms);
-      for (const old of this.all(`${CANDIDATE} JOIN page_addresses pa ON pa.artifact_id = a.id WHERE pa.path IN (${marks})`, ...forms)) if (!rows.some((a) => a.id === old.id)) rows.push(old);
-      const place = (a) => { const i = forms.indexOf(a.slug); return i === -1 ? forms.length + lower.indexOf(a.slug.toLowerCase()) : i; };
-      for (const a of rows.sort((x, y) => place(x) - place(y) || x.id - y.id)) if (!out.has(a.id)) out.set(a.id, a);
-      if (!PAGE_EXT_RE.test(n)) {
-        for (const a of this.all(`${CANDIDATE} WHERE a.name_key = ? ORDER BY length(a.slug), a.id`, n.toLowerCase())) if (!out.has(a.id)) out.set(a.id, a);
-      }
-      const spaced = n.replace(/-/g, ' ');
-      for (const a of this.all(`${CANDIDATE} JOIN aliases al ON al.artifact_id = a.id WHERE al.alias IN (?, ?) ORDER BY al.alias = ? DESC, a.id`, spaced, n, spaced)) {
-        if (!out.has(a.id)) out.set(a.id, a);
-      }
+  candidates(name) { return candidateLists(this, [name])[0]; }
+
+  // The write path ranks every possible target, including private and trashed
+  // pages. Choose the first *currently readable* one, exactly as linkTarget
+  // does. Keep missing links (null) distinct from names absent from the index.
+  linkTargets(ids, viewerId) {
+    const [where, args] = this.access(viewerId).pageFilter();
+    const pages = new Map(ids.map(id => [id, new Map()]));
+    for (let i = 0; i < ids.length; i += 90) {
+      const part = ids.slice(i, i + 90);
+      const rows = this.all(`SELECT l.from_id, l.to_slug, (
+        SELECT a.slug FROM link_targets t JOIN artifacts a ON a.id = t.target_id
+        WHERE t.from_id = l.from_id AND t.to_slug = l.to_slug AND ${where}
+        ORDER BY t.rank LIMIT 1
+      ) AS slug FROM links l WHERE l.from_id IN (${part.map(() => '?').join(',')})`, ...args, ...part);
+      for (const r of rows) pages.get(r.from_id).set(r.to_slug, r.slug);
     }
-    return [...out.values()];
+    return pages;
   }
 
   /**
@@ -1773,6 +2026,13 @@ export class Store {
   readable(name, viewerId) { return this.#readable(name, this.access(viewerId)); }
 
   #readable(name, viewer) {
+    // A visible exact active address wins before aliases. A miss must still
+    // try old addresses, differently cased names and visible alternatives.
+    if (PAGE_EXT_RE.test(name)) {
+      const [visible, args] = viewer.pageFilter();
+      const exact = this.one(`${SELECT} WHERE a.slug = ? AND ${visible}`, name, ...args);
+      if (exact) return exact;
+    }
     const a = name.includes('/') ? this.address(name) : this.pick(name, (x) => viewer.page(x).read);
     if (!a || !viewer.page(a).read) throw new ApiError(404, 'no such artifact');
     return this.one(`${SELECT} WHERE a.id = ?`, a.id);
@@ -1824,10 +2084,10 @@ export class Store {
 
   /** Pages (visible to this viewer) whose links go to page `a`: links resolved as for the graph. */
   backlinks(a, viewerId) {
-    const { pages, edges } = this.linkGraph(viewerId);
-    const from = new Set(edges.filter((e) => e.target === a.id).map((e) => e.source));
-    return pages.filter((p) => from.has(p.id)).sort((x, y) => (x.title < y.title ? -1 : x.title > y.title ? 1 : 0))
-      .map((r) => ({ slug: r.slug, title: r.title, url: pageUrl(r.slug) }));
+    const { nodes, edges } = this.graph(viewerId, { views: false });
+    return graphIndex(nodes, edges).incoming(a.id)
+      .sort((x, y) => (x.title < y.title ? -1 : x.title > y.title ? 1 : x.id - y.id))
+      .map(({ slug, title, url }) => ({ slug, title, url }));
   }
 
   /** A page by its exact name that this user owns (see exact). */
@@ -2086,7 +2346,7 @@ export class Store {
   // Resolve the exact inputs under the same transaction as the write. Only the
   // operation above can supply a draft, proposal or version to inherit from.
   #commitVersion(userId, slug, options, prepare) {
-    let audienceChanged;
+    let audienceChanged, navigation;
     const result = this.tx(() => {
       this.#uploadAddress(slug, options);
       const { uploadCheck, bundle, made } = options;
@@ -2126,21 +2386,23 @@ export class Store {
       const grants = this.#versionGrants(a, access, meta.assets, !!proposal);
       const namesBefore = a ? this.namesOf(a.id) : [];
       const t = now();
-      const { id, n } = this.#advancePage(a, userId, slug, destination, meta, title, t);
+      const { id, n, title: nextTitle } = this.#advancePage(a, userId, slug, destination, meta, title, t);
       if (a && (a.visibility !== destination.vis || a.team_id !== destination.teamId)) audienceChanged = id;
       Version.append(this, id, n, { source: doc, text, note, at: t, author: userId, basePath: authoredPath, typePin, bundle, inherit, patch });
       if (a) this.maintenance.published(id, n, proposal);
       this.emit({ type: 'page.published', page: id, version: n, by: userId, created: !a, note });
       if (draft) this.saveLiveDraft(id, { ...draft, base: n, unsaved: false, by: userId });
-      this.#indexVersion(a, id, slug, text, meta, {
+      const index = this.#indexVersion(a, id, slug, text, meta, {
         previous, original: content.original, authoredPath, sync, grants, namesBefore, choice: options.category,
       });
+      if (a && !audienceChanged && !change.sync && a.slug === slug && a.title === nextTitle
+          && a.state === destination.state && a.kind === meta.kind) navigation = index;
       if (made !== undefined) this.#writeMade(id, n, made);
       this.setSetting('links_upto', String(t));
       if (patch) return { ...patch.summary, version: n, latest_version: n, url: pageUrl(slug), visibility: destination.vis };
       return { slug, latest_version: n, visibility: destination.vis, team: destination.teamName };
     });
-    if (!result.dry_run) this.changed({ access: audienceChanged });
+    if (!result.dry_run) this.changed({ access: audienceChanged, ...navigation });
     return result;
   }
 
@@ -2165,12 +2427,12 @@ export class Store {
     let id, n;
     if (!a) {
       title = title || htmlTitle || slug;
-      id = Number(this.run(
+      id = Number(this.one(
         'INSERT INTO artifacts (owner_id, slug, title, state, share_id, visibility, team_id, latest_version,'
-        + ' created_at, updated_at, description, category, kind) VALUES (?,?,?,?,?,?,?,1,?,?,?,?,?)',
+        + ' created_at, updated_at, description, category, kind) VALUES (?,?,?,?,?,?,?,1,?,?,?,?,?) RETURNING id',
         userId, slug, title, state, randomBytes(12).toString('base64url'), vis, teamId,
         t, t, description, category, kind,
-      ).lastInsertRowid);
+      ).id);
       n = 1;
     } else {
       ({ id } = a);
@@ -2182,7 +2444,7 @@ export class Store {
       if (!updated.changes) throw this.#versionConflict(slug, a.latest_version, this.editable(slug, userId).latest_version);
       if (fewerReaders(a, vis, teamId)) this.replaceShare(id);
     }
-    return { id, n };
+    return { id, n, title };
   }
 
   #indexVersion(a, id, slug, text, meta, { previous, original, authoredPath, sync, grants, namesBefore, choice }) {
@@ -2199,12 +2461,13 @@ export class Store {
     // The bare name [[wikilinks]] find it by: what sync says, else the name without its
     // extension. Kept when not given, so a version from `put` or a restore keeps sync's.
     if (sync.nameKey || !a) this.run('UPDATE artifacts SET name_key = ? WHERE id = ?', (sync.nameKey || pageNameKey(slug)).toLowerCase(), id);
-    this.setLinks(id, meta.links);
+    const names = this.namesOf(id);
+    const changedNames = !a || sync.renameFrom != null || JSON.stringify(namesBefore.sort()) !== JSON.stringify([...names].sort());
+    const linksChanged = this.setLinks(id, meta.links, !changedNames);
     this.setAssetRefs(id, meta.assets);
     for (const name of grants) this.run('INSERT OR IGNORE INTO asset_grants VALUES (?, ?)', id, name);
     // A new page, or one answering to other names now, may be what other pages' links mean.
-    const names = this.namesOf(id);
-    if (!a || [...namesBefore].sort().join('\n') !== [...names].sort().join('\n')) {
+    if (changedNames) {
       const changed = [...namesBefore, ...names];
       this.resolveLinks(this.linkersOf(changed).filter((x) => x !== id), changed);
     }
@@ -2214,13 +2477,16 @@ export class Store {
     // Compare the declared category, not the owner's manually assigned one.
     // No need to extract links, search text and scripts from a second large page.
     const oldText = original ?? previous?.source.toString('utf8');
-    const before = previous && (meta.kind === 'html' ? htmlTags(oldText) : pageMeta(a.slug, oldText));
+    const before = previous && (meta.kind === 'html' ? htmlTags(oldText) : noteHeader(a.slug, oldText, a.kind));
     const add = meta.tags.filter((t) => !before?.tags.includes(t));
     const remove = before?.tags.filter((t) => !meta.tags.includes(t)) ?? [];
     const listed = this.siteCategories().map((c) => c.name);
     if (choice === undefined) this.#oneCategory(meta.tags, listed);
-    this.#writeTags(a ?? { id }, listed, { add, remove, choice, source: category === before?.category ? a.category : category, stored: category });
+    const next = this.#writeTags(a ?? { id }, listed, { add, remove, choice, source: category === before?.category ? a.category : category, stored: category });
     this.index(id, `${description} ${body}`); // last: its aliases and tags are searchable
+    const keepCatalog = !changedNames && a.category === next.category && a.okf === okfRole
+      && a.concept_type === (meta.conceptType ?? '') && (a.tags_csv || '').split(',').sort().join(',') === next.tags.join(',');
+    return { keepCatalog, relink: linksChanged ? id : undefined };
   }
 
   /** All moves are atomic, including a bulk selection. Old addresses remain reserved. */
@@ -2388,9 +2654,9 @@ export class Store {
     if (expiresIn == null && maxViews == null && password == null && version == null) throw new ApiError(400, "a limited link needs a limit: expires_in, max_views, password or version. The page's own share link has none");
     if (this.one('SELECT COUNT(*) AS n FROM share_links WHERE artifact_id = ?', a.id).n >= SHARE_LINKS_PER_PAGE) throw new ApiError(409, `a page has at most ${SHARE_LINKS_PER_PAGE} limited links: revoke one first`);
     const t = now();
-    const id = this.run('INSERT INTO share_links (artifact_id, token, created_by, created_at, expires_at, max_views, password, n, note) VALUES (?,?,?,?,?,?,?,?,?)',
+    const { id } = this.one('INSERT INTO share_links (artifact_id, token, created_by, created_at, expires_at, max_views, password, n, note) VALUES (?,?,?,?,?,?,?,?,?) RETURNING id',
       a.id, randomBytes(18).toString('base64url'), userId, t, expiresIn != null ? t + expiresIn : null, maxViews ?? null,
-      password != null ? hashLinkPassword(password) : null, version ?? null, note.trim()).lastInsertRowid;
+      password != null ? hashLinkPassword(password) : null, version ?? null, note.trim());
     return shareLinkInfo(this.one('SELECT * FROM share_links WHERE id = ?', id));
   }
 
@@ -2673,14 +2939,15 @@ export class Store {
     validateSort(sort, q);
     const ranked = q && (!sort || sort === SEARCH_SORT);
     const viewer = this.access(viewerId); // once for the whole list, not per page
-    const [where, args] = this.#listFilter(viewer, { state, scope, owner, team, kind, category, conceptType: type, listed, source, folder, recursive });
+    const filters = { state, scope, owner, team, kind, category, conceptType: type, listed, source, folder, recursive };
+    const [where, args] = this.#listFilter(viewer, filters);
     const words = q && (parsedWords ?? this.searchWords(q));
     // A one-letter search gets no snippets unless passages were requested.
     const needText = q && snippets !== 0 && (passages || requiredTerms(words).some((w) => w.word.length > 1));
     const rows = q ? this.searchRows({
       owner, scope, bodies: needText && limit > 0 && snippets >= limit,
       cols: PAGE_COLS, where, args, words, any, q: q.replace(/"/g, ''), ranked, order: SORT_ORDER[sort], limit, offset,
-    }) : this.all(`${SELECT} WHERE ${where} ORDER BY ${pinnedFirst ? `${PINNED_FIRST}, ` : ''}${SORT_ORDER[sort || 'updated']} LIMIT ? OFFSET ?`, ...args, limit, offset);
+    }) : this.all(listQuery(this.db.backend, where, filters, sort, pinnedFirst), ...args, limit, offset);
     const counts = this.runs.counts(rows, viewerId);
     const texts = needText && rows.length && rows[0].search_body === undefined
       ? this.indexedText(rows.slice(0, snippets).map((r) => r.id)) : null;
@@ -2690,8 +2957,9 @@ export class Store {
       this.memo.delete(`teams:${viewerId}`);
       this.memo.delete(`collaborators:${viewerId}`);
     }
+    const pending = viewer.pendingFor(rows, scope);
     return rows.map((r) => {
-      const item = viewer.summary(r);
+      const item = viewer.summary(r, viewer.page(r), pending);
       if (isInstruction(r.kind)) item.run_count = counts.get(r.id).get(r.latest_version) ?? 0;
       if (!q) return item;
       const text = r.search_body ?? texts?.get(r.id);
@@ -2747,7 +3015,10 @@ export class Store {
     const [where, args] = viewer.pageFilter();
     const rows = this.all(`${SELECT} WHERE a.id IN (${ids.map(() => '?').join(',')}) AND ${where}`, ...ids, ...args);
     const found = new Map(rows.map((r) => [Number(r.id), r]));
-    return ids.map((id) => found.get(id)).filter(Boolean).map((r) => ({ ...viewer.summary(r), viewed_at: at.get(Number(r.id)) }));
+    const pending = viewer.pendingFor(rows);
+    return ids.map((id) => found.get(id)).filter(Boolean).map((r) => ({
+      ...viewer.summary(r, viewer.page(r), pending), viewed_at: at.get(Number(r.id)),
+    }));
   }
 
   /**
@@ -2832,9 +3103,10 @@ export class Store {
     if (userId == null) return [];
     const viewer = this.access(userId);
     const [where, args] = viewer.pageFilter();
-    return this.all(`SELECT ${PAGE_COLS}, x.at AS x_at FROM ${table} x JOIN artifacts a ON a.id = x.artifact_id JOIN users u ON u.id = a.owner_id`
-      + ` WHERE x.user_id = ? AND ${where} ORDER BY x.at DESC, a.id DESC LIMIT ?`, userId, ...args, limit)
-      .map((r) => ({ ...viewer.summary(r), [as]: r.x_at }));
+    const rows = this.all(`SELECT ${PAGE_COLS}, x.at AS x_at FROM ${table} x JOIN artifacts a ON a.id = x.artifact_id JOIN users u ON u.id = a.owner_id`
+      + ` WHERE x.user_id = ? AND ${where} ORDER BY x.at DESC, a.id DESC LIMIT ?`, userId, ...args, limit);
+    const pending = viewer.pendingFor(rows);
+    return rows.map((r) => ({ ...viewer.summary(r, viewer.page(r), pending), [as]: r.x_at }));
   }
 
   /**
@@ -2885,8 +3157,11 @@ export class Store {
     if (this.db.folderFilter) return this.db.folderFilter(folder, recursive);
     const prefix = folder + '/';
     const length = [...prefix].length; // SQL substr counts Unicode characters
-    const where = 'substr(a.slug, 1, ?) = ? COLLATE NOCASE';
-    return recursive ? [where, [length, prefix]] : [where + " AND instr(substr(a.slug, ?), '/') = 0", [length, prefix, length + 1]];
+    // In SQLite NOCASE, '/' is immediately followed by '0'. Seek the
+    // exact descendant range using the existing case-insensitive slug index.
+    const where = 'a.slug COLLATE NOCASE >= ? AND a.slug COLLATE NOCASE < ?';
+    const args = [prefix, folder + '0'];
+    return recursive ? [where, args] : [where + " AND instr(substr(a.slug, ?), '/') = 0", [...args, length + 1]];
   }
 
   /** Which pages a list() may give: the SQL condition on `a` (and its owner, `u`) and its values. */
@@ -2899,7 +3174,10 @@ export class Store {
     }
     if (owner) { where += ' AND u.name = ?'; args.push(owner.toLowerCase()); }
     if (team) { where += ' AND a.team_id = (SELECT tm.id FROM teams tm WHERE tm.name = ?)'; args.push(team.toLowerCase()); }
-    if (source) { where += ' AND a.source = ? AND a.owner_id = ?'; args.push(source, viewer.id ?? -1); } // your synced pages
+    if (source) {
+      where += ' AND substr(a.source, 1, 256) = substr(?, 1, 256) AND a.source = ? AND a.owner_id = ?';
+      args.push(source, source, viewer.id ?? -1);
+    }
     // An upgraded page can still carry two formerly ordinary tags that became
     // categories. Match only its chosen one for a listed category, as the chips do.
     if (category) {
@@ -2948,62 +3226,114 @@ export class Store {
    * that isn't a concept is a way to get around, not a relationship, so it makes no edge.
    */
   linkGraph(viewerId) {
-    return this.cached(`links:${viewerId ?? ''}`, () => {
-      const [where, args] = this.access(viewerId).pageFilter();
-      const all = this.all(`SELECT a.id, a.slug, a.title, a.category, a.concept_type, a.okf, ${TAGS} FROM artifacts a`
-        + ` WHERE ${where} ORDER BY a.id`, ...args);
-      const pages = all.filter((p) => !p.okf || p.okf === 'concept');
-      const ids = new Set(pages.map((p) => p.id));
-      const best = new Map(); // "from_id link" → [rank, from_id, target_id]
-      for (const r of this.all('SELECT from_id, to_slug, target_id, rank FROM link_targets')) {
-        if (!ids.has(r.from_id) || !ids.has(r.target_id)) continue;
-        const k = `${r.from_id} ${r.to_slug}`, b = best.get(k);
-        if (!b || r.rank < b[0]) best.set(k, [r.rank, r.from_id, r.target_id]);
+    // Only graph() retains this snapshot. Its nodes already contain the page metadata.
+    const [where, args] = this.access(viewerId).pageFilter();
+    const pages = this.all(`SELECT a.id, a.slug, a.title, a.category, a.concept_type, a.okf, ${TAGS} FROM artifacts a`
+      + ` WHERE ${where} ORDER BY a.id`, ...args).filter(p => !p.okf || p.okf === 'concept');
+    return { pages, edges: this.#visibleEdges(pages) };
+  }
+
+  #visibleEdges(pages, previous) {
+    const ids = new Set(pages.map((p) => p.id));
+    // Only a body edit that leaves all names, membership and access
+    // unchanged can reach this path with a previous graph. Re-read every
+    // candidate of the edited pages, including competing private targets.
+    const pending = previous?.relink;
+    const sources = pending?.size <= RELINK_BATCH ? [...pending] : null;
+    // Only a page with competing targets needs the written link to
+    // distinguish one choice from another. Keep the first visible slot
+    // for each link even when a better candidate occurs later in the scan.
+    const rows = sources ? this.all(`SELECT from_id, target_id, rank, to_slug AS name
+      FROM link_targets WHERE from_id IN (${sources.map(() => '?').join(',')})`, ...sources)
+      : this.all(`SELECT from_id, target_id, rank,
+      CASE WHEN from_id IN (SELECT from_id FROM link_targets WHERE rank > 0) THEN to_slug END AS name
+      FROM link_targets`);
+    const chosen = [], choices = new Map();
+    for (const row of rows) {
+      if (!ids.has(row.from_id) || !ids.has(row.target_id)) continue;
+      if (row.name != null) {
+        let from = choices.get(row.from_id);
+        if (!from) choices.set(row.from_id, from = new Map());
+        const winner = from.get(row.name);
+        if (winner) {
+          if (row.rank < winner.rank) { winner.target_id = row.target_id; winner.rank = row.rank; }
+          continue;
+        }
+        from.set(row.name, row);
       }
-      const edges = [], seen = new Set();
-      for (const [, source, target] of best.values()) {
-        if (source !== target && !seen.has(`${source} ${target}`)) { seen.add(`${source} ${target}`); edges.push({ source, target }); }
-      }
-      return { pages, edges };
-    });
+      chosen.push(row);
+    }
+    const edges = sources ? previous.edges.filter(e => !pending.has(e.source)) : [];
+    const seen = new Map();
+    for (const { from_id: source, target_id: target } of chosen) {
+      if (source === target) continue;
+      let targets = seen.get(source);
+      if (!targets) seen.set(source, targets = new Set());
+      if (targets.has(target)) continue;
+      targets.add(target);
+      edges.push({ source, target });
+    }
+
+    return edges;
   }
 
   /**
-   * Pages as nodes and the links between them as edges, for /graph. Only pages this
+   * Pages as nodes and the links between them as edges, for the graph overlay and API. Only pages this
    * viewer can see, and only links whose target exists and is visible too. `views`:
    * also count each page's views (the global graph shows them; a page's own box doesn't).
    */
   graph(viewerId, { focus, depth = 1, views = true } = {}) {
-    let { nodes, edges } = this.cached(`graph:${viewerId ?? ''}`, () => {
-      const { pages, edges: all } = this.linkGraph(viewerId);
+    let { nodes, edges } = this.catalog(viewerId, 'graph', (reader, previous) => {
+      const { pages, edges: all } = previous
+        ? { pages: previous.nodes, edges: this.#visibleEdges(previous.nodes, previous) }
+        : this.linkGraph(reader);
       const linksIn = new Map(), linksOut = new Map();
       for (const { source, target } of all) {
         linksOut.set(source, (linksOut.get(source) || 0) + 1);
         linksIn.set(target, (linksIn.get(target) || 0) + 1);
       }
-      return { edges: all, nodes: pages.map((n) => ({ id: n.id, slug: n.slug, title: n.title, category: n.category, type: n.concept_type || undefined, url: pageUrl(n.slug),
-        links_in: linksIn.get(n.id) || 0, links_out: linksOut.get(n.id) || 0, tags: n.tags_csv ? n.tags_csv.split(',').sort() : [] })) };
+      return { edges: all, nodes: pages.map(n => {
+        const incoming = linksIn.get(n.id) || 0, outgoing = linksOut.get(n.id) || 0;
+        if (previous) {
+          if (n.links_in === incoming && n.links_out === outgoing) return n;
+          return { ...n, links_in: incoming, links_out: outgoing };
+        }
+        return { id: n.id, slug: n.slug, title: n.title, category: n.category, type: n.concept_type || undefined, url: pageUrl(n.slug),
+          links_in: incoming, links_out: outgoing, tags: n.tags_csv ? n.tags_csv.split(',').sort() : [] };
+      }) };
     });
     let focusId = null;
     if (focus) {
       // A local graph: the page plus everything within `depth` links of it, either direction.
       const page = this.readable(focus, viewerId);
       focusId = page.id;
-      // A bundle's index.md or log.md has no links of its own: it stands alone in its graph.
-      if (!nodes.some((n) => n.id === focusId)) nodes = [...nodes, { id: page.id, slug: page.slug, title: page.title, category: page.category, url: pageUrl(page.slug), links_in: 0, links_out: 0, tags: [] }];
-      const near = new Map();
-      for (const { source, target } of edges) for (const [x, y] of [[source, target], [target, source]]) (near.get(x) ?? near.set(x, []).get(x)).push(y);
-      const keep = new Set([focusId]);
-      for (let d = 0, frontier = [focusId]; d < depth && frontier.length; d++) {
-        const next = [];
-        for (const id of frontier) for (const y of near.get(id) || []) if (!keep.has(y)) { keep.add(y); next.push(y); }
-        frontier = next;
+      const index = graphIndex(nodes, edges);
+      if (index.bySlug.has(page.slug)) {
+        nodes = index.around(focusId, depth);
+        edges = index.within(new Set(nodes.map(n => n.id)));
+      } else {
+        // A bundle index or log has no edges and stands alone when focused.
+        nodes = [{ id: page.id, slug: page.slug, title: page.title, category: page.category, url: pageUrl(page.slug), links_in: 0, links_out: 0, tags: [] }];
+        edges = [];
       }
-      nodes = nodes.filter((n) => keep.has(n.id));
-      edges = edges.filter((e) => keep.has(e.source) && keep.has(e.target));
     }
-    if (views) {
-      const counts = new Map(this.all('SELECT artifact_id AS id, COUNT(*) AS n FROM views GROUP BY artifact_id').map((r) => [r.id, r.n]));
+    if (views && nodes.length) {
+      // Counts change on every visit. For small neighborhoods only read
+      // those pages' views, within the Durable Object parameter limit.
+      const ids = focus && nodes.length <= 90 ? nodes.map(n => n.id) : [];
+      const where = ids.length ? ` WHERE artifact_id IN (${ids.map(() => '?').join(',')})` : '';
+      // On Node SQLite, data_version covers other connections. The local
+      // change count must also match exactly, including API log inserts.
+      // Never read or retain a tally from an uncommitted transaction.
+      const reuse = !focus && nodes.length > 256 && this.dataVersion != null && this.db.isTransaction === false;
+      const changes = reuse && this.one('SELECT total_changes() AS n').n;
+      const previous = reuse && this.memo.get('view-counts');
+      let counts = previous && previous.changes === changes && previous.counts;
+      if (!counts) {
+        counts = new Map(this.all(`SELECT artifact_id AS id, COUNT(*) AS n FROM views${where} GROUP BY artifact_id`, ...ids).map((r) => [r.id, r.n]));
+        if (reuse && counts.size <= MAX_VIEW_COUNTS) this.memo.set('view-counts', { changes, counts });
+        else if (reuse) this.memo.delete('view-counts');
+      }
       nodes = nodes.map((n) => ({ ...n, views: counts.get(n.id) || 0 }));
     }
     return { focus: focusId, edges, nodes };
@@ -3037,12 +3367,37 @@ export class Store {
     return out;
   }
 
+  // Fetch small, authorized sources together. Read larger notes one at a
+  // time while rendering to bound memory across the 40 preview slots.
+  previewSources(slugs, viewerId) {
+    const [where, args] = this.access(viewerId).pageFilter();
+    const pages = new Map();
+    for (let i = 0; i < slugs.length; i += 40) {
+      const part = slugs.slice(i, i + 40);
+      const rows = this.all(`SELECT a.id, a.slug, a.latest_version, a.owner_id, a.visibility, a.state, a.path, a.share_id, a.team_id, v.base_path,
+        CASE WHEN v.size <= 32768 THEN v.html END AS source
+        FROM artifacts a JOIN versions v ON v.artifact_id = a.id AND v.n = a.latest_version
+        WHERE a.slug IN (${part.map(() => '?').join(',')}) AND ${where}`, ...part, ...args);
+      for (const page of rows) pages.set(page.slug, page);
+    }
+    return pages;
+  }
+
   /** Every page this viewer can see, lightly: what the explorer sidebar lists. */
   explorer(viewerId) {
-    const [where, args] = this.access(viewerId).pageFilter();
-    return this.cached(`explorer:${viewerId ?? ''}`, () => this.all("SELECT a.slug, a.title, a.path, a.okf, EXISTS (SELECT 1 FROM moves m WHERE m.artifact_id = a.id) AS moved FROM artifacts a"
-      + ` WHERE ${where} ORDER BY lower(a.title)`, ...args)
-      .map((r) => ({ slug: r.slug, title: r.title, path: this.presentationPath(r), url: pageUrl(r.slug), ...(r.okf ? { okf: r.okf } : {}) })));
+    return this.catalog(viewerId, 'explorer', (reader, graph) => {
+      const [where, args] = this.access(reader).pageFilter();
+      // The graph often reaches the same reader first. Share its strings,
+      // retaining the explorer's own permissions, order and paths.
+      const pages = graph && new Map(graph.nodes.map(n => [n.slug, n]));
+      return this.all('SELECT a.slug, a.title, a.path, a.okf, EXISTS (SELECT 1 FROM moves m WHERE m.artifact_id = a.id) AS moved FROM artifacts a'
+        + ` WHERE ${where} ORDER BY lower(a.title)`, ...args)
+        .map(r => {
+          const n = pages?.get(r.slug);
+          if (n) r.slug = n.slug;
+          return { slug: r.slug, title: n?.title === r.title ? n.title : r.title, path: this.presentationPath(r), url: n?.url ?? pageUrl(r.slug), ...(r.okf ? { okf: r.okf } : {}) };
+        });
+    });
   }
 
   /**
@@ -3177,7 +3532,17 @@ export class Store {
 
   // Shared by publishing, bulk tags and category assignment. A single newly added
   // category replaces an old one. An explicit choice takes precedence over source tags.
-  #writeTags(a, listed, { add = [], remove = [], choice, source, stored = a.category }) {
+  #writeTags(a, listed, options) {
+    const { tags, category } = this.#nextTags(a, listed, options);
+    const current = a.tags_csv ? a.tags_csv.split(',') : [];
+    for (const t of current) if (!tags.includes(t)) this.run('DELETE FROM tags WHERE artifact_id = ? AND tag = ?', a.id, t);
+    for (const t of tags) if (!current.includes(t)) this.run('INSERT OR IGNORE INTO tags (artifact_id, tag) VALUES (?, ?)', a.id, t);
+    const stored = options.stored === undefined ? a.category : options.stored;
+    if (stored !== category) this.run('UPDATE artifacts SET category = ? WHERE id = ?', category ?? '', a.id);
+    return { category, tags };
+  }
+
+  #nextTags(a, listed, { add = [], remove = [], choice, source }) {
     const current = a.tags_csv ? a.tags_csv.split(',') : [];
     let tags = [...new Set([...current.filter((t) => !remove.includes(t)), ...add])];
     let category = source ?? (remove.includes(a.category) ? '' : a.category);
@@ -3195,9 +3560,6 @@ export class Store {
     if ((source === undefined || choice !== undefined) && tags.length > MAX_TAGS_PER_PAGE) {
       throw new ApiError(400, `at most ${MAX_TAGS_PER_PAGE} tags per page`);
     }
-    for (const t of current) if (!tags.includes(t)) this.run('DELETE FROM tags WHERE artifact_id = ? AND tag = ?', a.id, t);
-    for (const t of tags) if (!current.includes(t)) this.run('INSERT OR IGNORE INTO tags (artifact_id, tag) VALUES (?, ?)', a.id, t);
-    if (stored !== category) this.run('UPDATE artifacts SET category = ? WHERE id = ?', category ?? '', a.id);
     return { category, tags: tags.sort() };
   }
 
@@ -3208,30 +3570,35 @@ export class Store {
    * `popular`: the Popular list's period in weeks (null: all time).
    */
   stats(viewerId, { days = 30, weeks = 12, top = 10, popular = POPULAR_WEEKS } = {}) {
-    const [vis, v] = this.access(viewerId).pageFilter();
-    const one = (sql) => this.one(sql, ...v);
-    // The last `days` local days, today included, from midnight on the first; the days before
-    // them for comparison.
-    const since = dayStart(days - 1).getTime() / 1000;
+    const [vis, args] = this.access(viewerId).pageFilter();
+    // Aggregate each series once, using the same visibility condition before
+    // grouping. A visitor counts once per local day, including across pages.
+    const first = dayStart(days - 1);
+    const since = first.getTime() / 1000;
+    const previous = dayStart(2 * days - 1).getTime() / 1000;
+    const tags = this.tags(viewerId);
+    const pages = this.one(`SELECT COUNT(*) AS pages, COUNT(a.pinned_at) AS featured FROM artifacts a WHERE ${vis}`, ...args);
+    // CROSS JOIN keeps SQLite scanning the covering metadata index first.
+    const versions = this.one(`SELECT COUNT(*) AS versions, COUNT(DISTINCT x.author_id) AS authors,
+      COALESCE(SUM(x.size) FILTER (WHERE x.n = a.latest_version), 0) AS bytes
+      FROM versions x CROSS JOIN artifacts a WHERE a.id = x.artifact_id AND ${vis}`, ...args);
+    const views = this.one(`SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE x.at >= ? AND x.at < ?) AS previous
+      FROM views x JOIN artifacts a ON a.id = x.artifact_id WHERE ${vis}`, previous, since, ...args);
+    // SQLite can group on small integers inside the chart and full dates
+    // beyond it. PostgreSQL needs a single type across the CASE branches.
+    const [day, boundaries, labels] = calendarGroup('x.at', first, days, { positions: this.db.backend !== 'postgres' });
+    const daily = this.all(`SELECT ${day} AS day, COUNT(*) AS n, COUNT(DISTINCT x.visitor) AS visitors
+      FROM views x JOIN artifacts a ON a.id = x.artifact_id WHERE ${vis} AND x.at >= ? GROUP BY day`, ...boundaries, ...args, since);
     const totals = {
-      pages: one(`SELECT COUNT(*) AS n FROM artifacts a WHERE ${vis}`).n,
-      featured: one(`SELECT COUNT(*) AS n FROM artifacts a WHERE ${vis} AND a.pinned_at IS NOT NULL`).n,
-      versions: one(`SELECT COUNT(*) AS n FROM versions x JOIN artifacts a ON a.id = x.artifact_id WHERE ${vis}`).n,
-      views: one(`SELECT COUNT(*) AS n FROM views x JOIN artifacts a ON a.id = x.artifact_id WHERE ${vis}`).n,
-      comments: one(`SELECT COUNT(*) AS n FROM comments x JOIN artifacts a ON a.id = x.artifact_id WHERE ${vis}`).n,
-      tags: one(`SELECT COUNT(DISTINCT t.tag) AS n FROM tags t JOIN artifacts a ON a.id = t.artifact_id WHERE ${vis}`).n,
-      authors: one(`SELECT COUNT(DISTINCT x.author_id) AS n FROM versions x JOIN artifacts a ON a.id = x.artifact_id WHERE ${vis}`).n,
-      bytes: one(`SELECT COALESCE(SUM(x.size), 0) AS n FROM versions x JOIN artifacts a ON a.id = x.artifact_id AND x.n = a.latest_version WHERE ${vis}`).n,
+      ...pages, versions: versions.versions, views: views.total,
+      comments: this.one(`SELECT COUNT(*) AS n FROM comments x JOIN artifacts a ON a.id = x.artifact_id WHERE ${vis}`, ...args).n,
+      tags: tags.length, authors: versions.authors, bytes: versions.bytes,
+      views_recent: daily.reduce((sum, d) => sum + d.n, 0),
+      visitor_days_recent: daily.reduce((sum, d) => sum + d.visitors, 0),
+      views_previous: views.previous,
     };
-    const recentViews = this.one(`SELECT COUNT(*) AS n, COUNT(DISTINCT x.visitor || date(x.at, 'unixepoch', 'localtime')) AS d`
-      + ` FROM views x JOIN artifacts a ON a.id = x.artifact_id WHERE ${vis} AND x.at >= ?`, ...v, since);
-    Object.assign(totals, { views_recent: recentViews.n, visitor_days_recent: recentViews.d });
-    // The 30 days before those, so the page can say whether views are up or down.
-    totals.views_previous = this.one(`SELECT COUNT(*) AS n FROM views x JOIN artifacts a ON a.id = x.artifact_id WHERE ${vis} AND x.at >= ? AND x.at < ?`,
-      ...v, dayStart(2 * days - 1).getTime() / 1000, since).n;
+    const byDay = new Map(daily.map(r => [labels[r.day] ?? r.day, r.n]));
 
-    const byDay = new Map(this.all("SELECT date(x.at, 'unixepoch', 'localtime') AS day, COUNT(*) AS n FROM views x"
-      + ` JOIN artifacts a ON a.id = x.artifact_id WHERE ${vis} AND x.at >= ? GROUP BY day`, ...v, since).map((r) => [r.day, r.n]));
     const viewsByDay = [];
     for (let i = days - 1; i >= 0; i--) {
       const d = dayStart(i).toLocaleDateString('en-CA');
@@ -3242,18 +3609,20 @@ export class Store {
     const monday = (t) => { const d = new Date(t); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return d; };
     const thisWeek = monday(Date.now());
     const start = new Date(thisWeek); start.setDate(start.getDate() - 7 * (weeks - 1));
-    const uploads = this.all(`SELECT x.created_at FROM versions x JOIN artifacts a ON a.id = x.artifact_id WHERE ${vis} AND x.created_at >= ?`,
-      ...v, start.getTime() / 1000);
+    const [week, starts] = calendarGroup('x.created_at', start, weeks, { step: 7 });
+    const uploads = this.all(`SELECT ${week} AS day, COUNT(*) AS n
+      FROM versions x JOIN artifacts a ON a.id = x.artifact_id WHERE ${vis} AND x.created_at >= ? GROUP BY day`,
+      ...starts, ...args, start.getTime() / 1000);
     const uploadsByWeek = Array.from({ length: weeks }, (_, i) => {
       const w = new Date(start); w.setDate(w.getDate() + 7 * i);
       return { week: w.toLocaleDateString('en-CA'), versions: 0 };
     });
     for (const u of uploads) {
-      const i = Math.round((monday(u.created_at * 1000) - start) / (7 * 86400000));
-      if (uploadsByWeek[i]) uploadsByWeek[i].versions++;
+      const i = Math.round((monday(u.day + 'T12:00:00') - start) / (7 * 86400000));
+      if (uploadsByWeek[i]) uploadsByWeek[i].versions += u.n;
     }
 
-    const pageRows = (sql, ...more) => this.all(sql, ...v, ...more, top).map((r) => ({ ...r, url: pageUrl(r.slug) }));
+    const pageRows = (sql, ...more) => this.all(sql, ...args, ...more, top).map((r) => ({ ...r, url: pageUrl(r.slug) }));
     return {
       totals,
       views_by_day: viewsByDay,
@@ -3262,14 +3631,14 @@ export class Store {
         weeks: popular,
         pages: this.popularPages(viewerId, { weeks: popular, limit: top }),
       },
-      most_viewed: pageRows(`SELECT a.slug, a.title, (SELECT COUNT(*) FROM views x WHERE x.artifact_id = a.id) AS views FROM artifacts a`
-        + ` WHERE ${vis} AND EXISTS (SELECT 1 FROM views x WHERE x.artifact_id = a.id) ORDER BY views DESC, a.title LIMIT ?`),
+      most_viewed: pageRows(`SELECT a.slug, a.title, COUNT(*) AS views FROM views x JOIN artifacts a ON a.id = x.artifact_id`
+        + ` WHERE ${vis} GROUP BY a.id ORDER BY views DESC, a.title LIMIT ?`),
       most_edited: pageRows(`SELECT a.slug, a.title, a.latest_version AS versions FROM artifacts a WHERE ${vis} AND a.latest_version > 1`
         + ' ORDER BY a.latest_version DESC, a.title LIMIT ?'),
-      tags: this.tags(viewerId).sort((x, y) => y.count - x.count || x.tag.localeCompare(y.tag)),
+      tags: tags.sort((x, y) => y.count - x.count || x.tag.localeCompare(y.tag)),
       recent: this.all(`SELECT a.slug, a.title, x.n, x.note, x.created_at, u.name AS author FROM versions x`
         + ` JOIN artifacts a ON a.id = x.artifact_id LEFT JOIN users u ON u.id = x.author_id WHERE ${vis}`
-        + ' ORDER BY x.created_at DESC LIMIT ?', ...v, top)
+        + ' ORDER BY x.created_at DESC LIMIT ?', ...args, top)
         .map((r) => ({ ...r, author: r.author ? displayName(r.author, viewerId) : '(deleted user)', url: pageUrl(r.slug) })),
     };
   }
@@ -3280,9 +3649,13 @@ export class Store {
     // Keep the full tag inventory for editors. Category counts use the single
     // indexed choice even before an editor resolves any pre-upgrade overlap.
     const selected = categories.length ? ` AND (t.tag = a.category OR t.tag NOT IN (${categories.map(() => '?').join(', ')}))` : '';
-    return this.all('SELECT t.tag, COUNT(*) AS count FROM tags t JOIN artifacts a ON a.id = t.artifact_id'
-      + ` WHERE ${where}${selected} GROUP BY t.tag ORDER BY t.tag`, ...args, ...categories)
-      .map((r) => ({ ...r }));
+    const read = () => this.all('SELECT t.tag, COUNT(*) AS count FROM tags t JOIN artifacts a ON a.id = t.artifact_id'
+      + ` WHERE ${where}${selected} GROUP BY t.tag ORDER BY t.tag`, ...args, ...categories);
+    // Review status can change through a comment or explicit acknowledgement
+    // without a page change. Never cache that queue.
+    const key = 'tags:' + JSON.stringify([scope, kind, categories]);
+    const rows = scope === 'review' ? read() : this.catalog(viewerId, key, read);
+    return rows.map(r => ({ ...r }));
   }
 
   /**
@@ -3300,19 +3673,67 @@ export class Store {
     if (!slugs.length || (!add.length && !remove.length)) throw new ApiError(400, 'give pages and tags to add or remove');
     const listed = this.siteCategories().map((c) => c.name);
     this.#oneCategory(add, listed);
-    const out = this.tx(() => slugs.map((slug) => {
-      try {
-        const a = this.editable(slug, userId);
-        const { tags } = this.#writeTags(a, listed, { add, remove });
-        this.index(a.id); // tags are searchable
-        return { slug: a.slug, tags };
-      } catch (e) {
-        if (!e.status) throw e;
-        return { slug, error: e.message };
+    let dirty = false;
+    const out = this.tx(() => {
+      const results = [];
+      for (let i = 0; i < slugs.length; i += 90) {
+        const insert = [], del = [], categories = new Map(), changes = new Map();
+        results.push(...this.#selection(userId, slugs.slice(i, i + 90), (a, access) => {
+          if (!access.edit) throw new ApiError(403, `'${a.slug}' belongs to ${a.owner}`);
+          const current = a.tags_csv ? a.tags_csv.split(',') : [];
+          const { tags, category } = this.#nextTags(a, listed, { add, remove });
+          if (a.category !== category) categories.set(a.id, category ?? '');
+          if (!changes.has(a.id) && (current.length !== tags.length || current.some(t => !tags.includes(t)))) {
+            changes.set(a.id, { ...a, tags });
+            for (const t of current) if (!tags.includes(t)) del.push([a.id, t]);
+            for (const t of tags) if (!current.includes(t)) insert.push([a.id, t]);
+          }
+          return { slug: a.slug, tags };
+        }, true));
+        if (categories.size) {
+          dirty = true;
+          this.updateById('artifacts', 'id', 'category', [...categories]);
+        }
+        if (!changes.size) continue;
+        dirty = true;
+        for (let j = 0; j < del.length; j += 45) {
+          const part = del.slice(j, j + 45);
+          this.run('DELETE FROM tags WHERE ' + part.map(() => '(artifact_id = ? AND tag = ?)').join(' OR '), ...part.flat());
+        }
+        this.insertPairs('INSERT OR IGNORE INTO tags (artifact_id, tag)', insert);
+        this.#indexTags(changes);
       }
-    }));
-    this.changed();
+      return results;
+    });
+    if (dirty) this.changed();
     return out;
+  }
+
+  // Only the searchable name changes. Keep titles and bodies inside the
+  // database. A warm vocabulary needs the per-term document count delta
+  // across the batch, including words also present in the unchanged body.
+  #indexTags(changes) {
+    this.memo.delete('rankings');
+    if (this.vocab) this.refreshCaches();
+    const ids = [...changes.keys()];
+    const aliases = new Map(ids.map(id => [id, []]));
+    for (const row of this.all(`SELECT artifact_id, alias FROM aliases WHERE artifact_id IN (${ids.map(() => '?').join(',')})`, ...ids)) {
+      aliases.get(row.artifact_id).push(row.alias);
+    }
+    const before = this.vocab && this.search.batchTerms(this, ids);
+    this.search.retag(this, ids.map(id => {
+      const a = changes.get(id);
+      return [id, searchName(a.slug, a.title, [...aliases.get(id), ...a.tags])];
+    }));
+    if (!before) return;
+    const after = this.search.batchTerms(this, ids);
+    const revision = this.search.revision?.(this);
+    if (this.search.revision && revision !== this.searchRevision + ids.length) {
+      this.vocab = null;
+      return;
+    }
+    this.searchRevision = revision;
+    this.vocab.replaceCounts(before, after);
   }
 
   // --- assets: images and PDFs that notes embed ---------------------------------------
@@ -3362,6 +3783,45 @@ export class Store {
     return this.one(sql, base) ?? this.one(sql, base.replace(/\s+/g, '-')) ?? null;
   }
 
+  // Read only the exact file that passed the page's access check. A
+  // concurrent deletion or replacement cannot substitute another body.
+  assetBytes(asset) {
+    return this.one('SELECT data FROM assets WHERE id = ? AND owner_id = ? AND sha256 = ?',
+      asset.id, asset.owner_id, asset.sha256)?.data;
+  }
+
+  // The sandbox can see public files and files authorized by this page,
+  // never the viewer's own files. A reference is only a lookup key.
+  noteAssetRefs(page) {
+    const [visible, args] = this.access(null).pageFilter();
+    const rows = this.all(`SELECT f.name AS ref, x.id, x.name, x.mime, x.size, x.sha256, x.owner_id
+      FROM asset_refs f LEFT JOIN assets x ON x.name = f.name
+        AND EXISTS (${assetGrant(visible, 'x.name', 'x.owner_id')})
+      WHERE f.artifact_id = ?`, ...args, page.share_id ?? '', null, page.id);
+    return new Map(rows.map(x => [x.ref, x.id == null ? null : x]));
+  }
+
+  // Load metadata only when the first preview needs a file. Each row
+  // carries its own page's proof. Keep separate maps even for the same
+  // name since the authorization and final asset URL can differ.
+  previewAssetRefs(pages) {
+    const byPage = new Map();
+    if (pages.size < 2 || pages.size > 40) return byPage;
+    const [visible, args] = this.access(null).pageFilter();
+    const notes = [...pages.values()];
+    const rows = this.all(`WITH notes(page_id, proof) AS (VALUES ${notes.map(() => '(CAST(? AS BIGINT), ?)').join(',')})
+      SELECT f.artifact_id, f.name AS ref, x.id, x.name, x.mime, x.size, x.sha256, x.owner_id
+      FROM notes JOIN asset_refs f ON f.artifact_id = notes.page_id
+      LEFT JOIN assets x ON x.name = f.name
+        AND EXISTS (${assetGrant(visible, 'x.name', 'x.owner_id', 'notes.proof')})
+      LIMIT 513`, ...notes.flatMap(p => [p.id, p.share_id]), ...args, null);
+    // For unusually file-heavy notes keep the per-note memory bound.
+    if (rows.length > 512) return byPage;
+    for (const p of notes) byPage.set(p.id, new Map());
+    for (const x of rows) byPage.get(x.artifact_id).set(x.ref, x.id == null ? null : x);
+    return byPage;
+  }
+
   /**
    * May this viewer have asset `x`? The person who uploaded it may; anyone else through a
    * readable page of the uploader's with an authorized reference (including history),
@@ -3375,9 +3835,7 @@ export class Store {
     // A sandboxed request without an SSO session can use only its page capability.
     const [visible, args] = publicPages ? viewer.pageFilter() : ['1=0', []];
     const pageId = this.assetLinkPage(via, sso);
-    return !!this.one('SELECT 1 AS ok FROM asset_grants r JOIN artifacts a ON a.id = r.artifact_id WHERE r.name = ? AND a.owner_id = ?'
-      + ` AND ((${visible}) OR (a.state = 'active' AND (a.share_id = ? OR a.id = ?))) LIMIT 1`,
-    x.name, x.owner_id, ...args, via ?? '', pageId);
+    return !!this.one(assetGrant(visible, '?', '?'), x.name, x.owner_id, ...args, via ?? '', pageId);
   }
 
   // Sandboxed pages have no credentials. A private named render gets file-only
@@ -3416,15 +3874,61 @@ export class Store {
     this.changed();
   }
 
+  // Bulk actions still check each exact name, in input order. Fall back to
+  // exact() for a miss so a visible near match gets the same suggestion.
+  #selection(userId, slugs, visit, tags = false) {
+    const found = new Map();
+    for (let i = 0; i < slugs.length; i += 90) {
+      const part = slugs.slice(i, i + 90);
+      const rows = this.all(`SELECT a.id, a.slug, a.title, a.owner_id, a.visibility, a.state, a.team_id, a.category, a.pinned_at, u.name AS owner${tags ? ', ' + TAGS : ''}
+        FROM artifacts a JOIN users u ON u.id = a.owner_id WHERE a.slug IN (${part.map(() => '?').join(',')})`, ...part);
+      for (const row of rows) found.set(row.slug, row);
+    }
+    const viewer = this.access(userId);
+    return slugs.map(slug => {
+      try {
+        const a = found.get(slug) ?? this.#exact(slug, viewer);
+        const access = viewer.page(a);
+        if (!access.read) throw new ApiError(404, 'no such artifact');
+        return visit(a, access);
+      } catch (e) {
+        if (!e.status) throw e;
+        return { slug, error: e.message };
+      }
+    });
+  }
+
+  #requireFeature(access) {
+    if (!access.feature) throw new ApiError(403, 'a private invitation does not grant featuring rights');
+  }
+
   /** Only admins can change the home page's Featured section, and only for pages they can see. */
   pin(user, slug, on) {
     if (!user?.is_admin) throw new ApiError(403, 'admin only');
     const a = this.exact(slug, user.id);
-    if (!this.access(user.id).page(a).feature) throw new ApiError(403, 'a private invitation does not grant featuring rights');
+    this.#requireFeature(this.access(user.id).page(a));
     if (on && a.pinned_at == null) this.run('UPDATE artifacts SET pinned_at = ? WHERE id = ?', now(), a.id);
     if (!on) this.run('UPDATE artifacts SET pinned_at = NULL WHERE id = ?', a.id);
-    this.changed();
+    this.changed({ keepCatalog: true });
     return this.describe(a.slug, user.id);
+  }
+
+  pinPages(user, slugs, pinned) {
+    if (!user?.is_admin) throw new ApiError(403, 'admin only');
+    const results = this.tx(() => {
+      const changed = new Set();
+      const out = this.#selection(user.id, slugs, (a, access) => {
+        this.#requireFeature(access);
+        if (pinned !== (a.pinned_at != null)) changed.add(a.id);
+        return { slug: a.slug, pinned };
+      });
+      // Keep the selection order even when a batch fits in a millisecond.
+      const at = now();
+      this.updateById('artifacts', 'id', 'pinned_at', [...changed].map((id, i) => [id, pinned ? at + i / 1e6 : null]));
+      return out;
+    });
+    this.changed({ keepCatalog: true });
+    return results;
   }
 
   searchWords(q) {
@@ -3527,8 +4031,9 @@ export class Store {
    */
   recordApiCall({ client, name = '', method, route, status, userId = null }) {
     const t = now();
-    this.run('INSERT INTO api_calls (at, client, name, method, route, status, user_id) VALUES (?,?,?,?,?,?,?)',
+    const insert = this.run('INSERT INTO api_calls (at, client, name, method, route, status, user_id) VALUES (?,?,?,?,?,?,?)',
       t, client, name, method, route, status, userId);
+    this.#trackViewCounts(insert);
     if (!this.lastPrune || t - this.lastPrune > 3600) {
       this.lastPrune = t;
       this.rollUpApiCalls(t - API_CALL_RETENTION_DAYS * 86400);
@@ -3673,6 +4178,10 @@ export class Store {
     // across sources, then the aggregate returns one row per account.
     const oldest = period ? [period.previous_start, ...byDay.map((r) => r.first_seen_start)].sort()[0] : '';
     const cutoff = oldest ? new Date(`${oldest}T00:00`).getTime() / 1000 : 0;
+    // Visits have the most events. Apply the chart's date shortcut to the
+    // newest views, using normal date conversion for the rest.
+    const recent = new Date(`${shiftDay(today, 1 - CALENDAR_PERIODS)}T00:00`);
+    const [day, boundaries] = calendarGroup('at', recent, CALENDAR_PERIODS);
     const activity = this.all(`
       SELECT MIN(day) AS first_day, MAX(day) AS last_day, MAX(day) FILTER (WHERE day < ?) AS previous_day,
              group_concat(day, ',') FILTER (WHERE day >= ? AND day < ?) AS return_days
@@ -3680,9 +4189,9 @@ export class Store {
         SELECT user_id, CASE WHEN at < ? THEN '' ELSE date(at, 'unixepoch', 'localtime') END AS day
           FROM api_calls WHERE user_id IS NOT NULL
         UNION SELECT user_id, CASE WHEN day < ? THEN '' ELSE day END FROM api_calls_user_daily
-        UNION SELECT viewer_id, CASE WHEN at < ? THEN '' ELSE date(at, 'unixepoch', 'localtime') END
+        UNION SELECT viewer_id, CASE WHEN at < ? THEN '' WHEN at < ? THEN date(at, 'unixepoch', 'localtime') ELSE ${day} END
           FROM views WHERE viewer_id IS NOT NULL
-      ) AS active_days GROUP BY user_id`, sinceDay, returnStart, today, cutoff, oldest, cutoff);
+      ) AS active_days GROUP BY user_id`, sinceDay, returnStart, today, cutoff, oldest, cutoff, recent.getTime() / 1000, ...boundaries);
     for (const user of activity) {
       if (period && user.previous_day && user.previous_day >= period.previous_start) {
         period.previous_users++;
@@ -3788,14 +4297,30 @@ export class Store {
     };
   }
 
+  // Account for exactly one known write. Any other local changes force a
+  // fresh aggregate at the next read. A rollback can include inserts too.
+  #trackViewCounts(insert, pageId) {
+    const tally = this.memo.get('view-counts');
+    if (!tally) return;
+    if (this.db.isTransaction || insert?.changes !== 1) {
+      this.memo.delete('view-counts');
+      return;
+    }
+    tally.changes++;
+    if (pageId == null) return;
+    tally.counts.set(pageId, (tally.counts.get(pageId) ?? 0) + 1);
+    if (tally.counts.size > MAX_VIEW_COUNTS) this.memo.delete('view-counts');
+  }
+
   countView(a, n, visit, via, viewerId = null) {
     if (!visit) return;
     const [ip, ua] = visit;
     if (BOT_UA_RE.test(ua || '')) return;
     const t = now();
     const visitor = sha256(`${this.visitorSecret}|${localDay(t)}|${ip}|${ua}`).slice(0, 16);
-    this.run('INSERT INTO views (artifact_id, n, at, visitor, via, viewer_id) VALUES (?,?,?,?,?,?)',
+    const insert = this.run('INSERT INTO views (artifact_id, n, at, visitor, via, viewer_id) VALUES (?,?,?,?,?,?)',
       a.id, n ?? a.latest_version, t, visitor, via, viewerId != null && this.trackPeople ? viewerId : null);
+    this.#trackViewCounts(insert, a.id);
   }
 
   /** Owner-only traffic report for one page (a read: found by name as pages are). */
@@ -4156,8 +4681,8 @@ export class Store {
     }
     n ??= a.latest_version;
     if (n < 1 || n > a.latest_version) throw new ApiError(404, 'no such version');
-    const id = this.run('INSERT INTO comments (artifact_id, n, parent_id, author_id, body, created_at, anchor) VALUES (?,?,?,?,?,?,?)',
-      a.id, n, parentId || null, userId, body, now(), anchor).lastInsertRowid;
+    const { id } = this.one('INSERT INTO comments (artifact_id, n, parent_id, author_id, body, created_at, anchor) VALUES (?,?,?,?,?,?,?) RETURNING id',
+      a.id, n, parentId || null, userId, body, now(), anchor);
     this.emit({ type: 'comment.added', page: a.id, version: n, by: userId, comment: Number(id) });
     return commentForViewer(this.one(`${COMMENT_SELECT} WHERE c.id = ?`, id), userId, access);
   }

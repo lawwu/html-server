@@ -379,8 +379,10 @@ export class PostgresDatabase {
   folderFilter(folder, recursive) {
     const depth = folder.split('/').length;
     const parts = "string_to_array(a.slug, '/')";
-    return [`(${parts})[1:${depth}] = string_to_array(?, '/') COLLATE NOCASE`
-      + ` AND cardinality(${parts}) ${recursive ? '>' : '='} ?`, [folder, recursive ? depth : depth + 1]];
+    // Narrow by the indexed first component before checking full segments
+    // with the database's Unicode collation.
+    return [`split_part(a.slug, '/', 1) = ? COLLATE NOCASE AND (${parts})[1:${depth}] = string_to_array(?, '/') COLLATE NOCASE`
+      + ` AND cardinality(${parts}) ${recursive ? '>' : '='} ?`, [folder.split('/')[0], folder, recursive ? depth : depth + 1]];
   }
 
   prepare(sql) {
@@ -576,6 +578,20 @@ export const postgresSearch = {
       title TEXT NOT NULL, name TEXT NOT NULL, body TEXT NOT NULL,
       doc tsvector GENERATED ALWAYS AS (${field('title', 'A')} || ${field('name', 'B')} || ${field('body', 'C')}) STORED)`);
     s.db.raw('CREATE INDEX artifacts_fts_doc ON artifacts_fts USING gin (doc)');
+  },
+  fill(s, rows) {
+    let n = 0;
+    const values = rows.map(row => '(' + row.map(() => '$' + ++n).join(',') + ')');
+    s.db.raw('INSERT INTO artifacts_fts (id, title, name, body) VALUES ' + values.join(','),
+      rows.flatMap(([id, ...text]) => [id, ...text.map(t => String(t ?? '').replace(/\0/g, ' '))]));
+  },
+  retag(s, names) {
+    s.updateById('artifacts_fts', 'id', 'name', names.map(([id, name]) => [id, name.replace(/\0/g, ' ')]));
+  },
+  batchTerms(s, ids) {
+    const rows = s.db.raw(`SELECT word, count(*)::integer AS docs FROM artifacts_fts,
+      unnest(tsvector_to_array(doc)) word WHERE id = ANY($1::integer[]) GROUP BY word`, ['{' + ids.join(',') + '}']);
+    return new Map(rows.map(r => [r.word, r.docs]));
   },
   put(s, id, { title, name, body }, track) {
     const clean = (t) => String(t ?? '').replace(/\0/g, ' '); // derived text: a NUL may become a space

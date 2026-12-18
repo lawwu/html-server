@@ -1,7 +1,8 @@
 // How a comment is drawn, for the trusted pages that show them: the review page and the
 // page bar's panel. Never loaded into uploaded content.
 export const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-export const when = (t) => new Date(t * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+const dates = new Intl.DateTimeFormat([], { dateStyle: 'medium', timeStyle: 'short' });
+export const when = (t) => dates.format(t * 1000);
 
 const clip = (s, max = 160) => { s = String(s).replace(/\s+/g, ' ').trim(); return s.length > max ? `${s.slice(0, max - 1)}…` : s; };
 

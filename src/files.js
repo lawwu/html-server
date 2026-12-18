@@ -26,6 +26,14 @@ export function fileMtime(rel) {
   return bundled() ? entry(rel).mtime : statSync(onDisk(rel)).mtimeMs;
 }
 
+// Detect replacement as well as edits. A Worker's immutable bundle already
+// holds the encoded bytes, so it can compare them without decoding again.
+export function fileRevision(rel) {
+  if (bundled()) return entry(rel).data;
+  const { ino, size, mtimeMs, ctimeMs } = statSync(onDisk(rel));
+  return `${ino}:${size}:${mtimeMs}:${ctimeMs}`;
+}
+
 /** The names of the files directly in a folder of the package, e.g. listFiles('gallery'). */
 export function listFiles(dir) {
   const b = bundled();

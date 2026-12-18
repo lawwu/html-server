@@ -309,10 +309,23 @@ export class Vocabulary {
 
   /** Each input contains a page's distinct terms, as tokenized by the database. */
   replace(before, after) {
-    for (const term of before) {
-      if (after.has(term)) continue;
-      const i = this.position(term);
-      if (--this.counts[i]) continue;
+    for (const term of before) if (!after.has(term)) this.#adjust(term, -1);
+    for (const term of after) if (!before.has(term)) this.#adjust(term, 1);
+  }
+
+  replaceCounts(before, after) {
+    for (const [term, count] of before) {
+      const delta = (after.get(term) ?? 0) - count;
+      if (delta) this.#adjust(term, delta);
+    }
+    for (const [term, count] of after) if (!before.has(term)) this.#adjust(term, count);
+  }
+
+  #adjust(term, delta) {
+    const i = this.position(term);
+    if (i != null) {
+      this.counts[i] += delta;
+      if (this.counts[i]) return;
       // Keep the scan dense. Order doesn't matter, as ties compare the words.
       const last = this.terms.length - 1;
       const bucket = this.bucket(term);
@@ -327,14 +340,10 @@ export class Vocabulary {
       this.terms.pop();
       this.counts.pop();
       this.memo.clear();
-    }
-    for (const term of after) {
-      if (before.has(term)) continue;
-      const i = this.position(term);
-      if (i != null) { this.counts[i]++; continue; }
+    } else {
       this.bucket(term).push(this.terms.length);
       this.terms.push(term);
-      this.counts.push(1);
+      this.counts.push(delta);
       this.masks?.push(letters(term));
       this.memo.clear();
     }

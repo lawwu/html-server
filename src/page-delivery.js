@@ -9,11 +9,11 @@ import { barPage, diffPage, exampleFramePage, historyPage, htmlFramePage, isStat
 import { exampleHtml, examples } from './examples.js';
 import { evidenceScript } from './evidence.js';
 import { viewDeclaration } from './page-markup.js';
-import { ASSET_RE, pageHref, parseFrontmatter, publishedRoot, renderMarkdown, safeDecode } from './markdown.js';
+import { ASSET_RE, assetName, pageHref, parseFrontmatter, publishedRoot, renderMarkdown, safeDecode } from './markdown.js';
 import { bundleInfo, concept, frontmatter } from './okf.js';
 import { encodePath, isPagePath, pageUrl, parentPath } from './paths.js';
 import { isNote, isNotebook, parseNotebook, renderNotebook } from './notebook.js';
-import { asksViewer, keepsData, keepsRoom, pageMeta } from './store.js';
+import { asksViewer, keepsData, keepsRoom, noteHeader } from './store.js';
 import { ApiError, decodeEntities, escapeHtml, extractText, metaContent } from './text.js';
 
 export class PageDelivery {
@@ -160,7 +160,7 @@ export class PageDelivery {
     let title = page.title, description = note ? page.description : decodeEntities(page.description || '');
     if (pinned || !description) {
       const text = source.toString('utf8');
-      const meta = note ? pageMeta(page.slug, text) : { ...extractText(text), description: decodeEntities(metaContent(text, 'description')) };
+      const meta = note ? noteHeader(page.slug, text) : { ...extractText(text), description: decodeEntities(metaContent(text, 'description')) };
       if (pinned) title = meta.title || page.slug;
       description = meta.description || meta.body || title;
     }
@@ -203,11 +203,11 @@ export class PageDelivery {
     const text = source.toString('utf8');
     const { n, basePath } = version;
     const root = publishedRoot(basePath, page.path);
-    const meta = pageMeta(page.slug, text, { path: basePath, root });
     const nb = isNotebook(page.slug) ? parseNotebook(text) : null;
+    const meta = noteHeader(page.slug, text, undefined, nb);
     const access = this.#renderAccess(page, this.#via ? null : this.#viewer());
     const { assetKey, move, edit } = access;
-    const opts = { ...this.#resolvers(viewer, { page, assetKey }), title: meta.title, path: basePath, root };
+    const opts = { ...this.#resolvers(viewer, { page, assetKey, n }), title: meta.title, path: basePath, root };
     const html = noteContent(text, nb, opts, access);
     const chrome = wanted && !this.#preview() && this.#query.get('embed') !== 'external';
     const backlinks = chrome ? this.#store.backlinks(page, viewer) : [];
@@ -277,20 +277,47 @@ export class PageDelivery {
    * files) unless big, or `inline` is off (hover previews, which link to them instead). A
    * private note's links carry only the file credentials for this render.
    */
-  #resolvers(viewer, { inline = true, page, assetKey } = {}) {
-    const access = this.#store.access(viewer);
+  #resolvers(viewer, { inline = true, page, assetKey, n = page.latest_version, targets, previewRefs } = {}) {
+    const store = this.#store;
+    const access = store.access(viewer);
+    let refs;
+    const resolve = (name) => {
+      if (n === page.latest_version) targets ??= this.#store.linkTargets([page.id], viewer).get(page.id);
+      // Old versions and unindexed Markdown (e.g. notebook outputs) can
+      // contain different links. Always resolve those from their own text.
+      const slug = targets?.has(name) ? targets.get(name) : access.linkTarget(name)?.slug;
+      return slug ? { exists: true, url: pageUrl(slug) } : null;
+    };
     return {
-      resolve: (name) => {
-        const a = access.linkTarget(name);
-        return a ? { exists: true, url: pageUrl(a.slug) } : null;
-      },
+      resolve, resolveWiki: resolve,
       asset: (name) => {
-        const a = this.#store.asset(name);
-        if (!a || !this.#store.canReadAsset(a, null, { via: page?.share_id })) return null;
-        // With SSO a note's own requests carry no sign-in (it's sandboxed), so its files go by the page's link too.
+        const key = assetName(name);
+        refs ??= previewRefs?.(page.id) ?? store.noteAssetRefs(page);
+        let a = refs.get(key);
+        if (a === undefined) {
+          // Earlier versions and notebook outputs can name other files.
+          a = store.asset(name, { data: false });
+          if (a && !store.canReadAsset(a, null, { via: page.share_id })) a = null;
+          refs.set(key, a);
+        }
+        if (!a) return null;
+        if (a.file) return a.file;
         const url = `/assets/${encodeURIComponent(a.name)}${assetKey ? `?from=${encodeURIComponent(assetKey)}` : ''}`;
         const small = inline && a.mime.startsWith('image/') && a.size <= MAX_INLINE_BYTES;
-        return { mime: a.mime, url, src: small ? `data:${a.mime};base64,${Buffer.from(a.data).toString('base64')}` : url };
+        // Ordinary links, PDFs, previews and large images only use the URL.
+        // A repeated embed can share its encoding for this render.
+        let src;
+        a.file = {
+          mime: a.mime,
+          url,
+          get src() {
+            if (src) return src;
+            const bytes = small && store.assetBytes(a);
+            src = bytes ? `data:${a.mime};base64,${Buffer.from(bytes).toString('base64')}` : url;
+            return src;
+          },
+        };
+        return a.file;
       },
     };
   }
@@ -302,22 +329,40 @@ export class PageDelivery {
    */
   #previews(slugs, viewer) {
     const out = this.#store.previews(slugs, viewer);
-    for (const slug of Object.keys(out).filter(isNote).slice(0, PREVIEW_NOTES)) {
-      // Each note's preview is rendered once per change to the site, not on every page that links to it.
-      const html = this.#store.cached(`preview:${this.#sso}:${viewer ?? ''}:${slug}`, () => {
-        try {
-          const a = this.#store.readable(slug, viewer);
-          const { source, basePath: path } = this.#store.readVersion(a);
-          const text = source.toString('utf8');
-          const access = this.#renderAccess(a, viewer);
-          const opts = { ...this.#resolvers(viewer, { inline: false, page: a, assetKey: access.assetKey }), title: out[slug].title, path, root: publishedRoot(path, a.path) };
-          const full = noteContent(text, isNotebook(slug) ? parseNotebook(text) : null, opts, access);
-          return full.length > PREVIEW_HTML_CHARS ? full.slice(0, full.lastIndexOf('>', PREVIEW_HTML_CHARS) + 1) : full;
-        } catch { return null; } // text preview only
-      });
+    const notes = Object.keys(out).filter(isNote).slice(0, PREVIEW_NOTES);
+    if (!notes.length) return out;
+    const cache = this.#store.cached('previews', () => new Map());
+    const key = slug => `${this.#sso}:${viewer ?? ''}:${slug}`;
+    const missing = notes.filter(slug => !cache.has(key(slug)));
+    const pages = this.#store.previewSources(missing, viewer);
+    const targets = this.#store.linkTargets([...pages.values()].map(a => a.id), viewer);
+    let byPage;
+    const previewRefs = id => (byPage ??= this.#store.previewAssetRefs(pages)).get(id);
+    for (const slug of notes) {
+      const k = key(slug);
+      if (!cache.has(k)) cache.set(k, this.#previewHtml(pages.get(slug), viewer, out[slug].title, targets, previewRefs));
+      const html = cache.get(k);
       if (html != null) out[slug].html = html;
     }
+    while (cache.size > 512) cache.delete(cache.keys().next().value);
     return out;
+  }
+
+  #previewHtml(page, viewer, title, targets, previewRefs) {
+    if (!page) return null;
+    try {
+      const access = this.#renderAccess(page, viewer);
+      const { assetKey } = access;
+      const source = page.source == null ? this.#store.readVersion(page).source : Buffer.from(page.source);
+      const text = source.toString('utf8');
+      const path = page.base_path || page.slug;
+      const opts = { ...this.#resolvers(viewer, { inline: false, page, assetKey, targets: targets.get(page.id), previewRefs }),
+        title, path, root: publishedRoot(path, page.path) };
+      const full = noteContent(text, isNotebook(page.slug) ? parseNotebook(text) : null, opts, access);
+      if (full.length <= PREVIEW_HTML_CHARS) return full;
+      // Copy the short prefix so the cache doesn't retain the entire document via a substring.
+      return Buffer.from(full.slice(0, full.lastIndexOf('>', PREVIEW_HTML_CHARS) + 1)).toString('utf8');
+    } catch { return null; } // text preview only
   }
 
   /**

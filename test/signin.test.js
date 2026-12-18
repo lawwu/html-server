@@ -30,6 +30,24 @@ test('every request chooses the current credential, with SSO taking precedence e
   }
 });
 
+test('live identity checks bypass display names and share only a request for the current credential', async () => {
+  for (const session of ['', 'sso-user']) {
+    const saved = storage({ artifact_token: 'old-token', artifact_user: '{"tail":"ld-token","name":"old"}' });
+    const headers = [];
+    const auth = createSignIn({ session, storage: saved, fetch: async (_url, opts) => {
+      headers.push(opts.headers.get('Authorization'));
+      return ok(session || 'verified');
+    } });
+    assert.equal((await auth.identity()).name, session || 'old');
+    const checks = await Promise.all([auth.identity({ verify: true }), auth.identity({ verify: true })]);
+    assert.deepEqual(checks.map(x => x.name), [session || 'verified', session || 'verified']);
+    assert.deepEqual(headers, [session ? null : 'Bearer old-token']);
+    if (session) assert.equal(saved.getItem('artifact_user'), undefined);
+    await auth.identity({ verify: true });
+    assert.equal(headers.length, 2, 'a later check always reaches the server');
+  }
+});
+
 test('identity requests are shared, cached across pages, and invalidated only when the token changes', async () => {
   const saved = storage({ artifact_token: 'first-token' });
   let finish, requests = 0, changes = 0;

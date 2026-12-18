@@ -79,6 +79,14 @@ Relocking rewrites each `uses:` line it pins and drops a comment at the end of t
 so keep comments (zizmor's `# zizmor: ignore[...]` among them) on lines of their own.
 Dependabot's weekly update of the actions updates the lock file too.
 
+## Performance checks
+
+Run `npm run -s bench -- --sizes=100 --iterations=5 --cases=gallery,list,note,local`
+for a quick check. The [benchmark guide](https://github.com/lawwu/html-server/blob/main/bench/README.md)
+covers larger libraries, PostgreSQL, Cloudflare, browser actions and concurrent requests.
+The [performance audit](https://github.com/lawwu/html-server/blob/main/docs/performance.md)
+shows how to compare results and where time and memory go.
+
 ## Versioning
 
 Releases are git tags, `vX.Y.Z`, following semantic versioning; [`CHANGELOG.md`](../CHANGELOG.md)

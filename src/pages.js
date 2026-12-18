@@ -8,6 +8,7 @@ import { fileBytes, fileText } from './files.js';
 import { barList, cohortChart, columnChart, heroTile, sparkline, stackedColumnChart } from './charts.js';
 import { HIT, escapeHtml as esc, groupedOpcodes, markHits } from './text.js';
 import { headingId, renderMarkdown } from './markdown.js';
+import { graphIndex } from './graph.js';
 import { isNote } from './notebook.js';
 import { SKILLS, SKILLS_REPO, findExamples } from './examples.js';
 import { encodePath, pageUrl, visualPath } from './paths.js';
@@ -111,11 +112,15 @@ const inlineScript = (f) => {
   let code = fileText(`public/${f}`);
   // In a note the author can see the results. Search there stays anonymous.
   code = code.replace("import { browserSignIn } from './signin.js';", 'const browserSignIn = () => null;');
-  if (code.includes("import { trapModal } from './modal.js';")) {
-    code = fileText('public/modal.js').replace(/^export /gm, '') + '\n' + code.replace("import { trapModal } from './modal.js';", '');
-  }
-  if (code.includes("import { latestRequest } from './async-state.js';")) {
-    code = fileText('public/async-state.js').replace(/^export /gm, '') + '\n' + code.replace("import { latestRequest } from './async-state.js';", '');
+  // Only inline these trusted, dependency-free helpers in the sandbox.
+  for (const [file, names] of [
+    ['modal', 'trapModal'], ['repulsion', 'repel'], ['graph-paths', 'edgePath, graphBounds'], ['async-state', 'latestRequest'],
+    ['graph-simulation', 'simulate, layoutData, applyPositions'],
+  ]) {
+    const statement = `import { ${names} } from './${file}.js';`;
+    if (code.includes(statement)) {
+      code = fileText(`public/${file}.js`).replace(/^export /gm, '') + '\n' + code.replace(statement, '');
+    }
   }
   return `<script type="module">${code.replace(/<\/script/gi, '<\\/script')}</script>`;
 };
@@ -307,36 +312,101 @@ ${explorerNav(explorer, current)}
  * folder's index note is the folder's own link.
  */
 export function explorerNav(items, current) {
-  const root = { folders: new Map(), files: [], index: null };
+  const { html, slots } = explorerLayout(items);
+  const here = slots.get(current);
+  if (!here) return html;
+  // Only these attributes differ between pages. Offsets refer to our own
+  // markup, never to a search for a title or URL in user-supplied text.
+  const edits = here.open.map(at => [at, ' open']);
+  if (here.link != null) edits.push([here.link, ' class="on" aria-current="page"']);
+  let out = '', last = 0;
+  for (const [at, text] of edits.sort(([a], [b]) => a - b)) {
+    out += html.slice(last, at) + text;
+    last = at;
+  }
+  return out + html.slice(last);
+}
+
+// In long explorers, let CSS paint each decorative icon from one shared
+// mask. Keep the same paths as the inline icons in short explorers.
+const treeMasks = ['file', 'code', 'book'].map(name => {
+  const svg = ICONS[name].replace('class="glyph"',
+    'xmlns="http://www.w3.org/2000/svg" fill="none" stroke="black" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"');
+  return `--tree-${name}:url(data:image/svg+xml,${encodeURIComponent(svg)})`;
+}).join(';');
+
+// Store.explorer gives each viewer a new list whenever visibility or content
+// changes. Key by that exact snapshot so the derived markup has the same lifetime.
+const layouts = new WeakMap();
+function explorerLayout(items) {
+  if (layouts.has(items)) return layouts.get(items);
+  const byPath = new Map(), directories = new Set(), slots = new Map();
+  const tree = () => ({ folders: new Map(), files: [], index: null });
+  const root = tree();
   for (const it of items) {
     const parts = it.path ? it.path.split('/') : [it.slug];
+    // Breadcrumbs only look up a legacy folder's index note.
+    if (it.path && /\/index\.md$/i.test(it.path)) byPath.set(it.path.toLowerCase(), it);
+    for (let i = it.slug.indexOf('/'); i >= 0; i = it.slug.indexOf('/', i + 1)) directories.add(it.slug.slice(0, i + 1));
     let node = root;
     for (const dir of parts.slice(0, -1)) {
-      if (!node.folders.has(dir)) node.folders.set(dir, { folders: new Map(), files: [], index: null });
+      if (!node.folders.has(dir)) node.folders.set(dir, tree());
       node = node.folders.get(dir);
     }
-    // A folder's index note is the folder's own link: a flat page synced before folders, or a
-    // knowledge bundle's index.md, which its folder page shows.
     if ((!it.slug.includes('/') || it.okf === 'index') && parts.length > 1 && /^index\.(md|markdown)$/i.test(parts.at(-1))) node.index = it;
     else node.files.push(it);
   }
-  const holds = (node) => node.index?.slug === current || node.files.some((f) => f.slug === current) || [...node.folders.values()].some(holds);
-  const link = (it, label, icon = '') => `<a href="${esc(it.url)}" target="_top"${it.slug && it.slug === current ? ' class="on" aria-current="page"' : ''}>${icon}${esc(label)}</a>`;
-  const fileIcon = (slug) => /\.html?$/i.test(slug) ? ICONS.code : /\.ipynb$/i.test(slug) ? ICONS.book : ICONS.file;
-  const render = (node, prefix = '') => {
-    const folders = [...node.folders].sort(([a], [b]) => a.localeCompare(b)).map(([name, f]) => {
-      const path = prefix + name + '/', label = f.index?.title || name;
-      const target = items.some((it) => it.slug.startsWith(path)) ? { url: `/${encodePath(prefix + name)}/` } : f.index;
-      // The folder's link and its disclosure are separate keyboard targets.
-      const heading = target ? link(target, label, ICONS.folder) : '';
-      const summary = target ? `<summary aria-label="Contents of ${esc(label)}">${ICONS.chevron}</summary>`
-        : `<summary>${ICONS.folder}${esc(label)}${ICONS.chevron}</summary>`;
-      return `<li class="folder">${heading}<details${holds(f) ? ' open' : ''}>${summary}<ul>${render(f, path)}</ul></details></li>`;
-    }).join('');
-    const files = node.files.slice().sort((a, b) => a.title.localeCompare(b.title)).map((f) => `<li>${link(f, f.title, fileIcon(f.slug))}</li>`).join('');
-    return folders + files;
-  };
-  return `<details class="explorer" open><summary><span>Explorer</span>${ICONS.chevron}</summary><ul class="tree">${render(root)}</ul></details>`;
+
+  // Join the markup once. Otherwise cached layouts can retain a tree
+  // of many thousands of intermediate strings until a link is selected.
+  const parts = [];
+  let length = 0;
+  function append(text) { parts.push(text); length += text.length; }
+  const compact = items.length > 128;
+  const masks = compact ? ` data-compact style="${treeMasks}"` : '';
+  append(`<details class="explorer" open${masks}><summary><span>Explorer</span>${ICONS.chevron}</summary><ul class="tree">`);
+  const fileIcon = (slug) => /\.html?$/i.test(slug) ? 'code' : /\.ipynb$/i.test(slug) ? 'book' : 'file';
+  function link(it, label, icon) {
+    append(`<a href="${esc(it.url)}" target="_top"`);
+    const at = length;
+    append(`>${icon}${esc(label)}</a>`);
+    return at;
+  }
+  function render(node, prefix, open) {
+    for (const [name, f] of [...node.folders].sort(([a], [b]) => a.localeCompare(b))) {
+      const child = prefix + name + '/', title = f.index?.title || name;
+      const folder = directories.has(child);
+      // Folder navigation and expansion are separate keyboard targets.
+      append('<li class="folder">');
+      let at;
+      if (folder) link({ url: `/${encodePath(prefix + name)}/` }, title, ICONS.folder);
+      else if (f.index) at = link(f.index, title, ICONS.folder);
+      append('<details');
+      const path = [...open, length];
+      if (f.index) slots.set(f.index.slug, { link: at, open: path });
+      const summary = folder || f.index ? `<summary aria-label="Contents of ${esc(title)}">${ICONS.chevron}</summary>`
+        : `<summary>${ICONS.folder}${esc(title)}${ICONS.chevron}</summary>`;
+      append(`>${summary}<ul>`);
+      render(f, child, path);
+      append('</ul></details></li>');
+    }
+    // Let the browser skip offscreen groups of loose pages. Keep all links
+    // in source order for keyboard navigation, find-in-page and local search.
+    const grouped = node === root && node.files.length > 128;
+    const files = node.files.sort((a, b) => a.title.localeCompare(b.title));
+    for (let i = 0; i < files.length; i++) {
+      const f = files[i], icon = fileIcon(f.slug);
+      if (grouped && i && i % 64 === 0) append('</ul><ul class="tree">');
+      append(compact && icon !== 'file' ? `<li data-icon="${icon}">` : '<li>');
+      slots.set(f.slug, { link: link(f, f.title, compact ? '' : ICONS[icon]), open });
+      append('</li>');
+    }
+  }
+  render(root, '', []);
+  append('</ul></details>');
+  const layout = { html: parts.join(''), slots, byPath, directories };
+  layouts.set(items, layout);
+  return layout;
 }
 
 const PIN = '<svg class="pin" viewBox="0 0 16 16" aria-hidden="true"><path d="M9.8 1.5 14.5 6.2l-1.4.4-2.5 2.5.3 3.3-1.4 1.4-2.7-2.7-3.5 3.5-.7-.7 3.5-3.5L3.4 7.7l1.4-1.4 3.3.3 2.5-2.5z"/></svg>';
@@ -349,8 +419,8 @@ const PIN = '<svg class="pin" viewBox="0 0 16 16" aria-hidden="true"><path d="M9
  * beside the title; a checkbox (shown in select mode) is how pages are picked for bulk
  * tagging and pinning.
  */
-function galleryCards(items, link, tokenFrames) {
-  return items.map((i) => {
+function galleryCards(items, link, tokenFrames, eager) {
+  return items.map((i, index) => {
     const hits = i[HIT];
     const title = hits?.title ? markHits(esc(hits.title)) : esc(i.title);
     const snippet = hits?.snippet ? markHits(esc(hits.snippet)) : esc(i.description);
@@ -361,6 +431,9 @@ function galleryCards(items, link, tokenFrames) {
     const open = local ? `/review/${S}${instruction ? '/runs' : ''}` : isStaticSite() || isNote(i.slug) ? i.url : `${i.url}?${i.example ? 'raw' : 'bar'}=1`;
     // A purged name may be published again as v1, so distinguish the page as well as its version.
     const preview = `${i.url}?preview=1${i.example ? '' : `&v=${i.latest_version}&created=${i.created_at}`}`;
+    const frame = `<iframe ${local ? 'data-private-src' : 'src'}="${esc(preview)}" loading="lazy"
+    ${i.example ? '' : `data-created="${esc(i.created_at)}" `}scrolling="no" title="" tabindex="-1"></iframe>`;
+    const defer = index >= eager && !i.example && i.visibility === 'public';
     const tags = i.tags ?? (i.category ? [i.category] : []);
     const type = i.concept_type ? (isStaticSite() ? `<span class="tag concept-type">${esc(i.concept_type)}</span>`
       : `<a class="tag concept-type" data-concept-type="${esc(i.concept_type)}" href="${esc(link({ concept_type: i.concept_type }))}">${esc(i.concept_type)}</a>`) : '';
@@ -373,8 +446,7 @@ function galleryCards(items, link, tokenFrames) {
     <a href="${local ? `/review/${S}?history=1` : `/history/${S}`}" title="History" aria-label="History of ${esc(i.title)}">${ICONS.history}</a></div>`;
     return `<article class="card${i.pinned ? ' pinned' : ''}" data-slug="${esc(i.slug)}"${instruction ? ` data-kind="${i.kind}"` : ''}${privatePage ? ` data-role="${esc(i.role)}"` : ''}>
   ${i.example || (privatePage && !i.can_edit) ? '' : `<label class="pick"><input type="checkbox" value="${esc(i.slug)}" aria-label="Select ${esc(i.title)}"></label>`}
-  <a class="thumb" href="${esc(open)}" tabindex="-1" aria-hidden="true"><iframe ${local ? 'data-private-src' : 'src'}="${esc(preview)}" loading="lazy"
-    ${i.example ? '' : `data-created="${esc(i.created_at)}" `}scrolling="no" title="" tabindex="-1"></iframe></a>
+  <a class="thumb" href="${esc(open)}" tabindex="-1" aria-hidden="true">${defer ? `<template>${frame}</template><noscript>${frame}</noscript>` : frame}</a>
   <div class="head"><h2>${i.pinned ? PIN : ''}${instruction ? `<span class="page-kind">${i.kind === 'skill' ? 'Skill' : 'Prompt'}</span> ` : ''}<a href="${esc(open)}">${title}</a></h2>
   ${tags.length || type ? `<span class="tags">${type}${tags.slice(0, 3).map(chip).join('')}${tags.length > 3 ? `<span class="more">+${tags.length - 3}</span>` : ''}</span>` : ''}</div>
   ${snippet ? `<p class="desc">${snippet}</p>` : ''}
@@ -406,9 +478,10 @@ export function resultsBody(items, q, { base = '/', count, pager = '', page = 1,
     return `<p class="empty"${c}>${page > 1 ? 'Nothing on this page.' : filtered ? 'No matches.' : 'Nothing here yet.'}</p>${pager}`;
   }
   const pinned = !scope && !q && base === '/' ? items.filter((i) => i.pinned) : [];
-  if (!pinned.length) return `<div class="cards"${c}>${galleryCards(items, link, tokenFrames)}</div>${pager}`;
-  return `<div class="cards"${c}><h2 class="section-title" data-section="featured">${PIN}Featured</h2>${galleryCards(pinned, link, tokenFrames)}
-<h2 class="section-title" data-section="all">All artifacts</h2>${galleryCards(items.filter((i) => !i.pinned), link, tokenFrames)}</div>${pager}`;
+  const eager = items.length > 12 && !isStaticSite() ? 3 : items.length;
+  if (!pinned.length) return `<div class="cards"${c}>${galleryCards(items, link, tokenFrames, eager)}</div>${pager}`;
+  return `<div class="cards"${c}><h2 class="section-title" data-section="featured">${PIN}Featured</h2>${galleryCards(pinned, link, tokenFrames, eager)}
+<h2 class="section-title" data-section="all">All artifacts</h2>${galleryCards(items.filter((i) => !i.pinned), link, tokenFrames, eager - pinned.length)}</div>${pager}`;
 }
 
 /**
@@ -709,7 +782,7 @@ ${barList(s.tags.slice(0, 10).map((x) => ({ label: categoryLabel(x.tag), value: 
  * /stats's Popular list: the pages with the most visits (each visitor once a day per page) over
  * the period picked beside its title. public/stats.js swaps in the list for another period.
  */
-function popularList({ weeks, pages }) {
+export function popularList({ weeks, pages }) {
   const period = (w) => (w == null ? 'All time' : w === 1 ? 'Last week' : `Last ${w} weeks`);
   const choices = [...new Set([...POPULAR_CHOICES, weeks ?? POPULAR_CHOICES[0]])].sort((a, b) => a - b);
   const picker = `<form class="period-picker" action="/stats#popular" method="get"><select name="weeks" aria-label="Period">${[...choices, null]
@@ -1174,17 +1247,28 @@ if(!native&&f.classList.contains('auto')&&d.height>=40)f.style.height=Math.min(d
 function crumbs(path, title, explorer, folderPage = false) {
   const parts = path ? path.split('/').slice(0, -1) : [];
   const isIndex = /(^|\/)index\.(md|markdown)$/i.test(path);
-  const byPath = new Map(explorer.map((e) => [e.path.toLowerCase(), e]));
+  const { byPath, directories } = explorerLayout(explorer);
   const out = ['<a href="/" target="_top">Home</a>'];
   parts.forEach((dir, i) => {
     if ((isIndex || folderPage) && i === parts.length - 1) return; // a folder's own index note: the folder is the page itself
     const idx = byPath.get(`${parts.slice(0, i + 1).join('/')}/index.md`.toLowerCase());
     const dirPath = parts.slice(0, i + 1).join('/');
-    if (explorer.some((e) => e.slug.startsWith(dirPath + '/'))) { out.push(`<a href="/${encodePath(dirPath)}/" target="_top">${esc(dir)}</a>`); return; }
+    if (directories.has(dirPath + '/')) { out.push(`<a href="/${encodePath(dirPath)}/" target="_top">${esc(dir)}</a>`); return; }
     out.push(idx ? `<a href="${esc(idx.url)}" target="_top">${esc(idx.title)}</a>` : `<span>${esc(dir)}</span>`);
   });
   out.push(`<span aria-current="page">${esc(title)}</span>`);
   return out.join('<span class="sep" aria-hidden="true">❯</span>');
+}
+
+// A sandboxed note needs its own copy of the overlay data. Only the current
+// ID changes across notes with the same visible graph.
+const overlays = new WeakMap();
+function graphData(index, nodes, current) {
+  if (!overlays.has(index)) {
+    const data = { nodes: nodes.map(n => [n.id, n.title, n.url]), edges: index.edges.map(e => [e.source, e.target]) };
+    overlays.set(index, JSON.stringify(data).slice(1).replace(/</g, '\\u003c'));
+  }
+  return `{"current":${JSON.stringify(current).replace(/</g, '\\u003c')},${overlays.get(index)}`;
 }
 
 /**
@@ -1194,10 +1278,10 @@ function crumbs(path, title, explorer, folderPage = false) {
  */
 export function localGraph(data, slug) {
   const W = 280, H = 190, cx = W / 2, cy = H / 2;
-  const me = data.nodes.find((n) => n.slug === slug);
+  const index = graphIndex(data.nodes, data.edges);
+  const me = index.bySlug.get(slug);
   if (!me) return '';
-  const near = new Set(data.edges.flatMap((e) => (e.source === me.id ? [e.target] : e.target === me.id ? [e.source] : [])));
-  const others = data.nodes.filter((n) => near.has(n.id)).sort((a, b) => a.title.localeCompare(b.title)).slice(0, 30);
+  const others = index.around(me.id, 1).filter(n => n !== me).sort((a, b) => a.title.localeCompare(b.title)).slice(0, 30);
   const pos = new Map([[me.id, [cx, cy]]]);
   // One ring, or two when crowded (alternating, so neighbours' labels don't collide).
   const two = others.length > 10;
@@ -1206,7 +1290,7 @@ export function localGraph(data, slug) {
     const r = two ? (i % 2 ? 78 : 50) : 62;
     pos.set(n.id, [cx + Math.cos(a) * r * 1.35, cy + Math.sin(a) * r]);
   });
-  const edges = data.edges.filter((e) => pos.has(e.source) && pos.has(e.target)).map((e) => {
+  const edges = index.within(pos).map((e) => {
     const [x1, y1] = pos.get(e.source), [x2, y2] = pos.get(e.target);
     return `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}"/>`;
   }).join('');
@@ -1222,8 +1306,7 @@ export function localGraph(data, slug) {
 ${expand}
 <svg viewBox="0 0 ${W} ${H}" role="group" aria-label="Pages linked to or from this one"><g class="edges">${edges}</g><g class="nodes">${others.map(node).join('')}${node(me)}</g></svg>
 </div></section>
-<script id="site-graph" type="application/json">${JSON.stringify({ current: me.id, nodes: data.nodes.map((n) => [n.id, n.title, n.url]),
-    edges: data.edges.map((e) => [e.source, e.target]) }).replace(/</g, '\\u003c')}</script>${inlined().graph}`;
+<script id="site-graph" type="application/json">${graphData(index, data.nodes, me.id)}</script>${inlined().graph}`;
 }
 
 /** Every version, newest first: view it, see what it changed, or compare any two. */
@@ -1689,7 +1772,7 @@ const ENDPOINT_SECTIONS = [
   ['Browsing and search', ['gallery', 'list', 'search', 'random', 'graphData']],
   ['Publishing and versions', ['uploadPlan', 'put', 'publish', 'putBundle', 'readBundle', 'patchBundle', 'source', 'patchPage', 'describe', 'duplicate', 'setMade', 'history', 'raw', 'diff', 'restoreVersion']],
   ['Viewing and sharing', ['render', 'preview', 'renderShare', 'visibility', 'rotateShare', 'collaborators', 'setCollaborator', 'revokeCollaborator', 'shareLinks', 'createShareLink', 'revokeShareLink']],
-  ['Folders, tags and pins', ['folder', 'folders', 'movePages', 'syncLookup', 'syncMoves', 'tags', 'tagPages', 'categories', 'setCategories', 'setCategory', 'pin', 'unpin']],
+  ['Folders, tags and pins', ['folder', 'folders', 'movePages', 'syncLookup', 'syncMoves', 'tags', 'tagPages', 'categories', 'setCategories', 'setCategory', 'pinPages', 'pin', 'unpin']],
   ['Reading history and favorites', ['recentPage', 'recent', 'clearRecent', 'pinMine', 'unpinMine', 'hearts', 'heart', 'unheart']],
   ['Trash and recovery', ['trashPage', 'delete', 'restore']],
   ['Page types and content', ['types', 'type', 'putType', 'content', 'putContent']],

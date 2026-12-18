@@ -99,4 +99,7 @@ document.addEventListener('input', (e) => {
   if (form) { checks.cancel(); form.querySelector('.err').textContent = ''; }
 });
 auth.subscribe(refresh);
-refresh();
+// Review verifies the account on every visit. Let its module start that
+// check before the menu looks up the display name, even on fast loopback.
+if (document.body.classList.contains('review-body')) addEventListener('DOMContentLoaded', refresh, { once: true });
+else refresh();

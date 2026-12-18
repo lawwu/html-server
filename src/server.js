@@ -1,9 +1,10 @@
 // The HTTP server: the route table (which also generates the /api docs page) and
 // its handlers. The command line (serve, create-user, put, ls, ...) is src/cli.js.
 import { createServer } from 'node:http';
-import { gzipSync } from 'node:zlib';
+import { encodePublicGraph } from './graph.js';
+import { compress } from './compression.js';
 import { createHash } from 'node:crypto';
-import { fileBytes } from './files.js';
+import { fileBytes, fileRevision } from './files.js';
 import {
   CLI_FROM_GITHUB, CARD_SNIPPETS, LIST_LIMIT, MAX_BODY_BYTES, MAX_PUBLISH_LINE_BYTES, MAX_EXCERPTS, SEARCH_LIMIT, SEARCH_RATE, PAGE_SIZE, POPULAR_MAX_WEEKS, POPULAR_WEEKS, PREVIEW_CSP, RENDER_CSP, renderCsp,
   githubSignIn,
@@ -17,7 +18,7 @@ import { ACTIVE, TRASHED } from './lifecycle.js';
 import { cliPackage } from './package.js';
 import { SESSION_COOKIE, clearLoginCookie, clearSessionCookie, finishLogin, logoutUrl, sessionCookie, startLogin } from './sso.js';
 import { logSignInFailure } from './sso-log.js';
-import { VIEWS, aboutMarkdown, accountPage, claimPage, claimProblemPage, claimedPage, sharedLinkPage, countLabel, docsMarkdown, editPage, galleryMenus, galleryPage, landingPage, markdownPage, pagerNav, personSection, recentPage, resultsBody, reviewPage, runPage, statsPage, trashPage, usageSection } from './pages.js';
+import { VIEWS, aboutMarkdown, accountPage, claimPage, claimProblemPage, claimedPage, sharedLinkPage, countLabel, docsMarkdown, editPage, galleryMenus, galleryPage, landingPage, markdownPage, pagerNav, personSection, popularList, recentPage, resultsBody, reviewPage, runPage, statsPage, trashPage, usageSection } from './pages.js';
 import { exampleCategories, exampleHtml, findExamples } from './examples.js';
 import { encodePath, pageUrl, parentPath, validatePath } from './paths.js';
 import { Store, projectPage } from './store.js';
@@ -207,6 +208,8 @@ export const ROUTES = [
   ['POST', '/api/tags', 'tagPages', 'token',
     'Tag many pages at once: body `{"pages": ["a.html", "b"], "add": ["trips"], "remove": ["draft"]}`.'
     + ' Each page needs edit rights; the result reports each page\'s tags or its error'],
+  ['POST', '/api/pins', 'pinPages', 'admin',
+    'Feature or unfeature up to 100 pages in selection order. Send `{"pages":["a.html","b.md"],"pinned":true}`. Each page returns its status or error.'],
   ['POST', `/api/artifacts/${SLUG}/pin`, 'pin', 'admin', 'Pin a page to the Featured section of the home page'],
   ['DELETE', `/api/artifacts/${SLUG}/pin`, 'unpin', 'admin', 'Unpin a featured page'],
   ['POST', `/api/artifacts/${SLUG}/my-pin`, 'pinMine', 'token', 'Pin a page you may read for yourself: only you see your pins (`pinned` in `/api/recent`, `pinned_by_you` on a page)'],
@@ -408,30 +411,78 @@ function resolveType(c, name, viewerId, { version, pin, upgrade = false } = {}) 
 
 const STATIC_TYPES = { css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8', svg: 'image/svg+xml' };
 
+// This cache is only for the package's public scripts, styles and fonts.
+// Verify the file still exists on every request, including a revalidation.
+const staticFiles = new Map();
+// A public graph buffer is immutable. Its identity changes on any graph
+// or view-count change, so its compressed representation can expire with it.
+const graphEncodings = new WeakMap();
+function sendStatic(c, rel, type, policy) {
+  let file = staticFiles.get(rel);
+  try {
+    const revision = fileRevision(rel);
+    if (file?.revision !== revision) {
+      const body = fileBytes(rel);
+      const tag = '"' + createHash('sha256').update(body).digest('base64url') + '"';
+      file = { revision, body, tag };
+      if (staticFiles.size >= 128) staticFiles.delete(staticFiles.keys().next().value);
+      staticFiles.set(rel, file);
+    }
+  } catch {
+    staticFiles.delete(rel);
+    throw new ApiError(404, 'not found');
+  }
+  const headers = { 'Cache-Control': policy, ETag: 'W/' + file.tag };
+  const matches = (c.req.headers['if-none-match'] || '').split(',').some(s => ['*', file.tag, headers.ETag].includes(s.trim()));
+  if (matches) return c.send(304, type, '', headers);
+  c.send(200, type, file.body, headers, file);
+}
+
 class Ctx {
   constructor(store, req, res, url, csp = RENDER_CSP) {
     Object.assign(this, { store, req, res, url, query: url.searchParams, csp });
   }
 
-  send(status, type, body, headers = {}) {
+  send(status, type, body, headers = {}, encodingCache) {
     let buf = Buffer.isBuffer(body) ? body : Buffer.from(body);
     // Text goes gzipped to clients that take it: notes carry their styles and fonts inline.
     // Vary on every response, gzipped or not, so a cache never hands a gzipped copy to a
     // client that didn't ask for one; and text is never sniffed as something else.
     if (this.actorId != null) headers = { 'Cache-Control': 'private, no-store', ...headers };
     headers = { Vary: 'Accept-Encoding', ...(COMPRESSIBLE.test(type) ? { 'X-Content-Type-Options': 'nosniff' } : {}), ...headers };
-    if (buf.length > 1024 && COMPRESSIBLE.test(type) && /\bgzip\b/.test(this.req.headers['accept-encoding'] || '')) {
-      buf = gzipSync(buf);
-      headers = { ...headers, 'Content-Encoding': 'gzip' };
-    }
     this.status = status; // for the usage stats
     if (this.requestId) headers['X-Request-ID'] = this.requestId;
-    this.res.writeHead(status, { 'Content-Type': type, ...(status === 304 ? {} : { 'Content-Length': buf.length }), ...headers });
-    this.res.end(this.head ? undefined : buf); // HEAD: the same status and headers, no body
+    const finish = bytes => {
+      this.res.writeHead(status, { 'Content-Type': type, ...(status !== 304 && { 'Content-Length': bytes.length }), ...headers });
+      this.res.end(this.head ? undefined : bytes); // HEAD: the same status and headers, no body
+    };
+    if (buf.length > 1024 && COMPRESSIBLE.test(type) && /\bgzip\b/.test(this.req.headers['accept-encoding'] || '')) {
+      headers = { ...headers, 'Content-Encoding': 'gzip' };
+      const route = this.route?.handler;
+      const navigation = (route === 'graphData' || route === 'gallery'
+        || (route === 'render' && this.req.headers['sec-fetch-dest'] === 'document'
+          && !this.query.has('raw') && !this.query.has('embed') && !this.query.has('preview')));
+      const shared = navigation && status === 200 && !this.req.headers.authorization && !sso();
+      buf = encodingCache?.gzip ?? compress(buf, shared && this.store, route === 'graphData');
+      if (encodingCache) encodingCache.gzip = buf;
+      if (buf instanceof Promise) {
+        this.pending = buf.then(bytes => {
+          if (encodingCache) encodingCache.gzip = bytes;
+          finish(bytes);
+        }, error => {
+          if (encodingCache) delete encodingCache.gzip;
+          console.error(error);
+          this.json(500, { error: 'internal error' });
+        });
+        return;
+      }
+    }
+    finish(buf);
   }
 
   json(status, obj, headers) {
-    const compact = this.query.has('projection') || this.route?.handler === 'source';
+    const compact = this.query.has('projection') || this.route?.handler === 'source'
+      || (this.route?.handler === 'graphData' && obj.nodes?.length > 256);
     this.send(status, 'application/json', JSON.stringify(obj, null, compact ? undefined : 2) + '\n', headers);
   }
 
@@ -896,7 +947,14 @@ const handlers = {
     if (!source || typeof source !== 'string' || typeof dry_run !== 'boolean') throw new ApiError(400, 'give a source folder and a boolean dry_run');
     c.json(200, c.store.movePages(user.id, moves, { source, dryRun: dry_run }), PRIVATE_JSON);
   },
-  stats(c) { c.html(statsPage(c.store.stats(c.viewerId(), { popular: c.popularWeeks() }), { explorer: c.explorer() })); },
+  stats(c) {
+    const viewer = c.viewerId(), popular = c.popularWeeks();
+    if (c.query.get('fragment') === 'popular') {
+      const pages = c.store.popularPages(viewer, { weeks: popular, limit: 10 });
+      return c.html(popularList({ weeks: popular, pages }));
+    }
+    c.html(statsPage(c.store.stats(viewer, { popular }), { explorer: c.explorer() }));
+  },
   statsData(c) { c.json(200, c.store.stats(c.viewerId(), { popular: c.popularWeeks() })); },
   random(c) {
     const filter = (k) => c.query.get(k) || undefined;
@@ -911,7 +969,15 @@ const handlers = {
   usage(c) { c.user({ admin: true }); countSearches(c.store, (log) => log.settled()); c.html(usageSection(c.store.usage({ days: c.usageDays() }))); },
   personData(c, { name }) { const u = c.user({ admin: true }); c.json(200, c.store.personActivity(name, { days: c.usageDays() }, u.id)); },
   person(c, { name }) { const u = c.user({ admin: true }); c.html(personSection(c.store.personActivity(name, { days: c.usageDays() }, u.id))); },
-  graphData(c) { c.json(200, c.store.graph(c.viewerId(), c.graphScope())); },
+  graphData(c) {
+    const viewer = c.viewerId(), graph = c.store.graph(viewer, c.graphScope());
+    if (viewer == null && graph.focus == null && graph.nodes.length > 256 && !sso() && !c.req.headers.authorization) {
+      const body = encodePublicGraph(graph);
+      if (!graphEncodings.has(body)) graphEncodings.set(body, {});
+      return c.send(200, 'application/json', body, {}, graphEncodings.get(body));
+    }
+    c.json(200, graph);
+  },
   examples(c) {
     const q = (c.query.get('q') || '').trim();
     const category = c.query.get('category') || '';
@@ -932,9 +998,7 @@ const handlers = {
   about(c) { c.html(markdownPage({ title: 'About', md: aboutMarkdown(), active: 'about', sourceUrl: '/about.md', explorer: c.explorer() })); },
   aboutSource(c) { c.send(200, 'text/markdown; charset=utf-8', aboutMarkdown()); },
   font(c, { font }) {
-    let body;
-    try { body = fileBytes(`public/fonts/${font}`); } catch { throw new ApiError(404, 'not found'); }
-    c.send(200, 'font/woff2', body, { 'Cache-Control': 'public, max-age=604800' });
+    sendStatic(c, `public/fonts/${font}`, 'font/woff2', 'public, max-age=604800');
   },
   /** Browser libraries from node_modules (src/vendor.js): Yjs for the note editor, Excalidraw for whiteboards. */
   vendor(c, { file }) {
@@ -944,9 +1008,7 @@ const handlers = {
   static(c, { file }) {
     const type = STATIC_TYPES[file.split('.').pop()];
     if (!type) throw new ApiError(404, 'not found');
-    let body;
-    try { body = fileBytes(`public/${file}`); } catch { throw new ApiError(404, 'not found'); }
-    c.send(200, type, body, { 'Cache-Control': 'no-cache' });
+    sendStatic(c, `public/${file}`, type, 'no-cache');
   },
   bundleFile(c, { id, n, key, file }) {
     if (c.req.headers['service-worker'] === 'script') throw new ApiError(403, 'service workers are unavailable for published files');
@@ -1222,6 +1284,13 @@ const handlers = {
       return v;
     };
     c.json(200, { results: c.store.tagPages(u.id, list(pages ?? [], 'pages'), { add: list(add, 'add'), remove: list(remove, 'remove') }) });
+  },
+  async pinPages(c) {
+    const user = c.user({ admin: true });
+    const { pages, pinned } = await c.jsonBody();
+    if (!Array.isArray(pages) || !pages.length || pages.length > 100 || pages.some(p => typeof p !== 'string')
+      || typeof pinned !== 'boolean') throw new ApiError(400, 'give 1 to 100 page names and a boolean pinned');
+    c.json(200, { results: c.store.pinPages(user, pages, pinned) });
   },
   pin(c, { slug }) { c.json(200, c.store.pin(c.user({ admin: true }), slug, true)); },
   unpin(c, { slug }) { c.json(200, c.store.pin(c.user({ admin: true }), slug, false)); },
@@ -1739,6 +1808,7 @@ export async function handleRequest(store, req, res, { csp = RENDER_CSP, accessL
       else if (!e.status) console.error(e);
       if (!res.headersSent) c.json(e.status || 500, { error: e.status ? e.message : 'internal error', ...(e instanceof ApiError && e.details ? { details: e.details } : {}) });
     } finally {
+      if (c.pending) await c.pending;
       // Health checks come every few seconds: neither logged nor counted as API use.
       if (c.route?.handler !== 'health') {
         const line = `${req.method} ${logPath(c, url)} ${c.status ?? 500} ${Date.now() - started}ms`;
