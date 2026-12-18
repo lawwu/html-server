@@ -1022,3 +1022,35 @@ test('MCP rejects malformed evidence, duplicate manifests and broken claim links
   }
   assert.equal((await call('get_page', { name })).isError, true);
 });
+
+test('MCP pins runs to the source it read and only fetches trace content on request', async () => {
+  const name = 'runs/decision.md';
+  const published = data(await call('publish_page', { name, kind: 'prompt', markdown: 'Evaluate the results', public: true }));
+  assert.deepEqual([published.kind, published.version], ['prompt', 1]);
+  const prompt = data(await call('get_page', { name }));
+  assert.equal(prompt.kind, 'prompt');
+  assert.match(prompt.sha256, /^[a-f0-9]{64}$/);
+  assert.equal(prompt.sha256, published.sha256);
+  await call('publish_page', { name, base_version: 1, markdown: 'Evaluate with guardrails' });
+  assert.equal(data(await call('list_pages', { kind: 'prompt' }))[0].name, name);
+  assert.equal(data(await call('search_pages', { kind: 'skill', query: 'Evaluate' })).count, 0);
+  const run = { name, trace: { name: 'steps.jsonl', content: '{"action":"sensitive-step"}' },
+    outputs: [{ name: 'summary.md', content: 'Ship' }], agent: 'Codex' };
+  assert.equal((await call('add_run', run)).isError, true);
+  assert.equal((await call('add_run', { ...run, version: 1, share_trace: 'true' })).isError, true);
+  assert.equal((await call('add_run', { ...run, version: 1, trace: { path: '/tmp/file' } })).isError, true);
+  const added = data(await call('add_run', { ...run, version: prompt.version, sha256: prompt.sha256 }));
+  assert.deepEqual([added.visibility, added.prompt.version, added.trace.shared], ['private', 1, false]);
+  assert.doesNotMatch(JSON.stringify(added), /sensitive-step/);
+  assert.deepEqual(data(await call('list_runs', { name, version: 2 })), []);
+  assert.equal(data(await call('list_runs', { name, version: 1 }))[0].id, added.id);
+  const id = added.id;
+  assert.doesNotMatch(JSON.stringify(data(await call('get_run', { id }))), /sensitive-step/);
+  assert.equal(data(await call('get_run', { id, file: 'trace' })).file.content, run.trace.content);
+  assert.equal(data(await call('get_run', { id, file: '1', encoding: 'base64' })).file.content, 'U2hpcA==');
+  const shared = data(await call('set_run_visibility', { id, visibility: 'shared' }));
+  assert.equal(shared.trace.shared, false);
+  assert.equal((await fetch(url + '/api/runs/' + id + '/trace')).status, 404);
+  assert.equal(data(await call('delete_run', { id })).deleted, id);
+  assert.equal((await call('get_run', { id })).isError, true);
+});

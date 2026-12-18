@@ -1,6 +1,7 @@
 // The page bar: what a browser tab shows over an HTML page opened on its own. The page is
 // in the iframe under it, sandboxed in an origin of its own, so nothing here (the saved
 // token, the menu's actions, the comments) is in its reach.
+import { showOrigins } from './run-origins.js';
 import { openMove } from './move.js';
 import { browserSignIn } from './signin.js';
 import { latestRequest, singleAction } from './async-state.js';
@@ -42,7 +43,7 @@ const show = (act, on) => { const el = menu.querySelector(`[data-act="${act}"]`)
 async function describe() {
   const request = describing.start();
   try {
-    const next = await api(`/api/artifacts/${S}?summary=1`, { signal: request.signal });
+    const next = await api(`/api/artifacts/${S}?summary=version&v=${N}`, { signal: request.signal });
     if (!request.current) return;
     meta = next;
   } catch { if (request.current) meta = null; }
@@ -50,6 +51,7 @@ async function describe() {
   request.finish();
   $('new').hidden = auth.signedIn && !meta?.can_comment;
   discussion.context(meta, N);
+  showOrigins(meta?.produced_by_run ? meta.slug : null, N);
   syncControls();
   const owner = !!meta?.can_move;
   show('pin', meta?.can_feature);
@@ -227,6 +229,7 @@ $('save').onclick = () => { auth.save($('tok').value); $('tok').value = ''; };
 
 // An earlier account's content and controls must disappear before another read.
 auth.subscribe(() => {
+  showOrigins(null);
   meta = null;
   for (const dialog of document.querySelectorAll('dialog.access, dialog.link-dialog')) dialog.close();
   for (const action of ['pin', 'links', 'access', 'reviewed', 'move', 'trash']) show(action, false);

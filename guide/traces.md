@@ -6,6 +6,9 @@ sent and the result it got back. It is a built-in [page type](page-types.md) nam
 `trace`, so a trace is a page like any other, with versions, visibility, comments and a
 share link.
 
+To attach a trace and outputs to the exact version of a prompt or skill you used,
+[add a run](prompts-and-skills.md#add-a-run). Run traces start private.
+
 ## Make one from a session
 
 Make a page from a Claude Code or Codex transcript. The format is detected.

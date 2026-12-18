@@ -1,7 +1,7 @@
 // Server-rendered pages: your pages at /, the example gallery at /gallery, history,
 // the API docs, the review shell, and the side-by-side diff. Browser behaviour lives in public/*.js; shared styles in public/style.css.
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { CLI_FROM_GITHUB, CLAIM_LINK_MINUTES, DEFAULT_TEAM_CREATION, MAX_BODY_BYTES, POPULAR_CHOICES, POPULAR_WEEKS, RECENT_KEPT, RECENT_PAGES, RELEASE_URL, REPO_URL, RESERVED_SLUGS, SEARCH_SORT, SORTS, VERSION } from './config.js';
+import { CLI_FROM_GITHUB, CLAIM_LINK_MINUTES, DEFAULT_TEAM_CREATION, MAX_BODY_BYTES, isInstruction, POPULAR_CHOICES, POPULAR_WEEKS, RECENT_KEPT, RECENT_PAGES, RELEASE_URL, REPO_URL, RESERVED_SLUGS, SEARCH_SORT, SORTS, VERSION } from './config.js';
 import { fileMessage } from './comparison.js';
 import { MAX_BUNDLE_FILES } from './bundle.js';
 import { fileBytes, fileText } from './files.js';
@@ -356,8 +356,9 @@ function galleryCards(items, link, tokenFrames) {
     const snippet = hits?.snippet ? markHits(esc(hits.snippet)) : esc(i.description);
     const S = encodePath(i.slug);
     // A card opens an HTML page on its own, as a link from outside the site would; a note has only the site's view.
-    const privatePage = i.visibility === 'private', local = privatePage && tokenFrames;
-    const open = local ? `/review/${S}` : isStaticSite() || isNote(i.slug) ? i.url : `${i.url}?${i.example ? 'raw' : 'bar'}=1`;
+    const instruction = isInstruction(i.kind);
+    const privatePage = i.visibility === 'private', local = (privatePage || i.visibility === 'team') && tokenFrames;
+    const open = local ? `/review/${S}${instruction ? '/runs' : ''}` : isStaticSite() || isNote(i.slug) ? i.url : `${i.url}?${i.example ? 'raw' : 'bar'}=1`;
     // A purged name may be published again as v1, so distinguish the page as well as its version.
     const preview = `${i.url}?preview=1${i.example ? '' : `&v=${i.latest_version}&created=${i.created_at}`}`;
     const tags = i.tags ?? (i.category ? [i.category] : []);
@@ -366,15 +367,15 @@ function galleryCards(items, link, tokenFrames) {
     const chip = (t) => (isStaticSite() ? `<span class="tag">${esc(categoryLabel(t))}</span>`
       : `<a class="tag" data-category="${esc(t)}" href="${esc(link({ category: t }))}">${esc(categoryLabel(t))}</a>`);
     const meta = i.example ? (isStaticSite() ? '' : `<a href="${esc(i.url)}?frame=1" aria-label="Remix ${esc(i.title)}">Remix</a>`) : `<div class="card-details">
-    <span>${esc(i.owner)} · v${i.latest_version} · <time>${day(i.updated_at)}</time> · <span class="view-count">${plural(i.views, 'view')}</span>${privatePage ? ` · private · <span class="card-access">${esc(i.role)}${i.needs_review ? ' · Needs review' : ''}</span>` : ''}${i.team ? ` · ${i.visibility === 'team' ? 'only ' : ''}team ${esc(i.team)}` : ''}</span>
+    <span>${esc(i.owner)} · v${i.latest_version}${instruction && !isStaticSite() ? ` · <a href="${esc(open)}?v=${i.latest_version}">${plural(i.run_count ?? 0, 'run')}</a>` : ''} · <time>${day(i.updated_at)}</time> · <span class="view-count">${plural(i.views, 'view')}</span>${privatePage ? ` · private · <span class="card-access">${esc(i.role)}${i.needs_review ? ' · Needs review' : ''}</span>` : ''}${i.team ? ` · ${i.visibility === 'team' ? 'only ' : ''}team ${esc(i.team)}` : ''}</span>
     ${heartButton(i.slug, i.title, i.hearts)}
     <a href="/review/${S}" title="Review" aria-label="Review ${esc(i.title)}">${ICONS.review}</a>
     <a href="${local ? `/review/${S}?history=1` : `/history/${S}`}" title="History" aria-label="History of ${esc(i.title)}">${ICONS.history}</a></div>`;
-    return `<article class="card${i.pinned ? ' pinned' : ''}" data-slug="${esc(i.slug)}"${privatePage ? ` data-role="${esc(i.role)}"` : ''}>
+    return `<article class="card${i.pinned ? ' pinned' : ''}" data-slug="${esc(i.slug)}"${instruction ? ` data-kind="${i.kind}"` : ''}${privatePage ? ` data-role="${esc(i.role)}"` : ''}>
   ${i.example || (privatePage && !i.can_edit) ? '' : `<label class="pick"><input type="checkbox" value="${esc(i.slug)}" aria-label="Select ${esc(i.title)}"></label>`}
   <a class="thumb" href="${esc(open)}" tabindex="-1" aria-hidden="true"><iframe ${local ? 'data-private-src' : 'src'}="${esc(preview)}" loading="lazy"
     ${i.example ? '' : `data-created="${esc(i.created_at)}" `}scrolling="no" title="" tabindex="-1"></iframe></a>
-  <div class="head"><h2>${i.pinned ? PIN : ''}<a href="${esc(open)}">${title}</a></h2>
+  <div class="head"><h2>${i.pinned ? PIN : ''}${instruction ? `<span class="page-kind">${i.kind === 'skill' ? 'Skill' : 'Prompt'}</span> ` : ''}<a href="${esc(open)}">${title}</a></h2>
   ${tags.length || type ? `<span class="tags">${type}${tags.slice(0, 3).map(chip).join('')}${tags.length > 3 ? `<span class="more">+${tags.length - 3}</span>` : ''}</span>` : ''}</div>
   ${snippet ? `<p class="desc">${snippet}</p>` : ''}
   <div class="meta"><span class="filename" title="${esc(i.slug)}">${esc(i.slug)}</span>${meta}</div>
@@ -389,8 +390,8 @@ function galleryCards(items, link, tokenFrames) {
  * reorder the cards without moving them (a preview moved in the document reloads).
  * `count`, the line above the cards (countLabel), travels with them for live search.
  */
-export function resultsBody(items, q, { base = '/', count, pager = '', page = 1, category, conceptType, team, scope, view, sort, recursive, tokenFrames } = {}) {
-  const link = (over) => galleryHref(base, galleryParams({ q, category, conceptType, team, scope, view, sort, recursive }, over));
+export function resultsBody(items, q, { base = '/', count, pager = '', page = 1, category, kind, conceptType, team, scope, view, sort, recursive, tokenFrames } = {}) {
+  const link = (over) => galleryHref(base, galleryParams({ q, category, kind, conceptType, team, scope, view, sort, recursive }, over));
   const c = count ? ` data-count="${esc(count)}"` : '';
   if (!items.length) {
     const filtered = q || category || conceptType || team;
@@ -447,13 +448,13 @@ export function countLabel(items, { q = '', total = items.length, found = items.
  * on top whatever the order. A plain GET form, so it works without JS (public/gallery.js
  * re-sorts in place).
  */
-function sortControl({ q, category, conceptType = '', view, sort, base = '/', recursive = false, team = '', scope }) {
+function sortControl({ q, category, kind, conceptType = '', view, sort, base = '/', recursive = false, team = '', scope }) {
   const current = sort || (q ? SEARCH_SORT : 'updated');
   const options = [[SEARCH_SORT, 'Best match'], ...Object.entries(SORTS)].map(([v, label]) => {
     const off = v === SEARCH_SORT && !q; // only while searching
     return `<option value="${v}"${v === current ? ' selected' : ''}${off ? ' hidden disabled' : ''}>${esc(label)}</option>`;
   }).join('');
-  const keep = Object.entries({ q, category, concept_type: conceptType, team, scope, recursive: recursive ? '1' : '', view: view === 'grid' ? '' : view }).filter(([, v]) => v)
+  const keep = Object.entries({ q, category, kind, concept_type: conceptType, team, scope, recursive: recursive ? '1' : '', view: view === 'grid' ? '' : view }).filter(([, v]) => v)
     .map(([k, v]) => `<input type="hidden" name="${k}" value="${esc(v)}">`).join('');
   return `<form class="sort" method="get" action="${esc(base)}">${keep}<label>${ICONS.sort}<span class="sr-only">Sort</span><select id="sort" name="sort">${options}</select>${ICONS.chevron}</label>`
     + '<noscript><button>Go</button></noscript></form>';
@@ -535,6 +536,7 @@ export function landingPage(recent = [], popular = []) {
         <h1 id="first-page">${first ? 'Publish your first page' : 'Publish your next page'}</h1>
         <p class="hero__lead">Drop an HTML file, Markdown note or Jupyter notebook here. Upload it again to save a new version at the same link.</p>
         <div class="btn-row">${uploadButton('', first)}${analyzeButton}<a href="/gallery">Browse gallery ${ICONS.arrow}</a></div>
+        ${first && !isStaticSite() ? '<div class="btn-row"><a href="/?kind=prompt">Prompts</a><a href="/?kind=skill">Skills</a></div>' : ''}
         <p class="publish-hint" data-publish-signin>Sign in from your menu or enter a token when you upload.</p>
         <button type="button" class="command copy-source" title="Copy command" aria-label="Copy command" data-copy-source="page-source"><samp aria-hidden="true">$</samp><code>${command}</code>${COPY_ICON}<span aria-live="polite"></span></button>
         <noscript><p>Publish from the command line with <code>${command}</code>.</p></noscript>
@@ -579,37 +581,40 @@ export function galleryMenus({ categories = [], conceptTypes = [], base, ...sett
  * A browsable set of pages: your pages at / ("pages"), or the bundled examples at
  * /gallery ("gallery"). Category chips, search, sorting (your pages), grid/list and previews.
  */
-export function galleryPage(items, { q = '', category = '', categories = [], conceptType = '', conceptTypes = [], folderFiles = null, view = 'grid', section = 'pages', total = items.length,
+export function galleryPage(items, { q = '', kind = '', category = '', categories = [], conceptType = '', conceptTypes = [], folderFiles = null, view = 'grid', section = 'pages', total = items.length,
   found = items.length, explorer = null, sort = '', base: customBase, folder = '', folders = [], recursive = false, page = 1, pages = 1, pager = '', team = '', folderTeam = null, scope, tokenFrames, signIn = false }) {
   const base = customBase || (section === 'gallery' ? '/gallery' : '/');
-  if (base === '/' && !scope && !total && !explorer?.length && !q && !category && !conceptType && !team && page === 1 && !isStaticSite()) return landingPage();
+  if (base === '/' && !scope && !total && !explorer?.length && !q && !kind && !category && !conceptType && !team && page === 1 && !isStaticSite()) return landingPage();
   // Links keep the other settings, so the page works fully without JS.
-  const settings = { q, category, conceptType, team, scope, view, sort, recursive };
+  const settings = { q, category, kind, conceptType, team, scope, view, sort, recursive };
   const link = (over) => galleryHref(base, galleryParams(settings, over));
   const toggle = (v, label, icon) => `<a class="vt${v === view ? ' on' : ''}" data-view="${v}" href="${esc(link({ view: v, page: page > 1 ? page : '' }))}"
     aria-label="${label}" aria-current="${v === view}" title="${label}">${icon}</a>`;
   const isGallery = section === 'gallery';
-  const heading = folder ? esc(folder.split('/').at(-1)) : isGallery ? 'Gallery' : 'Artifacts';
+  const heading = folder ? esc(folder.split('/').at(-1)) : isGallery ? 'Gallery' : kind === 'skill' ? 'Skills' : kind === 'prompt' ? 'Prompts' : 'Artifacts';
   const intro = isGallery
     ? `<p class="intro">Single-file HTML examples, many made with the <a href="${SKILLS_REPO}" target="_blank" rel="noopener">effective-html</a> skills. <a href="/about">Why HTML?</a></p>`
     : '';
   const count = countLabel(items, { q, total, found, section, page, pages });
   const actions = isGallery || isStaticSite() ? '' : `<div class="library-actions">
+    ${isInstruction(kind) ? `<button type="button" id="new-instruction" class="select-btn" aria-haspopup="dialog">New ${kind}</button>` : ''}
     <button type="button" id="select" class="select-btn" aria-pressed="false">${ICONS.select}<span>Select</span></button>${analyzeButton}${uploadButton(folder)}</div>`;
   // The pages you pinned for yourself (public/recent.js fills it): the plain home page only.
-  const recent = !scope && !isStaticSite() && section === 'pages' && base === '/' && !q && !category && !conceptType && !team && page === 1;
+  const recent = !scope && !isStaticSite() && section === 'pages' && base === '/' && !q && !kind && !category && !conceptType && !team && page === 1;
   // Search, filters, sorting and layouts ask the server for the cards again.
   const filterLabel = folder ? 'Filter this folder' : section === 'gallery' ? 'Filter examples' : 'Filter this view';
   const filters = [team && `Team ${team}`, category && `Tag ${categoryLabel(category)}`, conceptType && `Type ${conceptType}`].filter(Boolean).join(' · ');
   const tabs = isStaticSite() || base !== '/' ? '' : `<nav class="scopes" aria-label="Artifact views">${[
-    ['', 'Public artifacts'], ['shared', 'Shared with me'], ['review', 'Needs my review'],
-  ].map(([value, label]) => `<a href="${value ? '/?scope=' + value : '/'}"${value === (scope || '') ? ' aria-current="page"' : ''}>${label}</a>`).join('')}</nav>`;
+    ['', 'Public artifacts', '/'], ['prompt', 'Prompts', '/?kind=prompt'], ['skill', 'Skills', '/?kind=skill'],
+    ['shared', 'Shared with me', '/?scope=shared'], ['review', 'Needs my review', '/?scope=review'],
+  ].map(([value, label, href]) => `<a href="${href}"${value === (scope || kind) ? ' aria-current="page"' : ''}>${label}</a>`).join('')}</nav>`;
   const controls = isStaticSite() ? '' : `${tabs}
 ${signIn ? '<p id="scope-signin"><button type="button">Sign in</button> to see these pages.</p>' : ''}
 <div class="library-tools">
   <form id="search" role="search" aria-label="${filterLabel}" data-base="${esc(base)}">${ICONS.search}<input id="q" type="search" name="q" value="${esc(q)}" placeholder="${filterLabel}" aria-label="${filterLabel}" autocomplete="off"><kbd>/</kbd>
 ${recursive ? '<input type="hidden" name="recursive" value="1">' : ''}
 ${category ? `<input type="hidden" name="category" value="${esc(category)}">` : ''}
+${kind ? `<input type="hidden" name="kind" value="${esc(kind)}">` : ''}
 ${conceptType ? `<input type="hidden" name="concept_type" value="${esc(conceptType)}">` : ''}
 ${scope ? `<input type="hidden" name="scope" value="${esc(scope)}">` : ''}
 ${team ? `<input type="hidden" name="team" value="${esc(team)}">` : ''}
@@ -619,7 +624,7 @@ ${sort ? `<input type="hidden" name="sort" value="${esc(sort)}">` : ''}</form>
   <div class="views" role="group" aria-label="Layout">${toggle('grid', 'Grid view', ICONS.grid)}${toggle('list', 'List view', ICONS.list)}</div>
 </div>
 <p id="filters" class="meta"${filters || q ? '' : ' hidden'}><span>${esc(filters)}</span> <a href="${esc(link({ q: '', team: '', category: '', concept_type: '', sort: sort === 'relevance' ? '' : sort }))}">Clear filters</a></p>`;
-  return shell(folder ? `${folder} · HTML Server` : isGallery ? 'Gallery · HTML Server' : 'Artifacts · HTML Server', `${siteNav(section, { explorer, listing: true })}<main id="main-content" class="wrap library">
+  return shell(`${folder || heading} · HTML Server`, `${siteNav(section, { explorer, listing: true })}<main id="main-content" class="wrap library">
 ${folder ? `<nav class="breadcrumbs" aria-label="Breadcrumbs">${crumbs(folder + '/_', folder.split('/').at(-1), explorer || [], true)}</nav>` : ''}
 <header class="library-head"><div><h1>${heading}</h1><div role="status"><p id="count" class="meta"${signIn ? ' hidden' : ''}>${esc(count)}</p></div></div>${actions}</header>
 ${folder ? `${folderTeam ? `<p class="meta folder-team">The <a href="/?team=${encodeURIComponent(folderTeam.team)}">${esc(folderTeam.team)}</a> team's folder${folderTeam.folder.split('/').length < folder.split('/').length ? ` (with <a href="/${encodePath(folderTeam.folder)}/">${esc(folderTeam.folder)}</a>)` : ''}: its members add pages here${folderTeam.team_only ? ', and a new page is theirs alone to read unless set otherwise' : ''}.</p>` : ''}
@@ -639,7 +644,7 @@ ${section === 'pages' ? `<div id="bulk" class="bulk" hidden role="region" aria-l
   <form id="bulk-signin" class="bulk-msg" hidden><label for="bulk-token">Sign in to change artifacts<span class="sr-only"> with your token</span></label>
     <input id="bulk-token" type="password" autocomplete="off" placeholder="Paste your token" required> <button>Save</button></form>
   <p id="bulk-msg" class="bulk-msg" role="status"></p>
-</div>` : ''}</main>`, { styles: ['library.css'], scripts: isStaticSite() ? [] : ['gallery.js', 'heart.js', ...(recent ? ['recent.js'] : [])] });
+</div>` : ''}</main>`, { styles: isInstruction(kind) ? ['library.css', 'runs.css'] : ['library.css'], scripts: isStaticSite() ? [] : ['gallery.js', 'heart.js', ...(recent ? ['recent.js'] : [])] });
 }
 
 /** /stats: headline numbers, then views and uploads over time, top pages, tags, recent changes; for admins, API usage. */
@@ -1011,12 +1016,13 @@ export function htmlFramePage({ page, n, view, bundled, freshness, pinned = fals
 <p class="content-meta">${old ? '' : `${esc(day)} · `}v${n}${old ? ` of ${page.latest_version}` : ''} · ${plural(page.views ?? 0, 'view')}
   · <a href="/history/${S}">history</a>${compare ? ` · <a ${compare}>compare visually</a>` : ''} · <a href="/review/${S}?v=${n}">comments</a>
   · <a href="/pages/${S}?v=${n}&amp;raw=1">full page ↗</a></p>
+<p class="content-meta" id="made-with" data-output="${esc(page.slug)}" data-version="${n}" hidden></p>
 <p class="page-actions">${pageActions(page, n, view, bundled)} <button type="button" class="copy-source" data-src="/api/artifacts/${S}/versions/${n}">${COPY_ICON}<span>Copy HTML</span></button> ${heartButton(page.slug, page.title, page.hearts)} ${remixButton(remix)} ${canEmbed ? embedControl(page.slug, n, page.title, pinned) : ''} ${page.visibility !== 'private' || page.role === 'owner' ? `<a href="/review/${S}?move=1">Move…</a>` : ''}</p>
 </div>${page.tags.length ? `<ul class="note-tags">${page.tags.map((t) => `<li><a class="tag-link" href="/?category=${encodeURIComponent(t)}">${esc(t)}</a></li>`).join('')}</ul>` : ''}</header>
 ${freshnessStrip(freshness, page.slug, n, { historical: old })}
 ${pageIframe(page, n, query, '1', data, room, view)}
 <div class="frame-foot">${graph ? localGraph(graph, page.slug) : ''}${backlinksSection(backlinks)}</div>
-</main>${previewData(previews)}${inlined().popover}${inlined().copy}${FRAME_SCRIPT}`, { scripts: ['heart.js', 'page-view.js', 'remix.js', ...(data ? ['data-bridge.js'] : [])] });
+</main>${previewData(previews)}${inlined().popover}${inlined().copy}${FRAME_SCRIPT}`, { scripts: ['heart.js', 'page-view.js', 'run-origins.js', 'remix.js', ...(data ? ['data-bridge.js'] : [])] });
 }
 
 // The wrapper and its discussion are already bound to n. Pin the inner request
@@ -1099,6 +1105,7 @@ ${made ? `<button type="button" id="page-about-btn" aria-expanded="false" aria-c
 ${userMenu({ theme: false })}
 </header>
 ${freshnessStrip(freshness, page.slug, n, { historical: old })}
+<div id="made-with" hidden></div>
 <main id="main-content" class="page-bar-body"><h1 class="sr-only">${esc(page.title)}</h1>${pageIframe(page, n, query, 'bar', data, room, view)}
 ${made ? `<aside id="page-about" aria-labelledby="atitle" hidden>
 <p class="meta">by ${esc(page.owner)} · edited ${new Date(page.updated_at * 1000).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}</p>
@@ -1231,7 +1238,7 @@ export function historyPage(a, { explorer, remix = '' } = {}) {
   <td class="vn" data-sort="${v.n}"><a href="/pages/${S}?v=${v.n}">v${v.n}</a>${v.n === a.latest_version ? ' <span class="cur">current</span>' : ''}</td>
   <td class="nw" data-sort="${v.created_at}">${esc(when(v.created_at))}${v.verified_at != null ? `<div class="meta">Verified ${esc(when(v.verified_at))}</div>` : ''}</td><td class="nw">${esc(v.author)}</td><td>${esc(v.note)}${v.made?.model || v.made?.tool ? `${v.note ? ' ' : ''}<span class="meta made-with">${esc([v.made.model, v.made.tool].filter(Boolean).join(' · '))}</span>` : ''}</td><td class="num" data-sort="${v.size}">${kb(v.size)}</td>
   <td class="acts">${v.n > 1 ? `<a href="/review/${S}/changes?from=${v.n - 1}&amp;to=${v.n}&amp;back=1">changes</a>` : '<span class="meta">first</span>'}
-    · <a href="/review/${S}?v=${v.n}">review</a></td></tr>`).join('');
+    · <a href="/review/${S}?v=${v.n}">review</a>${isInstruction(a.kind) ? ` · <a href="${esc(a.url)}?v=${v.n}">${plural(v.run_count, 'run')}</a>` : ''}</td></tr>`).join('');
   const opts = (sel) => a.versions.slice().reverse()
     .map((v) => `<option value="${v.n}"${v.n === sel ? ' selected' : ''}>v${v.n}</option>`).join('');
   return shell(`History: ${a.title} · HTML Server`, `${siteNav(null, { explorer })}<main id="main-content" class="wrap history">
@@ -1253,6 +1260,33 @@ ${a.versions.length > 1 ? `<form class="compare" action="/review/${S}/changes" m
 <tbody>${rows}</tbody></table></div>${a.moves?.length ? `<h2>Moves</h2><ul>${a.moves.map((m) => `<li>${esc(when(m.created_at))}: ${esc(m.old_path)} → ${esc(m.new_path)}</li>`).join('')}</ul>` : ''}</main>${inlined().copy}`, { scripts: isStaticSite() ? [] : ['heart.js', 'tables.js'] });
 }
 
+export function runPage(slug, { title = 'Runs', explorer } = {}) {
+  return shell(`${title} · HTML Server`, `${siteNav('pages', { explorer, current: slug })}
+<main class="wrap run-page" data-slug="${esc(slug)}" data-max-bytes="${MAX_BODY_BYTES}">
+  <p id="run-status" role="status">Loading page…</p>
+  <form id="run-signin" hidden>
+    <label>Sign in with a token<input type="password" name="token" autocomplete="off" required></label>
+    <button>Sign in</button><a href="/account">Get a token</a>
+  </form>
+  <div id="run-page" hidden>
+    <div class="run-heading">
+      <div>
+        <div class="run-kicker"><a id="page-kind"></a><span id="page-address"></span></div>
+        <div class="run-title"><h1 id="page-title"></h1><select id="run-version" aria-label="Version"></select></div>
+        <p id="page-description"></p>
+        <p class="run-byline" id="page-byline"></p>
+      </div>
+      <button class="run-primary" id="add-run" aria-haspopup="dialog">+ Add run</button>
+    </div>
+    <nav class="run-tabs" aria-label="Page sections">
+      <a data-tab="runs">Runs</a><a data-tab="source">Source</a><a data-tab="history">History</a>
+      <a data-tab="compare">Compare runs</a><a id="run-review">Review</a>
+    </nav>
+    <section id="run-content" aria-label="Page content"></section>
+  </div>
+</main>`, { scripts: ['runs.js'], styles: ['runs.css'] });
+}
+
 export function reviewPage(slug, direct = '') {
   return shell('Review', `${topBar(null, { sidebar: false })}<main id="main-content"><div class="bar"><h1><span id="title"></span></h1>
 <select id="ver" aria-label="Version"></select>
@@ -1268,7 +1302,7 @@ export function reviewPage(slug, direct = '') {
 <button id="claims" hidden>Claims</button>
 <button id="visual" hidden>Compare visually</button>
 <button id="changes">Show changes</button><button id="restore" hidden>Make this version current</button>
-<a id="open" target="_blank" rel="noopener">Open page</a> <button id="hist" aria-expanded="false" aria-controls="history">History</button> <a id="jump" href="#comments">Comments</a></div>
+<a id="open" target="_blank" rel="noopener">Open page</a> <a id="review-runs" hidden>Runs</a> <span id="made-with" hidden></span> <button id="hist" aria-expanded="false" aria-controls="history">History</button> <a id="jump" href="#comments">Comments</a></div>
 <div id="update-result" role="status"></div>
 <div id="update-banner"></div>
 <p id="compare-notice" role="alert" hidden></p>
@@ -1641,6 +1675,7 @@ const TOOL_SECTIONS = [
   ['Organize pages', ['move_pages', 'list_categories', 'set_page_category', 'tag_pages', 'feature_page']],
   ['Share pages', ['list_collaborators', 'set_collaborator', 'revoke_collaborator', 'list_teams', 'set_page_visibility', 'get_share_link', 'rotate_share_link', 'list_share_links', 'create_share_link', 'revoke_share_link']],
   ['Manage assets', ['list_assets', 'upload_asset', 'delete_asset']],
+  ['Record and manage runs', ['add_run', 'list_runs', 'get_run', 'set_run_visibility', 'delete_run']],
   ['Review comments', ['mark_reviewed', 'get_open_feedback', 'list_comments', 'list_open_comments', 'add_comment', 'resolve_comment', 'reopen_comment']],
   ['Maintain living artifacts', ['set_maintenance', 'list_stale_pages', 'get_maintenance', 'propose_update']],
   ['Work with page types', ['list_page_types', 'get_page_type', 'publish_page_type', 'create_from_type', 'get_page_content', 'update_page_content']],
@@ -1660,6 +1695,7 @@ const ENDPOINT_SECTIONS = [
   ['Page types and content', ['types', 'type', 'putType', 'content', 'putContent']],
   ['Page data and live rooms', ['data', 'setData', 'deleteData', 'roomTicket']],
   ['Assets', ['assets', 'putAsset', 'assetFile', 'deleteAsset']],
+  ['Prompts, skills and runs', ['runPage', 'runs', 'addRun', 'run', 'runFile', 'shareRun', 'deleteRun']],
   ['Reviews and comments', ['review', 'reviewChanges', 'markReviewed', 'comments', 'openComments', 'openFeedback', 'addComment', 'resolveComment', 'deleteComment']],
   ['Living artifacts', ['stalePages', 'getMaintenance', 'setMaintenance', 'removeMaintenance', 'proposeUpdate', 'proposalPreview', 'decideUpdate', 'makeMaintenanceToken', 'revokeMaintenanceToken']],
   ['Stats and usage', ['stats', 'statsData', 'views', 'usageData', 'personData']],
@@ -1735,6 +1771,31 @@ exact numeric and date statistics. Check for sensitive information. Select **Inc
 only if readers should be able to extract every column of the selected rows.
 
 Choose **Publish a folder** inside Upload for a static site with a root index.html. Each publish keeps a complete version of the site and its files. On a public page, **Copy embed** copies an iframe that follows the latest version or stays fixed at the version you choose.
+
+## Prompts and skills
+
+Choose **Artifacts → Prompts → New prompt** or **Skills → New skill** to write Markdown.
+You can also use **Upload** and choose the type beside a Markdown file. New \`SKILL.md\` and
+\`PROMPT.md\` files are recognized automatically. Keep multiple skills in separate folders.
+
+Select the version you used and choose **Add run**. Upload or paste the output, a text or
+JSON trace, or both. **Link pages** can attach the exact version of a second instruction
+or an output page you own. **Compare runs** shows results side by side with the source diff.
+
+Runs start private. Remove secrets before uploading. Sharing a run exposes the outputs
+and note to current readers of all linked pages, including guests if all become public.
+The trace requires a separate opt-in. A share link to the page alone never includes runs.
+Contributing requires permission to comment on the prompt or skill.
+
+\`\`\`sh
+html-server put question.md --kind prompt --private
+html-server runs add question.md --at 1 --trace events.jsonl --output decision.md
+html-server runs ls question.md --at 1 --json
+\`\`\`
+
+Over MCP, use \`publish_page\` with \`kind\` and \`markdown\`. Pass the exact name and version
+to \`add_run\` along with \`outputs\` or \`trace\`. Each file takes a name and either text
+\`content\` or \`base64\`. Use \`list_runs\` to discover runs and \`get_run\` to request a file.
 
 ## Command line
 

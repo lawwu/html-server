@@ -3,6 +3,7 @@
 // it because they render sandboxed (opaque origin).
 import { renderClaims } from './claim-diff.js';
 import { openRemix } from './remix.js';
+import { showOrigins } from './run-origins.js';
 import { reviewView } from './page-view.js';
 import { visualComparison } from './compare.js';
 import { sortableTables } from './tables.js';
@@ -373,6 +374,11 @@ async function load(n, { diff = false, visual = false, claims = false, from, mes
     }
     return;
   }
+  if (request.current && direct === 'named' && ['skill', 'prompt'].includes(next.kind)) {
+    const path = next.slug.split('/').map(encodeURIComponent).join('/');
+    location.replace(`/review/${path}/runs${location.search}${location.hash}`);
+    return;
+  }
   if (request.current && !standalone && next.can_move && next.freshness) {
     try {
       nextPlan = await api('/api/maintenance/pages/' + encodeURIComponent(next.slug), { signal: request.signal });
@@ -413,6 +419,9 @@ function showVersionDetails() {
   if (claim && claimVersion && claimVersion !== cur) claim = null;
   selectClaim(claim, false);
   const version = meta.versions.find(v => v.n === cur);
+  $('review-runs').hidden = !['skill', 'prompt'].includes(meta.kind);
+  $('review-runs').href = `/review/${P}/runs?v=${cur}`;
+  showOrigins(version?.produced_by_run ? meta.slug : null, cur);
   $('remix').hidden = meta.role !== 'owner' || !/\.html?$/i.test(meta.slug) || !version || version.bundled;
   $('remix').onclick = () => openRemix({
     source: '/api/artifacts/' + S + '/versions/' + version.n, name: meta.slug,
@@ -580,6 +589,8 @@ $('manage-access').onclick = async () => {
 $('mark-reviewed').onclick = () => act(() =>
   api(`/api/artifacts/${encodeURIComponent(meta.slug)}/reviewed`, { method: 'POST', body: JSON.stringify({ version: cur }) }));
 function clearPage() {
+  $('review-runs').hidden = true;
+  showOrigins(null);
   frames.cancel(); diffs.cancel(); comments.cancel(); hideFeedback();
   document.body.classList.remove('standalone');
   meta = cur = pair = plan = proposal = null;

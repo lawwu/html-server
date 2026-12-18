@@ -17,7 +17,7 @@ import { ACTIVE, TRASHED } from './lifecycle.js';
 import { cliPackage } from './package.js';
 import { SESSION_COOKIE, clearLoginCookie, clearSessionCookie, finishLogin, logoutUrl, sessionCookie, startLogin } from './sso.js';
 import { logSignInFailure } from './sso-log.js';
-import { VIEWS, aboutMarkdown, accountPage, claimPage, claimProblemPage, claimedPage, sharedLinkPage, countLabel, docsMarkdown, editPage, galleryMenus, galleryPage, landingPage, markdownPage, pagerNav, personSection, recentPage, resultsBody, reviewPage, statsPage, trashPage, usageSection } from './pages.js';
+import { VIEWS, aboutMarkdown, accountPage, claimPage, claimProblemPage, claimedPage, sharedLinkPage, countLabel, docsMarkdown, editPage, galleryMenus, galleryPage, landingPage, markdownPage, pagerNav, personSection, recentPage, resultsBody, reviewPage, runPage, statsPage, trashPage, usageSection } from './pages.js';
 import { exampleCategories, exampleHtml, findExamples } from './examples.js';
 import { encodePath, pageUrl, parentPath, validatePath } from './paths.js';
 import { Store } from './store.js';
@@ -35,6 +35,7 @@ import { buildTypePage, renderTemplate, typeDefinition, typeInfo, typeNamed, typ
 
 const FILE = '(?<slug>[\\p{L}\\p{N}][\\p{L}\\p{N}\\p{M}_.-]*)'; // a page or asset name (see SLUG_RE)
 const SLUG = '(?<slug>[\\p{L}\\p{N}][\\p{L}\\p{N}\\p{M}_./-]*)'; // a page or asset name (see SLUG_RE)
+const RUN = '(?<rid>[a-f0-9]{24})';
 const CID = '(?<cid>\\d+)';
 
 // [method, path regex, handler, who may call it, what it does]. The /api docs page
@@ -143,6 +144,7 @@ export const ROUTES = [
   ['GET', '/v/(?<share>[\\w-]+)', 'renderShare', 'anyone with the link',
     'A page by its `share_url`, or by a limited link (`/api/artifacts/<name>/links`); works for private pages. `?v=n` for an old version'],
   ['POST', '/v/(?<share>[\\w-]+)', 'openShare', 'anyone with the link', null],
+  ['GET', `/review/${SLUG}/runs`, 'runPage', 'anyone*', 'View a prompt or skill and its runs. Use `?v=n` to open a specific version'],
   ['GET', `/review/${SLUG}`, 'review', 'anyone*',
     'Review a page with its comments, version picker, changes and restore. `?of=visual&from=1&to=3` compares two rendered versions. Choose `mode=side|toggle|slider` and `viewport=desktop|tablet|mobile`. `?edit=1`: edit a Markdown note beside its preview and save it as a new version'],
   ['GET', `/history/${SLUG}`, 'history', 'anyone*',
@@ -167,13 +169,13 @@ export const ROUTES = [
     'Make or replace your maintenance key. It can discover, read and propose updates for all your active maintained pages, including private ones'],
   ['DELETE', '/api/maintenance/token', 'revokeMaintenanceToken', 'owner', 'Revoke your maintenance key'],
   ['GET', '/api/artifacts/?', 'list', 'anyone*',
-    'List readable pages, featured first, then recently updated. Sign in for `?scope=shared` or `?scope=review`. `?sort=updated|created|views|title`, `?q=` search, `?category=`, `?concept_type=` (the `type` in a note\'s frontmatter), `?owner=`, `?team=`, `?limit=` (up to 500) and `?offset=` for the next ones, `?state=trashed` (your own trash, token required)'],
+    'List readable pages, featured first, then recently updated. Filter by `?kind=prompt` or `?kind=skill`. Run counts cover visible runs on the latest version. Sign in for `?scope=shared` or `?scope=review`. `?sort=updated|created|views|title`, `?q=` search, `?category=`, `?concept_type=` (the `type` in a note\'s frontmatter), `?owner=`, `?team=`, `?limit=` (up to 500) and `?offset=` for the next ones, `?state=trashed` (your own trash, token required)'],
   ['GET', '/api/recent', 'recent', 'anyone*',
     'History and your pages includes `viewed`, the pages you opened last (signed in, your own history, which this browser\'s `recent` cookie is saved into; otherwise that cookie), `added`, the newest pages you may read, whoever made them,'
     + ' `added_by_you`, your own newest, and `pinned`, the pages you pinned for yourself. Newest first; `?limit=` (default 5, up to 200)'],
   ['DELETE', '/api/recent', 'clearRecent', 'anyone*', 'Forget what you viewed: this browser\'s list and, signed in, your history'],
   ['GET', '/api/search', 'search', 'anyone*',
-    'Search readable pages. Filter with `&scope=shared` or `&scope=review`. `?q=` (required; typo-tolerant, titles rank first, then pages with the words whole and close together; words like "how" and "the" aren\'t insisted on beside others; `"quoted words"` match as a phrase and `-word` leaves pages out), `&tag=`, `&concept_type=` (the `type` in a note\'s frontmatter), `&folder=`, `&owner=`, `&team=`,'
+    'Search readable pages. Narrow by `&kind=prompt` or `&kind=skill`. Filter with `&scope=shared` or `&scope=review`. `?q=` (required; typo-tolerant, titles rank first, then pages with the words whole and close together; words like "how" and "the" aren\'t insisted on beside others; `"quoted words"` match as a phrase and `-word` leaves pages out), `&tag=`, `&concept_type=` (the `type` in a note\'s frontmatter), `&folder=`, `&owner=`, `&team=`,'
     + ' `&limit=` (default 20, up to 200) and `&offset=` for the next ones, `&sort=` (default `relevance`; or updated, created, views, hearts, title, after the pages whose title has the words),'
     + ' `&match=all|any` (unasked: every word, or any of them when no page has them all), `&excerpts=N` (up to 5 longer passages a page). Answers `total` (every match, not only this page of them),'
     + ' `match`, and `expanded` (words matched through a typo, another form, or written together or apart); results carry'
@@ -209,7 +211,7 @@ export const ROUTES = [
   ['PUT', `/api/artifacts/${SLUG}/made`, 'setMade', 'whoever may edit it',
     'Say how a version was made (the latest, or `?v=`), as JSON: `prompt`, `model`, `tool`, `skills` (names) and `trace` (a trace page\'s name), each optional; `{}` takes it away. Readers of the page see it (`made` on the page and on each of its versions). It is the publisher\'s word: nothing checks it'],
   ['PUT', `/api/artifacts/${SLUG}`, 'put', 'token',
-    'Upload a page or add a version to a page you may edit, including as an invited editor. `?note=` / `X-Note`,'
+    'Upload a page or add a version to a page you may edit, including as an invited editor. Set `?kind=prompt`, `?kind=skill` or `X-Kind` for Markdown. SKILL.md and PROMPT.md are recognized automatically. `?note=` / `X-Note`,'
     + ' `X-Title`, `X-Visibility: private` (or `team`), `?team=` / `X-Team` (a team you are in: its members may add versions; a new page in a team\'s folder is that team\'s unless you say otherwise, and only its members make one there); use `?new_visibility=team-or-private` or `private` in place of `visibility` to set access only on creation. The former uses team visibility when the new page has a team, otherwise private. `?base=n` refuses if the page has moved past version n. The name is exact: a'
     + ' new name that another page already answers to (`report` while `report.html` exists) is refused, naming that page.'
     + ' `?rename_from=` your page whose name differs only in case renames it (what `sync` does when a file is renamed so).'
@@ -244,6 +246,16 @@ export const ROUTES = [
   ['POST', `/api/artifacts/${SLUG}/restore`, 'restore', 'owner', 'Take out of the trash. Optional `?trashed_at=` must match the trashed page’s `updated_at`'],
   ['GET', `/api/feedback/${SLUG}`, 'openFeedback', 'anyone*',
     'Open threads across versions with replies, anchors, stale flags and Review links. Optional `version`, `since` (thread or reply), `limit` (1–50 rows) and `cursor` from `next_cursor`. A continued thread repeats the parent'],
+  ['GET', `/api/artifacts/${SLUG}/runs`, 'runs', 'anyone*', 'Runs you can see, newest first. Filter by `?version=n`. Supports `limit` (default 50, max 90) and `offset`'],
+  ['POST', `/api/artifacts/${SLUG}/runs`, 'addRun', 'comment permission',
+    'Attach a run to this prompt or skill. Send JSON with an exact `version` and at least one of `outputs` (array), `trace` or `output_page`.'
+    + ' Files take `name` and either `content` or `base64`. Optional `prompt`, `skill` and `output_page` links take `name` and `version`.'
+    + ' Any version can include `sha256` to verify the source. Optional `title`, `agent`, `model`, `note`, `visibility` (private by default or shared) and `share_trace` (false by default)'],
+  ['GET', `/api/runs/${RUN}`, 'run', 'anyone*', 'One visible run, with pinned source and file links'],
+  ['GET', `/api/runs/${RUN}/trace`, 'runFile', 'author or shared trace reader', 'Download the original trace'],
+  ['GET', `/api/runs/${RUN}/outputs/(?<slot>[1-9]\\d?)`, 'runFile', 'run reader', 'Download one output by its 1-based position'],
+  ['POST', `/api/runs/${RUN}/visibility`, 'shareRun', 'run author', 'Set `visibility` to `private` or `shared`. Sharing a trace also requires `share_trace: true`'],
+  ['DELETE', `/api/runs/${RUN}`, 'deleteRun', 'run author or page owner', 'Permanently remove a run and its uploaded files. Linked pages stay in place'],
   ['GET', `/api/artifacts/${SLUG}/comments`, 'comments', 'anyone*', 'Comments, oldest first. `?version=n` for one version. `can_change` marks comments the viewer can resolve or delete, and replies they can delete'],
   ['POST', `/api/artifacts/${SLUG}/comments`, 'addComment', 'token with comment access',
     'Comment: body `{"body": "..."}`, optionally `"version": n` (default latest) or `"parent": id` to reply.'
@@ -522,7 +534,7 @@ class Ctx {
     opts.tokenFrames = !!this.req.headers.authorization;
     if (this.query.get('fragment')) {
       const cards = resultsBody(items, opts.q, { ...opts, base, view, count: countLabel(items, opts) });
-      const filters = opts.scope && this.query.has('filters')
+      const filters = (opts.scope || opts.kind) && this.query.has('filters')
         ? `<template data-filters>${galleryMenus({ ...opts, ...page(), base, view })}</template>` : '';
       return this.html(cards + filters);
     }
@@ -792,22 +804,23 @@ const handlers = {
     const sort = c.query.get('sort') || '';
     const page = c.pageNumber();
     // ?team=: that team's pages as this viewer sees them, its own included for a member (the
-    // Account page links here). Otherwise the home page is the public one, whoever asks.
+    // Account page links here). The unfiltered home page stays public.
     const team = c.query.get('team') || undefined;
     const scope = c.query.get('scope') || undefined;
-    const viewer = scope || team ? c.viewerId() : null;
+    const kind = c.query.get('kind') || undefined;
+    const viewer = scope || team || kind ? c.viewerId() : null;
     if (viewer == null && SCOPES.includes(scope) && !c.query.get('fragment')) {
       // A bookmarked view can sign in with a saved token after navigation.
-      return c.listing([], { q, category, conceptType, scope, team, sort, page, section: 'pages', signIn: true });
+      return c.listing([], { q, category, kind, conceptType, scope, team, sort, page, section: 'pages', signIn: true });
     }
-    const filters = { category: category || undefined, conceptType: conceptType || undefined, team, scope };
+    const filters = { kind, category: category || undefined, conceptType: conceptType || undefined, team, scope };
     const items = c.store.list(viewer, { ...filters, q: q || undefined, sort: sort || undefined,
       limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE, snippets: CARD_SNIPPETS });
     // Counted, not the cards: a listing shows one page of them.
     const total = c.store.count(viewer, filters);
     const found = q ? c.store.count(viewer, { ...filters, q }) : total;
-    c.listing(items, { q, category, conceptType, sort, scope, team: team || '', section: 'pages', total, found, page, pages: Math.ceil(found / PAGE_SIZE) },
-      () => ({ categories: c.store.categories(scope ? viewer : null, scope), conceptTypes: c.store.conceptTypes(viewer, { team, scope }) }));
+    c.listing(items, { q, category, kind, conceptType, sort, scope, team: team || '', section: 'pages', total, found, page, pages: Math.ceil(found / PAGE_SIZE) },
+      () => ({ categories: c.store.categories(scope || kind ? viewer : null, scope, kind), conceptTypes: c.store.conceptTypes(viewer, { team, scope, kind }) }));
   },
   folders(c) {
     const paths = new Set();
@@ -837,13 +850,14 @@ const handlers = {
     const conceptType = c.query.get('concept_type') || '';
     const page = c.pageNumber();
     // A bundle's index.md is shown above the cards and its log.md linked beside it, so neither is a card.
-    const filters = { folder, recursive: !!q || recursive, category, conceptType: conceptType || undefined, listed: true };
+    const kind = c.query.get('kind') || undefined;
+    const filters = { folder, kind, recursive: !!q || recursive, category, conceptType: conceptType || undefined, listed: true };
     const items = c.store.list(viewer, { ...filters, q, sort: sort || undefined, limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE });
     const total = c.store.count(viewer, filters);
     const found = q ? c.store.count(viewer, { ...filters, q }) : total;
-    c.listing(items, { q, sort, category, conceptType, section: 'pages', base: `/${encodePath(folder)}/`, folder, folders, folderTeam: c.store.folderInfo(folder),
+    c.listing(items, { q, sort, category, kind, conceptType, section: 'pages', base: `/${encodePath(folder)}/`, folder, folders, folderTeam: c.store.folderInfo(folder),
       recursive, total, found, page, pages: Math.ceil(found / PAGE_SIZE) },
-    () => ({ conceptTypes: c.store.conceptTypes(viewer, { folder, recursive: filters.recursive, listed: true }), folderFiles: c.store.folderFiles(folder, viewer) }));
+    () => ({ conceptTypes: c.store.conceptTypes(viewer, { folder, kind, recursive: filters.recursive, listed: true }), folderFiles: c.store.folderFiles(folder, viewer) }));
   },
   async movePages(c) {
     const user = c.user();
@@ -981,6 +995,7 @@ const handlers = {
   revokeShareLink(c, { id }) { c.json(200, c.store.revokeShareLink(c.user().id, Number(id))); },
   // Always the shell: the script loads the page with the viewer's saved token, so
   // private pages work and missing ones show "not found" in place.
+  runPage(c, { slug }) { c.html(runPage(validatePath(slug), { explorer: c.explorer() })); },
   review(c, { slug }) { c.html(c.query.get('edit') ? editPage(slug) : reviewPage(slug)); },
   async preview(c, { slug }) {
     c.user();
@@ -1031,6 +1046,7 @@ const handlers = {
     if (state === TRASHED && viewer == null) throw new ApiError(401, 'trash is visible to its owner only');
     c.json(200, c.store.list(viewer, {
       q: c.query.get('q') || undefined,
+      kind: c.query.get('kind') || undefined,
       state, scope: c.query.get('scope'), pinnedFirst: state !== TRASHED,
       limit: Math.min(c.int('limit') ?? 50, LIST_LIMIT),
       offset: c.int('offset') ?? 0,
@@ -1148,7 +1164,7 @@ const handlers = {
     const filter = (k) => c.query.get(k) || undefined;
     const tag = filter('tag'), offset = c.int('offset') ?? 0;
     const found = c.store.searchPages(viewer, {
-      q, scope: filter('scope'), match: filter('match'), category: tag, conceptType: filter('concept_type'), folder: c.query.get('folder') ?? undefined, owner: filter('owner'), team: filter('team'), sort: filter('sort'),
+      q, kind: filter('kind'), scope: filter('scope'), match: filter('match'), category: tag, conceptType: filter('concept_type'), folder: c.query.get('folder') ?? undefined, owner: filter('owner'), team: filter('team'), sort: filter('sort'),
       limit: Math.min(c.int('limit') ?? 20, SEARCH_LIMIT), offset, excerpts: Math.min(c.int('excerpts') ?? 0, MAX_EXCERPTS),
     });
     const { results, ...rest } = found;
@@ -1195,6 +1211,24 @@ const handlers = {
     const headers = { 'Cache-Control': 'private, no-store' };
     if (of === 'files' || of === 'claims') return c.json(200, result, headers);
     c.send(200, 'text/plain; charset=utf-8', unifiedComparison(result), headers);
+  },
+  runs(c, { slug }) {
+    c.json(200, c.store.runs.list(slug, c.viewerId(), c.int('version'), c.int('limit') ?? undefined, c.int('offset') ?? undefined), PRIVATE_JSON);
+  },
+  async addRun(c, { slug }) { c.json(201, c.store.runs.add(c.user().id, slug, await c.jsonBody()), PRIVATE_JSON); },
+  run(c, { rid }) { c.json(200, c.store.runs.get(rid, c.viewerId()), PRIVATE_JSON); },
+  runFile(c, { rid, slot }) {
+    const { data, name } = c.store.runs.file(rid, Number(slot ?? 0), c.viewerId());
+    const filename = encodeURIComponent(name).replace(/['()*]/g, (x) => '%' + x.charCodeAt(0).toString(16));
+    c.send(200, 'application/octet-stream', Buffer.from(data), {
+      ...PRIVATE_JSON, 'Content-Disposition': `attachment; filename*=UTF-8''${filename}`,
+      'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Content-Security-Policy': "sandbox; default-src 'none'",
+    });
+  },
+  async shareRun(c, { rid }) { c.json(200, c.store.runs.setVisibility(rid, c.user().id, await c.jsonBody()), PRIVATE_JSON); },
+  deleteRun(c, { rid }) {
+    c.store.runs.remove(rid, c.user().id);
+    c.json(200, { deleted: rid }, PRIVATE_JSON);
   },
   comments(c, { slug }) { c.json(200, c.store.comments(slug, c.viewerId(), c.int('version'))); },
 
@@ -1415,6 +1449,7 @@ const handlers = {
     const h = c.req.headers;
     const options = {
       bundle,
+      kind: c.query.get('kind') ?? h['x-kind'],
       uploadCheck: h['x-upload-plan'],
       ...metadata,
       title: c.query.get('title') || h['x-title'],

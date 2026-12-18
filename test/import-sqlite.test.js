@@ -40,6 +40,10 @@ function makeSource(file) {
   s.movePages(a, [{ from: 'old-name.html', to: 'archive/new-name.html' }]);
   s.putAsset(b, 'pic.png', PNG);
   s.pin(s.userForToken(admin), 'plan.html', true);
+  s.putVersion(a, 'travel/SKILL.md', Buffer.from('# Prepare an itinerary'), { visibility: 'private' });
+  s.runs.add(a, 'travel/SKILL.md', { version: 1, output_page: { name: 'plan.html', version: 2 },
+    trace: { name: 'events.jsonl', content: '{"tool":"lookup"}' },
+    outputs: [{ name: 'map.png', base64: PNG.toString('base64') }] });
   s.createTeam(s.userForToken(admin), 'trip');
   s.setTeamMember(s.userForToken(admin), 'trip', 'admin', 'maintainer');
   s.setTeamMember(s.userForToken(admin), 'trip', 'bob');
@@ -91,7 +95,7 @@ test('a preview checks both sides and imports nothing', { skip: live }, () => {
   const before = fileSha(source);
   const r = importSqlite(source, dest);
   assert.deepEqual([r.applied, r.problems], [false, []]);
-  assert.match(r.report[0], /^source: users 2, teams 1, team_members 2, folder_teams 1, artifacts 5, collaborators 1, page_addresses 1, moves 1, versions 6, maintenance 1, maintenance_proposals 1, version_verifications 1, bundle_files 2, views 1, api_calls 1, api_calls_daily 1, api_calls_user_daily 1, search_queries_daily 1, comments 2, live_drafts 1, recent_views 0, user_pins 0, hearts 0, share_links 0, version_made 0, page_data 2, tags 1, aliases 1, assets 1, asset_grants 1, meta 6$/);
+  assert.match(r.report[0], /^source: users 2, teams 1, team_members 2, folder_teams 1, artifacts 6, collaborators 1, page_addresses 1, moves 1, versions 7, agent_runs 1, run_files 2, maintenance 1, maintenance_proposals 1, version_verifications 1, bundle_files 2, views 1, api_calls 1, api_calls_daily 1, api_calls_user_daily 1, search_queries_daily 1, comments 2, live_drafts 1, recent_views 0, user_pins 0, hearts 0, share_links 0, version_made 0, page_data 2, tags 1, aliases 1, assets 1, asset_grants 1, meta 6$/);
   assert.deepEqual(destinationState(dest), { content: {}, settings: [], telemetry: {} });
   assert.equal(fileSha(source), before); // the source is only ever read
 });
@@ -100,12 +104,13 @@ test('--apply keeps everything: users and tokens, ids, addresses, history, bytes
   const before = fileSha(source);
   const r = importSqlite(source, dest, { apply: true });
   assert.deepEqual([r.applied, r.problems], [true, []]);
-  assert.match(r.report.join('\n'), /copied versions: 6 rows, sha256 [0-9a-f]{12}… checked/);
+  assert.match(r.report.join('\n'), /copied versions: 7 rows, sha256 [0-9a-f]{12}… checked/);
   assert.equal(fileSha(source), before);
 
   const src = new Store(source);
   try {
-    for (const sql of ['SELECT id, slug, title, owner_id, visibility, team_id, state, share_id, latest_version, pinned_at, name_key, created_at FROM artifacts ORDER BY id',
+    for (const sql of ['SELECT id, slug, title, kind, owner_id, visibility, team_id, state, share_id, latest_version, pinned_at, name_key, created_at FROM artifacts ORDER BY id',
+      'SELECT * FROM agent_runs', 'SELECT run_id, slot, name, size FROM run_files ORDER BY slot',
       'SELECT id, name, token_hash, is_admin FROM users ORDER BY id', 'SELECT path, artifact_id FROM page_addresses',
       'SELECT artifact_id, n, sha256, note, author_id FROM versions ORDER BY artifact_id, n', 'SELECT id, parent_id, body FROM comments ORDER BY id',
       "SELECT key, value FROM meta WHERE key IN ('visitor_secret', 'editing', 'email_domains', 'site_categories', 'track_people', 'track_searches') ORDER BY key",
@@ -139,6 +144,11 @@ test('--apply keeps everything: users and tokens, ids, addresses, history, bytes
   assert.deepEqual(dest.list(null, { q: 'porto' }).map((p) => p.slug), ['plan.html']); // search rebuilt
   assert.equal(dest.list(bob.id, { q: 'private' }).length, 1); // still bob's private page
   const invited = dest.userForToken(tokens.admin).id;
+  const [run] = dest.runs.list('travel/SKILL.md', invited, 1);
+  assert.equal(run.output_page.version, 2);
+  assert.deepEqual(Buffer.from(dest.runs.file(run.id, 1, invited).data), PNG);
+  assert.equal(Buffer.from(dest.runs.file(run.id, 0, invited).data).toString(), '{"tool":"lookup"}');
+  assert.deepEqual(dest.runs.list('plan.html', bob.id, 2), []);
   assert.equal(dest.describe('secret.html', invited).role, 'commenter');
   assert.equal(dest.describe('secret.html', invited).can_edit, false);
   assert.equal(dest.list(invited, { scope: 'shared' }).length, 1);
@@ -156,7 +166,7 @@ test('--apply keeps everything: users and tokens, ids, addresses, history, bytes
   // A finished import can't be run again over its own result.
   const again = importSqlite(source, dest, { apply: true });
   assert.equal(again.applied, false);
-  assert.match(again.problems.join('\n'), /already has content \(users 3, teams 1, team_members 2, folder_teams 1, artifacts 6/);
+  assert.match(again.problems.join('\n'), /already has content \(users 3, teams 1, team_members 2, folder_teams 1, artifacts 7/);
 });
 
 test('a previously unknown setting cannot be silently skipped', { skip: live }, () => {

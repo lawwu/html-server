@@ -8,6 +8,10 @@ couldn't be migrated would be a major version.
 
 ## Unreleased
 
+- [Prompts and skills](guide/prompts-and-skills.md) have versioned pages. Attach
+  agent traces and outputs to a specific version from the browser, CLI or MCP.
+  Compare runs side by side and choose separately whether to share the trace.
+  Run `npm run demo:runs` from a checkout to try the examples.
 - [Compare claims](guide/versions.md#compare-report-claims) in Review, the CLI
   and MCP. Inspect the evidence behind a report, discuss a claim and include
   a finding from the data explorer when publishing.

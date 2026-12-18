@@ -4,6 +4,9 @@ Every page, whatever its kind, gets versions, search, tags, comments, views, the
 featuring and a stable URL: `/pages/<file name>`, with the extension optional
 (`/pages/trip-plan` finds `trip-plan.html`).
 
+[Prompts and skills](prompts-and-skills.md) are Markdown pages that also collect runs,
+so you can compare agent outputs across versions.
+
 ## Explore a dataset
 
 Drop a **CSV, JSON or Parquet** file on the home page or **Artifacts**, or choose **Analyze data → Try sample data**

@@ -4,9 +4,13 @@ HTML Server publishes pages, keeps their versions, and links them into a shared 
 
 ## Language
 
-**Page**: A published HTML document, Markdown note or Jupyter notebook, identified by its current address and retaining its history when moved.
+**Page**: A published HTML document, Markdown note, prompt, skill or Jupyter notebook, identified by its current address and retaining its history when moved.
 
 **Version**: An immutable snapshot of a page's source and any bundled files. It keeps the path used to resolve links, any pinned page type version, the author, date and optional note.
+
+A **prompt** is a reusable instruction written in Markdown. A **skill** describes a procedure in Markdown, often in `SKILL.md`. Each is a page with its own versions.
+
+A **run** records one use of an exact prompt version, skill version or both. **Outputs** are files or a linked version of a published page. An optional **run trace** records the agent's steps and has its own sharing setting.
 
 **Asset**: An uploaded image or PDF that a page can reference. Access follows ownership or an authorized page reference.
 
