@@ -225,35 +225,51 @@ function copyTable(source, store, t) {
   const digest = new Digest();
   const rows = source.db.prepare(`SELECT ${cols.join(', ')} FROM ${t.name}${t.where ? ` WHERE ${t.where}` : ''}`
     + ` ORDER BY ${orderBy(t, 'BINARY')}`).iterate();
+  // The destination reads in this same key order. Remember how many binary
+  // rows fit in each batch so verification respects the same byte budget.
+  const chunks = [];
   let batch = [], bytes = 0;
   const flush = () => {
     if (!batch.length) return;
     const values = batch.map((_, i) => `(${cols.map((__, j) => `$${i * cols.length + j + 1}`).join(', ')})`).join(', ');
     const conflict = t.name === 'meta' ? ' ON CONFLICT (key) DO UPDATE SET value = excluded.value' : ''; // the destination's own visitor secret gives way
     store.db.raw(`INSERT INTO ${t.name} (${cols.join(', ')}) VALUES ${values}${conflict}`, batch.flatMap((r) => cols.map((c) => r[c])));
+    if (binary.length) chunks.push(batch.length);
     batch = []; bytes = 0;
   };
   for (const row of rows) {
     for (const c of binary) if (typeof row[c] === 'string') row[c] = Buffer.from(row[c], 'utf8'); // loosely typed older rows
     digest.add(row, cols, binary);
+    const size = binary.reduce((n, c) => n + (row[c]?.length ?? 0), 0) + 200;
+    if (bytes + size > BATCH_BYTES) flush();
     batch.push(row);
-    bytes += binary.reduce((n, c) => n + (row[c]?.length ?? 0), 0) + 200;
+    bytes += size;
     if (batch.length >= BATCH_ROWS || bytes >= BATCH_BYTES) flush();
   }
   flush();
-  return { cols, binary, rows: digest.rows, sha256: digest.hex };
+  return { cols, binary, chunks, rows: digest.rows, sha256: digest.hex };
 }
 
 /** The destination's digest of a table, read the same way: same rows, same order, same encoding. */
-function destinationDigest(store, t, cols, binary) {
+function destinationDigest(store, { t, cols, binary, chunks, rows: expected }) {
   const digest = new Digest();
   const sql = `SELECT ${cols.join(', ')} FROM ${t.name}${t.where ? ` WHERE ${t.where}` : ''} ORDER BY ${orderBy(t, '"C"')}`;
-  // Read in pages so the largest tables needn't fit in memory at once.
-  for (let offset = 0; ; offset += BATCH_ROWS) {
-    const rows = store.db.raw(`${sql} LIMIT ${BATCH_ROWS} OFFSET ${offset}`);
-    for (const r of rows) digest.add(r, cols, binary);
-    if (rows.length < BATCH_ROWS) break;
+  if (expected < BATCH_ROWS && chunks.length <= 1) {
+    // One round trip for a small table, including room to detect an extra row.
+    for (const r of store.db.raw(`${sql} LIMIT ${expected + 1}`)) digest.add(r, cols, binary);
+    return { rows: digest.rows, sha256: digest.hex };
   }
+  // Order once, including duplicate views with no unique key. The transaction
+  // owns the cursor and a rollback closes it even if a fetch fails.
+  store.db.raw(`DECLARE import_check NO SCROLL CURSOR FOR ${sql}`);
+  for (let i = 0; ; i++) {
+    // Always check for unexpected rows after the last expected binary chunk.
+    const count = binary.length ? chunks[i] ?? 1 : BATCH_ROWS;
+    const rows = store.db.raw(`FETCH FORWARD ${count} FROM import_check`);
+    for (const r of rows) digest.add(r, cols, binary);
+    if (rows.length < count) break;
+  }
+  store.db.raw('CLOSE import_check');
   return { rows: digest.rows, sha256: digest.hex };
 }
 
@@ -290,7 +306,7 @@ export function importSqlite(path, store, { apply = false, replaceTelemetry = fa
       store.ensureSearchIndex({ force: true });
       store.ensureLinks({ force: true });
       for (const c of out) {
-        const got = (verify ?? destinationDigest)(store, c.t, c.cols, c.binary);
+        const got = verify ? verify(store, c.t, c.cols, c.binary) : destinationDigest(store, c);
         if (got.rows !== c.rows || got.sha256 !== c.sha256) {
           throw new Error(`${c.t.name} didn't arrive as sent (${c.rows} rows sent, ${got.rows} found, or their contents differ); nothing was imported`);
         }

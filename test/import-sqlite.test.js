@@ -7,7 +7,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, afterEach, before, beforeEach, test } from 'node:test';
-import { destinationState, importSqlite } from '../src/import-sqlite.js';
+import { BATCH_BYTES, BATCH_ROWS, destinationState, importSqlite } from '../src/import-sqlite.js';
 import { Store } from '../src/store.js';
 import * as Y from 'yjs';
 import { onPostgres, testDatabase } from './fixture.js';
@@ -181,6 +181,36 @@ test('a previously unknown setting cannot be silently skipped', { skip: live }, 
     assert.match(result.problems.join(), /future_setting/);
     assert.doesNotMatch(JSON.stringify(result), /sensitive-value/);
   }
+});
+
+test('import verifies duplicate visits across batches and bounds binary reads independently of row count', { skip: live }, () => {
+  const file = join(dir, 'batches.db'), s = new Store(file);
+  const owner = s.userForToken(s.createUser('owner')).id;
+  s.putVersion(owner, 'brief.html', RAW);
+  const page = s.find('brief.html');
+  const bytes = Buffer.alloc(BATCH_BYTES / 2, 7);
+  const sha = createHash('sha256').update(bytes).digest('hex');
+  s.tx(() => {
+    for (let i = 0; i < 2 * BATCH_ROWS; i++) {
+      s.run("INSERT INTO views (artifact_id, n, at, visitor, via) VALUES (?, 1, 1, 'same', 'url')", page.id);
+    }
+    for (let i = 0; i < 3; i++) {
+      s.run("INSERT INTO assets (name, mime, data, sha256, size, owner_id, updated_at) VALUES (?, 'image/png', ?, ?, ?, ?, 1)",
+        `plot-${i}.png`, bytes, sha, bytes.length, owner);
+    }
+  });
+  s.close();
+  const raw = dest.db.raw.bind(dest.db);
+  let maxBytes = 0;
+  dest.db.raw = (...args) => {
+    const rows = raw(...args);
+    if (rows[0]?.data) maxBytes = Math.max(maxBytes, rows.reduce((n, row) => n + row.data.length, 0));
+    return rows;
+  };
+  const result = importSqlite(file, dest, { apply: true });
+  assert.ok(result.applied, result.problems.join(', '));
+  assert.equal(dest.one('SELECT COUNT(*) AS n FROM views').n, 2 * BATCH_ROWS);
+  assert.ok(maxBytes > 0 && maxBytes <= BATCH_BYTES, `read ${maxBytes} bytes of assets in a single batch`);
 });
 
 test('never into a database already in use: content, settings, or (unless asked) usage records', { skip: live }, () => {
