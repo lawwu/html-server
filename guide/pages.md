@@ -40,6 +40,14 @@ earlier versions and existing share links available. On a private report, all
 [named collaborators](collaborators.md) can read every published version,
 including any rows it contains. Only the owner and invited editors can add versions.
 
+In **Publish report**, check **Include finding as evidence** to keep the
+displayed calculation and sample size with the report. **Columns** uses
+the selected column’s missing count. **Relationships** uses the selected
+numeric pair’s correlation when defined. Check the proposed metric before
+publishing. A summary still excludes row labels and search terms. The
+[Claims comparison](versions.md#compare-report-claims) can follow the same
+metric across versions.
+
 Use UTF-8 text and a header row for CSV. JSON accepts arrays of records, rows or values, equal-length
 column arrays, a wrapped array of records and JSON Lines (`.jsonl` or `.ndjson`).
 Nested fields display as JSON. Dates use ISO format and zone-less timestamps use UTC.
@@ -172,6 +180,28 @@ header, so the address stays the same either way: copying it from a framed page 
 page on its own.
 A gallery preview runs the page's scripts and nothing more, whatever `--sandbox-allow`
 adds: a card can't open windows, show alerts or send the gallery's tab elsewhere.
+
+**Copy this view** in the page menu or frame copies a link to the version
+on screen, including the state declared by the author. The link grants no
+access. A recipient still needs permission to read a restricted page.
+
+```html
+<meta name="html-server-view" content="threshold,cost">
+```
+
+Use `#threshold=0.70&cost=2` for this example. Read the fragment on startup
+and on `hashchange`, and update it as controls change. Set `content="anchor"`
+instead for a section such as `#rule-7`. Opted-in pages receive the filtered
+fragment and the server's version and embed parameters. Declare up to 16
+comma-separated keys. Each value or anchor can contain up to 160 ASCII letters,
+digits, dots, underscores and dashes. Keep secrets out of URLs.
+
+**Remix** opens a source editor from a gallery example’s frame or a standalone
+HTML page. Choose **Preview HTML** to run the edited page in a sandbox that
+can still make external requests. **Save private copy** requires a new name.
+It records the source version or example digest in the version note. Review
+that note before sharing the copy. For a bundled site, **Duplicate…** preserves
+the other files too.
 
 **Gallery cards** take their text and first tag from the page:
 

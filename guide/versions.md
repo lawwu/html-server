@@ -27,6 +27,45 @@ owner reviews the evidence and compares a proposal with the current version befo
 **Compare published versions** opens the visual comparison. Pending proposals stay in
 the owner’s scriptless preview until approval.
 
+## Compare report claims
+
+Choose two versions in **History** and select **Claims**, or use **Claims**
+in Review. Each report needs one inline JSON manifest with stable claim IDs.
+These IDs let you follow a result even when the report changes layout.
+
+```html
+<p data-claim="eligible">553 customers qualify.</p>
+<script id="show-work" type="application/json">
+{"version":1,"root":"eligible","claims":{
+  "eligible":{"title":"Eligible customers","value":553,
+    "definition":"Customers with predicted risk of at least 30%."}
+}}
+</script>
+```
+
+**Show your work** opens the evidence on the report. Choose **Comments** to
+discuss that claim on the displayed version. Each claim has its own draft.
+Follow a claim title from the comparison to the newer discussion, or to the
+older one for a removed claim. Choose **Show all comments** to clear the filter.
+
+The comparison checks values, definitions, code and inputs after applying
+shared `defaults`. A claim can name other claims in `dependsOn`. If their
+evidence changes while its own result stays the same, it shows **input changed**.
+Run metadata appears separately. The comparison reads the author's snapshots.
+It never executes the calculation or verifies its correctness.
+
+- Run `html-server diff report.html 1 2 --claims`. Add `--json` for structured results.
+- Over MCP use `get_evidence_guide` for the schema and example, `publish_page`
+  with `html` and `evidence`, then `diff_versions` with `claims: true`.
+  If your HTML already embeds evidence, update that manifest in place.
+- Over HTTP use `GET /api/artifacts/report.html/diff?of=claims&from=1&to=2`.
+  A missing, ambiguous, invalid or oversized manifest returns 422. Each side
+  accepts up to 500 claims and 1,048,576 UTF-16 code units of manifest text.
+
+Readers can inspect all embedded evidence, including files and code. Omit
+secrets and sensitive rows. When writing JSON into HTML, encode literal
+`<` as `\u003c` so text inside a value cannot end the script.
+
 ## Compare two designs
 
 Start with **Compare visually** in History, Review or the HTML page menu.

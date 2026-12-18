@@ -8,6 +8,15 @@ couldn't be migrated would be a major version.
 
 ## Unreleased
 
+- [Compare claims](guide/versions.md#compare-report-claims) in Review, the CLI
+  and MCP. Inspect the evidence behind a report, discuss a claim and include
+  a finding from the data explorer when publishing.
+- [Copy this view](guide/pages.md#html-pages) pins a version and its declared
+  controls or anchor. Remix a standalone page or gallery example into a new
+  private HTML page.
+- [MCP source edits](guide/mcp-maintenance.md#editing-the-page-source) support
+  literal search, ranges and previewing exact replacements with `patch_page`.
+
 - Owners can invite and independently remove viewers, commenters and editors on
   private artifacts. **Shared with me** and **Needs my review** are available in
   the library, CLI, MCP and API. See [Named collaborators](guide/collaborators.md).
