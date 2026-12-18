@@ -51,7 +51,11 @@ to use `setMany` in batches of up to 100.
 
 ## Who may write
 
-Anyone who can read the page reads its data. `mine` is open to every
+On [private pages](collaborators.md), named viewers and commenters have read-only
+access to page data. Editors follow the page's write policy. A share link alone
+never grants account data access.
+
+Anyone with account access to the page, and visitors to public pages, can read its data. `mine` is open to every
 reader, signed in or not (a browser that isn't keeps an id of its own). `each` and `shared`
 take a signed-in reader, and every write records who made it. A page can change that in its
 tag: `content="shared-write=anyone"` lets guests write them too (anyone on the internet, on

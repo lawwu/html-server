@@ -172,6 +172,24 @@ test('SQL workspace runs in an opaque frame and publishes only chosen inputs and
     return foot.scrollWidth <= innerWidth && foot.scrollHeight <= foot.clientHeight &&
       document.getElementById('next').getBoundingClientRect().right <= innerWidth;
   }));
+  // A private workspace opens inside the trusted review shell. The opaque
+  // document can run its saved query without receiving a server credential.
+  const owner = store.userForToken(token).id, reader = store.createUser('reader');
+  store.setVisibility(owner, 'report.html', 'private');
+  store.setCollaborator(owner, 'report.html', 'reader', 'viewer');
+  await page.goto(base + '/docs');
+  await page.evaluate(value => localStorage.setItem('artifact_token', value), reader);
+  await page.goto(base + '/review/report.html');
+  const report = page.frameLocator('#frame');
+  const total = report.locator('tbody tr:first-child td:last-child');
+  await total.waitFor({timeout:75_000});
+  assert.equal(await total.textContent(), '86');
+  assert.equal(await total.evaluate(() => self.origin), 'null');
+  assert.ok(!(await page.content()).includes(reader));
+  store.revokeCollaborator(owner, 'report.html', 'reader');
+  await page.reload();
+  await page.locator('#err', {hasText: /no such artifact/i}).waitFor();
+  assert.equal(await page.locator('#frame').count(), 0);
   // A standalone copy may have a different opaque origin from its worker.
   // Verify a failed startup is recoverable without a page reload.
   const dir = await mkdtemp(pathJoin(tmpdir(), 'sql-workspace-'));

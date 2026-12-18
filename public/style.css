@@ -596,6 +596,45 @@ body.edit-body { display: flex; flex-direction: column; height: 100vh; height: 1
   .site-nav a::after { transition: none; }
 }
 
+/* Individual access to private artifacts. */
+dialog.access { width: min(34rem, calc(100% - 2rem)); max-height: 85vh; padding: 1.4rem; border: 1px solid var(--line);
+  border-radius: 12px; color: var(--text); background: var(--bg); overflow-wrap: anywhere; }
+dialog.access::backdrop { background: #0007; }
+.access h2 { font: 700 1.25rem/1.2 var(--head-font); color: var(--fg); margin: 0; }
+.access p { margin: .5rem 0 1rem; }
+.access form { display: flex; gap: .55rem; align-items: end; flex-wrap: wrap; }
+.access label { display: grid; gap: .3rem; font-size: .9rem; }
+.access label:first-child { flex: 1 1 9rem; min-width: 0; }
+.access input { min-width: 0; width: 100%; }
+.access ul { padding: 0; border-block: 1px solid var(--line); max-height: min(35dvh, 21rem); overflow: auto; }
+.access li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: .55rem; padding: .7rem 0; align-items: center; }
+.access li + li { border-top: 1px solid var(--line); }
+.access-actions { position: sticky; bottom: 0; display: flex; gap: .5rem; justify-content: space-between; flex-wrap: wrap;
+  background: var(--bg); }
+.access form button, .access [data-done] { background: var(--action); color: var(--action-ink); border-color: var(--action); }
+.access [role=status] { min-height: 1.5em; font-size: .95rem; }
+#role { text-transform: capitalize; font-weight: 600; }
+#frame-slot:empty, .review #err:empty { display: none; }
+.standalone > :not(main), .standalone main > :not(.review), .standalone .review > :not(#frame-slot) { display: none; }
+.standalone #frame-slot { height: 100dvh; resize: none; border: 0; }
+
+.scopes { display: flex; gap: .2rem 1.4rem; flex-wrap: wrap; margin-bottom: 1rem; border-bottom: 1px solid var(--line); }
+.scopes a { color: var(--mute); padding: .45rem 0; font-size: .98rem; font-weight: 600; border-bottom: 2px solid transparent; }
+.scopes a[aria-current], .scopes a:hover { color: var(--accent); border-color: currentColor; }
+.card-access { color: var(--accent); font-weight: 600; }
+#scope-signin { display: flex; flex-wrap: wrap; align-items: end; gap: .65rem; padding: 1rem; margin-bottom: 1rem;
+  background: var(--card); border: 1px solid var(--line); border-radius: 10px; }
+@media (max-width: 500px) {
+  dialog.access { padding: 1rem; max-height: 92dvh; }
+  .access form { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+  .access label:first-child { grid-column: 1 / -1; }
+  .access li { font-size: .9rem; padding: .5rem 0; gap: .4rem; }
+  .access li :is(button, select) { font-size: inherit; padding-inline: .5rem; }
+  .access p { margin-bottom: .65rem; }
+  .scopes { column-gap: .8rem; }
+  .scopes a { font-size: .875rem; }
+}
+
 /* Maintained pages carry their check outside the uploaded HTML. */
 .freshness { display: flex; align-items: center; flex-wrap: wrap; gap: .25rem 1rem; padding: .65rem 1rem;
   margin: 1rem 0; background: var(--surface); border-block: 1px solid var(--line); font-size: .875rem;

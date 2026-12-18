@@ -386,6 +386,40 @@ test('adding a report version requires confirmation, checks visibility and rejec
   assert.equal(await reportSource(slug, 1), '<h1>An earlier report</h1>');
 });
 
+test('private report publication checks the current invitation and keeps the share link with the owner', async () => {
+  const slug = 'invited-report.html', owner = store.userForToken(token).id;
+  const editor = store.createUser('invited-analyst');
+  const original = store.putVersion(owner, slug, Buffer.from('Original'), { visibility: 'private' });
+  store.setCollaborator(owner, slug, 'invited-analyst', 'commenter');
+  await page.evaluate((value) => localStorage.setItem('artifact_token', value), editor);
+  await drop([['invited.csv', trips]]);
+  await button('Publish report').click();
+  const popup = page.getByRole('dialog', { name: 'Publish report' });
+  assert.match(await popup.locator('.audience').textContent(), /collaborators/);
+  const publish = button('Publish summary'), confirm = popup.getByLabel(/Add version 2/);
+  await publish.click();
+  await popup.getByText(/need editor access/).waitFor();
+  assert.equal(requests.filter((r) => r.method() === 'PUT').length, 0);
+  store.setCollaborator(owner, slug, 'invited-analyst', 'editor');
+  await publish.click();
+  await confirm.check();
+  store.revokeCollaborator(owner, slug, 'invited-analyst');
+  store.setCollaborator(owner, slug, 'invited-analyst', 'editor');
+  await publish.click();
+  await popup.getByText(/audience changed/).waitFor();
+  assert.equal(store.find(slug).latest_version, 1);
+  await publish.click();
+  await confirm.check();
+  await publish.click();
+  const link = popup.getByRole('link', { name: 'Open report' });
+  assert.equal(await link.getAttribute('href'), '/review/' + slug);
+  assert.equal(store.describe(slug, owner).share_url, original.share_url);
+  assert.equal(store.find(slug).latest_version, 2);
+  await page.goto(base + '/review/' + slug);
+  await page.frameLocator('#frame').getByText('Summary only', { exact: true }).waitFor();
+  assert.ok(!(await page.content()).includes(original.share_url));
+});
+
 test('a stale destination cannot replace a newer version, even after confirmation', async () => {
   const slug = 'concurrent-report.html', id = store.userForToken(token).id;
   store.putVersion(id, slug, Buffer.from('Original'), { visibility: 'private' });

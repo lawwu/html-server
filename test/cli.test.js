@@ -1085,3 +1085,44 @@ test('page types of your own: types put, types get, new and content put --upgrad
   writeFileSync(content, JSON.stringify(REPORT_DEFINITION_V2.example));
   assert.match((await cli(['content', 'put', 'w47.html', content, '--upgrade'], env)).out, /\(templates\/report\.html v2, v3\)/);
 });
+
+test('named collaborators use the CLI for private reviews, edits and independent revocation', async () => {
+  const owner = { HTML_SERVER_TOKEN: store.createUser('cli-owner') };
+  const user = 'cli-guest', guest = { HTML_SERVER_TOKEN: store.createUser(user) };
+  const name = 'team/proposal.md', file = join(dir, 'proposal.md');
+  writeFileSync(file, '# Proposal\nLighthouse');
+  const run = async (env, ...args) => {
+    const r = await cli(args, env);
+    assert.equal(r.code, 0, r.err);
+    return args.includes('--json') ? JSON.parse(r.out) : r.out;
+  };
+  const set = (role) => run(owner, 'collaborators', 'set', name, user, role, '--json');
+  const original = await run(owner, 'put', file, '--name', name, '--private');
+  assert.deepEqual(await set('viewer'), { name: user, role: 'viewer' });
+  assert.deepEqual(await run(owner, 'collaborators', 'ls', name, '--json'), [{ name: user, role: 'viewer' }]);
+  assert.match(await run(guest, 'ls', '--scope', 'shared'), /team\/proposal.md.*viewer/);
+  assert.equal((await run(guest, 'find', 'Lighthouse', '--scope', 'shared', '--json'))[0].role, 'viewer');
+  assert.match(await run(guest, 'get', name), /Lighthouse/);
+  for (const args of [['comments', 'add', name, 'No'], ['collaborators', 'ls', name], ['share', name], ['put', file, '--name', name]]) {
+    assert.notEqual((await cli(args, guest)).code, 0, args.join(' '));
+  }
+  await set('commenter');
+  assert.equal((await run(guest, 'search', 'Lighthouse', '--scope', 'review', '--json')).results[0].needs_review, true);
+  const c = await run(guest, 'comments', 'add', name, 'Ready?', '--json');
+  assert.equal(c.author, user);
+  assert.equal((await run(owner, 'comments', 'add', name, 'Yes', '--reply-to', String(c.id), '--json')).parent, c.id);
+  assert.deepEqual(await run(guest, 'ls', '--scope', 'review', '--json'), []);
+  await run(owner, 'put', file, '--name', name);
+  assert.equal((await run(guest, 'reviewed', name, '2', '--json')).reviewed_version, 2);
+  await set('editor');
+  const published = await run(guest, 'put', file, '--name', name, '--base', '2');
+  assert.match(published, /published v3/);
+  assert.doesNotMatch(published, /share link|undefined|\/v\//);
+  const comparison = await run(guest, 'diff', name, '2', '3', '--files', '--json');
+  assert.equal(new URL(comparison.visual_url).pathname, '/review/' + name);
+  assert.deepEqual([comparison.from, comparison.to], [2, 3]);
+  assert.deepEqual(await run(owner, 'collaborators', 'rm', name, user, '--json'), { revoked: user });
+  assert.notEqual((await cli(['get', name], guest)).code, 0);
+  assert.notEqual((await cli(['diff', name, '--files'], guest)).code, 0);
+  assert.ok(original.includes((await run(owner, 'share', name)).trim()));
+});

@@ -6,7 +6,6 @@
 import { browserSignIn } from './signin.js';
 
 const auth = browserSignIn();
-let frame = document.querySelector('iframe.page-frame[data-keeps-data]');
 const READER = 'page_data_reader';
 
 /** A browser that isn't signed in keeps an id of its own, so its "mine" values are its own. */
@@ -18,7 +17,7 @@ function readerId() {
   } catch { return null; }
 }
 
-async function call(slug, { op, scope = 'mine', key, value, ifRev, items }) {
+async function call(slug, version, { op, scope = 'mine', key, value, ifRev, items }) {
   const path = `/api/artifacts/${encodeURIComponent(slug)}/data`;
   const reader = auth.signedIn ? null : readerId();
   const send = async (url, options = {}) => {
@@ -45,7 +44,7 @@ async function call(slug, { op, scope = 'mine', key, value, ifRev, items }) {
   if (op === 'setMany' || op === 'initialize') {
     if (!Array.isArray(items)) throw new Error('give a list of items');
     const list = items.map((i) => ({ key: i?.key, ...(i?.delete ? { delete: true } : { value: i?.value }), ...(i?.ifRev != null ? { if_rev: i.ifRev } : {}) }));
-    const initialize = op === 'initialize' ? Number(new URL(frame.src).searchParams.get('v')) : undefined;
+    const initialize = op === 'initialize' ? version : undefined;
     return (await send(path, { method: 'PUT', body: JSON.stringify({ scope, items: list, initialize }) })).items;
   }
   if (op === 'delete') return (await send(`${path}?${q}`, { method: 'DELETE' })).deleted > 0;
@@ -115,12 +114,13 @@ function liveRoom(slug, toPage) {
   };
 }
 
-if (frame) {
-  const slug = frame.dataset.keepsData;
+// Each frame gets its own listener and port. A review may replace the frame
+// when the reader changes version, account or view.
+export function bindPageData(frame, slug, version, keepsRoom) {
   // A WindowProxy survives navigation. A transferred port belongs to the document
   // that offered it. Bind once so a later document cannot take over this page's bridge.
   let documentId = null, closeBridge = null;
-  addEventListener('message', (e) => {
+  function connect(e) {
     const port = e.ports[0];
     if (e.source !== frame.contentWindow || e.origin !== 'null' || e.data?.htmlServer !== 'connect' || typeof e.data.load !== 'string' || !port) return;
     if (documentId !== null) {
@@ -137,7 +137,7 @@ if (frame) {
       return;
     }
     documentId = e.data.load;
-    const room = frame.dataset.keepsRoom ? liveRoom(slug, (msg) => port.postMessage({ htmlServer: 'room-event', msg })) : null;
+    const room = keepsRoom ? liveRoom(slug, (msg) => port.postMessage({ htmlServer: 'room-event', msg })) : null;
     const close = closeBridge = () => { port.onclose = null; room?.close(); port.close(); };
     port.onclose = close;
     port.onmessage = async ({ data: d }) => {
@@ -149,10 +149,15 @@ if (frame) {
       }
       if (d?.htmlServer !== 'data' || typeof d.id !== 'string') return;
       let reply;
-      try { reply = { ok: true, result: await call(slug, d) }; } catch (err) { reply = { ok: false, error: err.message, status: err.status ?? 0 }; }
+      try { reply = { ok: true, result: await call(slug, version, d) }; } catch (err) { reply = { ok: false, error: err.message, status: err.status ?? 0 }; }
       port.postMessage({ htmlServer: 'data-result', id: d.id, ...reply });
     };
     port.postMessage({ htmlServer: 'connected' });
-  });
+  }
+  addEventListener('message', connect);
   frame.contentWindow?.postMessage({ htmlServer: 'data-ready' }, '*');
+  return () => { removeEventListener('message', connect); closeBridge?.(); };
 }
+
+const page = document.querySelector('iframe.page-frame[data-keeps-data]');
+if (page) bindPageData(page, page.dataset.keepsData, Number(new URL(page.src).searchParams.get('v')), page.dataset.keepsRoom);

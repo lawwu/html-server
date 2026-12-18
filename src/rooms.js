@@ -50,7 +50,10 @@ export class RoomHub {
     store.pageDataListeners ??= [];
     store.pageDataListeners.push((event) => this.#dataChanged(event));
     store.changeListeners ??= [];
-    store.changeListeners.push(() => this.#scheduleRecheck());
+    store.changeListeners.push((access) => {
+      if (access == null) this.#scheduleRecheck();
+      else this.recheck(access);
+    });
   }
 
   // --- tickets -----------------------------------------------------------------------
@@ -201,8 +204,9 @@ export class RoomHub {
   }
 
   /** Close the connections whose viewer can no longer read their page, or whose page has gone. */
-  recheck() {
+  recheck(access = 'all') {
     for (const room of [...this.rooms.values()]) {
+      if (access !== 'all' && access !== room.id) continue;
       const a = this.store.artifactById(room.id);
       for (const conn of [...room.conns]) {
         if (!a || a.state !== ACTIVE) this.#drop(conn, CLOSE.gone, 'this page has gone');

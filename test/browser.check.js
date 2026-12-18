@@ -573,7 +573,7 @@ test('MCP tools have linked groups with independent sorting on desktop and mobil
   const sharing = page.getByRole('table', { name: 'Share pages' });
   await sharing.getByRole('button', { name: 'Tool', exact: true }).click();
   const names = () => sharing.locator('tbody td:first-child').allTextContents();
-  const ascending = ['create_share_link', 'get_share_link', 'list_share_links', 'list_teams', 'revoke_share_link', 'rotate_share_link', 'set_page_visibility'];
+  const ascending = ['create_share_link', 'get_share_link', 'list_collaborators', 'list_share_links', 'list_teams', 'revoke_collaborator', 'revoke_share_link', 'rotate_share_link', 'set_collaborator', 'set_page_visibility'];
   assert.deepEqual(await names(), ascending);
   await contents.getByRole('link', { name: 'Review comments' }).click();
   await page.waitForURL(base + '/docs#review-comments');
@@ -2846,6 +2846,339 @@ window.htmlServer.viewer().then((v) => { document.getElementById('who').textCont
   await page.locator('#who', { hasText: 'null' }).waitFor();
 });
 
+test('named access in Review lets only the owner invite, change roles and revoke', async () => {
+  const slug = 'team/invites.md', name = 'browser-guest';
+  const owner = store.userForToken(token).id;
+  store.putVersion(owner, slug, Buffer.from('# Invitations'), { visibility: 'private' });
+  store.createUser(name);
+  await page.addInitScript((t) => { if (top === window) localStorage.setItem('artifact_token', t); }, token);
+  await page.goto(base + '/review/' + slug);
+  await page.getByRole('button', { name: 'Manage access' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Manage access' });
+  const username = dialog.getByLabel('Username'), invite = dialog.getByRole('button', { name: 'Invite' });
+  await username.fill('missing-account');
+  await invite.click();
+  await dialog.getByText(/no such user/i).waitFor();
+  await username.fill(name);
+  await dialog.getByRole('combobox', { name: 'Role', exact: true }).selectOption('commenter');
+  await invite.click();
+  const role = dialog.getByLabel('Role for ' + name);
+  await role.waitFor();
+  assert.equal(await role.inputValue(), 'commenter');
+  for (const user of ['browser-reader', 'browser-second-editor']) {
+    store.createUser(user);
+    store.setCollaborator(owner, slug, user, 'viewer');
+  }
+  await role.selectOption('editor');
+  await dialog.getByText(/now an editor/).waitFor();
+  assert.equal(store.collaborators(owner, slug)[0].role, 'editor');
+  await page.setViewportSize({ width: 375, height: 812 });
+  assert.ok(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth));
+  await dialog.getByLabel('Role for browser-reader').waitFor();
+  assert.ok(await dialog.evaluate((el) => {
+    const actions = el.querySelector('.access-actions').getBoundingClientRect();
+    return actions.top > 0 && actions.bottom <= el.getBoundingClientRect().bottom;
+  }), 'the copy and close actions should stay in the dialog on mobile');
+  const audit = await new AxeBuilder({ page }).include('dialog[open]').withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze();
+  assert.deepEqual(audit.violations.map((v) => [v.id, v.nodes.map((n) => n.target)]), []);
+  await dialog.getByRole('button', { name: 'Remove ' + name }).click();
+  await role.waitFor({ state: 'detached' });
+  assert.deepEqual(store.collaborators(owner, slug).map((u) => u.name), ['browser-reader', 'browser-second-editor']);
+  await dialog.getByRole('button', { name: 'Done' }).click();
+  assert.equal(await dialog.isVisible(), false);
+});
+
+test('named reviewers see sandboxed current and older pages and only actions their role permits', async () => {
+  const slug = 'team/review.html', name = 'browser-reviewer', guest = store.createUser(name);
+  const owner = store.userForToken(token).id;
+  const { share_url } = store.putVersion(owner, slug, Buffer.from('<title>Progress</title><p>First round</p>'), { visibility: 'private' });
+  store.putVersion(owner, slug, Buffer.from(`<title>Progress</title><p>Second round</p>
+    <script>try{document.body.append(parent.document.title)}catch{document.body.append('Blocked parent.')}
+    try{document.body.append(localStorage.artifact_token)}catch{document.body.append('Blocked storage.')}</script>`));
+  store.addComment(owner, slug, 'Please check.');
+  store.setCollaborator(owner, slug, name, 'viewer');
+  await page.addInitScript((t) => { if (top === window) localStorage.setItem('artifact_token', t); }, guest);
+  await page.goto(base + '/review/' + slug);
+  const frame = page.frameLocator('#frame');
+  await frame.getByText('Second round', { exact: true }).waitFor();
+  assert.match(await frame.locator('body').innerText(), /Blocked parent\.Blocked storage\./);
+  assert.ok(!(await page.content()).includes(share_url.slice(3)));
+  await page.getByText('Please check.').waitFor();
+  for (const id of ['manage-access', 'move-page', 'new', 'mark-reviewed']) assert.equal(await page.locator('#' + id).isVisible(), false, id);
+  assert.equal(await page.locator('#list button').count(), 0);
+  await page.locator('#ver').selectOption('1');
+  await frame.getByText('First round').waitFor();
+  assert.equal(await page.locator('#restore').isVisible(), false);
+  const [tab] = await Promise.all([context.waitForEvent('page'), page.locator('#open').click()]);
+  await tab.frameLocator('#frame').getByText('First round').waitFor({ timeout: 5000 });
+  await tab.close();
+  store.setCollaborator(owner, slug, name, 'commenter');
+  await page.goto(base + '/review/' + slug);
+  const mark = page.getByRole('button', { name: 'Mark reviewed' });
+  await mark.waitFor();
+  await page.locator('#body').fill('One question');
+  await page.locator('#new button[type=submit], #new button:not([type])').click();
+  await page.getByText('One question').waitFor();
+  await mark.waitFor({ state: 'hidden' });
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.locator('[data-del]').click();
+  await mark.waitFor({ timeout: 3000 });
+  await mark.click();
+  await mark.waitFor({ state: 'hidden' });
+  assert.equal(store.describe(slug, store.userForToken(guest).id).needs_review, false);
+  await page.getByRole('button', { name: 'Reply', exact: true }).click();
+  assert.equal(await page.locator('[data-resolve], [data-del]').count(), 0);
+  await page.getByPlaceholder('Reply').fill('Looks good');
+  await page.locator('[data-replyform] button').click();
+  await page.getByText('Looks good').waitFor();
+  assert.equal(await page.locator('[data-del]').count(), 1);
+  store.setCollaborator(owner, slug, name, 'editor');
+  await page.goto(base + '/review/' + slug + '?v=1');
+  await page.locator('#restore').waitFor();
+  await page.locator('#hist').click();
+  await page.locator('#history').getByText(/owned by browser-owner/).waitFor();
+  store.revokeCollaborator(owner, slug, name);
+  await page.locator('#ver').selectOption('2');
+  await page.locator('#err').filter({ hasText: /no such artifact/i }).waitFor();
+  assert.equal(await page.locator('#frame').count(), 0);
+  assert.equal(await page.locator('#history').textContent(), '');
+  assert.equal(await page.locator('#new').isVisible(), false);
+});
+
+test('Shared with me and Needs my review keep the active account and scope across searches and history', async () => {
+  const owner = store.userForToken(token).id, name = 'browser-invitee', guest = store.createUser(name);
+  const mine = store.userForToken(guest).id, slug = 'drawings/lunar.md';
+  store.putVersion(owner, slug, Buffer.from('---\ntags: [horizon]\n---\n# Lunar route\n\nSite survey'), { visibility: 'private' });
+  store.putVersion(owner, 'reference.md', Buffer.from('# Lunar chart'), { visibility: 'private' });
+  store.putVersion(mine, 'notes-for-me.md', Buffer.from('# Lunar secret'), { visibility: 'private' });
+  store.setCollaborator(owner, slug, name, 'commenter');
+  store.setCollaborator(owner, 'reference.md', name, 'viewer');
+  await page.goto(base + '/');
+  await page.getByRole('link', { name: 'Shared with me', exact: true }).click();
+  assert.equal(await page.locator('#results .card').count(), 0);
+  await page.locator('#scope-signin button').click();
+  await page.getByLabel('Sign in with your token').fill(guest);
+  await page.locator('[data-token-form] button').click();
+  const cards = page.locator('#results .card:visible'), current = cards.filter({ hasText: 'Lunar route' });
+  await current.getByText(/commenter/i).first().waitFor();
+  assert.equal(await cards.count(), 2);
+  await current.frameLocator('iframe').getByText('Site survey').waitFor();
+  await page.locator('#sort').selectOption('title');
+  await page.locator('#q').fill('Lunar');
+  await page.locator('#count').filter({ hasText: '2 matches' }).waitFor();
+  assert.equal(new URL(page.url()).searchParams.get('scope'), 'shared');
+  await page.locator('details.filters:not(.types) summary').click();
+  await page.locator('.chips').getByRole('link', { name: /Horizon/ }).click();
+  await page.locator('#count').filter({ hasText: '1 match' }).waitFor();
+  assert.equal(new URL(page.url()).searchParams.get('scope'), 'shared');
+  await page.getByRole('link', { name: 'Needs my review', exact: true }).click();
+  await current.waitFor();
+  assert.equal(await cards.count(), 1);
+  assert.equal(new URL(page.url()).searchParams.get('scope'), 'review');
+  await current.getByRole('link', { name: /History of/ }).click();
+  await page.locator('#history').getByText(/owned by browser-owner/).waitFor();
+  await page.getByRole('button', { name: 'Mark reviewed' }).click();
+  await page.locator('#mark-reviewed').waitFor({ state: 'hidden' });
+  await page.goto(base + '/?scope=review');
+  await page.getByText(/No pages need your review/).waitFor();
+  await page.goto(base + '/docs');
+  await page.keyboard.press('Control+k');
+  await page.locator('.search-modal input').fill('route');
+  await page.locator('.search-results a').filter({ hasText: 'Lunar route' }).click();
+  await page.frameLocator('#frame').getByText('Site survey').waitFor();
+  store.revokeCollaborator(owner, slug, name);
+  await page.goto(base + '/?scope=shared');
+  await cards.filter({ hasText: 'Lunar chart' }).waitFor();
+  assert.equal(await current.count(), 0);
+  assert.equal(await page.locator('.chips').getByText(/Horizon/).count(), 0);
+  await page.setViewportSize({ width: 375, height: 812 });
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+});
+
+test('Shared with me shows a private SQL thumbnail without starting a worker or downloading the runtime', async () => {
+  const slug = 'reports/shop.html', reader = store.createUser('shop-reader');
+  const { typeNamed } = await import('../src/types.js');
+  const response = await fetch(base + '/api/artifacts/' + slug + '/content?visibility=private', {
+    method: 'PUT', headers: { Authorization: 'Bearer ' + token },
+    body: JSON.stringify({ type: 'sql', content: typeNamed('sql').example }),
+  });
+  assert.equal(response.status, 201);
+  store.setCollaborator(store.userForToken(token).id, slug, 'shop-reader', 'viewer');
+  await page.addInitScript((t) => { if (top === window) localStorage.setItem('artifact_token', t); }, reader);
+  const external = [];
+  await page.route('https://**/*', (route) => { external.push(route.request().url()); return route.abort(); });
+  await page.goto(base + '/?scope=shared');
+  const card = page.frameLocator('.card[data-slug="reports/shop.html"] iframe');
+  await card.locator('#statusText').filter({ hasText: /Preview|Offline/ }).waitFor();
+  assert.deepEqual(external, []);
+  assert.equal(await card.locator('#statusText').textContent(), 'Preview');
+  assert.equal(await card.locator('#studio').evaluate((el) => el.inert), true);
+});
+
+test('private bookmarks use the browser account, clear on sign-out in another tab and never carry credentials', async () => {
+  const owner = store.userForToken(token).id;
+  const name = 'bookmarks-reader', slug = 'plans/Private.html', guest = store.createUser(name);
+  const pageInfo = store.putVersion(owner, slug, Buffer.from('<title>Old heading</title><p>Archived plan</p>'), { visibility: 'private' });
+  store.putVersion(owner, slug, Buffer.from('<title>Team planning</title><p>Current plan</p>'));
+  store.setCollaborator(owner, slug, name, 'viewer');
+  await page.goto(base + '/docs');
+  await page.evaluate((value) => localStorage.setItem('artifact_token', value), guest);
+  const requests = [];
+  page.on('request', (request) => requests.push(request.url()));
+  await page.goto(base + '/pages/' + slug + '?v=1');
+  await page.frameLocator('#frame').getByText('Archived plan').waitFor();
+  await page.goto(base + '/' + slug);
+  await page.frameLocator('#frame').getByText('Current plan').waitFor();
+  await page.goto(base + '/history/' + slug);
+  await page.locator('#history').getByText(/owned by browser-owner/).waitFor();
+  const other = await context.newPage();
+  await other.goto(base + '/?scope=shared');
+  await other.getByText('Team planning', { exact: true }).first().waitFor({ timeout: 5000 });
+  await other.locator('.user-menu-btn').first().click();
+  await other.locator('[data-sign-out]').first().click({ timeout: 5000 });
+  await page.locator('#err').filter({ hasText: 'no such artifact' }).waitFor();
+  assert.equal(await page.locator('#history').textContent(), '');
+  assert.equal(await page.locator('#frame').count(), 0);
+  await other.locator('#scope-signin button').waitFor({ timeout: 5000 });
+  assert.equal(await other.locator('#results .card').count(), 0);
+  assert.ok(!requests.some((url) => url.includes(guest) || url.includes(pageInfo.share_url.slice(3))));
+});
+
+test('a new gallery result drops editor actions and selections after a downgrade', async () => {
+  const owner = store.userForToken(token).id, name = 'browser-demoted', guest = store.createUser(name);
+  const slug = 'roadmap.md';
+  store.putVersion(owner, slug, Buffer.from('# Roadmap'), { visibility: 'private' });
+  store.setCollaborator(owner, slug, name, 'editor');
+  await page.addInitScript((t) => { if (top === window) localStorage.setItem('artifact_token', t); }, guest);
+  await page.goto(base + '/?scope=shared');
+  await page.locator('.card[data-role=editor]').waitFor();
+  await page.locator('#select').click();
+  await page.locator('.pick input').check();
+  await page.getByText('1 selected').waitFor();
+  for (const action of ['pin', 'unpin', 'move']) assert.equal(await page.locator('[data-act=' + action + ']').isVisible(), false);
+  await page.locator('#q').fill('no matches here');
+  await page.getByText('No matches.', { exact: true }).waitFor();
+  assert.equal(await page.locator('[data-act=move]').isVisible(), false);
+  store.setCollaborator(owner, slug, name, 'viewer');
+  await page.locator('#q').fill('Roadmap');
+  await page.locator('.card[data-role=viewer]').waitFor();
+  assert.equal(await page.locator('#bulk-count').innerText(), '0 selected');
+  assert.equal(await page.locator('.pick input').count(), 0);
+  await page.locator('[data-act=done]').click();
+  assert.equal(await page.locator('#select').isVisible(), false);
+});
+
+test('a rejected browser token clears personal results and still permits anonymous public search', async () => {
+  const owner = store.userForToken(token).id, name = 'browser-expired', guest = store.createUser(name);
+  const slug = 'expired.md';
+  store.putVersion(owner, 'mapreading.md', Buffer.from('# Cartography'));
+  store.putVersion(owner, slug, Buffer.from('---\ntags: [onlymine]\n---\n# Cartography private'), { visibility: 'private' });
+  store.setCollaborator(owner, slug, name, 'viewer');
+  await page.addInitScript((t) => { if (top === window) localStorage.setItem('artifact_token', t); }, guest);
+  await page.goto(base + '/?scope=shared');
+  await page.locator('.card[data-slug="expired.md"]').waitFor();
+  store.resetToken(name);
+  await page.locator('#q').fill('Cartography');
+  await page.getByText('Sign in again to view these pages.').waitFor({ timeout: 3000 });
+  assert.equal(await page.locator('[data-role], [data-category=onlymine]').count(), 0);
+  await page.goto(base + '/docs');
+  await page.keyboard.press('Control+k');
+  await page.locator('.search-modal input').fill('Cartography');
+  await page.locator('.search-results .r-title').filter({ hasText: /^Cartography$/ }).waitFor();
+  assert.equal(await page.locator('.search-results li').count(), 1);
+  await page.goto(base + '/?scope=shared');
+  await page.getByText('Sign in again to view these pages.').waitFor();
+  assert.equal(await page.locator('#results .card').count(), 0);
+  assert.equal(await page.locator('#results').getAttribute('aria-busy'), 'false');
+  assert.equal(await page.locator('#scope-signin').isVisible(), true);
+});
+
+test('private browser reviews run bundle files, authorized assets and page data under the current grant', async () => {
+  const owner = store.userForToken(token).id, name = 'bundle-editor', guest = store.createUser(name);
+  const slug = 'team/board.html', html = Buffer.from(`<!doctype html>
+<meta name="html-server-data" content=""><title>Project board</title>
+<img id="plot" src="/assets/plot.svg?colour=red#chart"><p id="data"></p><button>Save</button><p id="saved"></p>
+<script type="module" src="./app.js"></script>`);
+  const app = Buffer.from(`const data = window.htmlServer.data;
+document.body.dataset.loaded = await (await fetch('./asset.txt')).text();
+document.querySelector('button').onclick = async () => {
+  try {
+    await data.set('entry', 'changed', { scope: 'shared' });
+    document.querySelector('#saved').textContent = 'Saved';
+  } catch(e) { document.querySelector('#saved').textContent = e.message; }
+};
+document.querySelector('#data').textContent = (await data.get('entry', { scope: 'shared' })).value;`);
+  store.putAsset(owner, 'plot.svg', Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="17" height="24"></svg>'));
+  const { share_url } = store.putVersion(owner, slug, html, { visibility: 'private',
+    bundle: new Map([['index.html', html], ['app.js', app], ['asset.txt', Buffer.from('bundle')]]) });
+  store.setPageData(slug, owner, 'shared', 'entry', 'owner value');
+  store.setCollaborator(owner, slug, name, 'viewer');
+  const files = [];
+  page.on('request', (req) => {
+    const path = new URL(req.url()).pathname;
+    if (/\/(app\.js|asset\.txt)$/.test(path)) files.push(path);
+  });
+  await page.addInitScript((token) => { if (top === window) localStorage.setItem('artifact_token', token); }, guest);
+  await page.goto(base + '/review/' + slug);
+  const frame = page.frameLocator('#frame');
+  await frame.locator('body[data-loaded="bundle"]').waitFor();
+  await frame.getByText('owner value').waitFor({ timeout: 3000 });
+  assert.equal(await frame.locator('#plot').evaluate((el) => el.naturalWidth), 17);
+  assert.ok(files.length >= 2 && files.every((path) => path.startsWith('/_bundle/')), files.join(', '));
+  const screenshotAsset = await frame.locator('#plot').getAttribute('src');
+  const asset = new URL(screenshotAsset, base);
+  assert.equal(asset.searchParams.get('colour'), 'red');
+  assert.equal(asset.hash, '#chart');
+  assert.ok(asset.searchParams.has('from'));
+  assert.ok(!asset.href.includes(share_url.slice(3)));
+  await frame.getByRole('button', { name: 'Save' }).click();
+  await frame.getByText(/need editor access/).waitFor();
+  store.setCollaborator(owner, slug, name, 'editor');
+  await page.reload();
+  await frame.getByText('owner value').waitFor();
+  await frame.getByRole('button', { name: 'Save' }).click();
+  await frame.getByText('Saved', { exact: true }).waitFor();
+  store.revokeCollaborator(owner, slug, name);
+  await frame.getByRole('button', { name: 'Save' }).click();
+  await frame.getByText(/no such artifact/).waitFor();
+  assert.equal((await fetch(asset)).status, 404);
+});
+
+test('a named editor can save a private note, then loses editing and the open note on downgrade and revocation', async () => {
+  const owner = store.userForToken(token).id, name = 'browser-note-editor', guest = store.createUser(name);
+  const slug = 'team/private-note.markdown';
+  store.putVersion(owner, slug, Buffer.from('# Private note'), { visibility: 'private' });
+  store.setCollaborator(owner, slug, name, 'editor');
+  await page.addInitScript((t) => { if (top === window) localStorage.setItem('artifact_token', t); }, guest);
+  await page.goto(base + '/review/' + slug);
+  await page.locator('#edit-note').click();
+  await page.waitForURL(base + '/review/' + slug + '?edit=1');
+  const source = page.locator('#source'), save = page.locator('#save');
+  await page.locator('#status', { hasText: 'Saved' }).waitFor();
+  await source.fill('# Private changes');
+  await save.click();
+  await page.locator('#status', { hasText: 'v2' }).waitFor();
+  assert.equal(store.find(slug).owner_id, owner);
+  await source.fill('# Unfinished changes');
+  await page.waitForFunction(() => !document.getElementById('save').disabled);
+
+  store.setCollaborator(owner, slug, name, 'viewer');
+  await page.locator('#status', { hasText: 'Read only' }).waitFor();
+  assert.equal(await source.isEditable(), false);
+  assert.equal(await save.isDisabled(), true);
+  store.setCollaborator(owner, slug, name, 'editor');
+  await page.waitForFunction(() => !document.getElementById('source').readOnly);
+  await page.frameLocator('#preview').getByText('Unfinished changes').waitFor();
+
+  store.revokeCollaborator(owner, slug, name);
+  await page.locator('#problem', { hasText: 'This note is missing or private' }).waitFor();
+  assert.equal(await source.inputValue(), '');
+  assert.equal(await page.locator('#title').textContent(), '');
+  assert.equal(await page.locator('#preview').getAttribute('srcdoc'), '');
+  assert.equal(await save.isDisabled(), true);
+  assert.equal(store.find(slug).latest_version, 2);
+});
+
 function publishDashboard(slug, n, visibility = 'public') {
   const entry = Buffer.from(`<!doctype html><html lang="en"><title>Prototype</title>
     <link rel="stylesheet" href="ui.css"><button onclick="this.textContent='Selected'">Select</button>
@@ -3282,4 +3615,71 @@ test('living artifact owners set a plan, inspect isolated proposals and publish 
   assert.equal(await strip.locator('b, #pending-update').count(), 0);
   await page.goto(base + '/history/' + name);
   await page.locator('table.versions').getByText(/Verified/).waitFor();
+});
+
+test('switching from owner to named editor clears the pending proposal and reviews only the published page', async () => {
+  const owner = store.userForToken(token).id, slug = 'metrics/reviewer.html';
+  const name = 'metrics-editor', guest = store.createUser(name);
+  store.putVersion(owner, slug, Buffer.from('<h1>Published totals</h1>'), { visibility: 'private' });
+  store.setCollaborator(owner, slug, name, 'editor');
+  const plan = store.maintenance.configure(owner, slug, {
+    purpose: 'Report totals', data_sources: ['Private source'], freshness_days: 7,
+    instructions: 'Update the total', validation_criteria: ['The total matches'],
+  });
+  const { proposal_id } = store.maintenance.propose(owner, slug, {
+    ...plan, source: '<h1>Proposed totals</h1>', summary: 'New totals', checks: [{ passed: true, evidence: 'Private evidence' }],
+  });
+  await page.goto(base + '/docs');
+  const signIn = (value) => localStorage.setItem('artifact_token', value);
+  await page.evaluate(signIn, token);
+  await page.goto(base + '/review/' + slug);
+  await page.frameLocator('#frame').getByText('Proposed totals').waitFor();
+  await page.locator('#manage-access').waitFor();
+  assert.equal(new URL(page.url()).searchParams.get('proposal'), proposal_id);
+  const other = await context.newPage();
+  await other.goto(base + '/docs');
+  await other.evaluate(signIn, guest);
+  await page.frameLocator('#frame').getByText('Published totals').waitFor();
+  assert.equal(await page.locator('#proposal').textContent(), '');
+  for (const id of ['maintain', 'manage-access', 'proposal']) assert.equal(await page.locator('#' + id).isVisible(), false, id);
+  assert.doesNotMatch(await page.content(), /Private evidence|Private source|Proposed totals/);
+  assert.equal(new URL(page.url()).searchParams.has('proposal'), false);
+  await page.locator('#mark-reviewed').click();
+  await page.locator('#mark-reviewed').waitFor({ state: 'hidden' });
+  assert.equal(store.maintenance.read(owner, slug).pending.id, proposal_id);
+  assert.equal(store.find(slug).latest_version, 1);
+});
+
+test('named comparison readers see only published files and lose both panes when access is revoked', async () => {
+  const owner = store.userForToken(token).id, slug = 'metrics/compare-private.html';
+  const name = 'private-comparison-reader', guest = store.createUser(name);
+  const first = publishDashboard(slug, 1, 'private');
+  publishDashboard(slug, 2, 'private');
+  store.setCollaborator(owner, slug, name, 'viewer');
+  await page.addInitScript((value) => { if (top === window) localStorage.setItem('artifact_token', value); }, guest);
+  await page.goto(base + '/review/' + slug + '?of=visual&from=1&to=2');
+  await page.frameLocator('#before-pane iframe').getByText('Draft 1').waitFor();
+  await page.frameLocator('#after-pane iframe').getByText('Draft 2').waitFor();
+  await page.locator('#compare-files summary').getByText('ui.js', { exact: true }).click();
+  await page.frameLocator('#compare-files iframe').getByText(/window.revision = 2/).waitFor();
+  for (const id of ['mark-reviewed', 'manage-access', 'share-links', 'restore', 'new']) {
+    assert.equal(await page.locator('#' + id).isVisible(), false, id);
+  }
+  assert.ok(!(await page.content()).includes(first.share_url.slice(3)));
+  store.setCollaborator(owner, slug, name, 'commenter');
+  await page.locator('#reload-comparison').click();
+  const mark = page.locator('#mark-reviewed');
+  await mark.waitFor();
+  await page.locator('#swap-versions').click();
+  await mark.waitFor({ state: 'hidden' });
+  await page.locator('#swap-versions').click();
+  await mark.click();
+  await mark.waitFor({ state: 'hidden' });
+  assert.equal(store.describe(slug, store.userForToken(guest).id).needs_review, false);
+  store.revokeCollaborator(owner, slug, name);
+  await page.locator('#reload-comparison').click();
+  await page.getByText(/This comparison is unavailable/).waitFor();
+  assert.equal(await page.locator('#comparison iframe').count(), 0);
+  assert.equal(await page.locator('#compare-files').textContent(), '');
+  assert.doesNotMatch(await page.locator('main').textContent(), /Prototype|Iteration 2|ui\.js/);
 });

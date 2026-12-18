@@ -14,13 +14,17 @@ HTML Server publishes pages, keeps their versions, and links them into a shared 
 
 **Owner**: The user who created a page. Only the owner trashes, deletes or moves it, and changes who may read it or which team it belongs to.
 
+**Named collaborator** means an existing account the owner invited to a private page as a viewer, commenter or editor. The role follows that page and account.
+
+**Needs my review** includes private invitations for commenters and editors when someone else published the latest version and the invited person has neither marked it reviewed nor left a comment or reply on it.
+
 **Team**: A named group of users that a page can belong to. A page has at most one team, and its owner must be in it.
 
 **Member**: A user in a team. Members add versions to the team's pages and read the ones only the team may read. A **maintainer** is a member who also adds and removes members.
 
 **Team folder**: A folder given to a team. Only the team's members make pages in it or move pages into it, and a page made there starts as the team's. It never decides who reads a page.
 
-**Visibility**: Who may read a page: everyone (public), its team's members and admins (team), or its owner alone (private). The owner always may.
+**Visibility**: Who may read a page: everyone (public), its team's members and admins (team), or its owner and [named collaborators](guide/collaborators.md) (private). The owner always may.
 
 **Share link**: A revocable link granting access to one active page and its authorized assets. A deployment requiring single sign-on also requires the viewer to sign in.
 

@@ -19,7 +19,12 @@ import { encodePath } from './paths.js';
 import { isBuiltInName } from './types.js';
 import { packTrace, traceFromFile } from './trace.js';
 import { publisher } from './publish.js';
-import { setMade, setCategory, siteCategories, listTrash, restorePage, sharePage, shareLinks, createShareLink, revokeShareLink, readPage, restoreVersion, diffVersions, listAssets, putAsset, deleteAsset, resolveComment, listTypes, getType, pageContent, pageData, setPageData, deletePageData, openComments } from './manage.js';
+import {
+  setMade, setCategory, siteCategories, listTrash, restorePage, sharePage, shareLinks, createShareLink, revokeShareLink, readPage,
+  restoreVersion, diffVersions, listAssets, putAsset, deleteAsset, resolveComment, addComment,
+  listCollaborators, setCollaborator, revokeCollaborator, markReviewed,
+  listTypes, getType, pageContent, pageData, setPageData, deletePageData, openComments,
+} from './manage.js';
 import { usage } from './usage.js';
 import { BACKUP_DIR, CREDENTIALS_FILE, DEFAULT_DB, DEFAULT_HOST, DEFAULT_PORT, FALLBACK_URL, HOME_DIR } from './config.js';
 
@@ -358,11 +363,14 @@ const enc = encodeURIComponent;
 const day = (t) => new Date(t * 1000).toLocaleDateString('en-CA');
 const oneLine = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
 
+const accessLabel = (a) => a.role && a.role !== 'owner'
+  ? ` [${a.role}]${a.needs_review ? ' [needs review]' : ''}` : '';
+
 function printList(items) {
   if (!items.length) return console.log('(nothing)');
   for (const a of items) {
     const lock = `${a.pinned ? ' [featured]' : ''}${a.visibility === 'private' ? ' [private]' : ''}${a.team ? ` [${a.visibility === 'team' ? 'only ' : ''}team ${a.team}]` : ''}`;
-    console.log(`${a.slug.padEnd(40)} v${String(a.latest_version).padEnd(3)} ${String(a.views).padStart(5)} views  ${day(a.updated_at)}  ${a.owner}${lock}  ${a.title}`);
+    console.log(`${a.slug.padEnd(40)} v${String(a.latest_version).padEnd(3)} ${String(a.views).padStart(5)} views  ${day(a.updated_at)}  ${a.owner}${lock}${accessLabel(a)}  ${a.title}`);
     if (a.snippet) console.log(' '.repeat(42) + a.snippet);
   }
 }
@@ -469,7 +477,29 @@ const clientCommands = {
     if (op === 'ls') for (const a of result) console.log(`${a.name}  ${a.size} B`);
     else console.log(op === 'put' ? `uploaded ${result.name}` : `deleted ${value}`);
   },
+  async collaborators([op, name, ...args], opts) {
+    if (!name || args.length !== ({ ls: 0, set: 2, rm: 1 })[op]) {
+      fail('usage: collaborators ls NAME | collaborators set NAME USER viewer|commenter|editor | collaborators rm NAME USER');
+    }
+    const result = op === 'ls' ? await listCollaborators(name)
+      : op === 'set' ? await setCollaborator(name, ...args) : await revokeCollaborator(name, args[0]);
+    if (opts.json) return printJson(result);
+    if (op === 'rm') return console.log(`removed ${result.revoked} from ${name}`);
+    for (const c of op === 'ls' ? result : [result]) console.log(`${c.name}  ${c.role}`);
+  },
+  async reviewed([name, n, ...extra], opts) {
+    if (!name || !n || extra.length) fail('usage: reviewed NAME N');
+    const result = await markReviewed(name, n);
+    if (opts.json) return printJson(result);
+    console.log(`reviewed ${result.slug} v${result.reviewed_version}`);
+  },
   async comments([op, value, ...extra], opts) {
+    if (op === 'add') {
+      if (!value || !extra.length) fail('usage: comments add NAME TEXT [--at N] [--quote TEXT | --reply-to ID]');
+      const result = await addComment(value, extra.join(' '), opts.at, opts['reply-to'], opts.quote);
+      if (opts.json) return printJson(result);
+      return console.log(`posted comment ${result.id} on v${result.version}`);
+    }
     if (op === 'open' && !extra.length) {
       // What's waiting on you: open comments on your own pages, or on the one named.
       const waiting = await openComments({ page: value });
@@ -504,10 +534,10 @@ const clientCommands = {
     if (made) console.log('made:         recorded how this version was made');
     if (opts.category != null) console.log(`category:     ${a.category || '(none)'}`);
     if (a.team) {
-      const access = { private: 'private to you', team: 'only its members and admins can read it', public: 'its members can edit it' };
+      const access = { private: 'private', team: 'only its members and admins can read it', public: 'its members can edit it' };
       console.log(`team:         ${a.team} (${access[a.visibility]})`);
     }
-    if (a.visibility !== 'public') console.log(`share link:   ${SERVER}${a.share_url}`);
+    if (a.visibility !== 'public' && a.share_url) console.log(`share link:   ${SERVER}${a.share_url}`);
   },
   /**
    * Bring over an existing folder of pages, e.g. from a service this replaces.
@@ -519,7 +549,7 @@ const clientCommands = {
     if (!name || !['public', 'team', 'private'].includes(to) || extra.length) fail('usage: visibility NAME public|team|private [--team NAME]');
     const a = await api('POST', `/api/artifacts/${enc(name)}/visibility?to=${to}${opts.team ? `&team=${enc(opts.team)}` : ''}`, { auth: 'required' });
     console.log(`${a.slug} → ${a.visibility}${a.visibility === 'team' ? ` (${a.team})` : ''}: ${SERVER}${a.url}`);
-    if (a.visibility !== 'public') console.log(`share link: ${SERVER}${a.share_url}`);
+    if (a.visibility !== 'public' && a.share_url) console.log(`share link: ${SERVER}${a.share_url}`);
   },
   /** Teams: groups of users a page can belong to (guide/teams.md). */
   async team([op, name, who, ...extra], opts) {
@@ -588,7 +618,7 @@ const clientCommands = {
     const a = await publish.fromType(name, type, content, { files, note, ...accessOptions(opts) });
     if (a.latest_version !== 1) console.log(`'${a.slug}' was there already: this is its v${a.latest_version}`);
     console.log(`${SERVER}${a.url} (${a.type}, v${a.latest_version})`);
-    if (a.visibility !== 'public') console.log(`share link: ${SERVER}${a.share_url}`);
+    if (a.visibility !== 'public' && a.share_url) console.log(`share link: ${SERVER}${a.share_url}`);
     if (files?.length) console.log(`with ${files.length} file${files.length === 1 ? '' : 's'} of details beside it`);
   },
   /** `trace SESSION.jsonl`: a transcript's trace content, printed, to read (or trim) before publishing it. */
@@ -776,18 +806,22 @@ const clientCommands = {
       if (counts.failed) process.exitCode = 1;
     } catch (e) { if (e instanceof SyncError) fail(e.message); throw e; }
   },
-  async ls(args, opts) { (opts.json ? printJson : printList)(await api('GET', `/api/artifacts?limit=500${opts.folder ? `&folder=${enc(opts.folder)}` : ''}${opts.team ? `&team=${enc(opts.team)}` : ''}${opts.sort ? `&sort=${enc(opts.sort)}` : ''}`)); },
+  async ls(args, opts) {
+    const q = new URLSearchParams({ limit: '500' });
+    for (const key of ['folder', 'team', 'scope', 'sort']) if (opts[key]) q.set(key, opts[key]);
+    (opts.json ? printJson : printList)(await api('GET', `/api/artifacts?${q}`));
+  },
   async search(words, opts) {
-    if (!words.length) fail('usage: search WORDS... [--folder FOLDER] [--tag TAG] [--concept-type TYPE] [--owner USER] [--team NAME] [--sort S] [--any] [--limit N] [--offset N] [--excerpts N] [--json]');
+    if (!words.length) fail('usage: search WORDS... [--scope shared|review] [--folder FOLDER] [--tag TAG] [--concept-type TYPE] [--owner USER] [--team NAME] [--sort S] [--any] [--limit N] [--offset N] [--excerpts N] [--json]');
     const q = new URLSearchParams({ q: words.join(' ') });
-    for (const k of ['tag', 'folder', 'sort', 'owner', 'team', 'limit', 'offset', 'excerpts']) if (opts[k]) q.set(k, opts[k]);
+    for (const k of ['tag', 'folder', 'sort', 'owner', 'team', 'scope', 'limit', 'offset', 'excerpts']) if (opts[k]) q.set(k, opts[k]);
     if (opts.any) q.set('match', 'any');
     if (opts['concept-type']) q.set('concept_type', opts['concept-type']);
     const r = await api('GET', `/api/search?${q}`);
     if (opts.json) return console.log(JSON.stringify(r, null, 2));
     if (!r.results.length) return console.log(r.total ? `no matches on this page (${r.total} total)` : 'no matches');
     for (const a of r.results) {
-      console.log(`${a.title_highlight || a.title}`);
+      console.log(`${a.title_highlight || a.title}${accessLabel(a)}`);
       console.log(`  ${SERVER}${a.url}  ·  ${a.concept_type ? `${a.concept_type}  ·  ` : ''}v${a.latest_version}${a.tags.length ? `  ·  ${a.tags.join(', ')}` : ''}`);
       if (a.excerpts?.length) for (const e of a.excerpts) console.log(`  ${e}`);
       else if (a.snippet) console.log(`  ${a.snippet}`);
@@ -798,8 +832,10 @@ const clientCommands = {
     console.log(r.total > r.count ? `${r.offset + 1}-${last} of ${r.total} matches${last < r.total ? ` (--offset ${last} for more)` : ''}` : `${r.count} match${r.count === 1 ? '' : 'es'}`);
   },
   async find(words, opts) {
-    if (!words.length) fail('usage: find WORDS...');
-    (opts.json ? printJson : printList)(await api('GET', `/api/artifacts?q=${enc(words.join(' '))}`));
+    if (!words.length) fail('usage: find WORDS... [--scope shared|review]');
+    const q = new URLSearchParams({ q: words.join(' ') });
+    if (opts.scope) q.set('scope', opts.scope);
+    (opts.json ? printJson : printList)(await api('GET', `/api/artifacts?${q}`));
   },
   async open([name]) { if (!name) fail('usage: open NAME'); openInBrowser(`${SERVER}/pages/${encodePath(name)}`); },
   async review([name]) { if (!name) fail('usage: review NAME'); openInBrowser(`${SERVER}/review/${encodePath(name)}`); },
@@ -933,6 +969,9 @@ export async function main(argv) {
     name: { type: 'string' },
     folder: { type: 'string' },
     scope: { type: 'string' },
+    at: { type: 'string' },
+    quote: { type: 'string' },
+    'reply-to': { type: 'string' },
     'migrate-paths': { type: 'boolean', default: false },
     okf: { type: 'boolean', default: false },
     'concept-type': { type: 'string' },
