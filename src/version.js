@@ -2,6 +2,7 @@
 // A file list never reads the source, and reading the source never loads a folder.
 import { createHash } from 'node:crypto';
 import { bundleMime, fileSlice, planBundleChanges } from './bundle.js';
+import { sourceIndex, sourceWindow, patchSource } from './page-source.js';
 import { pageMarkdown } from './markdown-form.js';
 import { pageUrl } from './paths.js';
 import { ApiError } from './text.js';
@@ -25,9 +26,9 @@ export class Version {
 
   // Inside the publish transaction. Store the entry once, with a marker in
   // bundle_files. A copy can inherit a folder without loading it into memory.
-  static append(store, id, n, { source, note, at, author, basePath, typePin, bundle, inherit, patch }) {
-    store.run('INSERT INTO versions (artifact_id, n, html, sha256, size, note, created_at, author_id, base_path, type_artifact_id, type_version) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
-      id, n, source, sha256(source), source.length, note, at, author, basePath, typePin?.id ?? null, typePin?.version ?? null);
+  static append(store, id, n, { source, text, note, at, author, basePath, typePin, bundle, inherit, patch }) {
+    store.run('INSERT INTO versions (artifact_id, n, html, sha256, size, note, created_at, author_id, base_path, type_artifact_id, type_version, source_index) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+      id, n, source, sha256(source), source.length, note, at, author, basePath, typePin?.id ?? null, typePin?.version ?? null, sourceIndex(text));
     if (bundle) {
       for (const [path, bytes] of bundle) {
         store.run('INSERT INTO bundle_files (artifact_id, n, path, data, sha256) VALUES (?,?,?,?,?)',
@@ -49,11 +50,12 @@ export class Version {
   // keeps its version with a null id, distinct from an unpinned upload.
   #read() {
     if (!this.#entry) {
-      const row = this.#store.one('SELECT html, base_path, type_artifact_id, type_version FROM versions WHERE artifact_id = ? AND n = ?',
+      const row = this.#store.one('SELECT html, sha256, base_path, type_artifact_id, type_version FROM versions WHERE artifact_id = ? AND n = ?',
         this.#page.id, this.n);
       if (!row) throw missing();
       this.#entry = {
-        source: Buffer.from(row.html),
+        source: Buffer.from(row.html.buffer, row.html.byteOffset, row.html.byteLength),
+        sha256: row.sha256,
         basePath: row.base_path || this.#page.slug,
         typePin: row.type_version == null ? null : { id: row.type_artifact_id, version: row.type_version },
       };
@@ -62,8 +64,37 @@ export class Version {
   }
 
   get source() { return this.#read().source; }
+  get sha256() { return this.#read().sha256; }
   get basePath() { return this.#read().basePath; }
   get typePin() { return this.#read().typePin; }
+
+  sourceInfo() {
+    const row = this.#store.one('SELECT sha256, source_index FROM versions WHERE artifact_id = ? AND n = ?', this.#page.id, this.n);
+    if (!row) throw missing();
+    return row;
+  }
+
+  readSource(opts) {
+    const { sha256, source_index } = this.sourceInfo();
+    const result = { version: this.n, sha256 };
+    if (opts.if_sha256 != null) result.unchanged = opts.if_sha256 === sha256;
+    if (opts.metadata_only || result.unchanged) return result;
+    return { ...result, ...sourceWindow(opts, source_index, (start, length) =>
+      start == null ? this.source : this.#sourceBytes(start, length)) };
+  }
+
+  #sourceBytes(offset, length) {
+    const row = this.#store.one('SELECT substr(html, ?, ?) AS part FROM versions WHERE artifact_id = ? AND n = ?',
+      offset + 1, length, this.#page.id, this.n);
+    if (!row) throw missing();
+    return Buffer.from(row.part ?? []);
+  }
+
+  patchSource({ edits, dry_run }) {
+    const { original, text, preview } = patchSource(this.source, edits);
+    if (dry_run) return { preview: { name: this.#page.slug, base_version: this.n, dry_run, preview, bytes: Buffer.byteLength(text) } };
+    return { doc: Buffer.from(text), text, original, basePath: this.basePath, typePin: this.typePin };
+  }
 
   markdown(origin) {
     return pageMarkdown(this.#page, this.source, { url: origin + pageUrl(this.basePath), version: this.n });
@@ -124,10 +155,10 @@ export class Version {
       : this.#store.one('SELECT length(data) AS size, sha256 FROM bundle_files WHERE artifact_id = ? AND n = ? AND path = ?', id, this.n, path);
     if (!file) throw new ApiError(404, `no such file: ${path} in v${this.n}. Check list_bundle_files for the exact path`, { code: 'file_not_found', path });
     if (offset > file.size) throw new ApiError(400, `offset exceeds the file size of ${file.size} bytes`);
-    const row = path === ENTRY
-      ? this.#store.one('SELECT substr(html, ?, ?) AS part FROM versions WHERE artifact_id = ? AND n = ?', offset + 1, limit + 1, id, this.n)
-      : this.#store.one('SELECT substr(data, ?, ?) AS part FROM bundle_files WHERE artifact_id = ? AND n = ? AND path = ?', offset + 1, limit + 1, id, this.n, path);
-    return fileSlice({ path, mime: bundleMime(path), ...file }, Buffer.from(row.part ?? []), offset, limit, encoding);
+    const bytes = path === ENTRY ? this.#sourceBytes(offset, limit + 1)
+      : Buffer.from(this.#store.one('SELECT substr(data, ?, ?) AS part FROM bundle_files WHERE artifact_id = ? AND n = ? AND path = ?',
+        offset + 1, limit + 1, id, this.n, path).part ?? []);
+    return fileSlice({ path, mime: bundleMime(path), ...file }, bytes, offset, limit, encoding);
   }
 
   planEdit(changes) {

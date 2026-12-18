@@ -165,7 +165,7 @@ export const revokeCollaborator = (name, user) => api('DELETE', `${collaborators
 export const markReviewed = (name, version) => api('POST', `/api/artifacts/${enc(name)}/reviewed`, {
   auth: 'required', json: true, body: JSON.stringify({ version: versionNumber(version) }),
 });
-export const addComment = (name, body, version, parent, quote, claim) => api('POST', `/api/artifacts/${enc(name)}/comments`, {
+export const addComment = (name, body, version, parent, quote, claim, { receipt = false } = {}) => api('POST', `/api/artifacts/${enc(name)}/comments${receipt ? '?projection=receipt' : ''}`, {
   auth: 'required', json: true, body: JSON.stringify({
     body, quote, claim, version: version == null ? undefined : versionNumber(version), parent: parent == null ? undefined : commentId(parent),
   }),

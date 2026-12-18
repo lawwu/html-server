@@ -19,7 +19,9 @@ couldn't be migrated would be a major version.
   controls or anchor. Remix a standalone page or gallery example into a new
   private HTML page.
 - [MCP source edits](guide/mcp-maintenance.md#editing-the-page-source) support
-  literal search, ranges and previewing exact replacements with `patch_page`.
+  server-side ranges, literal search, conditional reads and exact replacements
+  with `patch_page`. Use `compact` to shorten lists, search results and open
+  feedback, or `thread_id` to follow one discussion.
 
 - Owners can invite and independently remove viewers, commenters and editors on
   private artifacts. **Shared with me** and **Needs my review** are available in

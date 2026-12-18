@@ -44,9 +44,13 @@ export function publisher(client, request) {
     }
   }
 
-  async function write(name, kind, source, { note, base, made, category, history }, q = new URLSearchParams(), method = 'PUT') {
+  async function write(name, kind, source, { note, base, made, category, history, sourceCheck }, q = new URLSearchParams(), method = 'PUT') {
     const upload = kind === 'page' || kind === 'bundle';
     if (!history) q.set('summary', '1');
+    if (isMcp && upload) q.set('projection', 'publish');
+    // A checked read proves the server supports new_visibility. Its snapshot
+    // must still match inside the write transaction, including the audience.
+    if (sourceCheck) q.set('base_check', sourceCheck);
     if (note) q.set('note', note);
     if (base != null) q.set('base', String(upload ? base : versionNumber(base)));
 
@@ -64,7 +68,7 @@ export function publisher(client, request) {
 
     // Servers before team folders ignore new_visibility. They support
     // create-only typed pages, but a plain upload can also update a page.
-    if (q.has('new_visibility') && (!upload || !(await exactPageExists(name)))) {
+    if (q.has('new_visibility') && (!upload || (!sourceCheck && !(await exactPageExists(name))))) {
       q.set('visibility', q.has('team') ? 'team' : 'private');
     }
     return request(method, url(path[kind](name)), { auth: 'required', body, json: kind !== 'page' });
