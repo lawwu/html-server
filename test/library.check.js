@@ -1570,6 +1570,12 @@ test('long explorers keep link order and keyboard navigation across offscreen li
   const links = page.locator('.tree a[href^="/pages/catalog-"]');
   assert.deepEqual(await links.allTextContents(), Array.from({ length: 256 }, (_, i) => 'Catalog ' + (i + 100)));
   assert.equal(await page.locator('.tree [aria-current="page"]').textContent(), 'Catalog 299');
+  assert.equal(await links.locator('svg').count(), 0);
+  const icon = await links.first().evaluate(a => {
+    const style = getComputedStyle(a, '::before');
+    return [style.width, style.maskImage.startsWith('url("data:image/svg+xml,')];
+  });
+  assert.deepEqual(icon, ['16px', true]);
   const lists = page.locator('.explorer > ul.tree');
   assert.ok(await lists.count() >= 3);
   await lists.first().locator('a').last().focus();

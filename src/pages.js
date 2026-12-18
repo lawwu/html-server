@@ -327,6 +327,14 @@ export function explorerNav(items, current) {
   return out + html.slice(last);
 }
 
+// In long explorers, let CSS paint each decorative icon from one shared
+// mask. Keep the same paths as the inline icons in short explorers.
+const treeMasks = ['file', 'code', 'book'].map(name => {
+  const svg = ICONS[name].replace('class="glyph"',
+    'xmlns="http://www.w3.org/2000/svg" fill="none" stroke="black" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"');
+  return `--tree-${name}:url(data:image/svg+xml,${encodeURIComponent(svg)})`;
+}).join(';');
+
 // Store.explorer gives each viewer a new list whenever visibility or content
 // changes. Key by that exact snapshot so the derived markup has the same lifetime.
 const layouts = new WeakMap();
@@ -354,8 +362,10 @@ function explorerLayout(items) {
   const parts = [];
   let length = 0;
   function append(text) { parts.push(text); length += text.length; }
-  append(`<details class="explorer" open><summary><span>Explorer</span>${ICONS.chevron}</summary><ul class="tree">`);
-  const fileIcon = (slug) => /\.html?$/i.test(slug) ? ICONS.code : /\.ipynb$/i.test(slug) ? ICONS.book : ICONS.file;
+  const compact = items.length > 128;
+  const masks = compact ? ` data-compact style="${treeMasks}"` : '';
+  append(`<details class="explorer" open${masks}><summary><span>Explorer</span>${ICONS.chevron}</summary><ul class="tree">`);
+  const fileIcon = (slug) => /\.html?$/i.test(slug) ? 'code' : /\.ipynb$/i.test(slug) ? 'book' : 'file';
   function link(it, label, icon) {
     append(`<a href="${esc(it.url)}" target="_top"`);
     const at = length;
@@ -385,10 +395,10 @@ function explorerLayout(items) {
     const grouped = node === root && node.files.length > 128;
     const files = node.files.sort((a, b) => a.title.localeCompare(b.title));
     for (let i = 0; i < files.length; i++) {
-      const f = files[i];
+      const f = files[i], icon = fileIcon(f.slug);
       if (grouped && i && i % 64 === 0) append('</ul><ul class="tree">');
-      append('<li>');
-      slots.set(f.slug, { link: link(f, f.title, fileIcon(f.slug)), open });
+      append(compact && icon !== 'file' ? `<li data-icon="${icon}">` : '<li>');
+      slots.set(f.slug, { link: link(f, f.title, compact ? '' : ICONS[icon]), open });
       append('</li>');
     }
   }

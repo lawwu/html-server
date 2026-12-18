@@ -177,6 +177,17 @@ details[open] > summary > .chev, .sort .chev { rotate: 90deg; }
 .tree a.on { background: var(--accent-soft); color: var(--accent); font-weight: 500; }
 .tree .glyph { color: var(--mute); width: 16px; height: 16px; }
 .tree a .glyph { margin-top: .1rem; }
+/* Reuse the same three images across a large explorer. */
+.explorer[data-compact] li:not(.folder) > a::before {
+  content: ''; flex: none; width: 16px; height: 16px; margin-top: .1rem; background: var(--mute);
+  -webkit-mask: var(--tree-icon, var(--tree-file)) center / contain no-repeat;
+  mask: var(--tree-icon, var(--tree-file)) center / contain no-repeat;
+}
+.explorer [data-icon="code"] { --tree-icon: var(--tree-code); }
+.explorer [data-icon="book"] { --tree-icon: var(--tree-book); }
+@media (forced-colors: active) {
+  .explorer[data-compact] li:not(.folder) > a::before { forced-color-adjust: none; background: CanvasText; }
+}
 
 /* At tablet widths the contents and backlinks move below the note. */
 @media (max-width: 1200px) {
