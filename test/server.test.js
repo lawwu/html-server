@@ -482,6 +482,7 @@ test('a positive base cannot recreate a purged page through a page, folder or me
 
 test('older databases: existing versions are credited to the page owner', async () => {
   await put('old.html', '<p>before authors existed</p>');
+  store.db.exec('DROP INDEX versions_by_activity');
   store.db.exec('ALTER TABLE versions DROP COLUMN author_id'); // what a 0.2.0 database looks like
   store.close();
   store = db.open();

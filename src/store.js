@@ -531,12 +531,17 @@ const ADDED_INDEXES = [
   'CREATE UNIQUE INDEX IF NOT EXISTS users_by_oidc ON users (oidc_issuer, oidc_sub)',
   'CREATE INDEX IF NOT EXISTS artifacts_by_name_key ON artifacts (name_key)',
   'CREATE INDEX IF NOT EXISTS artifacts_by_recent ON artifacts ((pinned_at IS NULL), pinned_at, updated_at DESC, id DESC)',
+  // Report on versions without reading the documents stored alongside them.
+  'CREATE INDEX IF NOT EXISTS versions_by_activity ON versions (created_at, author_id, artifact_id, n, size)',
   // Match the inventory order so OFFSET pages don't each sort the whole vault.
   // Index a bounded prefix (source paths can exceed PostgreSQL's index key limit).
   'CREATE INDEX IF NOT EXISTS artifacts_by_source ON artifacts (owner_id, state, substr(source, 1, 256), (pinned_at IS NULL), pinned_at, updated_at DESC, id DESC)',
   // Backlink names are compared as the database compares names (see linkersOf).
   'CREATE INDEX IF NOT EXISTS link_names_by_name_nocase ON link_names (name COLLATE NOCASE)',
-  'CREATE INDEX IF NOT EXISTS views_by_viewer ON views (viewer_id, at)',
+  // Only signed-in activity needs this lookup. Include the page so the
+  // People report can count distinct pages without reading the table.
+  // Existing databases can keep the old two-column index on startup.
+  'CREATE INDEX IF NOT EXISTS views_by_viewer ON views (viewer_id, at, artifact_id) WHERE viewer_id IS NOT NULL',
   'CREATE INDEX IF NOT EXISTS team_members_by_user ON team_members (user_id)',
   'CREATE INDEX IF NOT EXISTS artifacts_by_team ON artifacts (team_id)',
 ];
@@ -621,6 +626,36 @@ function recentIds(views) {
   }
   return { at, ids: [...at.keys()] };
 }
+// At most two bindings per period and seven more for the retention query. Keep
+// the complete statement below the Durable Object limit of 100.
+const CALENDAR_PERIODS = 45;
+
+// For rows on or after start, find the local day or Monday with a binary
+// search over local midnights. A 23- or 25-hour day still has one label.
+// Bind the cutoffs so prepared statements work across days.
+function calendarGroup(field, start, count, { step = 1, positions = false } = {}) {
+  const date = `date(${field}, 'unixepoch', 'localtime')`;
+  if (!Number.isInteger(count) || count < 1 || count > CALENDAR_PERIODS) return [date, [], []];
+  const at = i => new Date(start.getFullYear(), start.getMonth(), start.getDate() + i * step);
+  const params = [], labels = [];
+  function pick(lo, hi) {
+    if (lo === count) return date; // future dates beyond the chart
+    if (lo === hi) {
+      const label = at(lo).toLocaleDateString('en-CA');
+      if (positions) {
+        labels[lo] = label;
+        return String(lo);
+      }
+      params.push(label);
+      return 'CAST(? AS TEXT)';
+    }
+    const mid = Math.ceil((lo + hi) / 2);
+    params.push(at(mid).getTime() / 1000);
+    return `CASE WHEN ${field} < ? THEN ${pick(lo, mid - 1)} ELSE ${pick(mid, hi)} END`;
+  }
+  return [pick(0, count), params, labels];
+}
+
 const VIEWS = '(SELECT COUNT(*) FROM views v WHERE v.artifact_id = a.id) AS views';
 const TAGS = "(SELECT group_concat(t.tag, ',') FROM tags t WHERE t.artifact_id = a.id) AS tags_csv";
 const RELINK_BATCH = 90; // pending source IDs per reader, below the Worker binding limit
@@ -3516,30 +3551,35 @@ export class Store {
    * `popular`: the Popular list's period in weeks (null: all time).
    */
   stats(viewerId, { days = 30, weeks = 12, top = 10, popular = POPULAR_WEEKS } = {}) {
-    const [vis, v] = this.access(viewerId).pageFilter();
-    const one = (sql) => this.one(sql, ...v);
-    // The last `days` local days, today included, from midnight on the first; the days before
-    // them for comparison.
-    const since = dayStart(days - 1).getTime() / 1000;
+    const [vis, args] = this.access(viewerId).pageFilter();
+    // Aggregate each series once, using the same visibility condition before
+    // grouping. A visitor counts once per local day, including across pages.
+    const first = dayStart(days - 1);
+    const since = first.getTime() / 1000;
+    const previous = dayStart(2 * days - 1).getTime() / 1000;
+    const tags = this.tags(viewerId);
+    const pages = this.one(`SELECT COUNT(*) AS pages, COUNT(a.pinned_at) AS featured FROM artifacts a WHERE ${vis}`, ...args);
+    // CROSS JOIN keeps SQLite scanning the covering metadata index first.
+    const versions = this.one(`SELECT COUNT(*) AS versions, COUNT(DISTINCT x.author_id) AS authors,
+      COALESCE(SUM(x.size) FILTER (WHERE x.n = a.latest_version), 0) AS bytes
+      FROM versions x CROSS JOIN artifacts a WHERE a.id = x.artifact_id AND ${vis}`, ...args);
+    const views = this.one(`SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE x.at >= ? AND x.at < ?) AS previous
+      FROM views x JOIN artifacts a ON a.id = x.artifact_id WHERE ${vis}`, previous, since, ...args);
+    // SQLite can group on small integers inside the chart and full dates
+    // beyond it. PostgreSQL needs a single type across the CASE branches.
+    const [day, boundaries, labels] = calendarGroup('x.at', first, days, { positions: this.db.backend !== 'postgres' });
+    const daily = this.all(`SELECT ${day} AS day, COUNT(*) AS n, COUNT(DISTINCT x.visitor) AS visitors
+      FROM views x JOIN artifacts a ON a.id = x.artifact_id WHERE ${vis} AND x.at >= ? GROUP BY day`, ...boundaries, ...args, since);
     const totals = {
-      pages: one(`SELECT COUNT(*) AS n FROM artifacts a WHERE ${vis}`).n,
-      featured: one(`SELECT COUNT(*) AS n FROM artifacts a WHERE ${vis} AND a.pinned_at IS NOT NULL`).n,
-      versions: one(`SELECT COUNT(*) AS n FROM versions x JOIN artifacts a ON a.id = x.artifact_id WHERE ${vis}`).n,
-      views: one(`SELECT COUNT(*) AS n FROM views x JOIN artifacts a ON a.id = x.artifact_id WHERE ${vis}`).n,
-      comments: one(`SELECT COUNT(*) AS n FROM comments x JOIN artifacts a ON a.id = x.artifact_id WHERE ${vis}`).n,
-      tags: one(`SELECT COUNT(DISTINCT t.tag) AS n FROM tags t JOIN artifacts a ON a.id = t.artifact_id WHERE ${vis}`).n,
-      authors: one(`SELECT COUNT(DISTINCT x.author_id) AS n FROM versions x JOIN artifacts a ON a.id = x.artifact_id WHERE ${vis}`).n,
-      bytes: one(`SELECT COALESCE(SUM(x.size), 0) AS n FROM versions x JOIN artifacts a ON a.id = x.artifact_id AND x.n = a.latest_version WHERE ${vis}`).n,
+      ...pages, versions: versions.versions, views: views.total,
+      comments: this.one(`SELECT COUNT(*) AS n FROM comments x JOIN artifacts a ON a.id = x.artifact_id WHERE ${vis}`, ...args).n,
+      tags: tags.length, authors: versions.authors, bytes: versions.bytes,
+      views_recent: daily.reduce((sum, d) => sum + d.n, 0),
+      visitor_days_recent: daily.reduce((sum, d) => sum + d.visitors, 0),
+      views_previous: views.previous,
     };
-    const recentViews = this.one(`SELECT COUNT(*) AS n, COUNT(DISTINCT x.visitor || date(x.at, 'unixepoch', 'localtime')) AS d`
-      + ` FROM views x JOIN artifacts a ON a.id = x.artifact_id WHERE ${vis} AND x.at >= ?`, ...v, since);
-    Object.assign(totals, { views_recent: recentViews.n, visitor_days_recent: recentViews.d });
-    // The 30 days before those, so the page can say whether views are up or down.
-    totals.views_previous = this.one(`SELECT COUNT(*) AS n FROM views x JOIN artifacts a ON a.id = x.artifact_id WHERE ${vis} AND x.at >= ? AND x.at < ?`,
-      ...v, dayStart(2 * days - 1).getTime() / 1000, since).n;
+    const byDay = new Map(daily.map(r => [labels[r.day] ?? r.day, r.n]));
 
-    const byDay = new Map(this.all("SELECT date(x.at, 'unixepoch', 'localtime') AS day, COUNT(*) AS n FROM views x"
-      + ` JOIN artifacts a ON a.id = x.artifact_id WHERE ${vis} AND x.at >= ? GROUP BY day`, ...v, since).map((r) => [r.day, r.n]));
     const viewsByDay = [];
     for (let i = days - 1; i >= 0; i--) {
       const d = dayStart(i).toLocaleDateString('en-CA');
@@ -3550,18 +3590,20 @@ export class Store {
     const monday = (t) => { const d = new Date(t); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return d; };
     const thisWeek = monday(Date.now());
     const start = new Date(thisWeek); start.setDate(start.getDate() - 7 * (weeks - 1));
-    const uploads = this.all(`SELECT x.created_at FROM versions x JOIN artifacts a ON a.id = x.artifact_id WHERE ${vis} AND x.created_at >= ?`,
-      ...v, start.getTime() / 1000);
+    const [week, starts] = calendarGroup('x.created_at', start, weeks, { step: 7 });
+    const uploads = this.all(`SELECT ${week} AS day, COUNT(*) AS n
+      FROM versions x JOIN artifacts a ON a.id = x.artifact_id WHERE ${vis} AND x.created_at >= ? GROUP BY day`,
+      ...starts, ...args, start.getTime() / 1000);
     const uploadsByWeek = Array.from({ length: weeks }, (_, i) => {
       const w = new Date(start); w.setDate(w.getDate() + 7 * i);
       return { week: w.toLocaleDateString('en-CA'), versions: 0 };
     });
     for (const u of uploads) {
-      const i = Math.round((monday(u.created_at * 1000) - start) / (7 * 86400000));
-      if (uploadsByWeek[i]) uploadsByWeek[i].versions++;
+      const i = Math.round((monday(u.day + 'T12:00:00') - start) / (7 * 86400000));
+      if (uploadsByWeek[i]) uploadsByWeek[i].versions += u.n;
     }
 
-    const pageRows = (sql, ...more) => this.all(sql, ...v, ...more, top).map((r) => ({ ...r, url: pageUrl(r.slug) }));
+    const pageRows = (sql, ...more) => this.all(sql, ...args, ...more, top).map((r) => ({ ...r, url: pageUrl(r.slug) }));
     return {
       totals,
       views_by_day: viewsByDay,
@@ -3570,14 +3612,14 @@ export class Store {
         weeks: popular,
         pages: this.popularPages(viewerId, { weeks: popular, limit: top }),
       },
-      most_viewed: pageRows(`SELECT a.slug, a.title, (SELECT COUNT(*) FROM views x WHERE x.artifact_id = a.id) AS views FROM artifacts a`
-        + ` WHERE ${vis} AND EXISTS (SELECT 1 FROM views x WHERE x.artifact_id = a.id) ORDER BY views DESC, a.title LIMIT ?`),
+      most_viewed: pageRows(`SELECT a.slug, a.title, COUNT(*) AS views FROM views x JOIN artifacts a ON a.id = x.artifact_id`
+        + ` WHERE ${vis} GROUP BY a.id ORDER BY views DESC, a.title LIMIT ?`),
       most_edited: pageRows(`SELECT a.slug, a.title, a.latest_version AS versions FROM artifacts a WHERE ${vis} AND a.latest_version > 1`
         + ' ORDER BY a.latest_version DESC, a.title LIMIT ?'),
-      tags: this.tags(viewerId).sort((x, y) => y.count - x.count || x.tag.localeCompare(y.tag)),
+      tags: tags.sort((x, y) => y.count - x.count || x.tag.localeCompare(y.tag)),
       recent: this.all(`SELECT a.slug, a.title, x.n, x.note, x.created_at, u.name AS author FROM versions x`
         + ` JOIN artifacts a ON a.id = x.artifact_id LEFT JOIN users u ON u.id = x.author_id WHERE ${vis}`
-        + ' ORDER BY x.created_at DESC LIMIT ?', ...v, top)
+        + ' ORDER BY x.created_at DESC LIMIT ?', ...args, top)
         .map((r) => ({ ...r, author: r.author ? displayName(r.author, viewerId) : '(deleted user)', url: pageUrl(r.slug) })),
     };
   }
@@ -4117,6 +4159,10 @@ export class Store {
     // across sources, then the aggregate returns one row per account.
     const oldest = period ? [period.previous_start, ...byDay.map((r) => r.first_seen_start)].sort()[0] : '';
     const cutoff = oldest ? new Date(`${oldest}T00:00`).getTime() / 1000 : 0;
+    // Visits have the most events. Apply the chart's date shortcut to the
+    // newest views, using normal date conversion for the rest.
+    const recent = new Date(`${shiftDay(today, 1 - CALENDAR_PERIODS)}T00:00`);
+    const [day, boundaries] = calendarGroup('at', recent, CALENDAR_PERIODS);
     const activity = this.all(`
       SELECT MIN(day) AS first_day, MAX(day) AS last_day, MAX(day) FILTER (WHERE day < ?) AS previous_day,
              group_concat(day, ',') FILTER (WHERE day >= ? AND day < ?) AS return_days
@@ -4124,9 +4170,9 @@ export class Store {
         SELECT user_id, CASE WHEN at < ? THEN '' ELSE date(at, 'unixepoch', 'localtime') END AS day
           FROM api_calls WHERE user_id IS NOT NULL
         UNION SELECT user_id, CASE WHEN day < ? THEN '' ELSE day END FROM api_calls_user_daily
-        UNION SELECT viewer_id, CASE WHEN at < ? THEN '' ELSE date(at, 'unixepoch', 'localtime') END
+        UNION SELECT viewer_id, CASE WHEN at < ? THEN '' WHEN at < ? THEN date(at, 'unixepoch', 'localtime') ELSE ${day} END
           FROM views WHERE viewer_id IS NOT NULL
-      ) AS active_days GROUP BY user_id`, sinceDay, returnStart, today, cutoff, oldest, cutoff);
+      ) AS active_days GROUP BY user_id`, sinceDay, returnStart, today, cutoff, oldest, cutoff, recent.getTime() / 1000, ...boundaries);
     for (const user of activity) {
       if (period && user.previous_day && user.previous_day >= period.previous_start) {
         period.previous_users++;

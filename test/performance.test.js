@@ -949,4 +949,87 @@ for (const backend of ['node', 'durable']) {
     await revoke('editor');
     check(false);
   });
+
+  test(backend + ' stats count distinct visitor days, versions and accessible bytes in bounded queries', async t => {
+    const { store, tokens, get, invite, revoke } = await fixture(t, backend);
+    const owner = store.userForToken(tokens.owner).id;
+    const body = '# Draft\n\nThe latest text 📝';
+    store.putVersion(owner, 'draft.md', '# Old', { visibility: 'private' });
+    store.putVersion(owner, 'draft.md', body);
+    await invite('viewer');
+    const page = store.find('draft.md');
+    for (const days of [0, 0, 1, 32, 100]) {
+      const date = new Date();
+      date.setHours(12, 0, 0, 0);
+      date.setDate(date.getDate() - days);
+      store.run("INSERT INTO views (artifact_id, n, at, visitor, via) VALUES (?,?,?,?,'url')", page.id, 2, date / 1000, 'visitor');
+    }
+    const read = () => get('viewer', '/api/stats');
+    const { result: { totals, views_by_day }, count } = await statements(store, read);
+    assert.deepEqual([totals.pages, totals.versions, totals.bytes], [1, 2, Buffer.byteLength(body)]);
+    assert.deepEqual([totals.views, totals.views_recent, totals.visitor_days_recent, totals.views_previous], [5, 3, 2, 1]);
+    assert.deepEqual(views_by_day.filter(d => d.views).map(d => d.views), [1, 2]);
+    await revoke('viewer');
+    assert.ok(Object.values((await read()).totals).every(n => n === 0));
+    assert.ok(count <= 14, `stats used ${count} statements`);
+  });
+
+  test(backend + ' fast calendar groups match database dates at midnight and beyond the chart', async t => {
+    const { store, tokens } = await fixture(t, backend);
+    const owner = store.userForToken(tokens.owner).id;
+    t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-11-03T12:00') });
+    store.putVersion(owner, 'dates.md', '# Dates');
+    const page = store.find('dates.md');
+    for (const back of [44, 30, 7, 1, 0, -1, -2]) {
+      const midnight = new Date();
+      midnight.setHours(0, 0, 0, 0);
+      midnight.setDate(midnight.getDate() - back);
+      for (const delta of [-1, 0, 1]) {
+        store.run("INSERT INTO views (artifact_id, n, at, visitor, via, viewer_id) VALUES (?,1,?,'one','url',?)",
+          page.id, (midnight.getTime() + delta) / 1000, owner);
+      }
+    }
+    // A short SQLite chart only needs its cutoffs and visibility filter.
+    // Future visits must still form separate days after the last bucket.
+    let dailyBindings = 0;
+    const all = store.all;
+    store.all = function (sql, ...args) {
+      if (sql.includes('COUNT(DISTINCT x.visitor) AS visitors')) dailyBindings = args.length;
+      return all.call(this, sql, ...args);
+    };
+    const fast = store.stats(owner, { days: 45, weeks: 45 });
+    store.all = all;
+    if (store.db.backend !== 'postgres') assert.ok(dailyBindings && dailyBindings <= 51, dailyBindings + ' daily bindings');
+    const full = store.stats(owner, { days: 46, weeks: 46 });
+    assert.deepEqual(fast.views_by_day, full.views_by_day.slice(1));
+    assert.deepEqual(fast.uploads_by_week, full.uploads_by_week.slice(1));
+    assert.equal(fast.totals.views_recent, full.totals.views_recent - 1);
+    assert.equal(fast.totals.visitor_days_recent, full.totals.visitor_days_recent - 1);
+    // The 30-day usage report starts 29 midnights ago and includes later timestamps.
+    assert.equal(store.usage().people.find(p => p.name === 'owner').views, 5 * 3);
+  });
+
+  test(backend + ' activity report batches visibility, including revocation and owner trash', async t => {
+    const { store, tokens, get } = await fixture(t, backend);
+    const owner = store.userForToken(tokens.owner).id, admin = store.userForToken(tokens.admin).id;
+    store.setTrackPeople('on');
+    for (let i = 0; i < 30; i++) {
+      const slug = `sensitive-${i}.html`;
+      store.putVersion(owner, slug, '<title>Draft ' + i + '</title>', { visibility: 'private' });
+      store.render(slug, 1, owner, ['local', 'Mozilla/5.0']);
+    }
+    store.setCollaborator(owner, 'sensitive-0.html', 'admin', 'viewer');
+    store.putVersion(admin, 'mine.html', '<title>Mine</title>');
+    store.render('mine.html', 1, owner, ['local', 'Mozilla/5.0']);
+    store.apply(admin, 'mine.html', 'trash');
+    const report = () => get('admin', '/api/stats/usage/people/owner');
+    const { result, count } = await statements(store, report);
+    assert.deepEqual(result.pages.map(p => p.slug).sort(), ['mine.html', 'sensitive-0.html']);
+    assert.deepEqual(result.hidden, { pages: 29, views: 29 });
+    store.revokeCollaborator(owner, 'sensitive-0.html', 'admin');
+    const after = await report();
+    assert.deepEqual(after.hidden, { pages: 30, views: 30 });
+    assert.doesNotMatch(JSON.stringify(after), /sensitive|Draft/);
+    assert.ok(count < 25, `one report used ${count} statements`);
+  });
 }
