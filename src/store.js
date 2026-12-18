@@ -656,17 +656,29 @@ const shareLinkInfo = (l) => ({
 // Match "Copy open feedback" in public/comments.js. A pasted share link
 // shouldn't turn an exported discussion into a grant to read another page.
 const feedbackText = (text) => text.replace(/\/v\/[\w-]{16,}(?![\w-])/g, '[share link omitted]');
+// The existing JSON anchor can refer to words, a claim, or both. Keep claim
+// IDs separate on the wire so quote-only clients never try to mark a missing quote.
+function commentTarget(raw, feedback = false) {
+  if (!raw) return {};
+  const { claim, ...anchor } = JSON.parse(raw, feedback ? (_, v) => typeof v === 'string' ? feedbackText(v) : v : undefined);
+  return { ...(claim ? { claim } : {}), ...(anchor.quote ? { anchor } : {}) };
+}
+function commentSummary(raw) {
+  const { anchor, ...target } = commentTarget(raw);
+  return anchor ? { ...target, quote: anchor.quote } : target;
+}
 const commentForViewer = ({ author_id, anchor, ...c }, viewerId, access) => ({
   ...c, author: displayName(c.author, viewerId), can_change: access.changeComment(author_id),
-  ...(anchor ? { anchor: JSON.parse(anchor) } : {}),
+  ...commentTarget(anchor),
 });
 /**
  * A comment's anchor as it is stored: the quoted text and up to COMMENT_ANCHOR_CONTEXT
  * characters from either side of it, which tell one occurrence from another. Whitespace is
  * kept as sent: the browser finds the quote again in the page's text as the reader saw it.
  */
-function commentAnchor(anchor) {
-  if (anchor == null) return null;
+function commentAnchor(anchor, claim) {
+  if (claim != null && (typeof claim !== 'string' || !/^[a-zA-Z0-9][\w.-]{0,95}$/.test(claim))) throw new ApiError(400, 'invalid claim ID');
+  if (anchor == null) return claim ? JSON.stringify({ claim }) : null;
   const quote = typeof anchor === 'string' ? anchor : anchor?.quote;
   if (typeof quote !== 'string' || !quote.trim() || quote.length > COMMENT_QUOTE_MAX) throw new ApiError(400, `a comment's quote must be 1-${COMMENT_QUOTE_MAX} characters of the page's text`);
   const side = (v, name) => {
@@ -674,7 +686,7 @@ function commentAnchor(anchor) {
     if (typeof v !== 'string' || v.length > COMMENT_ANCHOR_CONTEXT) throw new ApiError(400, `anchor.${name} must be at most ${COMMENT_ANCHOR_CONTEXT} characters`);
     return v;
   };
-  return JSON.stringify({ quote, prefix: side(anchor.prefix, 'prefix'), suffix: side(anchor.suffix, 'suffix') });
+  return JSON.stringify({ ...(claim ? { claim } : {}), quote, prefix: side(anchor.prefix, 'prefix'), suffix: side(anchor.suffix, 'suffix') });
 }
 
 
@@ -3529,7 +3541,8 @@ export class Store {
       return { from: base, proposed: true, files: [], entry: compareEntry(page, of, this.readVersion(page, base).source, source) };
     }
     const page = this.readable(slug, viewerId);
-    if (!['text', 'source', 'files'].includes(of)) throw new ApiError(400, 'of must be text, source or files');
+    if (!['text', 'source', 'files', 'claims'].includes(of)) throw new ApiError(400, 'of must be text, source, claims or files');
+    if (of === 'claims' && file != null) throw new ApiError(400, 'compare claims separately from file changes');
     if (of === 'files' && file != null) throw new ApiError(400, 'choose a file or request the file list');
     to ??= page.latest_version;
     from ??= Math.max(to - 1, 1);
@@ -3792,7 +3805,7 @@ export class Store {
         review_url: `/review/${encodePath(a.slug)}?v=${row.version}#comment-${row.id}`,
         can_resolve: access.changeComment(row.author_id), author: displayName(row.author, viewerId),
         body: feedbackText(row.body), created_at: row.created_at,
-        ...(row.anchor ? { anchor: JSON.parse(row.anchor, (_, v) => typeof v === 'string' ? feedbackText(v) : v) } : {}), replies: [],
+        ...commentTarget(row.anchor, true), replies: [],
       });
       if (row.reply != null) threads.at(-1).replies.push({ id: row.reply, author: displayName(row.respondent, viewerId), body: feedbackText(row.response), created_at: row.replied_at });
       used++;
@@ -3822,14 +3835,14 @@ export class Store {
       + ` JOIN artifacts a ON a.id = c.artifact_id JOIN users u ON u.id = r.author_id WHERE ${where} ORDER BY r.id`, ...args);
     return rows.map((c) => ({
       id: c.id, page: c.slug, title: c.title, url: pageUrl(c.slug), version: c.version, latest_version: c.latest_version, stale: c.version < c.latest_version,
-      author: displayName(c.author, userId), body: c.body, created_at: c.created_at, ...(c.anchor ? { quote: JSON.parse(c.anchor).quote } : {}),
+      author: displayName(c.author, userId), body: c.body, created_at: c.created_at, ...commentSummary(c.anchor),
       replies: replies.filter((r) => r.parent_id === c.id).map((r) => ({ id: r.id, author: displayName(r.author, userId), body: r.body, created_at: r.created_at })),
     }));
   }
 
-  addComment(userId, slug, body, n, parentId, anchor) {
+  addComment(userId, slug, body, n, parentId, anchor, claim) {
     body = typeof body === 'string' ? body.trim() : '';
-    anchor = commentAnchor(anchor);
+    anchor = commentAnchor(anchor, parentId ? undefined : claim);
     if (anchor && parentId) throw new ApiError(400, 'a reply has no quote of its own: it answers the comment it is under');
     if (!body || body.length > MAX_COMMENT_CHARS) throw new ApiError(400, `comment must be 1-${MAX_COMMENT_CHARS} characters`);
     const a = this.readable(slug, userId);
@@ -3837,10 +3850,11 @@ export class Store {
     const access = this.access(userId).page(a);
     if (!access.comment) throw new ApiError(403, 'you need comment access on this page');
     if (parentId) {
-      const parent = this.one('SELECT n, parent_id FROM comments WHERE id = ? AND artifact_id = ?', parentId, a.id);
+      const parent = this.one('SELECT n, parent_id, anchor FROM comments WHERE id = ? AND artifact_id = ?', parentId, a.id);
       if (!parent) throw new ApiError(404, 'no such comment on this page');
       if (parent.parent_id) throw new ApiError(400, 'reply to the top-level comment, not to a reply');
       n = parent.n;
+      anchor = commentAnchor(null, commentTarget(parent.anchor).claim);
     }
     n ??= a.latest_version;
     if (n < 1 || n > a.latest_version) throw new ApiError(404, 'no such version');

@@ -1247,6 +1247,7 @@ ${a.versions.length > 1 ? `<form class="compare" action="/review/${S}/changes" m
   to <select name="to" aria-label="To version">${opts(a.latest_version)}</select>
   <input type="hidden" name="back" value="1">
   <button name="of" value="visual" formaction="/review/${S}">Compare visually</button>
+  ${isNote(a.slug) ? '' : `<button name="of" value="claims" formaction="/review/${S}">Claims</button>`}
   <button name="of" value="text">Visible text</button><button name="of" value="source">Source</button></form>` : ''}
 <div class="scroll"><table class="versions" aria-label="Version history"><thead><tr><th>Version</th><th>Uploaded</th><th>By</th><th>Note</th><th class="num">Size</th><th>Changes</th></tr></thead>
 <tbody>${rows}</tbody></table></div>${a.moves?.length ? `<h2>Moves</h2><ul>${a.moves.map((m) => `<li>${esc(when(m.created_at))}: ${esc(m.old_path)} → ${esc(m.new_path)}</li>`).join('')}</ul>` : ''}</main>${inlined().copy}`, { scripts: isStaticSite() ? [] : ['heart.js', 'tables.js'] });
@@ -1264,6 +1265,7 @@ export function reviewPage(slug, direct = '') {
 <button id="copy-view" hidden><span>Copy this view</span></button>
 <button id="remix" aria-haspopup="dialog" hidden>Remix</button>
 <button id="maintain" hidden>Maintenance</button>
+<button id="claims" hidden>Claims</button>
 <button id="visual" hidden>Compare visually</button>
 <button id="changes">Show changes</button><button id="restore" hidden>Make this version current</button>
 <a id="open" target="_blank" rel="noopener">Open page</a> <button id="hist" aria-expanded="false" aria-controls="history">History</button> <a id="jump" href="#comments">Comments</a></div>
@@ -1271,8 +1273,11 @@ export function reviewPage(slug, direct = '') {
 <div id="update-banner"></div>
 <p id="compare-notice" role="alert" hidden></p>
 <section id="comparison" aria-label="Visual comparison" hidden></section>
+<nav id="diff-types" aria-label="Compare versions" hidden><strong></strong><button data-kind="claims">Claims</button><button data-kind="text">Visible text</button><button data-kind="source">Source</button></nav>
+<section id="claim-comparison" aria-label="Claim changes" hidden></section>
 <div class="review"><div id="frame-slot"><iframe id="frame" title="Page"></iframe></div><section id="history" hidden></section><aside id="comments" aria-labelledby="ctitle">
 <section id="proposal" aria-label="Pending proposal" hidden></section>
+<p id="claim-filter" hidden>Claim <button id="claim-open" type="button"></button> <button id="claim-clear" type="button">Show all comments</button></p>
 <h2 id="ctitle">Comments</h2><p id="who" class="meta"></p>
 <details id="signin"><summary>Sign in to comment</summary>
 <p class="meta">Paste your token (ask the admin for one). It is saved in this browser only.</p>
@@ -1286,6 +1291,7 @@ export function reviewPage(slug, direct = '') {
 <textarea readonly id="feedback-text" aria-label="Feedback preview" hidden></textarea>
 <button type="button" id="copy-feedback" hidden>Copy text</button> <button type="button" id="hide-feedback">Close</button>
 <p id="feedback-status" role="status"></p></section>
+<p id="no-claim-comments" class="meta" hidden>No comments on this claim yet.</p>
 <div id="list"></div></aside></div></main>`, { scripts: ['review.js'], styles: ['maintenance.css', 'compare.css'], bodyAttrs: `class="review-body" data-slug="${esc(slug)}" data-direct="${esc(direct)}"`, frame: false });
 }
 
@@ -1630,7 +1636,7 @@ ${skills}
 
 const TOOL_SECTIONS = [
   ['Find pages and server info', ['list_pages', 'search_pages', 'get_page', 'server_info']],
-  ['Publish and manage versions', ['publish_page', 'patch_page', 'publish_trace', 'duplicate_page', 'page_history', 'diff_versions', 'restore_version']],
+  ['Publish and manage versions', ['publish_page', 'patch_page', 'get_evidence_guide', 'publish_trace', 'duplicate_page', 'page_history', 'diff_versions', 'restore_version']],
   ['Edit a published folder', ['list_bundle_files', 'read_bundle_file', 'apply_bundle_changes']],
   ['Organize pages', ['move_pages', 'list_categories', 'set_page_category', 'tag_pages', 'feature_page']],
   ['Share pages', ['list_collaborators', 'set_collaborator', 'revoke_collaborator', 'list_teams', 'set_page_visibility', 'get_share_link', 'rotate_share_link', 'list_share_links', 'create_share_link', 'revoke_share_link']],

@@ -145,7 +145,7 @@ test('the page bar: a guest reads, an admin owner features, comments, duplicates
   // The page has the window under the bar and scrolls itself; the tab doesn't.
   assert.equal(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight), true);
   await button.click();
-  assert.deepEqual(await items(), ['Copy link', 'Download', 'Open in site', 'Page alone', 'History', 'Compare visually', 'How it was made', 'Make it my own']); // a guest's
+  assert.deepEqual(await items(), ['Copy link', 'Remix', 'Download', 'Open in site', 'Page alone', 'History', 'Compare visually', 'How it was made', 'Make it my own']); // a guest's
   assert.match(await menu.locator('.meta').textContent(), /^Edited (just now|\d+ min ago) · v2$/);
   await page.keyboard.press('Escape');
   assert.equal(await menu.isHidden(), true);
@@ -165,7 +165,7 @@ test('the page bar: a guest reads, an admin owner features, comments, duplicates
   assert.equal(store.comments('barred.html', null, 2).length, 1);
   await button.click();
   await menu.getByRole('menuitem', { name: 'Feature' }).waitFor();
-  assert.deepEqual(await items(), ['Copy link', 'Limited links…', 'Download', 'Open in site', 'Page alone', 'History', 'Compare visually', 'How it was made', 'Make it my own', 'Pin for me', 'Feature', 'Maintenance…', 'Rename or move…', 'Duplicate…', 'Move to trash']);
+  assert.deepEqual(await items(), ['Copy link', 'Remix', 'Limited links…', 'Download', 'Open in site', 'Page alone', 'History', 'Compare visually', 'How it was made', 'Make it my own', 'Pin for me', 'Feature', 'Maintenance…', 'Rename or move…', 'Duplicate…', 'Move to trash']);
   if (process.env.BAR_SHOTS) await page.screenshot({ path: join(process.env.BAR_SHOTS, 'bar-owner.png') });
   await new AxeBuilder({ page }).include('header.page-bar').include('#page-comments').analyze().then((r) => assert.deepEqual(r.violations.map((v) => v.id), []));
   await menu.getByRole('menuitem', { name: 'Feature' }).click();
@@ -3783,4 +3783,172 @@ test('Remix previews only on request, preserves the source and saves a new priva
   await page.locator('.remix-dialog form').waitFor();
   assert.equal(await page.locator('.remix-dialog textarea').inputValue(), changed);
   assert.match(await page.locator('.remix-dialog .meta').first().textContent(), /drafts\/first.html v1/);
+});
+
+test('Claims review links to the right thread and keeps Source and Visible text available', async () => {
+  const { withEvidence } = await import('../src/evidence.js');
+  const owner = store.userForToken(token).id;
+  for (const value of [749, 553]) {
+    const claims = {
+      high: { title: 'Eligible customers', definition: 'Above cutoff', value },
+      pilot: { title: 'Pilot <img src=x>', definition: 'Outreach', dependsOn: ['high'] },
+    };
+    store.putVersion(owner, 'pilot-review.html', Buffer.from(withEvidence('<p data-claim="pilot">Pilot</p>', { version: 1, root: 'pilot', claims })));
+  }
+  await page.goto(base + '/history/pilot-review.html');
+  await page.locator('button[value="claims"]').click();
+  const diff = page.locator('#claim-comparison');
+  await diff.getByText('Eligible customers', { exact: true }).waitFor();
+  assert.equal(await diff.locator('img').count(), 0);
+  assert.match(await diff.innerText(), /input changed/);
+  assert.deepEqual(await diff.locator('td').allTextContents(), ['749', '553 (-196)']);
+  await page.locator('[data-kind="source"]').click();
+  await page.frameLocator('#frame').getByText(/749/).first().waitFor();
+  await page.locator('[data-kind="text"]').click();
+  await page.locator('[data-kind="text"][aria-pressed="true"]').waitFor();
+  await page.locator('[data-kind="claims"]').click();
+  await diff.getByText('Pilot <img src=x>').click();
+  await page.locator('#claim-filter').waitFor();
+  assert.match(page.url(), /\?v=2&claim=pilot/);
+  assert.equal(await page.locator('#claim-open').textContent(), 'View evidence · pilot');
+});
+
+test('Show your work uses the trusted versioned reviewer for comments and restores claim evidence', async () => {
+  const owner = store.userForToken(token).id, slug = 'test-work.html';
+  const body = '<title>Work</title><table data-claim="risk"><tr><td>42%</td></tr></table>' +
+    '<script id="show-work" type="application/json">' + JSON.stringify({
+      version:1,claims:{risk:{title:'Risk',definition:'<img src=x>',code:{language:'sql',text:'SELECT 42'},
+        artifacts:[{label:'Bad link',href:'javascript:alert(1)'}]}}
+    }) + '</script>';
+  store.putVersion(owner, slug, Buffer.from(body));
+  store.putVersion(owner, slug, Buffer.from(body + 'second'));
+  store.addComment(owner, slug, 'General feedback', 1);
+  await page.addInitScript((t) => { if (top === window) localStorage.setItem('artifact_token', t); }, token);
+  await page.goto(base + '/pages/' + slug + '?v=1');
+  const frame = page.frameLocator('.page-frame');
+  await frame.locator('[data-work]').click();
+  await frame.getByText('<img src=x>',{exact:true}).waitFor();
+  await frame.getByText('SQL query').waitFor();
+  assert.equal(await frame.getByRole('link',{name:'Bad link'}).count(), 0);
+  await frame.getByRole('button',{name:'Comments'}).click();
+  await page.waitForURL(base + '/review/' + slug + '?v=1&claim=risk');
+  await page.getByText('No comments on this claim yet.').waitFor();
+  await page.locator('#body').fill('Verify the SQL');
+  await page.locator('#new').getByRole('button', { name: 'Post' }).click();
+  await page.getByText('Verify the SQL').waitFor();
+  assert.equal(store.comments(slug, owner, 1).at(-1).claim, 'risk');
+  assert.equal(await page.getByText('General feedback').isVisible(),false);
+  await page.locator('#claim-clear').click();
+  await page.getByText('General feedback').waitFor();
+  await page.locator('[data-filter=risk]').click();
+  await page.locator('#claim-open').click();
+  const preview = page.frameLocator('#frame');
+  await preview.getByText('SELECT 42').waitFor();
+  await preview.getByRole('button',{name:'Comments'}).click();
+  await preview.getByRole('dialog').waitFor({state:'hidden'});
+  await page.locator('#body:focus').waitFor();
+  await page.locator('#claim-filter').waitFor();
+  await page.locator('#ver').selectOption('2');
+  await page.getByText('Comments on v2').waitFor();
+  assert.equal(await page.locator('#claim-filter').isVisible(),false);
+});
+
+test('automatic evidence controls preserve the report grid, flex row and table at both breakpoints', async () => {
+  const { withEvidence } = await import('../src/evidence.js');
+  const claims = Object.fromEntries(['rate', 'pilot', 'chart', 'plans', 'manual'].map(id => [id, { title: id, definition: 'Definition of ' + id }]));
+  const report = withEvidence(
+    '<!doctype html><meta name="viewport" content="width=device-width"><style>' +
+    'body{margin:20px;font:16px/1.5 system-ui}header{display:grid;grid-template-columns:1fr 2fr;gap:24px;align-items:center}' +
+    'section{display:flex;gap:20px}article{flex:1}header,article{padding:16px}strong{display:block;font-size:40px}' +
+    'button{width:100%;padding:40px} @media(max-width:620px){header{grid-template-columns:auto}section{flex-direction:column}}</style>' +
+    '<header><div data-claim="rate">Churn<strong>9.8%</strong></div><div data-claim="pilot"><h2>Prioritize Starter</h2>' +
+    '<p>Run a randomized pilot and compare 30-day churn with the control group.</p></div></header>' +
+    '<section><article data-claim="chart">By plan<br><canvas width="160" height="45"></canvas></article>' +
+    '<article><table data-claim="plans"><tr><td>Starter</td><td>16%</td></tr></table></article></section>' +
+    '<div data-claim="manual"><button data-work>My button</button></div>',
+    { version: 1, root: 'pilot', claims });
+  store.putVersion(store.userForToken(token).id, 'work-grid.html', Buffer.from(report));
+  // Use only the report's light DOM, excluding the viewer's own dialog headings and sections.
+  const boxes = () => page.evaluate(() => [...document.querySelectorAll('header, section, article, [data-claim], canvas, td')].map(el => {
+    const { x, y, width, height } = el.getBoundingClientRect();
+    return [x, y, width, height, el.childElementCount];
+  }));
+  const widths = [1280, 375, 850];
+  const expected = [];
+  await page.goto(base + '/pages/work-grid.html?preview=1');
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: 900 });
+    expected.push(await boxes());
+  }
+  await page.goto(base + '/pages/work-grid.html?raw=1');
+  for (const [i, width] of widths.entries()) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.deepEqual(await boxes(), expected[i], 'claim geometry and child counts at ' + width);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    assert.equal(await page.locator('[data-work]').count(), 5);
+    for (const id of Object.keys(claims)) {
+      const control = page.getByRole('button', { name: 'Show your work for ' + id, exact: true });
+      if (id === 'manual') assert.equal(await control.innerText(), 'My button');
+      else {
+        const rect = await control.boundingBox();
+        assert.ok(rect && rect.x >= 0 && rect.x + rect.width <= width && rect.width < 150, id);
+        assert.equal(await control.evaluate(b => {
+          const box = b.getBoundingClientRect(), range = document.createRange();
+          const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+          for (let node; (node = walker.nextNode());) {
+            range.selectNodeContents(node);
+            for (const line of range.getClientRects()) {
+              if (line.left < box.right && line.right > box.left && line.top < box.bottom && line.bottom > box.top) {
+                return node.textContent;
+              }
+            }
+          }
+          return null;
+        }), null, id + ' overlaps report text');
+      }
+      await control.click();
+      await page.getByRole('dialog').getByText('Definition of ' + id, { exact: true }).waitFor();
+      await page.keyboard.press('Escape');
+    }
+  }
+});
+
+test('evidence for a full-width graphic stays reachable without covering the graphic', async () => {
+  const { withEvidence } = await import('../src/evidence.js');
+  const report = withEvidence('<!doctype html><style>body{margin:0}canvas{width:100%}</style>' +
+    '<canvas height="48" data-claim="trend"></canvas>', {
+    version: 1, claims: { trend: { title: 'Trend', definition: 'Monthly cancellations' } },
+  });
+  store.putVersion(store.userForToken(token).id, 'dense-chart.html', Buffer.from(report));
+  await page.goto(base + '/pages/dense-chart.html?raw=1');
+  await page.getByText('Show your work', { exact: true }).click();
+  const control = page.getByRole('button', { name: 'Show your work for Trend' });
+  await control.focus();
+  await control.press('Enter');
+  await page.getByRole('dialog').getByText('Monthly cancellations').waitFor();
+  await page.keyboard.press('Escape');
+  await control.evaluate(b => { document.querySelector('canvas').style.width = '50%'; });
+  await page.locator('details.more').waitFor({ state: 'hidden' });
+  assert.ok((await control.boundingBox()).x >= (await page.locator('canvas').boundingBox()).width);
+});
+
+test('opening evidence below the fold reveals its close button in mobile Review', async () => {
+  const { withEvidence } = await import('../src/evidence.js');
+  const report = withEvidence('<!doctype html><div style="height:85vh"></div><div data-claim="rate">9.8%</div>', {
+    version: 1, claims: { rate: { title: 'Churn', definition: 'Thirty-day churn' } },
+  });
+  store.putVersion(store.userForToken(token).id, 'mobile-evidence.html', Buffer.from(report));
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto(base + '/review/mobile-evidence.html');
+  const frame = page.frameLocator('#frame');
+  await frame.locator('[data-work]').waitFor();
+  await page.locator('#frame').evaluate(el => window.scrollBy(0, el.getBoundingClientRect().top + 60));
+  assert.ok((await page.locator('#frame').boundingBox()).y < 0);
+  await frame.getByRole('button', { name: 'Show your work for Churn' }).click();
+  const close = frame.getByRole('button', { name: 'Close', exact: true });
+  await close.waitFor();
+  await page.waitForFunction(() => document.getElementById('frame').getBoundingClientRect().top >= -1);
+  await close.click();
+  await frame.getByRole('dialog').waitFor({ state: 'hidden' });
 });

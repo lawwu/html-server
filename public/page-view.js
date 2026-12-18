@@ -27,6 +27,16 @@ function readView(frame) {
   });
 }
 
+// A report's evidence panel opens at the top of its frame, which may
+// have scrolled out of view while the reader was inspecting a long chart.
+addEventListener('message', event => {
+  if (event.data?.htmlServer !== 'evidence-opened' || !navigator.userActivation?.isActive) return;
+  const frame = document.querySelector('.page-frame, #frame');
+  if (!frame || event.source !== frame.contentWindow) return;
+  const { top, bottom } = frame.getBoundingClientRect();
+  if (top < 0 || bottom > innerHeight) frame.scrollIntoView({ block: 'start', behavior: 'instant' });
+});
+
 const button = document.getElementById('copy-view');
 function connect(frame, path, spec, restore) {
   function apply() {

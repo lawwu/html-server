@@ -152,6 +152,11 @@ document.addEventListener('click', async (e) => {
   try { await ACTIONS[act](); } catch (err) { say(err.message); }
 });
 
+$('list').addEventListener('click', e => {
+  const id = e.target.dataset.filter;
+  if (id) location.assign('/review/' + SLUG.split('/').map(encodeURIComponent).join('/') + '?v=' + N + '&claim=' + encodeURIComponent(id));
+});
+
 // --- comments ---------------------------------------------------------------------
 async function whoami() {
   const request = identity.start();

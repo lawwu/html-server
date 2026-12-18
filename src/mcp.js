@@ -16,6 +16,7 @@ import {
 import { ROLES, SCOPES } from './permissions.js';
 import { LIST_LIMIT, MAX_ASSET_BYTES, MAX_BODY_BYTES, VERSION } from './config.js';
 import { MAX_BUNDLE_FILES, MAX_BUNDLE_NOTE_BYTES, MAX_FILE_LIST, MAX_FILE_READ } from './bundle.js';
+import { evidenceGuide, withEvidence } from './evidence.js';
 import { typeDefinition, typedContent } from './types.js';
 import { encodePath } from './paths.js';
 
@@ -615,9 +616,17 @@ export const TOOLS = [
     },
   },
   {
+    name: 'get_evidence_guide',
+    title: 'Show your work in analytical HTML',
+    description: 'Get the Show your work JSON Schema, calculation and replay instructions and a complete publish_page example. Use this before creating or revising analytical charts, tables, headline metrics or recommendations. No upload or sign-in required.',
+    inputSchema: { type: 'object', properties: {}, required: [] },
+    annotations: { readOnlyHint: true },
+    async run() { return evidenceGuide(); },
+  },
+  {
     name: 'publish_page',
     title: 'Publish an HTML page',
-    description: 'Publish HTML, Markdown, a notebook or a complete static folder. Sending files replaces the entire folder and drops omitted paths from the new version. Use apply_bundle_changes for targeted changes. Sending html alone keeps existing supporting files. For updates pass the exact name and base_version you read. Existing pages retain their audience unless changed explicitly. New pages default to a named or inherited team, otherwise private. Use public: true only when requested.',
+    description: 'Publish HTML, Markdown, a notebook or a complete static folder. For analytical HTML see get_evidence_guide. Sending files replaces the entire folder and drops omitted paths from the new version. Use apply_bundle_changes for targeted changes. Sending html alone keeps existing supporting files. For updates pass the exact name and base_version you read. Existing pages retain their audience unless changed explicitly. New pages default to a named or inherited team, otherwise private. Use public: true only when requested.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -625,6 +634,17 @@ export const TOOLS = [
         files: { type: 'array', minItems: 1, maxItems: MAX_BUNDLE_FILES, description: 'All files, including nonempty index.html. Use relative paths and standard base64, under a .html page name.',
           items: { type: 'object', properties: { path: { type: 'string' }, base64: { type: 'string' } }, required: ['path', 'base64'] } },
         html: { type: 'string', description: 'The complete, self-contained HTML document (for .html names)' },
+        evidence: {
+          type: 'object', description: 'Optional Show your work manifest for html only. See get_evidence_guide. The publisher embeds it safely. Omit this argument when the HTML already has a manifest.',
+          properties: {
+            version: { type: 'integer', enum: [1] },
+            root: { type: 'string', description: 'ID of the main claim or recommendation' },
+            defaults: { type: 'object', description: 'Shared source, sampleSize, computedAt, gitCommit, environment or other evidence fields' },
+            claims: { type: 'object', description: 'Map stable IDs to {title, definition, kind, code, filters, transformations, assumptions, artifacts, dependsOn}. Only title and definition are required per claim. dependsOn is a list of input IDs.' },
+            files: { type: 'object', description: 'Optional map of file names to safe, readable text snapshots' },
+          },
+          required: ['version', 'claims'],
+        },
         markdown: { type: 'string', description: 'The note\'s Markdown, including any frontmatter (for .md names)' },
         notebook: { type: 'string', description: 'A Jupyter notebook\'s JSON, as saved (for .ipynb names); its saved outputs are shown, nothing runs' },
         note: { type: 'string', description: 'One line on what changed in this version' },
@@ -637,7 +657,13 @@ export const TOOLS = [
       required: ['name'],
     },
     annotations: { destructiveHint: false, idempotentHint: false },
-    async run({ name, html, markdown, notebook, files, note = '', public: isPublic, team, base_version: baseVersion, made, category }) {
+    async run({ name, html, evidence, markdown, notebook, files, note = '', public: isPublic, team, base_version: baseVersion, made, category }) {
+      if (evidence !== undefined) {
+        if (files || markdown != null || notebook != null || /\.(md|markdown|ipynb)$/i.test(name)) {
+          throw new Error('evidence requires a single HTML page in html');
+        }
+        html = withEvidence(html, evidence);
+      }
       if (files && [html, markdown, notebook].some((s) => s != null)) throw new Error('give either files or inline page content');
       const source = files ? { files } : notebook ?? markdown ?? html;
       if (!source) throw new Error('give the page content as `html` (`markdown` for a .md note, `notebook` for an .ipynb)');
@@ -646,6 +672,7 @@ export const TOOLS = [
         name: a.slug, version: a.latest_version,
         published: `v${a.latest_version} of ${a.slug}`,
         ...comparisonLink(a),
+        ...(evidence ? { evidence: { claims: Object.keys(evidence.claims).length, root: evidence.root ?? Object.keys(evidence.claims)[0] } } : {}),
         ...(category !== undefined ? { category: a.category } : {}),
         visibility: a.visibility,
         ...(a.team ? { team: a.team } : {}),
@@ -842,20 +869,21 @@ export const TOOLS = [
   {
     name: 'diff_versions',
     title: 'Compare versions',
-    description: 'Compare visible text or source and changes to bundled files between two versions. Defaults to previous vs latest. For a large site, request files_only first and then diff a single file.',
+    description: 'Compare evidence by stable ID (claims: true), visible text or source and changes to bundled files between two versions. Defaults to previous vs latest. For a large site, request files_only first and then diff a single file.',
     inputSchema: {
       type: 'object',
       properties: {
         name: pageArg, from: { type: 'integer' }, to: { type: 'integer' },
         source: { type: 'boolean', description: 'Compare the uploaded page source' },
+        claims: { type: 'boolean', description: 'Compare Show your work claims, their inputs and run metadata' },
         files_only: { type: 'boolean', description: 'Return a visual comparison link and a summary of changed files without their contents' },
         file: { type: 'string', description: 'Diff one changed file by its exact relative path in the published folder' },
       },
       required: ['name'],
     },
     annotations: { readOnlyHint: true },
-    async run({ name, from, to, source, files_only: files, file }) {
-      const diff = await diffVersions(name, { from, to, source, files, file });
+    async run({ name, from, to, source, claims, files_only: files, file }) {
+      const diff = await diffVersions(name, { from, to, source, claims, files, file });
       return diff || 'No differences.';
     },
   },
@@ -878,7 +906,7 @@ export const TOOLS = [
     annotations: { readOnlyHint: true },
     async run({ name, version }) {
       const list = await api('GET', `/api/artifacts/${enc(name)}/comments${version != null ? `?version=${version}` : ''}`);
-      return list.map((c) => ({ id: c.id, version: c.version, reply_to: c.parent, author: c.author, at: iso(c.created_at), can_change: c.can_change, resolved: !!c.resolved_at, ...(c.anchor ? { quote: c.anchor.quote } : {}), body: c.body }));
+      return list.map((c) => ({ id: c.id, version: c.version, reply_to: c.parent, author: c.author, at: iso(c.created_at), can_change: c.can_change, resolved: !!c.resolved_at, ...(c.anchor ? { quote: c.anchor.quote } : {}), ...(c.claim ? { claim: c.claim } : {}), body: c.body }));
     },
   },
   {
@@ -889,12 +917,13 @@ export const TOOLS = [
       type: 'object',
       properties: {
         name: pageArg, body: { type: 'string' }, version: { type: 'integer' }, reply_to: { type: 'integer', description: 'Comment id to reply to' },
+        claim: { type: 'string', description: 'Stable ID of a report claim. Replies inherit the thread’s claim.' },
         quote: { type: 'string', description: 'The words of the page the comment is about, exactly as the page has them (up to 1,000 characters). Not with reply_to' },
       },
       required: ['name', 'body'],
     },
-    async run({ name, body, version, reply_to: parent, quote }) {
-      const c = await addComment(name, body, version, parent, quote);
+    async run({ name, body, version, reply_to: parent, quote, claim }) {
+      const c = await addComment(name, body, version, parent, quote, claim);
       return { id: c.id, version: c.version, posted: true };
     },
   },

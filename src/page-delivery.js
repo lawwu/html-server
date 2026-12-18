@@ -112,15 +112,15 @@ export class PageDelivery {
   changes(slug) {
     const of = this.#query.get('of') || 'text', file = this.#query.get('file');
     const proposal = this.#query.get('proposal');
-    const result = this.#store.diff(slug, this.#viewer(), this.#int('from'), this.#int('to'), of === 'visual' ? 'files' : of, { file, proposal });
+    const result = this.#store.diff(slug, this.#viewer(), this.#int('from'), this.#int('to'), of === 'visual' || of === 'claims' ? 'files' : of, { file, proposal });
     const path = encodePath(slug);
     const back = this.#query.get('back') ? `/history/${path}` : null;
     if (result.proposed) return this.#artifact(diffPage(result, { back, source: of === 'source' }));
-    const query = new URLSearchParams({ of: 'visual', from: result.from, to: result.to });
+    const query = new URLSearchParams({ of: of === 'claims' ? 'claims' : 'visual', from: result.from, to: result.to });
     for (const key of ['mode', 'viewport', 'show', 'split', 'back']) if (this.#query.has(key)) query.set(key, this.#query.get(key));
     const visual = `/review/${path}?${query}`;
     // The review shell owns the controls. Never render uploaded markup in it.
-    if (of === 'visual') return { kind: 'redirect', location: visual, noStore: true };
+    if (of === 'visual' || of === 'claims') return { kind: 'redirect', location: visual, noStore: true };
     return this.#artifact(diffPage(result, { back, visual, single: file != null, source: of === 'source' || file != null }));
   }
 
@@ -407,6 +407,16 @@ export class PageDelivery {
       return Buffer.from(injectScript(body.toString('utf8'), 'data-html-server-compare', COMPARE_SCROLL_SCRIPT));
     }
     if (this.#preview()) return body;
+    if (!note && body.includes('show-work')) {
+      const html = body.toString('utf8');
+      if (/<script\b[^>]*\sid\s*=\s*["']show-work["']/i.test(html)) {
+        // Only named reads get a version-pinned review address. Never embed
+        // account details or review content in the sandbox.
+        const review = !page ? '' : at == null ? ' data-read-only'
+          : ` data-review="/review/${encodePath(page.slug)}?v=${n}"`;
+        body = Buffer.from(injectScript(html, 'data-html-server-work' + review, SHOW_WORK_SCRIPT));
+      }
+    }
     if (this.#query.get('embed') === 'external') return based ? withInPageLinks(body) : body;
     // Under the page bar the page has the window's height and scrolls itself, so it keeps
     // its contents sidebar; the bar shows the version, and carries its links and ⌘K.
@@ -433,6 +443,7 @@ export class PageDelivery {
 
 const TOC_SCRIPT = fileText('public/toc.js');
 const VERSION_BADGE_SCRIPT = fileText('public/version-badge.js');
+const SHOW_WORK_SCRIPT = fileText('public/show-work.js');
 const COMPARE_SCROLL_SCRIPT = fileText('public/compare-scroll.js');
 const EMBED_SIZE_SCRIPT = fileText('public/embed-size.js').replace(/^(\/\/.*\n)+/, ''); // without its header comment
 const IN_PAGE_LINKS_SCRIPT = fileText('public/in-page-links.js').replace(/^(\/\/.*\n)+/, '');

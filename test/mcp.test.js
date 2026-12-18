@@ -983,3 +983,42 @@ test('MCP patches the full bike report without changing any of its 1,284 rows', 
   assert.equal(data(await call('patch_page', args)).version, 2);
   assert.ok(store.readVersion(store.find(name), 2).source.equals(Buffer.from(html.replace(title, args.edits[0].new_str))));
 });
+
+test('MCP can compare evidence in two versions of a report', async () => {
+  const { example } = data(await call('get_evidence_guide', {}));
+  const name = 'claim-compare.html';
+  await call('publish_page', { ...example, name });
+  example.evidence.claims.churn.value = '30%';
+  await call('publish_page', { ...example, name, base_version: 1 });
+  const diff = data(await call('diff_versions', { name, claims: true }));
+  assert.deepEqual(diff.changes.map(c => c.status), ['changed', 'input changed']);
+  assert.equal(diff.changes[0].fields[0].after, '30%');
+  assert.deepEqual(diff.changes[1].inputs, ['churn']);
+  assert.match(diff.review_url, /of=claims&from=1&to=2/);
+});
+
+test('MCP rejects malformed evidence, duplicate manifests and broken claim links before writing', async () => {
+  const example = data(await call('get_evidence_guide', {})).example;
+  const name = 'invalid-evidence.html';
+  for (const [change, reason] of [
+    [a => { a.html = '<p>One</p>'; }, /data-claim/],
+    [a => { a.html = '<!-- <p data-claim="pilot"> --><script>let example = \'<b data-claim="churn">\'</script>'; }, /data-claim/],
+    [a => { a.html += '<div data-claim="missing"></div>'; }, /no claim/],
+    [a => { a.html += '<script type="application/json" id="show-work">{}</script>'; }, /already has/],
+    [a => { a.evidence.root = 'absent'; }, /root/],
+    [a => { a.evidence.claims.churn.dependsOn = ['pilot']; }, /cycle/],
+    [a => { a.evidence.claims.churn.dependsOn = ['missing']; }, /unknown/],
+    [a => { a.evidence.defaults.sampleSize = -1; }, /sampleSize/],
+    [a => { a.evidence.defaults.computedAt = '2026-11-15T12:00:00'; }, /time zone/],
+    [a => { a.evidence.claims.churn.code.language = 'unknown'; }, /language/],
+    [a => { a.evidence.files = {}; }, /missing file/],
+    [a => { a.markdown = 'Other'; }, /single HTML/],
+  ]) {
+    const args = { ...structuredClone(example), name };
+    change(args);
+    const error = await call('publish_page', args);
+    assert.equal(error.isError, true, reason.source);
+    assert.match(error.content[0].text, reason);
+  }
+  assert.equal((await call('get_page', { name })).isError, true);
+});

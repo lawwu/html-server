@@ -1126,3 +1126,30 @@ test('named collaborators use the CLI for private reviews, edits and independent
   assert.notEqual((await cli(['diff', name, '--files'], guest)).code, 0);
   assert.ok(original.includes((await run(owner, 'share', name)).trim()));
 });
+
+test('diff --claims describes results, separates changed files, and links to Review', async () => {
+  const token = store.createUser('diff-reviewer'), id = store.userForToken(token).id;
+  const name = 'claim-report.html', env = { HTML_SERVER_TOKEN: token };
+  for (const n of [749, 553]) {
+    const manifest = { version: 1, root: 'pilot',
+      defaults: { artifacts: [{ label: 'Model', file: 'model.py' }] },
+      files: { 'model.py': n === 749 ? 'cutoff = 0.25' : 'cutoff = 0.30' },
+      claims: {
+        pilot: { title: 'Pilot', definition: 'Outreach', result: { total: 12480, n } },
+        rate: { title: 'Overall', definition: '30 day risk', value: '6.9%' },
+      } };
+    store.putVersion(id, name, Buffer.from('<script type="application/json" id="show-work">' + JSON.stringify(manifest) + '</script>'), { visibility: 'private' });
+  }
+  const args = ['diff', name, '1', '2', '--claims'];
+  const result = await cli(args, env);
+  assert.equal(result.code, 0, result.err);
+  assert.match(result.out, /result\.n 749 → 553/);
+  assert.match(result.out, /Unchanged result 6.9%/);
+  const data = JSON.parse((await cli([...args, '--json'], env)).out);
+  assert.deepEqual(data.changes[0].fields, [{ field: 'result.n', before: '749', after: '553', delta: -196 }]);
+  assert.deepEqual(data.changes[1].files, ['model.py']);
+  assert.equal(data.changes[1].status, 'input changed');
+  assert.match(data.review_url, /claim-report.html\?of=claims&from=1&to=2/);
+  assert.notEqual((await cli([...args, '--source'], env)).code, 0);
+  assert.notEqual((await cli(args)).code, 0);
+});
