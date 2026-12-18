@@ -247,9 +247,10 @@ export class PageDelivery {
    * private note's links to files carry its share id, which is what lets them load.
    */
   #resolvers(viewer, { inline = true, page } = {}) {
+    const access = this.#store.access(viewer);
     return {
       resolve: (name) => {
-        const a = this.#store.linkTarget(name, viewer);
+        const a = access.linkTarget(name);
         return a ? { exists: true, url: pageUrl(a.slug) } : null;
       },
       asset: (name) => {
@@ -317,7 +318,7 @@ export class PageDelivery {
     const backlinks = this.#store.backlinks(a, viewer);
     const frame = htmlFramePage({
       freshness: this.#store.maintenance.status(a, n),
-      page: this.#store.summarize(a, viewer), n, backlinks, query: this.#query, pinned: this.#query.has('v'), canEmbed: a.visibility === 'public' && !this.#sso, ...live(source),
+      page: this.#store.access(viewer).summary(a), n, backlinks, query: this.#query, pinned: this.#query.has('v'), canEmbed: a.visibility === 'public' && !this.#sso, ...live(source),
       explorer: this.#store.explorer(viewer), graph: this.#store.graph(viewer, { views: false }),
       previews: this.#previews(backlinks.map((b) => b.slug), viewer),
       remix: this.#remix(a, this.#store.madeFor(a, n, viewer), n),
@@ -335,7 +336,7 @@ export class PageDelivery {
     const viewer = this.#viewer();
     const { n, source } = this.#store.readVersion(a, this.#int('v'));
     const made = this.#store.madeFor(a, n, viewer);
-    const bar = barPage({ page: this.#store.summarize(a, viewer), n, freshness: this.#store.maintenance.status(a, n), query: this.#query, ...live(source), made, remix: this.#remix(a, made, n) });
+    const bar = barPage({ page: this.#store.access(viewer).summary(a), n, freshness: this.#store.maintenance.status(a, n), query: this.#query, ...live(source), made, remix: this.#remix(a, made, n) });
     return this.#opened({ kind: 'site', body: this.#richLink(bar, a, n, source) }, a);
   }
 

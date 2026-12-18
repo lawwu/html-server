@@ -7,7 +7,7 @@
 // still go through tx() so a failure leaves nothing half-done.
 import { createHash, createHmac, pbkdf2Sync, randomBytes, timingSafeEqual } from 'node:crypto';
 import {
-  API_CALL_RETENTION_DAYS, ASSET_TYPES, BOT_UA_RE, CLAIM_LINK_MINUTES, CLIENT_KINDS, GITHUB_LOGIN_RE, MAX_ASSET_BYTES, MAX_TAGS_PER_PAGE, SEARCH_MATCH, SEARCH_WEIGHTS, TAG_RE, DEFAULT_EDITING, DEFAULT_USERNAMES, DEFAULT_VISIBILITY, EDITING_MODES, MASK_EMAILS_FOR_ANONYMOUS, MAX_COMMENT_CHARS,
+  API_CALL_RETENTION_DAYS, ASSET_TYPES, BOT_UA_RE, CLAIM_LINK_MINUTES, CLIENT_KINDS, GITHUB_LOGIN_RE, MAX_ASSET_BYTES, MAX_TAGS_PER_PAGE, SEARCH_MATCH, SEARCH_WEIGHTS, TAG_RE, DEFAULT_EDITING, DEFAULT_USERNAMES, DEFAULT_VISIBILITY, EDITING_MODES, MAX_COMMENT_CHARS,
   DATA_SCOPES, LIST_LIMIT, MAX_DATA_BATCH, MAX_DATA_PAGE_BYTES, MAX_DATA_READER_KEYS, MAX_DATA_SHARED_KEYS, MAX_DATA_VALUE_BYTES,
   PAGE_EXT_RE, POPULAR_WEEKS, SEARCH_SORT, SLUG_HINT, SLUG_RE, SORTS, USERNAME_RULES,
   DEFAULT_TEAM_CREATION, TEAM_CREATION, TEAM_NAME, TEAM_ROLES, VIEW_REPORT_DAYS, VISIBILITIES,
@@ -19,6 +19,7 @@ import { ACTIVE, NONE, PURGED, TRASHED, transition } from './lifecycle.js';
 import { compareEntry, compareVersions } from './comparison.js';
 import { typeDefinition, typedContent } from './types.js';
 import { Version } from './version.js';
+import { ViewerAccess, displayName } from './viewer-access.js';
 import { Maintenance } from './maintenance.js';
 import {
   assetPaths, indexFolder, isMarkdown, linkCandidates, pageNameKey, noteAssets, noteLinks, noteSlug, noteTags, noteTitle, pageHref, parseFrontmatter, publishedRoot, renderMarkdown, safeDecode,
@@ -604,18 +605,7 @@ const BUNDLED = "EXISTS (SELECT 1 FROM bundle_files bf WHERE bf.artifact_id = a.
 const PAGE_COLS = `a.*, u.name AS owner, ${TEAM}, ${VIEWS}, ${HEARTS}, ${TAGS}, ${BUNDLED}`;
 const SELECT = `SELECT ${PAGE_COLS} FROM artifacts a JOIN users u ON u.id = a.owner_id`;
 const CANDIDATE = 'SELECT a.id, a.slug, a.owner_id, a.state, a.visibility, a.team_id FROM artifacts a'; // what choosing among candidates needs
-// A team's own page is read by the team's members, and by admins (who could join any team anyway).
-const TEAM_READER = '(a.team_id IN (SELECT m.team_id FROM team_members m WHERE m.user_id = ?)'
-  + ' OR EXISTS (SELECT 1 FROM users au WHERE au.id = ? AND au.is_admin = 1))';
-/**
- * The read rule, in SQL, for a page `a` that isn't trashed: public, or the viewer's own, or
- * its team's alone and the viewer is in that team or an admin. Binds the viewer three times
- * (see viewerArgs); `visible` is the same rule for a row in hand.
- */
-const CAN_READ = `(a.visibility = 'public' OR a.owner_id = ? OR (a.visibility = 'team' AND ${TEAM_READER}))`;
-const viewerArgs = (viewerId) => [viewerId ?? -1, viewerId ?? -1, viewerId ?? -1];
 const NO_TEAMS = new Set();
-const ALL_TEAMS = { has: () => true }; // what an admin reads
 // Featured (pinned) pages first, in the order they were pinned; then newest first.
 // Featured (pinned) pages first, in the order they were pinned; then the chosen sort.
 const PINNED_FIRST = 'a.pinned_at IS NULL, a.pinned_at';
@@ -687,58 +677,9 @@ export const keepsData = (html) => /<meta\b[^>]*\bname\s*=\s*["']?html-server-da
 export const asksViewer = (html) => /<meta\b[^>]*\bname\s*=\s*["']?html-server-viewer["'\s>/]/i.test(html);
 export const keepsRoom = (html) => /<meta\b[^>]*\bname\s*=\s*["']?html-server-room["'\s>/]/i.test(html);
 
-/**
- * May this viewer read page `a`? Their own, always (trashed too); else an active page that
- * is public, or is its team's alone when the viewer reads that team's pages (`teams`: the
- * ids of the teams whose pages they read, see Store.readsTeams). CAN_READ is the same rule in SQL.
- */
 /** Would page `a` have readers it shouldn't, were it given this visibility and team: a narrower visibility, or another team's alone? */
 const fewerReaders = (a, visibility, teamId) => VISIBILITIES.indexOf(visibility) > VISIBILITIES.indexOf(a.visibility)
   || (visibility === 'team' && a.visibility === 'team' && a.team_id !== teamId);
-
-export function visible(a, viewerId, teams = NO_TEAMS) {
-  if (viewerId != null && a.owner_id === viewerId) return true;
-  if (a.state !== ACTIVE) return false;
-  return a.visibility === 'public' || (a.visibility === 'team' && a.team_id != null && teams.has(a.team_id));
-}
-
-/** "alice@example.com" → "alice@…" for viewers who aren't signed in. */
-export function displayName(name, viewerId) {
-  if (!MASK_EMAILS_FOR_ANONYMOUS || viewerId != null || !name.includes('@')) return name;
-  return `${name.split('@')[0]}@…`;
-}
-
-/**
- * A page as the API gives it to this viewer. `teams`: the ids of the teams whose pages the
- * viewer reads (Store.readsTeams). The share link goes to the owner, and to whoever reads a
- * team's own page (its members, admins): a browser tab sends no token, so the link is how they open it.
- */
-export function summary(a, viewerId = null, teams = NO_TEAMS) {
-  return {
-    slug: a.slug,
-    url: pageUrl(a.slug),
-    path: a.slug,
-    source_path: a.path || '',
-    owner: displayName(a.owner, viewerId),
-    title: a.title,
-    description: a.description,
-    category: a.category,
-    concept_type: a.concept_type || '',
-    okf: a.okf || '',
-    state: a.state,
-    visibility: a.visibility,
-    team: a.team ?? null,
-    latest_version: a.latest_version,
-    ...(a.bundled ? { bundled: true } : {}),
-    ...(viewerId === a.owner_id || (a.visibility === 'team' && teams.has(a.team_id)) ? { share_url: `/v/${a.share_id}` } : {}),
-    created_at: a.created_at,
-    updated_at: a.updated_at,
-    views: a.views ?? null,
-    hearts: Number(a.hearts ?? 0),
-    tags: a.tags_csv ? a.tags_csv.split(',').sort() : [],
-    pinned: a.pinned_at != null,
-  };
-}
 
 /**
  * The search index on SQLite: FTS5 over each page's title, name and body, with a vocabulary
@@ -1163,40 +1104,13 @@ export class Store {
     return this.cached(`teams:${userId}`, () => new Set(this.all('SELECT team_id FROM team_members WHERE user_id = ?', userId).map((r) => r.team_id)));
   }
 
-  /** A page as the API gives it to this viewer (see summary). */
-  summarize(a, viewerId) { return summary(a, viewerId, this.readsTeams(viewerId)); }
-
-  /** May this viewer read page `a` (a row with owner_id, state, visibility and team_id)? See visible. */
-  sees(a, viewerId) { return visible(a, viewerId, this.readsTeams(viewerId)); }
-
-  /**
-   * The teams whose own pages this viewer reads: the ones they're in, or every team for an
-   * admin (asked each time: an account can become one between requests). Reading only:
-   * adding versions takes being in the team (canEdit).
-   */
-  readsTeams(viewerId) { return this.#viewerAccess(viewerId).teams; }
-
-  #viewerAccess(viewerId) {
-    const admin = viewerId != null && !!this.one('SELECT is_admin FROM users WHERE id = ?', viewerId)?.is_admin;
-    return { admin, teams: admin ? ALL_TEAMS : this.teamIds(viewerId) };
-  }
-
-  /**
-   * May this user add versions to this page? The owner always; a member of the page's team,
-   * unless the page is private; anyone signed in under open editing, on a public page.
-   */
-  canEdit(a, userId) {
-    if (userId == null) return false;
-    if (a.owner_id === userId) return true;
-    if (a.state !== ACTIVE) return false;
-    if (a.team_id != null && a.visibility !== 'private' && this.teamIds(userId).has(a.team_id)) return true;
-    return this.editing === 'open' && a.visibility === 'public';
-  }
+  access(viewerId) { return new ViewerAccess(this, viewerId); }
 
   /** A page by its exact name that this user may add versions to (see exact). */
   editable(slug, userId) {
-    const a = this.exact(slug, userId);
-    if (!this.canEdit(a, userId)) throw new ApiError(403, `'${a.slug}' belongs to ${a.owner}`);
+    const viewer = this.access(userId);
+    const a = this.#exact(slug, viewer);
+    if (!viewer.canEdit(a)) throw new ApiError(403, `'${a.slug}' belongs to ${a.owner}`);
     return a;
   }
 
@@ -1727,11 +1641,6 @@ export class Store {
     return [...out.values()];
   }
 
-  /** The page a link to `name` goes to for this viewer: the best one they can see that isn't trashed; null if none. */
-  linkTarget(name, viewerId) {
-    return this.candidates(name).find((a) => a.state === ACTIVE && this.sees(a, viewerId)) ?? null;
-  }
-
   /**
    * The best of the pages a name may mean that `ok` allows, preferring pages that aren't
    * trashed (an owner can still reach their own trashed page by its name); a light row, or null.
@@ -1743,13 +1652,16 @@ export class Store {
 
   /** The type pages this viewer can read, by name: users' own page types (see types.js). */
   typePages(viewerId) {
-    return this.all(`${SELECT} WHERE a.is_type = 1 AND a.state = ? AND ${CAN_READ} ORDER BY a.slug`, ACTIVE, ...viewerArgs(viewerId));
+    const [where, args] = this.access(viewerId).pageFilter();
+    return this.all(`${SELECT} WHERE a.is_type = 1 AND ${where} ORDER BY a.slug`, ...args);
   }
 
   /** A page by name, for reading: the best one this viewer can see (see pick). */
-  readable(name, viewerId) {
-    const a = name.includes('/') ? this.address(name) : this.pick(name, (x) => this.sees(x, viewerId));
-    if (!a || !this.sees(a, viewerId)) throw new ApiError(404, 'no such artifact');
+  readable(name, viewerId) { return this.#readable(name, this.access(viewerId)); }
+
+  #readable(name, viewer) {
+    const a = name.includes('/') ? this.address(name) : this.pick(name, (x) => viewer.canRead(x));
+    if (!a || !viewer.canRead(a)) throw new ApiError(404, 'no such artifact');
     return this.one(`${SELECT} WHERE a.id = ?`, a.id);
   }
 
@@ -1788,10 +1700,12 @@ export class Store {
    * can't trash plugins-Backlinks.md. A name that only another page answers to is a 404
    * that says which page that is.
    */
-  exact(slug, userId) {
-    const a = this.one(`${SELECT} WHERE a.slug = ?`, slug);
-    if (a && this.sees(a, userId)) return a;
-    const near = a ? null : this.pick(slug, (x) => this.sees(x, userId));
+  exact(slug, userId) { return this.#exact(slug, this.access(userId)); }
+
+  #exact(slug, viewer) {
+    const a = this.#currentPage(slug);
+    if (a && viewer.canRead(a)) return a;
+    const near = a ? null : this.pick(slug, (x) => viewer.canRead(x));
     throw new ApiError(404, near ? `no page is named '${slug}'; did you mean '${near.slug}'?` : 'no such artifact');
   }
 
@@ -1827,10 +1741,11 @@ export class Store {
   #destination(userId, slug, a, { visibility, newVisibility, team, base, create }) {
     // Create-only callers require a new page, even when the user owns the existing one.
     if (a && create) throw new ApiError(409, `'${slug}' already exists; pick another name`);
-    if (a && !this.canEdit(a, userId)) { // someone else's: say whose only if this user can see the page
-      throw new ApiError(409, `'${slug}' is taken${this.sees(a, userId) ? ` by ${a.owner}` : ''}; pick another file name`);
+    const viewer = this.access(userId);
+    if (a && !viewer.canEdit(a)) { // someone else's: say whose only if this user can see the page
+      throw new ApiError(409, `'${slug}' is taken${viewer.canRead(a) ? ` by ${a.owner}` : ''}; pick another file name`);
     }
-    const near = a ? null : slug.includes('/') ? this.address(slug) : this.pick(slug, (x) => x.state === ACTIVE && this.sees(x, userId));
+    const near = a ? null : slug.includes('/') ? this.address(slug) : this.pick(slug, (x) => x.state === ACTIVE && viewer.canRead(x));
     if (near) {
       throw new ApiError(409, `no page is named '${slug}', but '${near.slug}' answers to that name: did you mean '${near.slug}'? `
         + 'Upload to that name to add a version, or pick another name for a new page');
@@ -1895,7 +1810,7 @@ export class Store {
     if (kind !== 'page' && kind !== 'bundle') throw new ApiError(400, 'kind must be page, bundle or asset');
     if (kind === 'bundle' && !/\.html?$/i.test(path)) throw new ApiError(400, 'give the folder an HTML page name ending in .html');
     this.#uploadAddress(path, options);
-    const a = this.one(`${SELECT} WHERE a.slug = ?`, path);
+    const a = this.#currentPage(path);
     return this.#pagePlan(userId, path, kind, a, this.#destination(userId, path, a, options));
   }
 
@@ -2170,13 +2085,14 @@ export class Store {
   teamFolderPaths(viewerId, folder = '') {
     if (viewerId == null) return [];
     const [where, args] = this.#folderFilter(folder);
-    return this.all(`SELECT a.slug FROM (SELECT path AS slug, team_id FROM folder_teams) a WHERE ${TEAM_READER}`
-      + ` AND (a.slug = ? COLLATE NOCASE OR (${where}))`, viewerId, viewerId, folder, ...args).map((r) => r.slug);
+    const [team, values] = this.access(viewerId).teamFilter();
+    return this.all(`SELECT a.slug FROM (SELECT path AS slug, team_id FROM folder_teams) a WHERE ${team}`
+      + ` AND (a.slug = ? COLLATE NOCASE OR (${where}))`, ...values, folder, ...args).map((r) => r.slug);
   }
 
   folder(folder, viewerId) {
     validatePath(folder, { folder: true });
-    const [where, args] = this.listFilter(viewerId, { folder });
+    const [where, args] = this.#listFilter(this.access(viewerId), { folder });
     const items = this.all(`SELECT a.slug FROM artifacts a WHERE ${where}`, ...args);
     const assigned = this.teamFolderPaths(viewerId, folder);
     if (folder && !items.length && !assigned.length) throw new ApiError(404, 'no such folder');
@@ -2356,10 +2272,10 @@ export class Store {
   }
 
   /** How one version of a page was made, as this viewer may see it, or null. */
-  madeFor(a, n, viewerId) { return this.#made(a.id, viewerId, Number(n)).get(Number(n)) ?? null; }
+  madeFor(a, n, viewerId) { return this.#made(a.id, this.access(viewerId), Number(n)).get(Number(n)) ?? null; }
 
   /** How each version of a page was made, by version number; a trace is named only to those who may read it. */
-  #made(id, viewerId, n) {
+  #made(id, viewer, n) {
     const out = new Map();
     const sql = 'SELECT n, prompt, model, tool, skills, trace FROM version_made WHERE artifact_id = ?';
     const rows = n == null ? this.all(sql, id) : this.all(sql + ' AND n = ?', id, n);
@@ -2367,7 +2283,7 @@ export class Store {
     for (const r of rows) {
       if (r.trace && !traces.has(r.trace)) {
         const page = this.find(r.trace, { exact: true });
-        traces.set(r.trace, page && this.sees(page, viewerId) ? page.slug : '');
+        traces.set(r.trace, page && viewer.canRead(page) ? page.slug : '');
       }
       const trace = traces.get(r.trace);
       const made = Object.fromEntries(Object.entries({ prompt: r.prompt, model: r.model, tool: r.tool, skills: r.skills ? r.skills.split(', ') : '', trace }).filter(([, v]) => v));
@@ -2378,20 +2294,20 @@ export class Store {
 
   // --- reads -----------------------------------------------------------------------
   describe(slug, viewerId, { summary: summaryOnly = false, version, limit, before } = {}) {
-    const a = this.readable(slug, viewerId);
-    const { admin, teams } = this.#viewerAccess(viewerId);
+    const viewer = this.access(viewerId);
+    const a = this.#readable(slug, viewer);
     const freshness = this.maintenance.status(a);
     const details = {
-      ...summary(a, viewerId, teams),
+      ...viewer.summary(a),
       ...(freshness ? { freshness } : {}),
       // Browser drafts follow a move, and stay separate for each viewer and page.
       ...(viewerId == null ? {} : { draft_key: createHmac('sha256', this.visitorSecret)
         .update(`draft/${viewerId}/${a.id}/${a.created_at}`).digest('base64url') }),
-      can_move: a.owner_id === viewerId && a.state === ACTIVE,
-      can_feature: admin,
+      can_move: viewer.owns(a) && a.state === ACTIVE,
+      can_feature: viewer.admin,
       pinned_by_you: this.hasPin(viewerId, a), // the viewer's own pin; `pinned` is featured, for everyone
       ...this.#hearts(a, viewerId),
-      can_edit: a.state === ACTIVE && this.canEdit(a, viewerId), // for the viewer: may they add or restore versions?
+      can_edit: a.state === ACTIVE && viewer.canEdit(a), // for the viewer: may they add or restore versions?
       synced: !!a.source, // kept in step with a folder by `sync`: an edit made here is replaced by the next one
     };
     if (freshness && details.can_move) {
@@ -2420,7 +2336,7 @@ export class Store {
     }
     if (summaryOnly) return details;
     const versions = this.all(sql + ' ORDER BY v.n', a.id);
-    const made = this.#made(a.id, viewerId);
+    const made = this.#made(a.id, viewer);
     for (const v of versions) if (made.has(Number(v.n))) v.made = made.get(Number(v.n));
     return {
       ...details,
@@ -2440,11 +2356,11 @@ export class Store {
   list(viewerId, { q, any = false, state = ACTIVE, limit = 50, offset = 0, owner, team, category, conceptType: type, listed = false, source, sort, snippets = limit, excerpts: passages = 0, folder, recursive = true, pinnedFirst = true } = {}, parsedWords) {
     validateSort(sort, q);
     const ranked = q && (!sort || sort === SEARCH_SORT);
-    const reads = this.readsTeams(viewerId); // once for the whole list, not per page
-    const [where, args] = this.listFilter(viewerId, { state, owner, team, category, conceptType: type, listed, source, folder, recursive });
+    const viewer = this.access(viewerId); // once for the whole list, not per page
+    const [where, args] = this.#listFilter(viewer, { state, owner, team, category, conceptType: type, listed, source, folder, recursive });
     if (!q) {
       return this.all(`${SELECT} WHERE ${where} ORDER BY ${pinnedFirst ? `${PINNED_FIRST}, ` : ''}${SORT_ORDER[sort || 'updated']} LIMIT ? OFFSET ?`, ...args, limit, offset)
-        .map((r) => summary(r, viewerId, reads));
+        .map((r) => viewer.summary(r));
     }
     const words = parsedWords ?? queryWords(q, this.vocabulary());
     const rows = this.search.search(this, {
@@ -2453,7 +2369,7 @@ export class Store {
     // A one-letter search gets no snippets: nearly every word would be marked.
     const texts = passages || requiredTerms(words).some((w) => w.word.length > 1) ? this.indexedText(rows.slice(0, snippets).map((r) => r.id)) : new Map();
     return rows.map((r) => {
-      const item = summary(r, viewerId, reads);
+      const item = viewer.summary(r);
       const snip = texts.has(r.id) ? snippet(texts.get(r.id), words) || null : null;
       // The API gets [brackets] around matched words; cards get the raw markers (HIT, not serialized).
       Object.assign(item, { snippet: snip && bracketHits(snip), title_highlight: bracketHits(r.title_hits) });
@@ -2471,10 +2387,11 @@ export class Store {
   pagesViewed(viewerId, views) {
     const { at, ids } = recentIds(views);
     if (!ids.length) return [];
-    const reads = this.readsTeams(viewerId);
-    const rows = this.all(`${SELECT} WHERE a.id IN (${ids.map(() => '?').join(',')}) AND a.state = ? AND ${CAN_READ}`, ...ids, ACTIVE, ...viewerArgs(viewerId));
+    const viewer = this.access(viewerId);
+    const [where, args] = viewer.pageFilter();
+    const rows = this.all(`${SELECT} WHERE a.id IN (${ids.map(() => '?').join(',')}) AND ${where}`, ...ids, ...args);
     const found = new Map(rows.map((r) => [Number(r.id), r]));
-    return ids.map((id) => found.get(id)).filter(Boolean).map((r) => ({ ...summary(r, viewerId, reads), viewed_at: at.get(Number(r.id)) }));
+    return ids.map((id) => found.get(id)).filter(Boolean).map((r) => ({ ...viewer.summary(r), viewed_at: at.get(Number(r.id)) }));
   }
 
   /**
@@ -2485,7 +2402,8 @@ export class Store {
   noteViewed(userId, views) {
     const { at, ids } = recentIds(views);
     if (!ids.length) return;
-    const readable = this.all(`SELECT a.id FROM artifacts a WHERE a.id IN (${ids.map(() => '?').join(',')}) AND a.state = ? AND ${CAN_READ}`, ...ids, ACTIVE, ...viewerArgs(userId));
+    const [where, args] = this.access(userId).pageFilter();
+    const readable = this.all(`SELECT a.id FROM artifacts a WHERE a.id IN (${ids.map(() => '?').join(',')}) AND ${where}`, ...ids, ...args);
     if (!readable.length) return;
     const ok = new Set(readable.map((r) => Number(r.id)));
     this.tx(() => {
@@ -2545,8 +2463,9 @@ export class Store {
 
   /** The names of the pages a person gave a heart and may still read. */
   heartsOf(userId) {
-    return this.all(`SELECT a.slug FROM hearts x JOIN artifacts a ON a.id = x.artifact_id WHERE x.user_id = ? AND a.state = ? AND ${CAN_READ} ORDER BY x.at DESC`,
-      userId, ACTIVE, ...viewerArgs(userId)).map((r) => r.slug);
+    const [where, args] = this.access(userId).pageFilter();
+    return this.all(`SELECT a.slug FROM hearts x JOIN artifacts a ON a.id = x.artifact_id WHERE x.user_id = ? AND ${where} ORDER BY x.at DESC`,
+      userId, ...args).map((r) => r.slug);
   }
 
   /** Whether this person pinned the page for themself. */
@@ -2555,10 +2474,11 @@ export class Store {
   /** Pages a person's own table (recent_views, user_pins) names, that they may read now, newest first; `as` names each row's time. */
   #mine(userId, table, as, limit) {
     if (userId == null) return [];
-    const reads = this.readsTeams(userId);
+    const viewer = this.access(userId);
+    const [where, args] = viewer.pageFilter();
     return this.all(`SELECT ${PAGE_COLS}, x.at AS x_at FROM ${table} x JOIN artifacts a ON a.id = x.artifact_id JOIN users u ON u.id = a.owner_id`
-      + ` WHERE x.user_id = ? AND a.state = ? AND ${CAN_READ} ORDER BY x.at DESC, a.id DESC LIMIT ?`, userId, ACTIVE, ...viewerArgs(userId), limit)
-      .map((r) => ({ ...summary(r, userId, reads), [as]: r.x_at }));
+      + ` WHERE x.user_id = ? AND ${where} ORDER BY x.at DESC, a.id DESC LIMIT ?`, userId, ...args, limit)
+      .map((r) => ({ ...viewer.summary(r), [as]: r.x_at }));
   }
 
   /**
@@ -2575,9 +2495,10 @@ export class Store {
    * so each person contributes one visit per day to any one page. */
   popularPages(viewerId, { weeks = POPULAR_WEEKS, limit = 6 } = {}) {
     const since = weeks == null ? 0 : dayStart(7 * weeks - 1).getTime() / 1000;
+    const [where, args] = this.access(viewerId).pageFilter();
     const rows = this.all(`SELECT a.slug, a.title, COUNT(DISTINCT x.visitor) AS visits, COUNT(*) AS views FROM views x`
-      + ` JOIN artifacts a ON a.id = x.artifact_id WHERE a.state = 'active' AND ${CAN_READ} AND x.at >= ?`
-      + ` GROUP BY a.id ORDER BY visits DESC, views DESC, a.title, a.id LIMIT ?`, ...viewerArgs(viewerId), since, limit);
+      + ` JOIN artifacts a ON a.id = x.artifact_id WHERE ${where} AND x.at >= ?`
+      + ` GROUP BY a.id ORDER BY visits DESC, views DESC, a.title, a.id LIMIT ?`, ...args, since, limit);
     return rows.map((r) => ({ ...r, url: pageUrl(r.slug) }));
   }
 
@@ -2613,14 +2534,12 @@ export class Store {
   }
 
   /** Which pages a list() may give: the SQL condition on `a` (and its owner, `u`) and its values. */
-  listFilter(viewerId, { state = ACTIVE, owner, team, category, conceptType: type, listed = false, source, folder, recursive = true } = {}) {
+  #listFilter(viewer, { state = ACTIVE, owner, team, category, conceptType: type, listed = false, source, folder, recursive = true } = {}) {
     if (folder != null) validatePath(folder, { folder: true });
-    let where, args;
-    if (state === TRASHED) [where, args] = ['a.state = ? AND a.owner_id = ?', [TRASHED, viewerId ?? -1]];
-    else [where, args] = [`a.state = ? AND ${CAN_READ}`, [ACTIVE, ...viewerArgs(viewerId)]];
+    let [where, args] = viewer.pageFilter({ state });
     if (owner) { where += ' AND u.name = ?'; args.push(owner.toLowerCase()); }
     if (team) { where += ' AND a.team_id = (SELECT tm.id FROM teams tm WHERE tm.name = ?)'; args.push(team.toLowerCase()); }
-    if (source) { where += ' AND a.source = ? AND a.owner_id = ?'; args.push(source, viewerId ?? -1); } // your synced pages
+    if (source) { where += ' AND a.source = ? AND a.owner_id = ?'; args.push(source, viewer.id ?? -1); } // your synced pages
     // An upgraded page can still carry two formerly ordinary tags that became
     // categories. Match only its chosen one for a listed category, as the chips do.
     if (category) {
@@ -2641,7 +2560,7 @@ export class Store {
 
   /** How many pages list() would give with these filters and no limit: all the matches this viewer can see. */
   count(viewerId, { q, any = false, ...filters } = {}, parsedWords) {
-    const [where, args] = this.listFilter(viewerId, filters);
+    const [where, args] = this.#listFilter(this.access(viewerId), filters);
     if (!q) return this.one(`SELECT COUNT(*) AS n FROM artifacts a JOIN users u ON u.id = a.owner_id WHERE ${where}`, ...args).n;
     return this.search.count(this, { where, args, words: parsedWords ?? queryWords(q, this.vocabulary()), any });
   }
@@ -2652,7 +2571,7 @@ export class Store {
    * it's the only one.
    */
   random(viewerId, { not, ...filters } = {}) {
-    const [where, args] = this.listFilter(viewerId, filters);
+    const [where, args] = this.#listFilter(this.access(viewerId), filters);
     const pick = (skip) => this.one(`SELECT a.slug FROM artifacts a JOIN users u ON u.id = a.owner_id WHERE ${where}`
       + `${skip ? ' AND a.slug <> ? COLLATE NOCASE' : ''} ORDER BY random() LIMIT 1`, ...args, ...(skip ? [skip] : []))?.slug ?? null;
     return (not && pick(not)) || pick();
@@ -2670,8 +2589,9 @@ export class Store {
    */
   linkGraph(viewerId) {
     return this.cached(`links:${viewerId ?? ''}`, () => {
+      const [where, args] = this.access(viewerId).pageFilter();
       const all = this.all(`SELECT a.id, a.slug, a.title, a.category, a.concept_type, a.okf, ${TAGS} FROM artifacts a`
-        + ` WHERE a.state = 'active' AND ${CAN_READ} ORDER BY a.id`, ...viewerArgs(viewerId));
+        + ` WHERE ${where} ORDER BY a.id`, ...args);
       const pages = all.filter((p) => !p.okf || p.okf === 'concept');
       const ids = new Set(pages.map((p) => p.id));
       const best = new Map(); // "from_id link" → [rank, from_id, target_id]
@@ -2737,11 +2657,12 @@ export class Store {
     const want = [...new Set(slugs)].slice(0, 200);
     if (!want.length) return {};
     const found = [];
+    const [where, args] = this.access(viewerId).pageFilter();
     for (let i = 0; i < want.length; i += 90) {
       const part = want.slice(i, i + 90); // leave room for the viewer (bound three times) within Cloudflare's 100 bindings
       found.push(...this.all(`SELECT a.id, a.slug, a.title, a.description, a.concept_type, ${TAGS} FROM artifacts a`
-        + ` WHERE a.slug IN (${part.map(() => '?').join(',')}) AND a.state = 'active' AND ${CAN_READ}`,
-      ...part, ...viewerArgs(viewerId)));
+        + ` WHERE a.slug IN (${part.map(() => '?').join(',')}) AND ${where}`,
+      ...part, ...args));
     }
     const bodies = this.indexedText(found.map((r) => r.id));
     const rows = found.filter((r) => bodies.has(r.id)).map((r) => ({ ...r, body: bodies.get(r.id) }));
@@ -2758,8 +2679,9 @@ export class Store {
 
   /** Every page this viewer can see, lightly: what the explorer sidebar lists. */
   explorer(viewerId) {
-    return this.cached(`explorer:${viewerId ?? ''}`, () => this.all("SELECT a.slug, a.title, a.path, a.okf, EXISTS (SELECT 1 FROM moves m WHERE m.artifact_id = a.id) AS moved FROM artifacts a WHERE a.state = 'active'"
-      + ` AND ${CAN_READ} ORDER BY lower(a.title)`, ...viewerArgs(viewerId))
+    const [where, args] = this.access(viewerId).pageFilter();
+    return this.cached(`explorer:${viewerId ?? ''}`, () => this.all("SELECT a.slug, a.title, a.path, a.okf, EXISTS (SELECT 1 FROM moves m WHERE m.artifact_id = a.id) AS moved FROM artifacts a"
+      + ` WHERE ${where} ORDER BY lower(a.title)`, ...args)
       .map((r) => ({ slug: r.slug, title: r.title, path: this.presentationPath(r), url: pageUrl(r.slug), ...(r.okf ? { okf: r.okf } : {}) })));
   }
 
@@ -2768,7 +2690,7 @@ export class Store {
    * counts, most used first: what a folder or the home page offers to filter by.
    */
   conceptTypes(viewerId, filters = {}) {
-    const [where, args] = this.listFilter(viewerId, { ...filters, conceptType: undefined });
+    const [where, args] = this.#listFilter(this.access(viewerId), { ...filters, conceptType: undefined });
     return this.all(`SELECT a.concept_type AS type, COUNT(*) AS count FROM artifacts a JOIN users u ON u.id = a.owner_id WHERE ${where} AND a.concept_type != ''`
       + ' GROUP BY a.concept_type ORDER BY COUNT(*) DESC, a.concept_type', ...args).map((r) => ({ type: r.type, count: Number(r.count) }));
   }
@@ -2781,7 +2703,8 @@ export class Store {
    * viewer (`href` null when there is no such page yet). `log` is where the history is.
    */
   folderFiles(folder, viewerId) {
-    const [where, args] = this.listFilter(viewerId, { folder, recursive: false });
+    const viewer = this.access(viewerId);
+    const [where, args] = this.#listFilter(viewer, { folder, recursive: false });
     const rows = this.all(`${SELECT} WHERE ${where} AND a.okf IN ('index', 'log')`, ...args);
     const light = (a) => ({ slug: a.slug, title: a.title, url: pageUrl(a.slug) });
     const log = rows.find((r) => r.okf === 'log'), idx = rows.find((r) => r.okf === 'index');
@@ -2793,7 +2716,7 @@ export class Store {
       if (/^[a-z][a-z0-9+.-]*:|^\/\//i.test(href)) return null; // no other scheme is a link here
       const page = pageHref(href, path, root);
       if (page) {
-        const hit = this.linkTarget(page.name, viewerId) ?? (page.alt ? this.linkTarget(page.alt, viewerId) : null);
+        const hit = viewer.linkTarget(page.name) ?? (page.alt ? viewer.linkTarget(page.alt) : null);
         return hit ? pageUrl(hit.slug) + page.hash : null;
       }
       if (!href.endsWith('/')) return null;
@@ -2925,8 +2848,7 @@ export class Store {
    * `popular`: the Popular list's period in weeks (null: all time).
    */
   stats(viewerId, { days = 30, weeks = 12, top = 10, popular = POPULAR_WEEKS } = {}) {
-    const vis = `a.state = 'active' AND ${CAN_READ}`;
-    const v = viewerArgs(viewerId); // what `vis` binds
+    const [vis, v] = this.access(viewerId).pageFilter();
     const one = (sql) => this.one(sql, ...v);
     // The last `days` local days, today included, from midnight on the first; the days before
     // them for comparison.
@@ -2994,11 +2916,12 @@ export class Store {
 
   /** Tags in use on pages this viewer can see, with counts, alphabetical. */
   tags(viewerId, categories = []) {
+    const [where, args] = this.access(viewerId).pageFilter();
     // Keep the full tag inventory for editors. Category counts use the single
     // indexed choice even before an editor resolves any pre-upgrade overlap.
     const selected = categories.length ? ` AND (t.tag = a.category OR t.tag NOT IN (${categories.map(() => '?').join(', ')}))` : '';
     return this.all('SELECT t.tag, COUNT(*) AS count FROM tags t JOIN artifacts a ON a.id = t.artifact_id'
-      + ` WHERE a.state = ? AND ${CAN_READ}${selected} GROUP BY t.tag ORDER BY t.tag`, ACTIVE, ...viewerArgs(viewerId), ...categories)
+      + ` WHERE ${where}${selected} GROUP BY t.tag ORDER BY t.tag`, ...args, ...categories)
       .map((r) => ({ ...r }));
   }
 
@@ -3086,14 +3009,11 @@ export class Store {
    * owner's files, so naming someone else's file in your page doesn't publish it.
    */
   canReadAsset(x, viewerId, { via, publicPages = true } = {}) {
-    if (viewerId != null && x.owner_id === viewerId) return true;
-    via = this.#viaShare(via);
-    // `publicPages: false` (single sign-on, nobody signed in): only the page whose share id is `via`.
-    // A team's own page vouches to those who read it (its members, admins), as a public page does to everyone.
-    return !!this.one("SELECT 1 AS ok FROM asset_grants r JOIN artifacts a ON a.id = r.artifact_id WHERE r.name = ? AND a.owner_id = ?"
-      + ` AND a.state = 'active' AND (${publicPages ? "a.visibility = 'public' OR " : ''}a.share_id = ?`
-      + ` OR (a.visibility = 'team' AND ${TEAM_READER})) LIMIT 1`,
-    x.name, x.owner_id, via ?? '', viewerId ?? -1, viewerId ?? -1);
+    const viewer = this.access(viewerId);
+    if (viewer.owns(x)) return true;
+    const [where, args] = viewer.pageFilter({ via: this.#viaShare(via), publicPages });
+    return !!this.one('SELECT 1 AS ok FROM asset_grants r JOIN artifacts a ON a.id = r.artifact_id WHERE r.name = ? AND a.owner_id = ?'
+      + ` AND ${where} LIMIT 1`, x.name, x.owner_id, ...args);
   }
 
   /** The assets this user uploaded, or every one for an admin. */
@@ -3151,14 +3071,15 @@ export class Store {
   }
 
   listBundleFiles(slug, viewerId, { version, prefix = '', offset = 0, limit = 50 } = {}) {
-    const a = this.readable(slug, viewerId);
+    const viewer = this.access(viewerId);
+    const a = this.#readable(slug, viewer);
     version ??= a.latest_version;
     if (limit < 1 || limit > MAX_FILE_LIST) throw new ApiError(400, `limit must be 1–${MAX_FILE_LIST} files`);
     const all = this.#bundleManifest(a, version);
     const matches = all.filter((f) => f.path.startsWith(prefix));
     const files = matches.slice(offset, offset + limit);
     return {
-      name: a.slug, version, latest_version: a.latest_version, state: a.state, can_edit: a.state === ACTIVE && this.canEdit(a, viewerId), synced: !!a.source,
+      name: a.slug, version, latest_version: a.latest_version, state: a.state, can_edit: a.state === ACTIVE && viewer.canEdit(a), synced: !!a.source,
       base_check: this.#bundleCheck(a, viewerId, version),
       visibility: a.visibility, ...(a.team ? { team: a.team } : {}),
       file_count: all.length, total_bytes: all.reduce((sum, f) => sum + f.size, 0),
@@ -3465,8 +3386,14 @@ export class Store {
       + ' GROUP BY client, name ORDER BY calls DESC, name LIMIT ?', u.id, since, u.id, sinceDay, top);
     const viewed = this.all('SELECT a.slug, a.title, a.state, a.visibility, a.owner_id, a.team_id, COUNT(*) AS views, MAX(x.at) AS last FROM views x'
       + ' JOIN artifacts a ON a.id = x.artifact_id WHERE x.viewer_id = ? AND x.at >= ? GROUP BY a.id ORDER BY last DESC', u.id, since);
-    const shown = viewed.filter((a) => this.sees(a, viewerId));
-    const hidden = viewed.filter((a) => !this.sees(a, viewerId));
+    const viewer = this.access(viewerId);
+    const shown = [], hidden = { pages: 0, views: 0 };
+    let more = 0;
+    for (const a of viewed) {
+      if (!viewer.canRead(a)) { hidden.pages++; hidden.views += a.views; }
+      else if (shown.length < pages) shown.push({ slug: a.slug, title: a.title, url: pageUrl(a.slug), views: a.views, last: a.last });
+      else more++;
+    }
     return {
       name: u.name,
       admin: !!u.is_admin,
@@ -3474,9 +3401,9 @@ export class Store {
       track_people: this.trackPeople,
       totals,
       tools: tools.map((r) => ({ ...r })),
-      pages: shown.slice(0, pages).map((a) => ({ slug: a.slug, title: a.title, url: pageUrl(a.slug), views: a.views, last: a.last })),
-      more_pages: Math.max(shown.length - pages, 0),
-      hidden: { pages: hidden.length, views: hidden.reduce((n, a) => n + a.views, 0) },
+      pages: shown,
+      more_pages: more,
+      hidden,
     };
   }
 
@@ -3741,7 +3668,8 @@ export class Store {
    * (thread descending, reply ascending) pair, so even one long thread is
    * bounded and resolving a thread between requests never skips the next. */
   openFeedback(slug, viewerId, { version, since, cursor, limit = 10 } = {}) {
-    const a = this.readable(slug, viewerId);
+    const viewer = this.access(viewerId);
+    const a = this.#readable(slug, viewer);
     if (a.state !== ACTIVE) throw new ApiError(409, 'restore the page before reviewing feedback');
     if (limit < 1 || limit > 50) throw new ApiError(400, 'limit must be 1–50');
     const where = ['c.artifact_id = ?', 'c.parent_id IS NULL', 'c.resolved_at IS NULL'];
@@ -3788,7 +3716,7 @@ export class Store {
       size += chars;
     }
     const last = rows[used - 1];
-    return { name: a.slug, latest_version: a.latest_version, can_edit: this.canEdit(a, viewerId), threads,
+    return { name: a.slug, latest_version: a.latest_version, can_edit: viewer.canEdit(a), threads,
       next_cursor: used < rows.length ? `${last.id}:${last.reply ?? 0}` : null };
   }
 

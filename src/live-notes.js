@@ -21,7 +21,7 @@ import { randomBytes } from 'node:crypto';
 import * as Y from 'yjs';
 import { ACTIVE } from './lifecycle.js';
 import { ApiError } from './text.js';
-import { displayName } from './store.js';
+import { displayName } from './viewer-access.js';
 
 import { SYNC1, SYNC2, UPDATE, EDIT, readEdit } from '../public/note-protocol.js';
 export { SYNC1, SYNC2, UPDATE };
@@ -239,7 +239,7 @@ export function attachLiveNotes(hub, { draftMs = DRAFT_SAVE_MS, autosaveMs = AUT
 
   // A version made elsewhere (the CLI, MCP, a restore), a page moved, an editor's rights changed.
   hub.handlers.set('changed', (_, room, full) => {
-    for (const c of room.conns) c.canEdit = c.viewerId != null && store.canEdit(full, c.viewerId);
+    for (const c of room.conns) c.canEdit = store.access(c.viewerId).canEdit(full);
     const n = room.note;
     if (!n) return;
     n.latest = full.latest_version;

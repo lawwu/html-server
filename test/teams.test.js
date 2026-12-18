@@ -322,6 +322,74 @@ test('older databases gain teams on startup; their pages are no team\'s', { skip
   assert.deepEqual(store.listTeams({ id: 1, is_admin: 1 }), []);
 });
 
+test('direct reads, ranked search and counts agree on access as membership and editing change', async () => {
+  await docsTeam();
+  const [owner, member, other, boss] = [alice, bob, carol, admin].map((token) => store.userForToken(token).id);
+  const names = ['private.md', 'public.md', 'team.md', 'trash.md'];
+  for (const name of names) {
+    store.putVersion(owner, name, Buffer.from('# Zebra'), {
+      team: 'docs', visibility: name === 'trash.md' ? 'team' : name.split('.')[0],
+    });
+  }
+  store.apply(owner, 'trash.md', 'trash');
+  function check(id, readable, editable = [], shared = []) {
+    const results = store.list(id, { q: 'zebra' });
+    assert.deepEqual(slugs(results), readable);
+    assert.equal(store.count(id, { q: 'zebra' }), readable.length);
+    assert.deepEqual(slugs(results.filter((a) => a.share_url)), shared);
+    assert.deepEqual(slugs(store.list(id, { state: 'trashed' })), id === owner ? ['trash.md'] : []);
+    for (const slug of names) {
+      if (slug === 'trash.md' && id === owner) {
+        assert.equal(store.describe(slug, id).state, 'trashed');
+      } else if (readable.includes(slug)) {
+        const a = store.describe(slug, id);
+        assert.equal(a.can_edit, editable.includes(slug));
+        assert.equal(a.share_url, results.find((r) => r.slug === slug).share_url);
+      } else assert.throws(() => store.describe(slug, id), { status: 404 });
+    }
+  }
+  const all = names.slice(0, 3), team = ['public.md', 'team.md'], everyone = ['public.md'];
+  check(owner, all, all, all);
+  check(member, team, team, ['team.md']);
+  check(boss, team, [], ['team.md']);
+  check(other, everyone);
+  check(null, everyone);
+  assert.equal((await req('DELETE', '/api/teams/docs/members/bob', { token: alice }))[0], 200);
+  check(member, everyone);
+  store.setEditing('open');
+  check(member, everyone, everyone);
+  check(boss, team, everyone, ['team.md']);
+  check(null, everyone);
+});
+
+test('an activity report checks admin status once, counts hidden pages, and limits only visible results', async (t) => {
+  await docsTeam();
+  store.setTrackPeople('on');
+  const owner = store.userForToken(alice).id, boss = store.userForToken(admin).id;
+  for (let i = 0; i < 100; i++) {
+    const slug = 'report-' + i + '.html';
+    const visibility = i < 40 ? 'team' : i < 60 ? 'private' : 'public';
+    store.putVersion(owner, slug, Buffer.from('Report'), { visibility, team: 'docs' });
+    const page = store.find(slug);
+    store.countView(page, 1, ['127.0.0.1', 'Mozilla/5.0'], 'url', owner);
+    if (i >= 80) store.apply(owner, slug, 'trash');
+  }
+  const one = t.mock.method(store, 'one');
+  function report(viewer, readable) {
+    one.mock.resetCalls();
+    const r = store.personActivity('alice', { pages: 1 }, viewer);
+    assert.equal(r.pages.length, 1);
+    assert.equal(r.more_pages, readable - 1);
+    assert.deepEqual(r.hidden, { pages: 100 - readable, views: 100 - readable });
+    return one.mock.calls.filter((c) => /^SELECT is_admin FROM users/.test(c.arguments[0])).length;
+  }
+  assert.equal(report(boss, 60), 1);
+  assert.equal(report(store.userForToken(bob).id, 60), 1);
+  assert.equal(report(store.userForToken(carol).id, 20), 1);
+  assert.equal(report(owner, 100), 0);
+  assert.equal(report(null, 20), 0);
+});
+
 test('a list asks once whose team pages its viewer reads, however long it is', async () => {
   await docsTeam();
   for (let i = 0; i < 5; i++) await put(`p${i}.html`, `<title>P${i}</title><p>zebra</p>`, alice, '?team=docs&visibility=team');

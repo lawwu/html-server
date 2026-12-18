@@ -14,7 +14,7 @@
 import { Buffer } from 'node:buffer';
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { ACTIVE } from './lifecycle.js';
-import { displayName } from './store.js';
+import { displayName } from './viewer-access.js';
 import { ApiError } from './text.js';
 import { attachLiveNotes } from './live-notes.js';
 
@@ -82,7 +82,7 @@ export class RoomHub {
     if (t.e < nowS) throw new ApiError(403, 'this ticket has expired: ask for another');
     const a = this.store.artifactById(t.p);
     if (!a || a.state !== ACTIVE || (slug != null && !this.store.sameName(a.slug, slug) && this.store.address(slug)?.id !== a.id)) throw new ApiError(403, 'this ticket is for another page');
-    if (!this.store.sees(a, t.v)) throw new ApiError(403, 'you can no longer read this page');
+    if (!this.store.access(t.v).canRead(a)) throw new ApiError(403, 'you can no longer read this page');
     if (!this.store.consumeRoomTicket(t.n, nowS)) throw new ApiError(403, 'this ticket has been used: ask for another');
     return { artifactId: a.id, viewerId: t.v, anon: t.a };
   }
@@ -97,13 +97,14 @@ export class RoomHub {
   join({ artifactId, viewerId, anon }, socket, { restore } = {}) {
     const a = this.store.artifactById(artifactId);
     if (!a || a.state !== ACTIVE) { socket.close(CLOSE.gone, 'no such page'); return null; }
-    if (!this.store.sees(a, viewerId)) { socket.close(CLOSE.lostAccess, 'you can no longer read this page'); return null; }
+    const viewer = this.store.access(viewerId);
+    if (!viewer.canRead(a)) { socket.close(CLOSE.lostAccess, 'you can no longer read this page'); return null; }
     let room = this.rooms.get(artifactId);
     if (!room) { room = { id: artifactId, conns: new Set() }; this.rooms.set(artifactId, room); }
     if (room.conns.size >= ROOM_MAX_CONNECTIONS && !restore) { socket.close(CLOSE.full, 'this room is full'); return null; }
     const conn = {
       id: restore?.id ?? `c${this.nextId++}`, room, socket, viewerId: viewerId ?? null, anon: anon ?? null,
-      name: viewerId == null ? null : this.store.userName(viewerId), canEdit: this.store.canEdit(a, viewerId),
+      name: viewerId == null ? null : this.store.userName(viewerId), canEdit: viewer.canEdit(a),
       budget: MESSAGES_PER_SECOND, refilled: this.now(),
     };
     if (restore) this.nextId = Math.max(this.nextId, Number(String(restore.id).slice(1)) + 1);
@@ -202,11 +203,13 @@ export class RoomHub {
 
   /** Close the connections whose viewer can no longer read their page, or whose page has gone. */
   recheck() {
+    const viewers = new Map();
     for (const room of [...this.rooms.values()]) {
       const a = this.store.artifactById(room.id);
       for (const conn of [...room.conns]) {
+        if (!viewers.has(conn.viewerId)) viewers.set(conn.viewerId, this.store.access(conn.viewerId));
         if (!a || a.state !== ACTIVE) this.#drop(conn, CLOSE.gone, 'this page has gone');
-        else if (!this.store.sees(a, conn.viewerId)) this.#drop(conn, CLOSE.lostAccess, 'you can no longer read this page');
+        else if (!viewers.get(conn.viewerId).canRead(a)) this.#drop(conn, CLOSE.lostAccess, 'you can no longer read this page');
       }
       if (a && room.conns.size) this.handlers.get('changed')?.(this, room, a);
     }
