@@ -44,19 +44,20 @@ export const shareLinks = (name) => api('GET', `/api/artifacts/${enc(name)}/link
 /** Make a limited link: {expires_in, max_views, password, version, note}, at least one limit. */
 export const createShareLink = (name, limits) => api('POST', `/api/artifacts/${enc(name)}/links`, { body: JSON.stringify(limits), json: true, auth: 'required' });
 export const revokeShareLink = (id) => api('DELETE', `/api/links/${Number(id)}`, { auth: 'required' });
-export async function readPage(name, version, { markdown = false } = {}) {
+export async function readPage(name, version, { markdown = false, preview = false } = {}) {
   if (version != null) version = versionNumber(version);
   // Only one version's attribution. Older servers ignore this summary mode
   // and return their ordinary description with the complete version list.
   const page = await api('GET', `/api/artifacts/${enc(name)}?summary=version${version == null ? '' : '&v=' + version}`);
   const n = version ?? page.latest_version;
   const path = `/api/artifacts/${enc(page.slug)}/versions/${n}`;
-  const { bytes: source, type } = await api('GET', path + (markdown ? '?format=md' : ''), { download: true });
+  const format = markdown ? '?format=md' + (preview ? '&preview=1' : '') : '';
+  const { bytes: source, type, headers } = await api('GET', path + format, { download: true });
   if (!markdown) return { page, version: n, source };
   // Older servers ignore format on this route and return the original source.
   const formatted = type?.startsWith('text/markdown')
     ? source.toString('utf8') : pageMarkdown(page, source, { url: SERVER + page.url, version: n });
-  return { page, version: n, markdown: formatted };
+  return { page, version: n, markdown: formatted, truncated: headers.get('x-source-truncated') === '1' };
 }
 
 // Runs use the exact same payload over HTTP, CLI, and MCP. The client never

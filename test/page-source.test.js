@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
-import { sourceIndex, sourceWindow } from '../src/page-source.js';
+import { readOptions, sourceIndex, sourceWindow } from '../src/page-source.js';
 import { backend } from './fixture.js';
 import { fixture } from './page-fixture.js';
 
@@ -18,16 +18,29 @@ test('sparse source offsets agree with JS code units across surrogate, combining
   const index = sourceIndex(text);
   const part = (start, length) => start == null ? bytes : bytes.subarray(start, start + length);
   for (const offset of [0, 1, 65534, 65535, 65536, 65537, 65538, 65539, 131071, 196607, text.length - 1, text.length]) {
-    const opts = { offset, limit: 15 };
-    assert.deepEqual(sourceWindow(opts, index, part), sourceWindow(opts, null, part));
-    for (const find of ['🚲', '👋', '𝄞end', '👋α\u0301', '\ude97']) {
+    const opts = readOptions({ offset, limit: 15 });
+    if (!text.slice(0, offset).isWellFormed()) {
+      for (const points of [index, null]) {
+        assert.throws(() => sourceWindow(opts, points, part), /offset splits/);
+        assert.throws(() => sourceWindow({ ...opts, find: 'end' }, points, part), /offset splits/);
+      }
+      continue;
+    }
+    const range = sourceWindow(opts, index, part);
+    assert.deepEqual(range, sourceWindow(opts, null, part));
+    assert.ok(range.html.isWellFormed());
+    assert.equal(range.html, text.slice(offset, range.end));
+    for (const find of ['🚲', '👋', '𝄞end', '👋α\u0301']) {
       if (text.indexOf(find, offset) === -1) {
         assert.throws(() => sourceWindow({ ...opts, find }, index, part), /text not found/);
       } else {
-        assert.deepEqual(sourceWindow({ ...opts, find }, index, part), sourceWindow({ ...opts, find }, null, part));
+        const hit = sourceWindow({ ...opts, find }, index, part);
+        assert.deepEqual(hit, sourceWindow({ ...opts, find }, null, part));
+        assert.ok(hit.html.isWellFormed() && hit.html.includes(find));
       }
     }
   }
+  assert.throws(() => readOptions({ find: '\ude97' }), /find/);
 });
 
 for (const kind of [backend, 'durable']) {

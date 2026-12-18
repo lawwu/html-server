@@ -7,6 +7,8 @@ import { isInstruction, MAX_INLINE_BYTES, TOC_MIN_HEADINGS } from './config.js';
 import { ACTIVE } from './lifecycle.js';
 import { barPage, diffPage, exampleFramePage, historyPage, htmlFramePage, isStaticSite, notePage, remixPrompt, runPage } from './pages.js';
 import { exampleHtml, examples } from './examples.js';
+import { evidenceScript } from './evidence.js';
+import { viewDeclaration } from './page-markup.js';
 import { ASSET_RE, pageHref, parseFrontmatter, publishedRoot, renderMarkdown, safeDecode } from './markdown.js';
 import { bundleInfo, concept, frontmatter } from './okf.js';
 import { encodePath, isPagePath, pageUrl, parentPath } from './paths.js';
@@ -413,7 +415,7 @@ export class PageDelivery {
     if (this.#preview()) return body;
     if (!note && body.includes('show-work')) {
       const html = body.toString('utf8');
-      if (/<script\b[^>]*\sid\s*=\s*["']show-work["']/i.test(html)) {
+      if (evidenceScript(html)?.content) {
         // Only named reads get a version-pinned review address. Never embed
         // account details or review content in the sandbox.
         const review = !page ? '' : at == null ? ' data-read-only'
@@ -568,7 +570,7 @@ function withPageData(doc, bridge, room = false, viewerOnly = false) {
  */
 function live(source) {
   const html = source.toString('utf8'), room = keepsRoom(html), kept = keepsData(html) || room;
-  return { view: metaContent(html, 'html-server-view'), data: kept || asksViewer(html), room, viewerOnly: !kept && asksViewer(html) };
+  return { view: viewDeclaration(html), data: kept || asksViewer(html), room, viewerOnly: !kept && asksViewer(html) };
 }
 
 /** Keep links to a place on the page (#section) on the page: public/in-page-links.js. */

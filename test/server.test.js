@@ -438,6 +438,48 @@ test('base guard: an upload started from an old version is refused', async () =>
   assert.equal(r.status, 409); // the header form works too
 });
 
+test('version text ranges respect page access, the selected revision and UTF-16 bounds', async () => {
+  const name = 'private/example.md';
+  await put(name, '# 💡hello', admin, '?visibility=private');
+  await put(name, '# Updated');
+  const read = (version, body, token) => req('POST', '/api/source/' + name, {
+    token, body: JSON.stringify({ ...body, version }),
+  });
+  assert.equal((await read(1, { find: 'hello' }))[0], 404);
+  assert.equal((await read(3, {}, admin))[0], 404);
+  const [status, part, headers] = await read(1, { find: '💡', limit: 2 }, admin);
+  assert.equal(status, 200);
+  assert.match(headers.get('cache-control'), /no-store/);
+  assert.deepEqual([part.html, part.offset, part.end, part.total, part.match, part.truncated], ['💡', 2, 4, 9, 2, true]);
+  for (const args of [{ offset: 3 }, { offset: -1 }, { offset: 0.5 }, { limit: 0 }, { limit: 200001 },
+    { offset: 2, limit: 1 }, { find: 5 }, { find: '' }, { find: 'hello', limit: 4 }]) {
+    assert.equal((await read(1, args, admin))[0], 400, JSON.stringify(args));
+  }
+  assert.equal((await read(2, {}, admin))[1].html, '# Updated');
+});
+
+test('a positive base cannot recreate a purged page through a page, folder or metadata upload', async () => {
+  const name = 'delayed.html', path = '/api/artifacts/' + name;
+  const send = (method, route, body) => req(method, route, { token: admin, body });
+  assert.equal((await put(name, 'first', admin, '?base=0'))[0], 201);
+  assert.equal((await put(name, 'duplicate', admin, '?base=0'))[0], 409);
+  assert.equal((await put(name, 'second', admin, '?base=1'))[0], 200);
+  assert.equal((await send('DELETE', path))[0], 200);
+  assert.equal((await send('DELETE', path + '?purge=1'))[0], 200);
+
+  for (const [route, body] of [
+    [path, 'late edit'],
+    ['/api/bundles/' + name, JSON.stringify({ files: [{ path: 'index.html', base64: 'eA==' }] })],
+    ['/api/publish/' + name, '{"kind":"page","made":{"model":"test"}}\nlate edit'],
+  ]) {
+    const [status, result] = await send('PUT', route + '?base=2', body);
+    assert.equal(status, 409, route);
+    assert.deepEqual(result.details, { code: 'version_conflict', base_version: 2, latest_version: null });
+    assert.equal((await send('GET', path))[0], 404);
+  }
+  assert.equal((await put(name, 'intentional new page'))[0], 201);
+});
+
 test('older databases: existing versions are credited to the page owner', async () => {
   await put('old.html', '<p>before authors existed</p>');
   store.db.exec('ALTER TABLE versions DROP COLUMN author_id'); // what a 0.2.0 database looks like
@@ -4039,7 +4081,8 @@ test('upload planning is read-only and guards the page identity, version, audien
   });
   assert.equal((await req('POST', url, { body: JSON.stringify({ files }) }))[0], 401);
   assert.equal((await req('POST', url, { token: admin, body: '{"files":[]}' }))[0], 400);
-  const first = await plan();
+  assert.equal((await plan('?base=1')).status, 409);
+  const first = await plan('?base=0');
   assert.deepEqual([first.path, first.kind, first.base, first.next_version, first.visibility], ['quarterly.html', 'page', 0, 1, 'public']);
   assert.equal(store.find(first.path), undefined);
   const other = store.createUser('planner');
@@ -4047,7 +4090,8 @@ test('upload planning is read-only and guards the page identity, version, audien
   assert.equal((await upload(first.check, '?visibility=private')).status, 409);
   assert.equal((await upload(first.check)).status, 201);
   assert.equal((await upload(first.check)).status, 409);
-  const update = await plan();
+  assert.equal((await plan('?base=0')).status, 409);
+  const update = await plan('?base=1');
   assert.deepEqual([update.base, update.next_version], [1, 2]);
   await req('POST', '/api/artifacts/quarterly.html/visibility?to=private', { token: admin });
   assert.equal((await upload(update.check)).status, 409);
@@ -4534,6 +4578,33 @@ test('single-file views fold unchanged minified code and distinguish shared from
   assert.match(diff, /modified two\.csv[^\n]*\nDiff limit reached/);
   assert.match(diff, /modified three\.csv[^\n]*\nFile too large/);
   assert.match((await req('GET', '/api/artifacts/min.html/diff?file=two.csv'))[1], /-💚\n\+💛/);
+});
+
+test('claim comparison and page delivery recognize the same unquoted evidence script', async () => {
+  const name = 'inline-evidence.html';
+  const report = (attrs, value) => '<p data-claim="risk">Risk</p><script ' + attrs + '>'
+    + JSON.stringify({ version: 1, claims: { risk: { title: 'Risk', definition: 'Risk score', value } } }) + '</script>';
+  await put(name, report('id="show-work" type="application/json"', 5));
+  const html = report('type="application/json" id=show-work', 7);
+  const [, page] = await put(name, html);
+  const compare = () => req('GET', '/api/artifacts/' + name + '/diff?of=claims&from=1');
+  const [status, diff] = await compare();
+  assert.equal(status, 200);
+  assert.deepEqual(diff.changes.map(c => c.id), ['risk']);
+  const delivered = async () => (await req('GET', page.url + '?embed=1'))[1];
+  assert.match(await delivered(), /data-html-server-work data-review="\/review\/inline-evidence\.html\?v=2"/);
+
+  // Neither reader should pick an example, an external script or an ambiguous manifest.
+  for (const invalid of [
+    '<!--' + html + '--><textarea>' + html + '</textarea>',
+    report('id="show-work" type="application/json" src="outside.json"', 7),
+    report('id="show-work" type="application/json" id="second"', 7),
+    html + html,
+  ]) {
+    await put(name, invalid);
+    assert.equal((await compare())[0], 422);
+    assert.doesNotMatch(await delivered(), /data-html-server-work/);
+  }
 });
 
 test('claims compare effective evidence, ignore key order, separate run changes and enforce access', async () => {

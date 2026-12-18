@@ -1917,8 +1917,9 @@ curl -X DELETE -H "$H" "$A/api/artifacts/trip-plan.html?purge=1"
   category on [the home page](/).
 - **Editing:** by default only a page's owner adds versions. On a server with open editing
   (\`html-server config editing open\`), anyone signed in can add or restore versions of public pages; a page given
-  to a team takes versions from its members either way. Only the owner trashes, deletes, moves or changes visibility. Every version records who uploaded it, and \`?base=n\` refuses an
-  upload if the page has moved past version n. Each page's versions are listed at \`/history/<name>\`.
+  to a team takes versions from its members either way. Only the owner trashes, deletes, moves or changes visibility.
+  Every version records who uploaded it. Use \`?base=n\` to require an existing page at version n or
+  \`?base=0\` to create a new page only. Each page's versions are listed at \`/history/<name>\`.
 - **Lifecycle:** active → trashed → purged, or trashed → active again. A trashed page can't take new versions,
   and only trashed pages can be purged; anything else returns 409 with the allowed actions.
 - **Pages run in a sandbox:** their JavaScript works, but it can't use browser storage or call this API. Links

@@ -4,6 +4,7 @@
 import { Buffer } from 'node:buffer';
 import { fileBytes, fileMtime, listFiles } from './files.js';
 import { extractText, metaContent, scriptText } from './text.js';
+import { viewDeclaration } from './page-markup.js';
 import { renderTyped, types } from './types.js';
 
 export const EXAMPLE_FILE_RE = /^[A-Za-z0-9][\w.-]*\.html$/;
@@ -59,7 +60,7 @@ export function examples() {
       category: metaContent(html, 'category').toLowerCase(),
       updated_at: fileMtime(type ? `types/${type.name}.html` : `gallery/${f}`) / 1000,
       example: true,
-      view: metaContent(html, 'html-server-view'),
+      view: viewDeclaration(html),
       text: `${title} ${f.replace(/\.html$/, '').replace(/[-_.]+/g, ' ')} ${metaContent(html, 'description')} ${body} ${scriptText(html)}`.toLowerCase(),
     };
   }).sort((a, b) => rank(a.category) - rank(b.category) || a.title.localeCompare(b.title));

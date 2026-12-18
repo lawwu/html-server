@@ -182,6 +182,27 @@ test('publish (private by default), search, read, edit with base_version, histor
   assert.match(diff, /-ship it friday\n\+ship it monday/);
 });
 
+test('publish_page refuses a delayed edit after purge and reports that there is no version to merge', async () => {
+  const name = 'purged-edit.md', path = url + '/api/artifacts/' + name;
+  const headers = { Authorization: 'Bearer ' + token };
+  data(await call('publish_page', { name, markdown: '# Original', base_version: 0 }));
+  data(await call('publish_page', { name, markdown: '# Updated', base_version: 1 }));
+  const { version } = data(await call('get_page', { name }));
+  assert.equal(version, 2);
+  for (const suffix of ['', '?purge=1']) {
+    assert.equal((await fetch(path + suffix, { method: 'DELETE', headers })).status, 200);
+  }
+  for (const made of [undefined, { model: 'test' }]) {
+    const failure = await call('publish_page', { name, markdown: '# Delayed', base_version: version, made });
+    assert.equal(failure.isError, true);
+    const { status, code, base_version, latest_version, recovery } = failure.structuredContent;
+    assert.deepEqual([status, code, base_version, latest_version], [409, 'version_conflict', 2, null]);
+    assert.match(recovery, /removed|deleted/);
+    assert.doesNotMatch(recovery, /diff_versions/);
+    assert.equal((await fetch(path, { headers })).status, 404);
+  }
+});
+
 test('publish under a name another page answers to: refused, so no second, public page appears', async () => {
   data(await call('publish_page', { name: 'report.html', html: '<title>Report</title><p>v1</p>', public: true }));
   const r = await call('publish_page', { name: 'report', html: '<title>Report</title><p>meant as v2</p>' });
@@ -731,6 +752,43 @@ test('MCP publishes a page type of its own, makes a page from it and upgrades it
   assert.match(wrong.content[0].text, /must hold the content/);
 });
 
+test('get_page keeps complete characters with an older server that slices within a pair', async t => {
+  const name = 'old-slices.html', text = 'X💡a';
+  const page = { slug: name, url: '/' + name, latest_version: 1, title: 'Earlier', updated_at: 1 };
+  const mock = t.mock.method(globalThis, 'fetch', async (url, init) => {
+    assert.ok(url.endsWith('/api/source/' + name));
+    const { offset, limit } = JSON.parse(init.body);
+    const html = text.slice(offset, offset + limit);
+    return Response.json({ page, version: 1, sha256: createHash('sha256').update(text).digest('hex'),
+      offset, end: offset + html.length, total: text.length, html, truncated: true });
+  });
+  const read = offset => TOOLS.find(t => t.name === 'get_page').run({ name, offset, limit: 2 });
+  const first = await read(0), next = await read(first.end);
+  assert.deepEqual([first.html, first.end, next.html, next.end], ['X', 1, '💡', 3]);
+  await assert.rejects(() => read(2), /offset splits/);
+  assert.equal(mock.mock.callCount(), 3);
+});
+
+test('get_page falls back to safe local ranges only when the server lacks the read route', async t => {
+  const page = { slug: 'legacy.html', url: '/legacy.html', latest_version: 2, title: 'Latest', updated_at: 1 };
+  let error = 'no route', downloads = 0;
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url.includes('/api/source/')) return Response.json({ error }, { status: 404 });
+    if (url.endsWith('/versions/1')) {
+      downloads++;
+      return new Response('X💡a', { headers: { 'Content-Type': 'text/plain' } });
+    }
+    return Response.json(page);
+  });
+  const tool = TOOLS.find(t => t.name === 'get_page');
+  const read = () => tool.run({ name: page.slug, version: 1, limit: 2 });
+  const first = await read();
+  assert.deepEqual([first.html, first.end, first.total, first.version], ['X', 1, 4, 1]);
+  error = 'no such version';
+  await assert.rejects(read, /no such version/);
+  assert.equal(downloads, 1);
+});
+
 test('MCP still converts raw HTML when an older server ignores the Markdown format', async (t) => {
   const page = { slug: 'legacy.html', url: '/legacy.html', latest_version: 2, title: 'Latest', updated_at: 1 };
   t.mock.method(globalThis, 'fetch', async (url) => String(url).includes('/versions/')
@@ -738,6 +796,16 @@ test('MCP still converts raw HTML when an older server ignores the Markdown form
     : Response.json(page));
   const result = await TOOLS.find((tool) => tool.name === 'get_page').run({ name: page.slug, version: 1, markdown: true });
   assert.equal(result.markdown, '# Earlier\n\nOld text\n');
+});
+
+test('MCP Markdown stops at a whole character before transferring the preview', async t => {
+  const name = 'large-preview.md', start = '# Preview\n\n'.padEnd(199999, 'a');
+  const text = start + '💡' + 'x'.repeat(800000);
+  store.putVersion(store.userForToken(token).id, name, Buffer.from(text));
+  const requests = transfers(t);
+  const result = data(await call('get_page', { name, markdown: true }));
+  assert.deepEqual([result.markdown.length, result.markdown.isWellFormed(), result.truncated], [start.length, true, true]);
+  assert.ok(requests.length > 0 && requests.every(r => r.received < 210000), 'only the preview should cross the network');
 });
 
 test('MCP Markdown uses the requested version after a move without recording a view', async () => {
@@ -889,9 +957,12 @@ test('a restricted stdio client discovers a private report, reads all its source
   assert.equal(first.format, 'html');
   assert.equal(first.next_source_offset, 199999);
   assert.equal(first.source.isWellFormed(), true);
+  const requests = transfers(t);
   const last = data(await tool('get_maintenance', { name, source_offset: first.next_source_offset }));
   assert.equal(last.next_source_offset, null);
   assert.equal(first.source + last.source, source);
+  assert.ok(requests.length === 1 && requests[0].received < 8192, 'the final chunk should not download the earlier source');
+  assert.equal((await tool('get_maintenance', { name, source_offset: first.next_source_offset + 1 })).isError, true);
   assert.equal((await tool('get_maintenance', { name, source_offset: -1 })).isError, true);
   const proposal = { name, base_version: first.base_version, spec_revision: first.spec_revision,
     source: '<p>Week two</p>', checks: [{ passed: true, evidence: '235 match' }], summary: 'Week two totals' };
@@ -922,6 +993,39 @@ test('a restricted stdio client discovers a private report, reads all its source
   assert.equal(earlier.verified_at, submitted_at);
   assert.equal(earlier.freshness, undefined);
   assert.equal(data(await call('get_page', { name })).verified_at, undefined);
+});
+
+test('get_page transfers only the requested text and keeps UTF-16 offsets on character boundaries', async (t) => {
+  const name = 'ranges/unicode.html';
+  const prefix = 'X💡a'.padEnd(199999, 'x');
+  const source = (prefix + '💡find me💡').padEnd(1024 * 1024, 'y');
+  store.putVersion(store.userForToken(token).id, name, Buffer.from(source), { visibility: 'private' });
+  const requests = transfers(t);
+  const get = args => call('get_page', { name, version: 1, ...args });
+  const read = async args => data(await get(args));
+  const first = await read({ limit: 2 });
+  const next = await read({ offset: first.end, limit: 2 });
+  const last = await read({ offset: next.end, limit: 1 });
+  assert.deepEqual([first.end, next.end, last.end, last.total], [1, 3, 4, source.length]);
+  const bytes = Buffer.concat([first, next, last].map(part => Buffer.from(part.html, 'utf8')));
+  assert.equal(bytes.toString('utf8'), 'X💡a');
+
+  // Both edges of the centered context would otherwise land inside an emoji.
+  const hit = await read({ find: 'find me', limit: 9 });
+  assert.equal(hit.match, prefix.length + 2);
+  assert.equal(hit.html, source.slice(hit.offset, hit.end));
+  assert.ok(hit.html.isWellFormed() && hit.html.includes('find me') && hit.html.length <= 9);
+  assert.equal((await read({ find: '💡', offset: 3, limit: 2 })).match, prefix.length);
+  const eof = await read({ offset: source.length, limit: 2 });
+  assert.deepEqual([eof.offset, eof.end, eof.html], [source.length, source.length, '']);
+  assert.ok(requests.length > 0 && requests.every(r => r.received < 8192), 'no small read or search should download a full version');
+  for (const args of [{ offset: 2 }, { offset: 2, find: 'a' }, { offset: 1, limit: 1 },
+    { offset: source.length + 1 }, { find: 'not here' }, { find: '💡', limit: 1 }]) {
+    assert.equal((await get(args)).isError, true, JSON.stringify(args));
+  }
+  const full = await read({});
+  assert.deepEqual([full.end, full.truncated, full.html.isWellFormed()], [prefix.length, true, true]);
+  assert.equal((await read({ offset: full.end, limit: 2 })).html, '💡');
 });
 
 test('read ranges and patch past the MCP limit, atomically, with stale and exact-name guards', async () => {

@@ -1,6 +1,6 @@
 // Compare the author-supplied JSON in two authorized snapshots. Never run a report
 // or fetch a referenced resource. An unavailable comparison is distinct from no changes.
-import { validateEvidence } from './evidence.js';
+import { evidenceScript, validateEvidence } from './evidence.js';
 import { ApiError } from './text.js';
 
 const fields = ['value', 'result', 'sampleSize', 'definition', 'filters', 'source', 'title', 'kind', 'code',
@@ -9,30 +9,13 @@ const runFields = ['computedAt', 'gitCommit', 'environment'];
 
 function readManifest(bytes, version) {
   const unavailable = reason => { throw new ApiError(422, 'Cannot compare claims. v' + version + ' ' + reason + '.'); };
-  const html = bytes.toString('utf8');
-  if (!html.includes('show-work')) unavailable('has no Show your work evidence');
-  let data;
-  // Ignore markup quoted inside another script, a comment or a raw text element.
-  const tags = /<!--[\s\S]*?-->|<(script|style|textarea|title)\b((?:[^>"']|"[^"]*"|'[^']*')*)>([\s\S]*?)<\/\1\s*>|<[a-z][\w:-]*(?:[^>"']|"[^"]*"|'[^']*')*>/gi;
-  for (const [, tag, attrs, content] of html.matchAll(tags)) {
-    if (tag?.toLowerCase() !== 'script') continue;
-    const values = new Map();
-    let duplicate = false;
-    for (const [, key, a, b, c] of attrs.matchAll(/\s+([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g)) {
-      const name = key.toLowerCase();
-      if (values.has(name) && (name === 'id' || name === 'type')) duplicate = true;
-      if (name === 'id' && values.get(name) === 'show-work') unavailable('has ambiguous evidence');
-      values.set(name, a ?? b ?? c ?? '');
-    }
-    if (values.get('id') !== 'show-work') continue;
-    if (data !== undefined || duplicate || values.get('type') !== 'application/json' || values.has('src')) unavailable('has ambiguous evidence');
-    if (content.length > 1_048_576) unavailable('has an evidence manifest over the comparison limit');
-    data = content;
-  }
-  if (!data) unavailable('has no Show your work evidence');
+  const script = evidenceScript(bytes.toString('utf8'));
+  if (script?.ambiguous) unavailable('has ambiguous evidence');
+  if (!script?.content) unavailable('has no Show your work evidence');
+  if (script.content.length > 1_048_576) unavailable('has an evidence manifest over the comparison limit');
   let manifest;
   try {
-    manifest = JSON.parse(data);
+    manifest = JSON.parse(script.content);
     if (Object.keys(manifest.claims).length > 500) unavailable('has more than 500 claims');
     validateEvidence(manifest);
   } catch (e) {

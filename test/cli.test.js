@@ -713,6 +713,25 @@ test('sync isolates reserved move destinations and holds pruning on both dry and
   assert.equal(store.find('conflict/free.md').id, right.id);
 });
 
+test('sync reports both files and preserves a moved page when a new file takes its address', async () => {
+  const token = store.createUser('sync-collision'), env = { HTML_SERVER_TOKEN: token };
+  const root = join(dir, 'sync-collision'), original = 'sync-z.md', destination = 'sync-a.md';
+  mkdirSync(root);
+  writeFileSync(join(root, original), '# Original');
+  assert.equal((await cli(['sync', root], env)).code, 0);
+  assert.equal((await cli(['mv', original, destination], env)).code, 0);
+  writeFileSync(join(root, original), '# Revised');
+  writeFileSync(join(root, destination), '# Unrelated');
+  for (const flags of [['--dry-run'], [], ['--migrate-paths']]) {
+    const r = await cli(['sync', root, '--prune', ...flags], env);
+    assert.equal(r.code, 1, r.out);
+    assert.ok(r.err.includes(original) && r.err.includes(destination), r.err);
+    const page = store.describe(destination, store.userForToken(token).id);
+    assert.deepEqual([page.source_path, page.latest_version, page.state], [original, 1, 'active']);
+    assert.equal(store.versionFor(destination, 1, null).source.toString(), '# Original');
+  }
+});
+
 test('sync: a file renamed in case only renames its page, rather than making a second one', async () => {
   const env = { HTML_SERVER_TOKEN: store.createUser('renamer') };
   const folder = join(dir, 'case-folder');

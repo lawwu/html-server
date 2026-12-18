@@ -5,6 +5,7 @@ import { ACTIVE } from './lifecycle.js';
 import { isMarkdown } from './markdown.js';
 import { isNotebook, parseNotebook } from './notebook.js';
 import { encodePath } from './paths.js';
+import { readOptions } from './page-source.js';
 import { ApiError } from './text.js';
 
 const DAY = 86400;
@@ -127,7 +128,7 @@ export class Maintenance {
     });
   }
 
-  read(userId, slug, includeSource = false) {
+  read(userId, slug, includeSource = false, sourceOffset = null) {
     const a = this.#maintained(userId, slug);
     const p = this.store.one('SELECT id, base_version, visibility, team_id, summary, checks, submitted_at FROM maintenance_proposals WHERE artifact_id = ?', a.id);
     return {
@@ -135,9 +136,16 @@ export class Maintenance {
       spec: { ...JSON.parse(a.spec), freshness_days: a.freshness_days }, freshness: this.status(a),
       pending: p ? { id: p.id, base_version: p.base_version, summary: p.summary, submitted_at: p.submitted_at,
         checks: JSON.parse(p.checks), blocked: approvalBlock(a, p, a.freshness_days), review_url: reviewUrl(a.slug, p.id) } : null,
-      ...(includeSource ? { source: this.store.readVersion(a).source.toString('utf8'),
+      ...(includeSource ? { ...this.#source(a, sourceOffset),
         format: isMarkdown(a.slug) ? 'markdown' : isNotebook(a.slug) ? 'notebook' : 'html' } : {}),
     };
+  }
+
+  #source(a, offset) {
+    const version = this.store.readVersion(a);
+    if (offset == null) return { source: version.source.toString('utf8') };
+    const { html, end, total } = version.readSource(readOptions({ offset }));
+    return { source: html, next_source_offset: end < total ? end : null };
   }
 
   // Filter before paging. Pending pages are still stale until the owner accepts.

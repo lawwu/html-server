@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { api, ClientError } from './client.js';
 import { MAX_BODY_BYTES } from './config.js';
 import { readPage } from './manage.js';
-import { patchSource, readOptions, sourceWindow } from './page-source.js';
+import { completeWindow, patchSource, readOptions, sourceWindow } from './page-source.js';
 
 const missingRoute = e => e.status === 404 && e.message === 'no route';
 const enc = encodeURIComponent;
@@ -17,6 +17,8 @@ export async function readSource(name, args) {
     if (!data?.page?.slug || !Number.isSafeInteger(data.version) || !data.sha256) {
       throw new ClientError('unexpected source response', undefined, { code: 'invalid_response' });
     }
+    // The first servers with this route could split a character at either edge.
+    if (typeof data.html === 'string' && !data.html.isWellFormed()) return { ...data, ...completeWindow(data) };
     return data;
   } catch (e) { if (!missingRoute(e)) throw e; }
 

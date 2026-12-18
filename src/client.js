@@ -67,7 +67,7 @@ export async function api(method, path, { body, auth = 'optional', json = false,
   }
   let text, data;
   try {
-    if (r.ok && download) return { bytes: Buffer.from(await r.arrayBuffer()), type: r.headers.get('content-type') };
+    if (r.ok && download) return { bytes: Buffer.from(await r.arrayBuffer()), type: r.headers.get('content-type'), headers: r.headers };
     text = await r.text();
     data = r.headers.get('content-type')?.includes('json') ? JSON.parse(text) : null;
   } catch {

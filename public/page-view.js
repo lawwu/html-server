@@ -1,17 +1,6 @@
 // The frame can describe a view, never choose the URL, version or clipboard action.
 import { copyText } from './clipboard.js';
-
-function viewHash(spec, hash) {
-  if (typeof spec !== 'string' || typeof hash !== 'string' || !hash.startsWith('#') || hash.length > 2048) return '';
-  if (spec === 'anchor') return /^#[\w.-]{1,160}$/.test(hash) ? hash : '';
-  if (!/^[a-z][\w-]{0,39}(?:,[a-z][\w-]{0,39}){0,15}$/i.test(spec)) return '';
-  const params = new URLSearchParams(hash.slice(1)), result = new URLSearchParams();
-  for (const key of spec.split(',')) {
-    const values = params.getAll(key);
-    if (values.length === 1 && /^[\w.-]{1,160}$/.test(values[0])) result.set(key, values[0]);
-  }
-  return result.size ? '#' + result : '';
-}
+import { validViewSpec, viewHash } from './view-spec.js';
 
 function readView(frame) {
   return new Promise(resolve => {
@@ -68,7 +57,7 @@ function connect(frame, path, spec, restore) {
 export function reviewView(frame, path, standalone) {
   frame.addEventListener('load', async () => {
     const answer = await readView(frame);
-    if (!frame.isConnected || !answer?.spec || typeof answer.spec !== 'string') return;
+    if (!frame.isConnected || !validViewSpec(answer?.spec)) return;
     const apply = connect(frame, path, answer.spec, standalone);
     if (standalone && location.hash) apply();
   });

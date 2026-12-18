@@ -2126,6 +2126,30 @@ test('named comparison readers see only published files and lose both panes when
   assert.doesNotMatch(await page.locator('main').textContent(), /Prototype|Iteration 2|ui\.js/);
 });
 
+test('Copy this view filters frame parameters only for a real, valid view declaration', async () => {
+  const owner = store.userForToken(token).id;
+  const meta = '<meta name="html-server-view" content="anchor">';
+  for (const [label, markup, optedIn] of [
+    ['plain', '', false],
+    ['comment', `<!-- ${meta} -->`, false],
+    ['script', `<script>const example = '${meta}';</script>`, false],
+    ['attribute', `<div title='${meta}'></div>`, false],
+    ['template', `<template>${meta}</template>`, false],
+    ['invalid', '<meta name="html-server-view" content="bad key">', false],
+    ['quoted', meta, true],
+    ['unquoted', '<meta content=anchor name=html-server-view>', true],
+    ['angle', '<META data-label="a > b" NAME=html-server-view CONTENT=" anchor ">', true],
+  ]) {
+    const slug = 'view-' + label + '.html';
+    store.putVersion(owner, slug, Buffer.from(`<!doctype html>${markup}<h1 id="overview">Overview</h1>`));
+    await page.goto(base + '/pages/' + slug + '?frame=1&region=west#overview');
+    const child = page.frameLocator('.page-frame');
+    const state = await child.locator('#overview').evaluate(() => [new URLSearchParams(location.search).get('region'), location.hash]);
+    assert.deepEqual(state, [optedIn ? null : 'west', '#overview'], label);
+    assert.equal(await page.locator('#copy-view').count(), Number(optedIn), label);
+  }
+});
+
 test('Copy this view restores an opted-in anchor on first load, reload, Back and authorized private reads', async () => {
   const { exampleHtml } = await import('../src/examples.js');
   const owner = store.userForToken(token).id;
@@ -2250,7 +2274,7 @@ test('Claims review links to the right thread and keeps Source and Visible text 
 test('Show your work uses the trusted versioned reviewer for comments and restores claim evidence', async () => {
   const owner = store.userForToken(token).id, slug = 'test-work.html';
   const body = '<title>Work</title><table data-claim="risk"><tr><td>42%</td></tr></table>' +
-    '<script id="show-work" type="application/json">' + JSON.stringify({
+    '<script id=show-work type="application/json">' + JSON.stringify({
       version:1,claims:{risk:{title:'Risk',definition:'<img src=x>',code:{language:'sql',text:'SELECT 42'},
         artifacts:[{label:'Bad link',href:'javascript:alert(1)'}]}}
     }) + '</script>';

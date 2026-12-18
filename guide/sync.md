@@ -23,6 +23,11 @@ html-server sync ~/github/my-garden --install-hook   # re-sync on every git comm
   pages keep their old addresses until you run `sync DIR --migrate-paths`; the old URLs
   then redirect. A folder's `index.md` remains a regular note in the listing, and
   `[[features]]` links to `features/index.md`, as it did when sync named it `features.md`.
+- **Moved pages keep their history.** If another file would use a moved page's
+  address, sync names both files and stops before uploading, moving or pruning.
+  A dry run checks the same addresses. When filenames differ only in how they
+  normalize to an ordinary page name, sync keeps the tracked file and skips
+  the duplicate. For a new page, the first file in sorted order wins.
 - **Markdown links keep working where the folder is published.** `../finance/profile.md`
   is read from the note's own folder, and `/finance/profile.md` from the top of the synced
   folder: under `--folder research` it is the page `/research/finance/profile.md`.

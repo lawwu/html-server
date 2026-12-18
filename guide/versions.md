@@ -156,5 +156,6 @@ html-server config editing open
   `html-server history`.
 - **Nothing is ever overwritten.** A bad edit is undone by restoring the previous version.
 - **To avoid stepping on someone else's edit,** upload with `--base N`, the version you
-  started from (`?base=N` or `X-Base: N` over the API). If someone added a version since,
-  the upload is refused with "at v5 now, but you started from v4".
+  started from (`?base=N` or `X-Base: N` over the API). A positive base requires an
+  existing page at that version. If the page is gone or the version changed, the
+  server returns 409. Use `--base 0` to require a new page.
