@@ -36,9 +36,9 @@ within an operation; it does not promise exactly-once delivery across reloads, t
 manual retries. Upload and move dialogs remain open while a write is pending, because
 closing a dialog cannot undo that write.
 
-Tests: [async-state.test.js](test/async-state.test.js) checks ownership and release;
-[browser.check.js](test/browser.check.js) deliberately delivers stale reads despite
-cancellation and submits forms again while a write is pending.
+[async-state.test.js](test/async-state.test.js) checks ownership and release.
+[browser.check.js](test/browser.check.js) and [library.check.js](test/library.check.js)
+deliberately deliver stale reads despite cancellation and submit forms again while a write is pending.
 
 ## Browser workflows
 
