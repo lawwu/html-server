@@ -111,11 +111,15 @@ const inlineScript = (f) => {
   let code = fileText(`public/${f}`);
   // In a note the author can see the results. Search there stays anonymous.
   code = code.replace("import { browserSignIn } from './signin.js';", 'const browserSignIn = () => null;');
-  if (code.includes("import { trapModal } from './modal.js';")) {
-    code = fileText('public/modal.js').replace(/^export /gm, '') + '\n' + code.replace("import { trapModal } from './modal.js';", '');
-  }
-  if (code.includes("import { latestRequest } from './async-state.js';")) {
-    code = fileText('public/async-state.js').replace(/^export /gm, '') + '\n' + code.replace("import { latestRequest } from './async-state.js';", '');
+  // Only inline these trusted, dependency-free helpers in the sandbox.
+  for (const [file, names] of [
+    ['modal', 'trapModal'], ['repulsion', 'repel'], ['graph-paths', 'edgePath, graphBounds'], ['async-state', 'latestRequest'],
+    ['graph-simulation', 'simulate, layoutData, applyPositions'],
+  ]) {
+    const statement = `import { ${names} } from './${file}.js';`;
+    if (code.includes(statement)) {
+      code = fileText(`public/${file}.js`).replace(/^export /gm, '') + '\n' + code.replace(statement, '');
+    }
   }
   return `<script type="module">${code.replace(/<\/script/gi, '<\\/script')}</script>`;
 };

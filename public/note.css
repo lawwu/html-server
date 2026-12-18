@@ -118,6 +118,8 @@ a.tag-link:hover { text-decoration: underline; }
 .live-graph:active { cursor: grabbing; }
 .live-graph .edges line { stroke: var(--line); stroke-width: calc(1px / var(--k)); transition: stroke .15s, opacity .15s; }
 .live-graph .edges line.on { stroke: var(--accent-hover); stroke-width: calc(1.6px / var(--k)); }
+.live-graph .edges path { fill: none; pointer-events: none; stroke: var(--line); stroke-width: calc(1px / var(--k)); }
+.live-graph .edges path.on { stroke: var(--accent-hover); stroke-width: calc(1.6px / var(--k)); }
 .live-graph .node { cursor: pointer; transition: opacity .15s; outline: none; }
 .live-graph .node circle { fill: var(--mute); transition: fill .15s; }
 .live-graph .node.current circle { fill: var(--accent); stroke: color-mix(in srgb, var(--accent) 35%, transparent); stroke-width: calc(4px / var(--k)); }
@@ -125,7 +127,9 @@ a.tag-link:hover { text-decoration: underline; }
 .live-graph .node text { font: 400 calc(9px / var(--k)) var(--body-font); fill: var(--text); text-anchor: middle; pointer-events: none;
   paint-order: stroke; stroke: var(--bg); stroke-width: calc(3px / var(--k)); stroke-linejoin: round; transition: opacity .15s; }
 .live-graph.hovering .node:not(.on) { opacity: .25; }
-.live-graph.hovering .edges line:not(.on) { opacity: .25; }
+.live-graph.hovering .edges line:not(.on), .live-graph.hovering .edge-base { opacity: .25; }
+.live-graph.dense .edge-base { will-change: opacity; }
+.live-graph.dense .node, .live-graph.dense .node circle, .live-graph.dense .node text { transition: none; }
 .graph-stage .live-graph .node text { opacity: 0; }
 .graph-stage .live-graph.zoomed .node text, .graph-stage .live-graph .node.current text, .graph-stage .live-graph .node.on text { opacity: 1; }
 .graph-overlay { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: 1rem;
