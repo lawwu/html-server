@@ -6,6 +6,8 @@ import { openMove } from './move.js';
 import { browserSignIn, readingPath } from './signin.js';
 import { latestRequest, singleAction } from './async-state.js';
 import { commentForms, commentList, esc, openFeedback, when } from './comments.js';
+import { freshnessStrip } from './freshness.js';
+import { openMaintenance, proposalPanel, proposalTabs } from './maintenance.js';
 const auth = browserSignIn();
 const SLUG = document.body.dataset.slug;
 const S = encodeURIComponent(SLUG); // for the API
@@ -13,7 +15,8 @@ const P = SLUG.split('/').map(encodeURIComponent).join('/'); // for links: resea
 const $ = (id) => document.getElementById(id);
 const kb = (n) => (n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} KB`);
 
-let meta, cur, view = 'page';
+let meta, cur, proposal, view = 'page';
+let requestedProposal = new URLSearchParams(location.search).get('proposal');
 const loading = latestRequest(), diffs = latestRequest(), comments = latestRequest(), identity = latestRequest();
 const writing = singleAction(syncControls);
 const discussion = commentForms(auth, api, act, { frame: () => $('frame') }), feedback = latestRequest();
@@ -22,6 +25,8 @@ function syncControls() {
   $('ver').disabled = writing.pending;
   $('save').disabled = $('tok').disabled = writing.pending;
   $('move-page').disabled = busy || !meta;
+  $('maintain').disabled = busy || !meta;
+  for (const el of document.querySelectorAll('#proposal button, #update-banner button')) el.disabled = busy || !meta;
   $('restore').disabled = $('show-feedback').disabled = busy || !meta;
   $('changes').disabled = busy || !meta || cur === 1;
   for (const el of document.querySelectorAll('#new button, #new textarea, #list button, #list textarea, #history button, #history select, #history input')) el.disabled = busy || !meta;
@@ -51,10 +56,10 @@ async function whoami() {
 // Back-button entries, and some embedded browsers block re-navigating a frame.
 // `html` is shown sandboxed, as the server serves it: no scripts, and no way to this
 // page's token.
-function setFrame({ url, html }) {
+function setFrame({ url, html, title = 'Page' }) {
   const f = document.createElement('iframe');
   f.id = 'frame';
-  f.title = 'Page';
+  f.title = title;
   if (html != null) {
     f.setAttribute('sandbox', '');
     f.srcdoc = html;
@@ -69,34 +74,106 @@ addEventListener('message', (e) => {
   try { url = new URL(e.data.href); } catch { return; }
   if (/^https?:$/.test(url.protocol)) location.assign(url.href);
 });
-function showPage() { diffs.cancel(); view = 'page'; $('changes').textContent = 'Show changes'; setFrame({ url: `${readingPath(meta, auth.session)}?v=${cur}&embed=1` }); }
+function selectMode(mode) {
+  view = mode;
+  for (const button of document.querySelectorAll('#update-banner [data-mode]')) {
+    button.setAttribute('aria-pressed', String(button.dataset.mode === mode));
+  }
+  if ($('proposal-hint')) $('proposal-hint').textContent = mode === 'preview' ? 'Scripts and remote files disabled' : '';
+}
+function showPage() { diffs.cancel(); selectMode('page'); $('changes').textContent = 'Show changes'; setFrame({ url: `${readingPath(meta, auth.session)}?v=${cur}&embed=1` }); }
 /**
  * What changed between two versions (by default, into the one on show). The changes page is
  * fetched with the saved token, so a private page's show too; a frame pointed at it would
  * go without one.
  */
-async function showDiff({ from = cur - 1, to = cur, source = false } = {}) {
+async function showDiff({ from = cur - 1, to = cur, source = false, mode = 'diff' } = {}) {
   if (!meta || loading.pending) return;
-  view = 'diff';
-  $('changes').textContent = 'Show page';
+  selectMode(mode);
+  const proposed = mode !== 'diff';
+  $('changes').textContent = proposed ? 'Show changes' : 'Show page';
   const request = diffs.start();
   const say = (msg) => `<p style="font:14px/1.5 system-ui,sans-serif;padding:1rem">${esc(msg)}</p>`;
-  setFrame({ html: say('Loading changes…') });
+  setFrame({ html: say(mode === 'preview' ? 'Loading preview…' : 'Loading changes…') });
   let html;
   try {
-    const r = await auth.request(`/review/${P}/changes?from=${from}&to=${to}${source ? '&of=source' : ''}`, { signal: request.signal });
-    html = r.ok ? await r.text() : say((await r.json().catch(() => null))?.error || r.statusText);
+    if (mode === 'preview') {
+      const result = await api(`/api/maintenance/preview/${encodeURIComponent(meta.slug)}?proposal=${proposal.id}`, { signal: request.signal });
+      // The sandbox removes scripts and same-origin access. The first meta
+      // policy also blocks resource requests before the reviewer approves.
+      html = `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'">` + result.html;
+    } else {
+      const query = proposed ? `proposal=${proposal.id}` : `from=${from}&to=${to}`;
+      const path = proposed ? encodeURIComponent(meta.slug) : P;
+      const r = await auth.request(`/review/${path}/changes?${query}${source ? '&of=source' : ''}`, { signal: request.signal });
+      html = r.ok ? await r.text() : say((await r.json().catch(() => null))?.error || r.statusText);
+    }
   } catch (e) { html = say(e.message); }
-  if (request.current) setFrame({ html });
+  if (request.current) setFrame({ html, title: proposed ? (mode === 'preview' ? 'Proposed page' : 'Proposed changes') : 'Page' });
   request.finish();
 }
+
+function maintenance(plan, message) {
+  const latest = cur === meta.latest_version;
+  const p = latest && plan?.pending;
+  const mismatch = requestedProposal && requestedProposal !== p?.id;
+  proposal = mismatch ? null : p;
+  if (proposal) requestedProposal = proposal.id;
+  $('maintain').hidden = !meta.can_move || (!!meta.freshness && !plan);
+  $('maintain').onclick = $('maintain').hidden ? null : () => openMaintenance(meta, plan, api, () => load(cur));
+  $('update-result').textContent = message || (mismatch
+    ? (meta.can_move ? 'This proposal is no longer pending.' : 'Sign in as the owner to review the proposed update.')
+    : '');
+  if (mismatch && plan?.pending) {
+    const link = document.createElement('a');
+    link.href = plan.pending.review_url;
+    link.textContent = 'Review the new proposal';
+    $('update-result').append(' ', link);
+  }
+  $('changes').hidden = !!proposal;
+  $('jump').href = proposal ? '#ctitle' : '#comments';
+  $('proposal').hidden = !proposal;
+  $('proposal').innerHTML = proposal ? proposalPanel(plan) : '';
+  $('update-banner').innerHTML = proposal ? proposalTabs(p, plan.freshness.status)
+    : latest ? freshnessStrip(meta.freshness, meta.slug, cur, { shared: meta.visibility !== 'public' && !auth.session }) : '';
+}
+
+$('update-banner').onclick = (e) => {
+  const mode = e.target.dataset.mode;
+  if (!proposal || !mode || loading.pending || writing.pending) return;
+  if (mode === 'page') showPage();
+  else showDiff({ mode, source: mode === 'source' });
+};
+$('proposal').onclick = (e) => {
+  const decision = e.target.dataset.decision;
+  if (!proposal || !decision || loading.pending || writing.pending) return;
+  const current = meta, id = proposal.id;
+  const prompt = decision === 'approve'
+    ? `Publish this update as v${cur + 1} for the current audience (${meta.visibility})? The agent’s summary will be visible to readers.`
+    : `Reject this proposal? v${cur} will stay live.`;
+  if (!confirm(prompt)) return;
+  writing.run(async () => {
+    try {
+      const result = await api('/api/maintenance/decisions/' + encodeURIComponent(current.slug), {
+        method: 'POST', body: JSON.stringify({ decision, proposal_id: id }),
+      });
+      if (meta !== current) return;
+      requestedProposal = null;
+      await load(result.latest_version, { message: decision === 'approve'
+        ? `Approved and published v${result.latest_version}. Readers now see this version.`
+        : `Proposal rejected. v${result.latest_version} is still live.` });
+    } catch (err) {
+      if (meta === current) $('proposal').querySelector('[role=alert]').textContent = err.message;
+    }
+  });
+};
 
 /** Every version, newest first, as on the History page; here, with the saved token, a private page's too. */
 function showHistory() {
   const vs = meta.versions.slice().reverse();
   const opts = (sel) => vs.map((v) => `<option value="${v.n}"${v.n === sel ? ' selected' : ''}>v${v.n}</option>`).join('');
   const rows = vs.map((v) => `<tr><td class="vn" data-sort="${v.n}"><button data-view="${v.n}">v${v.n}</button>${v.n === meta.latest_version ? ' <span class="meta">current</span>' : ''}</td>
-    <td class="nw" data-sort="${v.created_at}">${esc(when(v.created_at))}</td><td class="nw">${esc(v.author)}</td><td>${esc(v.note)}</td><td class="num" data-sort="${v.size}">${kb(v.size)}</td>
+    <td class="nw" data-sort="${v.created_at}">${esc(when(v.created_at))}${v.verified_at != null ? `<div class="meta">Verified ${esc(when(v.verified_at))}</div>` : ''}</td><td class="nw">${esc(v.author)}</td><td>${esc(v.note)}</td><td class="num" data-sort="${v.size}">${kb(v.size)}</td>
     <td class="acts">${v.n > 1 ? `<button data-diff="${v.n}">changes</button>` : '<span class="meta">first</span>'}</td></tr>`).join('');
   $('history').innerHTML = `<h2>History</h2>
 <p class="meta">${esc(meta.slug)} · ${vs.length} version${vs.length === 1 ? '' : 's'} · owned by ${esc(meta.owner)}</p>
@@ -109,23 +186,35 @@ ${meta.moves?.length ? `<h3>Moves</h3><ul>${meta.moves.map((m) => `<li>${esc(whe
   sortableTables($('history'));
 }
 
-async function load(n, { diff = false } = {}) {
+async function load(n, { diff = false, message = '' } = {}) {
   const request = loading.start();
   diffs.cancel(); comments.cancel(); hideFeedback();
   syncControls();
   $('err').textContent = '';
   $('ctitle').textContent = 'Loading comments…';
   $('list').replaceChildren();
-  let next;
-  try { next = await api(`/api/artifacts/${S}`, { signal: request.signal }); } catch (e) {
+  let next, plan;
+  try {
+    next = await api(`/api/artifacts/${S}`, { signal: request.signal });
+  } catch (e) {
     if (request.current) {
-      if (meta && view === 'diff') showPage(); // the cancelled comparison can no longer finish
+      if (meta && view !== 'page') showPage(); // the cancelled comparison can no longer finish
+      if (requestedProposal) $('update-result').textContent = 'Sign in as the owner to review this proposal.';
       $('err').textContent = e.message;
       $('ctitle').textContent = 'Comments unavailable. Try selecting a version again.';
       if (cur) $('ver').value = String(cur);
       request.finish(); syncControls();
     }
     return;
+  }
+  if (request.current && next.can_move && next.freshness) {
+    try {
+      plan = await api('/api/maintenance/pages/' + encodeURIComponent(next.slug), { signal: request.signal });
+      if (plan.base_version !== next.latest_version) throw new Error('A newer version is available.');
+    } catch (e) {
+      plan = null;
+      message = `Maintenance unavailable. ${e.message} Reload to try again.`;
+    }
   }
   if (!request.current) return;
   const anchor = (!meta || n === cur) && /^#comment-\d+$/.test(location.hash) ? location.hash : '';
@@ -141,16 +230,20 @@ async function load(n, { diff = false } = {}) {
   $('share-links').onclick = async () => (await import('./share-links.js')).openShareLinks({ slug: meta.slug, title: meta.title, version: cur, api });
   $('move-page').onclick = () => openMove([meta.slug], (out) => { location.href = `/review/${out[0].slug.split('/').map(encodeURIComponent).join('/')}`; });
   const openMoveOnLoad = meta.can_move && new URLSearchParams(location.search).get('move');
+  const openPlanOnLoad = meta.can_move && new URLSearchParams(location.search).get('maintenance');
   $('restore').hidden = cur === meta.latest_version || !meta.can_edit;
+  maintenance(plan, message);
   if (!$('history').hidden) showHistory();
   // Through the share link, like the frame: a private page's own address needs a token a
   // new tab doesn't send, so it would 404 there.
   $('open').href = `${readingPath(meta, auth.session)}?v=${cur}`;
-  history.replaceState(null, '', `?v=${cur}${anchor}`);
+  history.replaceState(null, '', `?v=${cur}${requestedProposal ? '&proposal=' + encodeURIComponent(requestedProposal) : ''}${anchor}`);
   request.finish(); syncControls();
   if (openMoveOnLoad) $('move-page').click();
-  showPage();
+  else if (openPlanOnLoad) $('maintain').click();
   if (diff) showDiff();
+  else if (proposal && !anchor) showDiff({ mode: 'preview' });
+  else showPage();
   loadComments(anchor);
 }
 
@@ -230,7 +323,7 @@ $('copy-feedback').onclick = async () => {
   }
 };
 
-$('ver').onchange = (e) => load(Number(e.target.value));
+$('ver').onchange = (e) => { requestedProposal = null; load(Number(e.target.value)); };
 $('changes').onclick = () => (view === 'diff' ? showPage() : showDiff());
 $('hist').onclick = () => {
   const h = $('history');
@@ -240,7 +333,7 @@ $('hist').onclick = () => {
 };
 $('history').onclick = (e) => {
   const { view, diff } = e.target.dataset;
-  if (view || diff) load(Number(view || diff), { diff: !!diff });
+  if (view || diff) { requestedProposal = null; load(Number(view || diff), { diff: !!diff }); }
 };
 $('history').onsubmit = (e) => {
   e.preventDefault();
@@ -256,6 +349,11 @@ $('restore').onclick = () => act(async () => {
 });
 function refreshIdentity() {
   meta = null;
+  proposal = null;
+  $('maintain').onclick = null;
+  document.querySelector('.maintenance-dialog')?.close();
+  $('maintain').hidden = $('proposal').hidden = true;
+  for (const id of ['proposal', 'update-banner', 'update-result']) $(id).replaceChildren();
   discussion.context(null);
   $('history').replaceChildren();
   $('title').textContent = '';

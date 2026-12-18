@@ -54,6 +54,15 @@ async function describe() {
   show('pin', meta?.can_feature);
   show('mypin', auth.signedIn && !!meta);
   show('move', owner);
+  show('maintenance', owner);
+  $('pending-update')?.remove();
+  if (owner && meta.pending_review_url && N === meta.latest_version) {
+    const link = document.createElement('a');
+    link.id = 'pending-update';
+    link.href = meta.pending_review_url;
+    link.textContent = 'Review proposed update';
+    document.querySelector('.freshness')?.append(link);
+  }
   show('links', !!meta?.share_url && !!meta?.can_move);
   show('trash', owner);
   show('duplicate', auth.signedIn && !!meta);

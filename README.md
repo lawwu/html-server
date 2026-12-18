@@ -26,6 +26,11 @@ changelog and the example gallery are also online at
 **[lawwu.github.io/html-server](https://lawwu.github.io/html-server/)**, drawn by HTML Server
 itself (see [The docs site](guide/development.md#the-docs-site)).
 
+**Try a [living artifact](guide/living-artifacts.md).** From this checkout, run
+`npm run demo:living` and open the printed link. Let a local MCP client refresh an
+overdue experiment report, compare its recommendation with the live page, then
+approve or reject it. The demo uses synthetic data and a temporary in-memory server.
+
 ## Documentation
 
 The guide is in [`guide/`](guide), one page per topic. The same pages are on the
@@ -43,6 +48,7 @@ contents list for each.
 
 - [The site](guide/site.md): the explorer, search, your menu and recent pages, hover previews, backlinks, stats and the page bar.
 - [Versions, history and review](guide/versions.md): every upload is a version; diff, restore, comment, and open editing.
+- [Living artifacts](guide/living-artifacts.md) covers maintenance plans, agent access, verification and owner review.
 - [Page types](guide/page-types.md): slide decks and dashboards published as a small JSON document.
 - [Page data](guide/page-data.md): pages that keep what their readers do: votes, sign-ups, checklists.
 - [Agent traces](guide/traces.md): a coding agent's session, from its transcript, as a page to read and share.

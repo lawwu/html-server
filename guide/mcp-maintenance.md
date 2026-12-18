@@ -5,6 +5,12 @@ separately published pages from [sync](sync.md) has a different history for each
 page. For setup see [Publishing](publishing.md). The server and the MCP command
 both need the bundle tools.
 
+Use a regular account with edit access for direct publication. A restricted
+[maintenance key](living-artifacts.md) can only discover due pages, read plans
+and submit proposals for owner review. Like any direct upload, publishing a
+bundle edit supersedes a pending proposal and leaves the new version unverified.
+A preview or rejected edit leaves the pending proposal alone.
+
 ## Returning to a dashboard
 
 Keep the page name, the version you verified and the thread IDs you worked on.

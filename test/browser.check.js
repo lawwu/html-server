@@ -165,7 +165,7 @@ test('the page bar: a guest reads, an admin owner features, comments, duplicates
   assert.equal(store.comments('barred.html', null, 2).length, 1);
   await button.click();
   await menu.getByRole('menuitem', { name: 'Feature' }).waitFor();
-  assert.deepEqual(await items(), ['Copy link', 'Limited links…', 'Download', 'Open in site', 'Page alone', 'History', 'How it was made', 'Make it my own', 'Pin for me', 'Feature', 'Rename or move…', 'Duplicate…', 'Move to trash']);
+  assert.deepEqual(await items(), ['Copy link', 'Limited links…', 'Download', 'Open in site', 'Page alone', 'History', 'How it was made', 'Make it my own', 'Pin for me', 'Feature', 'Maintenance…', 'Rename or move…', 'Duplicate…', 'Move to trash']);
   if (process.env.BAR_SHOTS) await page.screenshot({ path: join(process.env.BAR_SHOTS, 'bar-owner.png') });
   await new AxeBuilder({ page }).include('header.page-bar').include('#page-comments').analyze().then((r) => assert.deepEqual(r.violations.map((v) => v.id), []));
   await menu.getByRole('menuitem', { name: 'Feature' }).click();
@@ -2846,4 +2846,87 @@ window.htmlServer.viewer().then((v) => { document.getElementById('who').textCont
   // Alone there is nobody to ask.
   await page.goto(base + '/pages/whoami.html?raw=1');
   await page.locator('#who', { hasText: 'null' }).waitFor();
+});
+
+test('living artifact owners set a plan, inspect isolated proposals and publish only the revision they reviewed', async (t) => {
+  const name = 'experiments/adoption.html', owner = store.userForToken(token).id;
+  store.putVersion(owner, name, Buffer.from('<title>Adoption</title><h1>Week one</h1>'));
+  await page.goto(base + '/docs');
+  await page.evaluate((t) => localStorage.setItem('artifact_token', t), token);
+  const reader = base + '/pages/' + name + '?bar=1';
+  await page.goto(reader);
+  await page.locator('#page-menu-btn').click();
+  await page.getByRole('menuitem', { name: 'Maintenance…' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Maintenance' });
+  await dialog.getByLabel('Purpose').fill('Review adoption');
+  await dialog.getByLabel('Data sources').fill('Weekly data\nSupport export');
+  await dialog.getByLabel('Update instructions').fill('Calculate both rates');
+  await dialog.getByLabel('Validation criteria').fill('Totals match');
+  await dialog.getByRole('button', { name: 'Save plan' }).click();
+  await page.locator('.freshness[data-status=unverified]').waitFor();
+  await page.locator('#maintain').click();
+  await dialog.getByText('Agent access', { exact: true }).click();
+  await dialog.getByRole('button', { name: 'Create agent key' }).click();
+  const field = dialog.locator('[name=key]');
+  await field.waitFor();
+  const agent = await field.inputValue();
+  assert.match(agent, /^hm_/);
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  const plan = store.maintenance.read(owner, name);
+  assert.deepEqual(plan.spec.data_sources, ['Weekly data', 'Support export']);
+  assert.equal(plan.spec.freshness_days, 7);
+  const submit = async (source) => {
+    const res = await fetch(base + '/api/maintenance/proposals/' + name, {
+      method: 'POST', headers: { Authorization: 'Bearer ' + agent },
+      body: JSON.stringify({ source, summary: 'Updated <b>metrics</b>', base_version: 1, spec_revision: plan.spec_revision,
+        checks: [{ passed: true, evidence: 'Totals match 250 <img src=x>' }] }),
+    });
+    assert.equal(res.status, 201);
+    return (await res.json()).review_url;
+  };
+  let contacted = false;
+  const monitor = (req) => { if (req.url === '/preview-probe') contacted = true; };
+  server.on('request', monitor);
+  t.after(() => server.off('request', monitor));
+  const initial = await submit('<h1>Draft</h1><img src="/preview-probe"><script>document.querySelector("h1").remove()</script>');
+  await page.goto(reader);
+  await page.frameLocator('.page-frame').getByText('Week one').waitFor();
+  const blocked = page.waitForEvent('requestfailed', (r) => r.url().endsWith('/preview-probe'));
+  await page.getByRole('link', { name: 'Review proposed update' }).click();
+  const frame = page.frameLocator('#frame');
+  await frame.getByText('Draft', { exact: true }).waitFor();
+  assert.equal(await page.locator('#frame').getAttribute('sandbox'), '');
+  assert.match((await blocked).failure().errorText, /csp|blocked/i);
+  assert.equal(contacted, false);
+  assert.equal(await page.locator('#proposal img, #proposal b').count(), 0);
+  assert.match(await page.locator('#proposal').textContent(), /Totals match 250 <img/);
+  assert.equal(await page.locator('#update-banner [data-mode=preview]').getAttribute('aria-pressed'), 'true');
+  await page.locator('[data-mode=page]').click();
+  await frame.getByText('Week one').waitFor();
+  await page.locator('[data-mode=source]').click();
+  await frame.getByText(/preview-probe/).first().waitFor();
+  page.once('dialog', (d) => d.accept());
+  await page.locator('[data-decision=reject]').click();
+  await page.locator('#update-result', { hasText: 'rejected' }).waitFor();
+  assert.equal(store.find(name).latest_version, 1);
+  const next = await submit('<h1>Week two</h1>');
+  await page.goto(base + initial);
+  await page.getByText(/no longer pending/).waitFor();
+  assert.equal(await page.locator('[data-decision]').count(), 0);
+  await page.goto(base + next);
+  await frame.getByText('Week two').waitFor();
+  await page.locator('[data-mode=changes]').click();
+  await frame.getByText(/Week two/).first().waitFor();
+  page.once('dialog', (d) => d.accept());
+  await page.locator('[data-decision=approve]').click();
+  await page.locator('#update-result', { hasText: 'published v2' }).waitFor();
+  await frame.getByText('Week two').waitFor();
+  await page.goto(reader);
+  const strip = page.locator('.freshness[data-status=fresh]');
+  await strip.waitFor();
+  assert.match(await strip.textContent(), /Updated <b>metrics<\/b>/);
+  assert.equal(await strip.locator('time').count(), 2);
+  assert.equal(await strip.locator('b, #pending-update').count(), 0);
+  await page.goto(base + '/history/' + name);
+  await page.locator('table.versions').getByText(/Verified/).waitFor();
 });

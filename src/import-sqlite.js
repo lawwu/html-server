@@ -45,6 +45,9 @@ export const TABLES = [
   { name: 'page_addresses', key: ['path:text'] },
   { name: 'moves', key: ['id'] },
   { name: 'versions', key: ['artifact_id', 'n'], binary: ['html'] },
+  { name: 'maintenance', key: ['artifact_id'] },
+  { name: 'maintenance_proposals', key: ['artifact_id'], binary: ['source'] },
+  { name: 'version_verifications', key: ['artifact_id', 'n'] },
   { name: 'bundle_files', key: ['artifact_id', 'n', 'path:text'], binary: ['data'] },
   { name: 'views', key: ['artifact_id', 'at', 'n', 'visitor:text', 'via:text'] }, // no key of its own: every column
   { name: 'api_calls', key: ['id'] },

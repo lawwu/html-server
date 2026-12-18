@@ -23,14 +23,15 @@ before(async () => {
   server = makeServer(store);
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   url = `http://127.0.0.1:${server.address().port}`;
-  startMcp();
+  mcp = launch(token);
 });
-function startMcp() {
-  mcp = spawn(process.execPath, [CLI, 'mcp'], {
+
+function launch(token) {
+  const child = spawn(process.execPath, [CLI, 'mcp'], {
     env: { ...process.env, HTML_SERVER_HOME: join(dir, 'home'), HTML_SERVER_URL: url, HTML_SERVER_TOKEN: token },
   });
   let buf = '';
-  mcp.stdout.setEncoding('utf8').on('data', (d) => {
+  child.stdout.setEncoding('utf8').on('data', (d) => {
     buf += d;
     for (let i; (i = buf.indexOf('\n')) >= 0;) {
       const msg = JSON.parse(buf.slice(0, i));
@@ -39,6 +40,7 @@ function startMcp() {
       waiting.delete(msg.id);
     }
   });
+  return child;
 }
 async function stopMcp() {
   mcp.stdin.end();
@@ -52,11 +54,11 @@ after(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-function rpc(method, params) {
+function rpc(method, params, client = mcp) {
   const id = next++;
   return new Promise((resolve) => {
     waiting.set(id, resolve);
-    mcp.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+    client.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
   });
 }
 const call = async (name, args) => (await rpc('tools/call', { name, arguments: args })).result;
@@ -566,7 +568,7 @@ test('an agent updates one chart in a multi-file dashboard over MCP', async (t) 
   // A later session knows just the name. Observe everything crossing the HTTP
   // boundary for this edit, independently of what the MCP process returns.
   await stopMcp();
-  startMcp();
+  mcp = launch(token);
   await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'returning-agent', version: '1' } });
   mcp.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
   const requests = [];
@@ -737,4 +739,66 @@ test('MCP requests compact receipts and checks a name only for the older visibil
     ['GET', '/api/artifacts/compat.html', '1'],
     ['PUT', '/api/artifacts/compat.html', '1'],
   ]);
+});
+
+test('a restricted stdio client discovers a private report, reads all its source and requests human review', async (t) => {
+  const name = 'metrics/weekly.html', owner = store.userForToken(token).id;
+  const source = '<!--'.padEnd(199999, ' ') + '📊--><p>Week one</p>';
+  const spec = { purpose: 'Track visits', data_sources: ['Visits export'], instructions: 'Update totals',
+    freshness_days: 7, validation_criteria: ['Totals match'] };
+  store.putVersion(owner, name, Buffer.from(source), { visibility: 'private' });
+  const plan = data(await call('set_maintenance', { name, spec }));
+  assert.equal(plan.freshness.status, 'unverified');
+  const client = launch(store.maintenanceToken(owner).token);
+  t.after(async () => {
+    client.stdin.end();
+    await new Promise((resolve) => client.once('exit', resolve));
+  });
+  const agent = (method, params) => rpc(method, params, client);
+  const tool = async (name, args = {}) => (await agent('tools/call', { name, arguments: args })).result;
+  assert.match((await agent('initialize', {})).result.instructions, /Never publish or approve/);
+  assert.deepEqual((await agent('tools/list')).result.tools.map((v) => v.name), ['list_stale_pages', 'get_maintenance', 'propose_update']);
+  for (const forbidden of ['publish_page', 'set_maintenance', 'approve_update', 'list_bundle_files', 'read_bundle_file', 'apply_bundle_changes', 'get_open_feedback']) {
+    assert.equal((await agent('tools/call', { name: forbidden })).error.code, -32602);
+  }
+  assert.equal(data(await tool('list_stale_pages')).pages[0].name, name);
+  const first = data(await tool('get_maintenance', { name }));
+  assert.equal(first.spec_revision, plan.spec_revision);
+  assert.deepEqual(first.spec, spec);
+  assert.equal(first.format, 'html');
+  assert.equal(first.next_source_offset, 199999);
+  assert.equal(first.source.isWellFormed(), true);
+  const last = data(await tool('get_maintenance', { name, source_offset: first.next_source_offset }));
+  assert.equal(last.next_source_offset, null);
+  assert.equal(first.source + last.source, source);
+  assert.equal((await tool('get_maintenance', { name, source_offset: -1 })).isError, true);
+  const proposal = { name, base_version: first.base_version, spec_revision: first.spec_revision,
+    source: '<p>Week two</p>', checks: [{ passed: true, evidence: '235 match' }], summary: 'Week two totals' };
+  const stale = await tool('propose_update', { ...proposal, base_version: 2 });
+  assert.equal(stale.isError, true);
+  assert.equal(stale.structuredContent.status, 409);
+  assert.match(stale.structuredContent.recovery, /get_maintenance/);
+  const pending = data(await tool('propose_update', proposal));
+  assert.equal(pending.status, 'pending');
+  assert.match((await tool('propose_update', proposal)).structuredContent.recovery, /pending review/);
+  assert.equal(pending.review_url, url + '/review/' + name + '?proposal=' + pending.proposal_id);
+  assert.equal(data(await tool('list_stale_pages')).pages[0].review_url, pending.review_url);
+  assert.equal(data(await call('page_history', { name })).versions.length, 1);
+  const { submitted_at } = data(await tool('get_maintenance', { name })).pending;
+  store.maintenance.decide(owner, name, { decision: 'approve', proposal_id: pending.proposal_id });
+  assert.deepEqual(data(await tool('list_stale_pages')).pages, []);
+  const current = data(await call('get_page', { name }));
+  assert.equal(current.visibility, 'private');
+  assert.equal(current.freshness.status, 'fresh');
+  assert.equal(current.freshness.verified_at, submitted_at);
+  assert.equal(current.verified_at, submitted_at);
+  assert.equal(data(await call('get_page', { name, metadata_only: true })).freshness.status, 'fresh');
+  assert.equal(data(await call('page_history', { name, limit: 1 })).versions[0].verified_at, submitted_at);
+  assert.equal(data(await call('page_history', { name })).versions[1].verified_at, submitted_at);
+  assert.equal(data(await call('get_page', { name, version: 1 })).freshness, undefined);
+  await call('publish_page', { name, html: '<p>Week three</p>', base_version: 2 });
+  const earlier = data(await call('get_page', { name, version: 2 }));
+  assert.equal(earlier.verified_at, submitted_at);
+  assert.equal(earlier.freshness, undefined);
+  assert.equal(data(await call('get_page', { name })).verified_at, undefined);
 });
