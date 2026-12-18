@@ -38,6 +38,11 @@ server and stop them afterward. `PLAYWRIGHT_EXECUTABLE_PATH` optionally selects 
 Chromium executable. Example metadata and bytes are a single process snapshot; restart a
 development server after editing the bundled gallery.
 
+`test/profile.test.js` checks file parsing and calculations. `test/analysis.check.js` covers
+the browser workflow, network requests, sandbox and report contents. After updating the
+Parquet dependencies, run `node scripts/build-parquet.js` to rebuild `public/parquet-reader.js`.
+The reader and its notices ship with the site, so serving reports needs no build step or CDN.
+
 **The workflows** (`.github/workflows/`) name exact action versions, and
 `.github/workflows/actions.lock` records each one's commit, so a release tag moved to other
 code later can't change what runs. After changing a workflow, relock with GitHub's

@@ -32,7 +32,7 @@
     "site": "node scripts/build-site.js _site",
     "cf:dev": "npx --yes wrangler@4.147.0 dev",
     "cf:deploy": "node src/cli.js deploy cloudflare",
-    "test:browser": "node --test test/browser.check.js test/sso.check.js"
+    "test:browser": "node --test test/browser.check.js test/sso.check.js test/analysis.check.js"
   },
   "dependencies": {
     "@excalidraw/excalidraw": "0.17.6",
@@ -46,6 +46,10 @@
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",
+    "esbuild": "0.28.2",
+    "fzstd": "0.1.1",
+    "hyparquet": "1.35.2",
+    "hyparquet-compressors": "1.1.5",
     "parse5": "8.1.1",
     "playwright": "1.65.2"
   },
@@ -53,6 +57,7 @@
     "pg-native": "3.9.1"
   },
   "allowScripts": {
+    "esbuild": false,
     "libpq": true
   }
 }

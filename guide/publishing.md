@@ -6,6 +6,9 @@ Press **Upload** or drop files onto the home page. Choose HTML pages, Markdown
 notes, notebooks, images or PDFs. **Publish a folder** uploads a prebuilt static
 site as one version. To keep separate pages in sync with a local folder, use `sync`.
 
+Drop a CSV, JSON or Parquet file to [explore a dataset](pages.md#explore-a-dataset) locally.
+You can preview or save the report before choosing whether to publish it.
+
 Sign in or paste your token. The browser saves a successful sign-in for this site
 until you sign out. Each page shows its full path, whether it will be new or add
 a version, and who can read it. Spaces become dashes. Change the name, folder

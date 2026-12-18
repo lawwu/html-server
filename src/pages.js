@@ -217,6 +217,7 @@ const ICONS = {
   book: glyph('<path d="M2 6h4m-4 4h4m-4 4h4m-4 4h4M16 2v20"/><rect x="4" y="2" width="16" height="20" rx="2"/>'),
   select: glyph('<path d="M21 10.656V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h12.344M9 11l3 3L22 4"/>'),
   upload: glyph('<path d="M12 3v12m5-7l-5-5l-5 5m14 7v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>'),
+  analyze: glyph('<path d="M5 20v-7m7 7V4m7 16V9" stroke-width="3"/>'),
   search: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
   sun: '<svg class="sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8"/></svg>',
   moon: '<svg class="moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11z"/></svg>',
@@ -451,6 +452,8 @@ function folderIndex({ index, log }) {
 <p class="meta">${about.filter(Boolean).join(' · ')}</p></section>`;
 }
 
+const analyzeButton = `<button type="button" id="analyze" class="select-btn" title="Explore CSV, JSON or Parquet locally">${ICONS.analyze}Analyze data</button>`;
+
 function uploadButton(folder = '', first = false) {
   return `<button type="button" id="upload" class="select-btn"${first ? ' data-first-upload aria-label="Upload your first page"' : ''}
     data-max-bytes="${MAX_BODY_BYTES}" data-max-files="${MAX_BUNDLE_FILES}" data-reserved="${esc([...RESERVED_SLUGS].join(' '))}"${folder ? ` data-folder="${esc(folder)}"` : ''}>${ICONS.upload}Upload</button>`;
@@ -507,7 +510,7 @@ export function landingPage(recent = [], popular = []) {
       <div class="hero__text">
         <h1 id="first-page">${first ? 'Publish your first page' : 'Publish your next page'}</h1>
         <p class="hero__lead">Drop an HTML file, Markdown note or Jupyter notebook here. Upload it again to save a new version at the same link.</p>
-        <div class="btn-row">${uploadButton('', first)}<a href="/gallery">Browse gallery ${ICONS.arrow}</a></div>
+        <div class="btn-row">${uploadButton('', first)}${analyzeButton}<a href="/gallery">Browse gallery ${ICONS.arrow}</a></div>
         <p class="publish-hint" data-publish-signin>Sign in from your menu or enter a token when you upload.</p>
         <button type="button" class="command copy-source" title="Copy command" aria-label="Copy command" data-copy-source="page-source"><samp aria-hidden="true">$</samp><code>${command}</code>${COPY_ICON}<span aria-live="polite"></span></button>
         <noscript><p>Publish from the command line with <code>${command}</code>.</p></noscript>
@@ -557,7 +560,7 @@ export function galleryPage(items, { q = '', category = '', categories = [], con
     : '';
   const count = countLabel(items, { q, total, found, section, page, pages });
   const actions = isGallery || isStaticSite() ? '' : `<div class="library-actions">
-    <button type="button" id="select" class="select-btn" aria-pressed="false">${ICONS.select}<span>Select</span></button>${uploadButton(folder)}</div>`;
+    <button type="button" id="select" class="select-btn" aria-pressed="false">${ICONS.select}<span>Select</span></button>${analyzeButton}${uploadButton(folder)}</div>`;
   // The pages you pinned for yourself (public/recent.js fills it): the plain home page only.
   const recent = !isStaticSite() && section === 'pages' && base === '/' && !q && !category && !conceptType && !team && page === 1;
   // Search, filters, sorting and layouts ask the server for the cards again.
@@ -1663,6 +1666,16 @@ On **Artifacts**, press **Upload** or drop files onto the page. Upload HTML, Mar
 artifact. Upload the same file again to add a version. Images and PDFs become assets that notes embed by name.
 Paste your token the first time. The browser keeps it for this site and sends the same requests as
 \`html-server put\` and \`PUT /api/assets/<name>\`.
+
+Drop a **CSV, JSON or Parquet** file on the home page or **Artifacts**, or choose **Analyze data → Try sample data**.
+Your browser profiles the file locally. Select a column, drag across histogram bars or a scatterplot,
+or search in **Data preview**. The whole report follows your selection. **Data quality** opens rows
+with missing values, duplicates or outliers.
+
+**Publish report** lets you preview or download a standalone HTML file before sharing it.
+The default private summary includes column names, counts, distributions, correlations and
+exact numeric and date statistics. Check for sensitive information. Select **Include raw data**
+only if readers should be able to extract every column of the selected rows.
 
 Choose **Publish a folder** inside Upload for a static site with a root index.html. Each publish keeps a complete version of the site and its files. On a public page, **Copy embed** copies an iframe that follows the latest version or stays fixed at the version you choose.
 
