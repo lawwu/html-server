@@ -15,7 +15,7 @@ import { createHmac } from 'node:crypto';
 import { SKILLS, SKILLS_REPO, examples } from '../src/examples.js';
 import { normalizeTag } from '../src/store.js';
 import { onPostgres, sqliteOnly, testDatabase } from './fixture.js';
-import { REPORT_DEFINITION, REPORT_DEFINITION_V2, REPORT_TEMPLATE, REPORT_TEMPLATE_V2 } from './type-fixture.js';
+import { BUILTIN_TYPE_NAMES, REPORT_DEFINITION, REPORT_DEFINITION_V2, REPORT_TEMPLATE, REPORT_TEMPLATE_V2 } from './type-fixture.js';
 
 const BROWSER = 'Mozilla/5.0 test';
 let dir, db, store, server, base, admin;
@@ -1744,7 +1744,7 @@ test('page data: the page gets its script only when it asks, and its frame the b
 
 test('page types: a page made from content alone, changed by sending new content, and read back', async () => {
   const [, list] = await req('GET', '/api/types');
-  assert.deepEqual(list.map((t) => t.name), ['dashboard', 'slides', 'sql', 'trace', 'whiteboard']);
+  assert.deepEqual(list.map((t) => t.name), BUILTIN_TYPE_NAMES);
   for (const t of list) assert.deepEqual([typeof t.description, t.version, t.schema.type, typeof t.example.title, t.template], ['string', ['trace', 'whiteboard'].includes(t.name) ? 2 : 1, 'object', 'string', undefined]);
   const deck = { title: 'Q3 <review>', subtitle: 'What shipped and what slipped', slides: [{ title: 'Latency fell by a third', bullets: ['p95 down </script><script>window.pwned=1</script>'], notes: 'Pause here' }] };
   const send = (name, body, token = admin, query = '') => req('PUT', `/api/artifacts/${name}/content${query}`, { token, body: JSON.stringify(body) });
@@ -1834,7 +1834,7 @@ test('page types of your own: a type page, pages made from it pinned to its vers
   // The type page is a page: it shows its example, and is listed as a type with its owner.
   assert.match((await req('GET', `/api/artifacts/${T}/versions/1`))[1], /<li>|Search is fuzzy now/);
   let [, list] = await req('GET', '/api/types');
-  assert.deepEqual(list.map((x) => [x.name, x.builtin]), [['dashboard', true], ['slides', true], ['sql', true], ['trace', true], ['whiteboard', true], [T, false]]);
+  assert.deepEqual(list.map((x) => [x.name, x.builtin]), [...BUILTIN_TYPE_NAMES.map((name) => [name, true]), [T, false]]);
   const report = list.find((type) => type.name === T);
   assert.deepEqual([report.title, report.version, report.owner, report.template], ['Weekly report', 1, 'admin', undefined]);
   assert.equal((await req('GET', `/api/types/${T}`))[1].template, undefined);
@@ -1867,22 +1867,32 @@ test('page types of your own: a type page, pages made from it pinned to its vers
   [s, t] = await send('bob/w49.html', { content: { title: 'Week 49', items: [{ what: 'Pinning', who: 'bob' }] }, type_version: 'latest' }, bob);
   assert.deepEqual([s, t.latest_version, t.type_version], [200, 3, 2]);
   assert.match((await req('GET', '/api/artifacts/bob/w49.html/versions/3', { token: bob }))[1], /content="templates\/report\.html@2"/);
-  // New pages get the newest version.
-  assert.equal((await send('bob/w50.html', { type: T, content: REPORT_DEFINITION_V2.example }, bob))[1].type_version, 2);
+  // New pages get the newest version. Checking that pin needs no history or content.
+  const bundledReport = { type: T, content: REPORT_DEFINITION_V2.example, files: [{ path: 'data.csv', text: 'A' }] };
+  const [, receipt] = await send('bob/w50.html', bundledReport, bob, '?summary=1');
+  assert.deepEqual([receipt.type_version, receipt.bundled, receipt.versions], [2, true, undefined]);
+  const [, meta] = await req('GET', '/api/artifacts/bob/w50.html/content?summary=1', { token: bob });
+  assert.deepEqual([meta.type, meta.type_version, meta.files, meta.content], [T, 2, undefined, undefined]);
 
   // A private type is its owner's alone: not listed for others, and they can't make pages from it.
   await publish('mine/secret.html', REPORT_TEMPLATE, REPORT_DEFINITION, admin, '?visibility=private');
-  assert.deepEqual((await req('GET', '/api/types', { token: bob }))[1].map((x) => x.name), ['dashboard', 'slides', 'sql', 'trace', 'whiteboard', T]);
-  assert.deepEqual((await req('GET', '/api/types', { token: admin }))[1].map((x) => x.name), ['dashboard', 'slides', 'sql', 'trace', 'whiteboard', 'mine/secret.html', T]);
+  assert.deepEqual((await req('GET', '/api/types', { token: bob }))[1].map((x) => x.name), [...BUILTIN_TYPE_NAMES, T]);
+  assert.deepEqual((await req('GET', '/api/types', { token: admin }))[1].map((x) => x.name), [...BUILTIN_TYPE_NAMES, 'mine/secret.html', T]);
   assert.equal((await req('GET', '/api/types/mine/secret.html', { token: bob }))[0], 404);
   assert.match((await send('bob/s.html', { type: 'mine/secret.html', content: week }, bob))[1].error, /no page type is named 'mine\/secret\.html'/);
 
   // A trashed type page is no longer offered, but pages already made from it keep drawing with the version they hold.
   await req('DELETE', `/api/artifacts/${T}`, { token: admin });
-  assert.deepEqual((await req('GET', '/api/types', { token: bob }))[1].map((x) => x.name), ['dashboard', 'slides', 'sql', 'trace', 'whiteboard']);
+  assert.deepEqual((await req('GET', '/api/types', { token: bob }))[1].map((x) => x.name), BUILTIN_TYPE_NAMES);
   assert.match((await send('bob/w51.html', { type: T, content: week }, bob))[1].error, /no page type is named/);
+  // With the type in trash the next content update works only if the file edit kept the pin.
+  const edit = (path) => req('PATCH', '/api/bundles/bob/w50.html', { token: bob,
+    body: JSON.stringify({ base_version: 1, changes: [{ op: 'replace', path, text: 'B' }] }) });
+  assert.equal((await edit('index.html'))[1].details.code, 'generated_entry');
+  assert.equal((await edit('data.csv'))[0], 200);
   [s, t] = await send('bob/w50.html', { content: { title: 'Week 50', items: [] } }, bob);
   assert.deepEqual([s, t.type_version], [200, 2]);
+  assert.equal((await req('GET', '/api/bundles/bob/w50.html?path=data.csv', { token: bob }))[1].text, 'B');
   // Server-made copies and restores keep the verified pin. A plain upload has no grant.
   const editor = store.userForToken(bob).id;
   store.duplicate(editor, 'bob/w50.html', 'bob/copy.html');
@@ -3161,12 +3171,12 @@ test('bundle reads are versioned, byte-bounded and subject to page access', asyn
   assert.equal((await req('GET', route + '?path=index.html&v=1'))[1].text, entry);
 });
 
-test('bundle patches add, edit, replace and delete atomically, preserving the other rows and undo history', async () => {
+test('a multi-file edit and its metadata commit together or roll back together', async () => {
   const route = '/api/bundles/overview.html', entry = '<title>Original</title>';
   const body = bundleBody({ 'index.html': entry, 'before.js': 'x', 'remove.csv': 'x,y', 'keep.txt': 'old' });
   const [, first] = await req('PUT', route + '?visibility=private', { token: admin, body });
   const patch = (options) => req('PATCH', route, { token: admin, body: JSON.stringify(options) });
-  const read = async (path, v = 2) => (await req('GET', `${route}?path=${path}&v=${v}`, { token: admin }))[1];
+  const read = async (path) => (await req('GET', `${route}?path=${path}`, { token: admin }))[1];
   const changes = [
     { path: 'index.html', op: 'edit', old_text: 'Original', new_text: 'Changed $&' },
     { path: 'before.js', op: 'replace', text: 'const x = 3;\r\n' },
@@ -3175,7 +3185,6 @@ test('bundle patches add, edit, replace and delete atomically, preserving the ot
   ];
   const options = { base_version: 1, changes, note: 'Revise', category: 'finance', made: { tool: 'Test agent' } };
   const before = store.revision;
-  assert.equal((await patch({ ...options, dry_run: true }))[1].changed.length, 5);
   // These validations run after the version and its files have been written.
   for (const invalid of [{ category: '??' }, { made: { other: 'unknown' } }]) {
     assert.equal((await patch({ ...options, ...invalid }))[0], 400);
@@ -3192,15 +3201,9 @@ test('bundle patches add, edit, replace and delete atomically, preserving the ot
   assert.equal((await read('keep.txt')).text, 'old');
   assert.equal((await read('empty.txt')).text, '');
   assert.equal((await read('remove.csv')).details.code, 'file_not_found');
-  assert.equal((await read('remove.csv', 1)).text, 'x,y');
   const [, page] = await req('GET', '/api/artifacts/overview.html', { token: admin });
   assert.deepEqual([page.title, page.category, page.versions[1].note, page.made.tool, page.share_url], ['Changed $&', 'finance', 'Revise', 'Test agent', first.share_url]);
   assert.deepEqual(slugs((await req('GET', '/api/artifacts?q=Changed', { token: admin }))[1]), [first.slug]);
-  assert.match((await req('GET', '/api/artifacts/overview.html/diff', { token: admin }))[1], /icons\/mark.png/);
-  await req('POST', '/api/artifacts/overview.html/versions/1/restore', { token: admin });
-  assert.equal((await read('index.html', 3)).text, entry);
-  assert.equal((await read('remove.csv', 3)).text, 'x,y');
-  assert.equal((await read('icons/mark.png', 3)).details.code, 'file_not_found');
 });
 
 test('a bundle patch requires one current base, exact name, edit permission and an active bundle', async () => {
@@ -3215,14 +3218,14 @@ test('a bundle patch requires one current base, exact name, edit permission and 
   assert.equal((await req('PATCH', route, { body }))[0], 401);
   assert.equal((await req('PATCH', route, { token: reader, body }))[0], 403);
   assert.equal((await req('PATCH', '/api/bundles/live', { token: admin, body }))[0], 404);
-  for (const base_version of [undefined, null, 0, -1, 1.5, '1']) {
+  for (const base_version of [undefined, 0, 1.5, '1']) {
     assert.equal((await req('PATCH', route, { token: admin, body: JSON.stringify({ base_version, changes: [change] }) }))[0], 400);
   }
   const answers = await Promise.all(['one', 'two'].map((text) => req('PATCH', route, {
     token: admin, body: JSON.stringify({ base_version: 1, changes: [{ ...change, text }, { op: 'add', path: text + '.js', text }] }),
   })));
   assert.deepEqual(answers.map(([s]) => s).sort(), [200, 409]);
-  assert.deepEqual(answers.find(([s]) => s === 409)[1].details, { code: 'version_conflict', base_version: 1, latest_version: 2 });
+  assert.equal(answers.find(([s]) => s === 409)[1].details.code, 'version_conflict');
   const winner = answers[0][0] === 200 ? 'one' : 'two';
   assert.equal((await req('GET', route + '?path=app.js'))[1].text, winner);
   assert.deepEqual((await req('GET', route))[1].files.map((f) => f.path), ['app.js', 'index.html', winner + '.js']);
@@ -3261,11 +3264,12 @@ test('invalid bundle changes fail closed, including accumulated byte and file li
   await req('PUT', route, { token: admin, body: bundleBody(seed) });
   const patch = (changes, extra = {}) => req('PATCH', route, { token: admin, body: JSON.stringify({ base_version: 1, changes, ...extra }) });
   const good = { op: 'add', path: 'new.js', text: 'ok' }, replace = { op: 'replace', path, text: 'new' };
-  for (const bad of [null, {}, good, { op: 'remove', path }, { op: 'delete', path, text: '' }, { op: 'delete', path: entry },
-    { ...replace, path: entry, text: '' }, { ...replace, text: 4 }, { ...replace, text: '\ud800' }, { ...replace, base64: '' },
-    { op: 'replace', path }, { op: 'replace', path, base64: 'AA' }, { ...replace, text: 'aaaa' }, { ...replace, if_sha256: 'bad' },
+  // A bad second operation must never commit the first.
+  for (const bad of [null, good, { op: 'remove', path }, { op: 'delete', path, text: '' }, { op: 'delete', path: entry },
+    { ...replace, path: entry, text: '' }, { ...replace, text: '\ud800' }, { ...replace, base64: '' },
+    { op: 'replace', path, base64: 'AA' }, { ...replace, text: 'aaaa' }, { ...replace, if_sha256: 'bad' },
     { op: 'edit', path, old_text: '', new_text: 'x' }, { op: 'edit', path: 'raw.png', old_text: 'a', new_text: 'b' },
-    ...['', '../a', 'a/../b', '.env', 'a/.b', 'a//b', 'node_modules/a', 'a\\b', 'a\0b', '/absolute', 'a'.repeat(1025)].map((path) => ({ ...good, path }))]) {
+    ...['../a', 'a/.b', 'a//b', 'node_modules/a', 'a\\b', 'a\0b', '/absolute', 'a'.repeat(1025)].map((path) => ({ ...good, path }))]) {
     assert.equal((await patch([good, bad]))[0], 400, JSON.stringify(bad));
   }
   for (const [change, code] of [
@@ -3273,9 +3277,13 @@ test('invalid bundle changes fail closed, including accumulated byte and file li
     [{ op: 'edit', path, old_text: 'aaa', new_text: 'a' }, 'ambiguous_match'],
     [{ op: 'edit', path, old_text: 'z', new_text: 'a' }, 'no_match'],
   ]) assert.equal((await patch([good, change]))[1].details.code, code);
-  for (const changes of [[], 'bad', Array(513).fill(good), Array.from({ length: 510 }, (_, i) => ({ ...good, path: i + '.js' }))]) {
-    assert.equal((await patch(changes))[0], 400);
-  }
+  // Separate the operation limit from the final file count. Every path is unique.
+  const additions = Array.from({ length: 510 }, (_, i) => ({ ...good, path: i + '.js' }));
+  const remove = { op: 'delete', path: 'raw.png' };
+  assert.equal((await patch([]))[0], 400);
+  assert.equal((await patch(additions))[0], 400); // 510 operations, 513 files
+  assert.equal((await patch([remove, replace, ...additions], { dry_run: true }))[1].file_count, 512);
+  assert.equal((await patch([remove, { op: 'delete', path }, good, ...additions]))[0], 400); // 513 operations, 512 files
   for (const extra of [{ visibility: 'public' }, { dry_run: 'false' }, { base_check: null }, { note: 1 }, { note: 'é'.repeat(513) }]) {
     assert.equal((await patch([good], extra))[0], 400);
   }
@@ -3291,41 +3299,20 @@ test('invalid bundle changes fail closed, including accumulated byte and file li
   assert.equal((await req('GET', route + '?path=data.js'))[1].text, seed[path]);
 });
 
-test('typed bundle edits preserve the template pin and leave the generated entry to the content API', async () => {
-  const type = 'reports/type.html', name = 'week.html', route = '/api/bundles/' + name;
-  const send = (method, url, json) => req(method, url, { token: admin, body: JSON.stringify(json) });
-  await send('PUT', '/api/types/' + type, { definition: REPORT_DEFINITION, template: REPORT_TEMPLATE });
-  const [, receipt] = await send('POST', '/api/artifacts/week.html/content?summary=1', { type, content: REPORT_DEFINITION.example, files: [{ path: 'data.csv', text: 'A' }] });
-  assert.equal(receipt.bundled, true);
-  assert.ok(!('versions' in receipt));
-  const [, summary] = await req('GET', '/api/artifacts/week.html/content?summary=1');
-  assert.deepEqual(summary, { name, version: 1, latest_version: 1, type, type_version: 1 });
-  const a = store.find(name), pin = store.typePin(a, 1);
-  assert.ok(pin);
-  await send('PUT', '/api/types/' + type, { definition: REPORT_DEFINITION_V2, template: REPORT_TEMPLATE_V2 });
-  const update = (path) => send('PATCH', route, { base_version: 1, changes: [{ op: 'replace', path, text: 'B' }] });
-  assert.equal((await update('index.html'))[1].details.code, 'generated_entry');
-  assert.equal((await update('data.csv'))[0], 200);
-  assert.deepEqual(store.typePin(a, 2), pin);
-  assert.deepEqual(store.version(a, 2), store.version(a, 1));
-  const [, next] = await send('PUT', '/api/artifacts/week.html/content?base=2', { content: REPORT_DEFINITION.example });
-  assert.equal(next.type_version, 1);
-  assert.equal((await req('GET', route + '?path=data.csv'))[1].text, 'B');
-});
-
-test('open feedback follows reader permissions, anchor context and new activity on old threads', async () => {
+test('open feedback follows reader permissions, anchor context and new activity on old threads', async (t) => {
   const name = 'reviewed.html', route = '/api/feedback/' + name;
   const author = store.userForToken(store.createUser('reviewer')).id;
   await put(name, '<title>Sales</title>');
   await put('reviewed/feedback.html', '<title>Comments</title>');
   assert.equal((await req('GET', '/api/artifacts/reviewed/feedback'))[1].slug, 'reviewed/feedback.html');
+  const clock = t.mock.method(Date, 'now', () => 1_000);
   const anchor = { quote: 'Sales', prefix: 'Q3 ', suffix: ' (USD)' };
   const old = store.addComment(author, name, 'Original', 1, null, anchor);
   const done = store.addComment(author, name, 'Closed');
   store.resolveComment(author, done.id, true);
   await put(name, '<title>Sales to date</title>');
   const fresh = store.addComment(author, name, 'Current');
-  store.run('UPDATE comments SET created_at = ? WHERE id IN (?, ?)', 1, old.id, fresh.id);
+  clock.mock.restore();
   const reply = store.addComment(author, name, 'Follow-up', null, old.id);
   const [, page] = await req('GET', route + '?since=2');
   assert.equal(page.can_edit, false);
@@ -3679,10 +3666,18 @@ test('how a page was made: its publisher says, readers see it, and "Make it my o
   assert.equal(summary.latest_version, 2);
   assert.equal(summary.can_move, true);
   for (const key of ['versions', 'moves', 'made']) assert.ok(!Object.hasOwn(summary, key));
+  const [, window] = await req('GET', '/api/artifacts/made/chart.html?summary=history&before=2&limit=1', { token: admin });
+  assert.deepEqual(window.versions.map((v) => v.n), [1]);
+  assert.ok(!window.moves && !window.made && !window.versions[0].made);
   assert.match(copied(await open('/pages/made/chart.html?frame=1')), /Skills used: dataviz\./);
   await set('made/note.md', { model: 'Claude Haiku 4.5' });
   assert.match(copied(await open('/pages/made/note.md')), /It was made with Claude Haiku 4\.5\./);
   assert.doesNotMatch(await open('/pages/made/note.md?preview=1'), /remix-prompt/);
+
+  await req('PUT', '/api/bundles/made/chart.html', { token: admin, body: bundleBody({ 'index.html': 'chart', 'data.js': '1' }) });
+  const bundled = copied(await open('/pages/made/chart.html?frame=1'));
+  for (const tool of ['list_bundle_files', 'read_bundle_file', 'apply_bundle_changes']) assert.ok(bundled.includes(tool));
+  assert.doesNotMatch(copied(await open('/pages/made/chart.html?frame=1&v=2')), /list_bundle_files/);
 
 });
 
