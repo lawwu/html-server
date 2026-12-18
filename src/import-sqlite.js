@@ -46,6 +46,8 @@ export const TABLES = [
   { name: 'page_addresses', key: ['path:text'] },
   { name: 'moves', key: ['id'] },
   { name: 'versions', key: ['artifact_id', 'n'], binary: ['html'] },
+  { name: 'skill_pins', key: ['user_id', 'artifact_id'] },
+  { name: 'skill_promotions', key: ['artifact_id'] },
   { name: 'agent_runs', key: ['id:text'] },
   { name: 'run_files', key: ['run_id:text', 'slot'], binary: ['data'] },
   { name: 'maintenance', key: ['artifact_id'] },

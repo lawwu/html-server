@@ -1,5 +1,6 @@
 // Real contributors in separate browser contexts, talking to a disposable server.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import { chromium } from 'playwright';
 import { backend } from './fixture.js';
@@ -302,4 +303,114 @@ test('switching accounts clears the open run and its private trace', async (t) =
   await other.evaluate((token) => localStorage.setItem('artifact_token', token), tokens.other);
   await page.getByText(/Page or run unavailable/).waitFor();
   assert.doesNotMatch(await page.locator('body').innerText(), /private steps|Private example/);
+});
+
+test('enable a reviewed skill, promote it for readers and roll back without changing personal pins', async (t) => {
+  const { base, request, get, tab } = await setup(t);
+  const path = '/growth/SKILL.md', api = '/api/artifacts' + path;
+  const body = '---\nname: check-launch\ndescription: Check rollout decisions.\n---\nCompare activation.';
+  await request('owner', 'PUT', api, body, 201);
+  await request('owner', 'PUT', api, body + '\nCheck support volume.');
+  const p = await tab('owner');
+  const dialog = p.getByRole('dialog');
+  await p.addInitScript(() => { navigator.clipboard.writeText = async value => { window.copied = value; }; });
+  await p.goto(base + path + '?v=1');
+  await button(p, 'Enable in Claude').click();
+  assert.equal(await dialog.locator('pre').textContent(), body);
+  await button(dialog, 'Enable v1').click();
+  await p.getByText('/html-server:check-launch', { exact: true }).waitFor();
+  await button(p, 'Copy run prompt').click();
+  const copied = await p.evaluate(() => window.copied);
+  assert.match(copied, /^\/html-server:check-launch /);
+  assert.ok(copied.includes((await get('owner', '/api/skills'))[0].uri));
+  assert.match(copied, /private run/);
+  await button(p, 'Promote v1').click();
+  await button(dialog, 'Promote v1').click();
+  await p.getByText('Promoted v1', { exact: true }).waitFor();
+  const reader = await tab('other', 375);
+  await reader.goto(base + path);
+  await button(reader, 'Enable in Claude').waitFor();
+  assert.equal(await reader.locator('#run-version').inputValue(), '1');
+  assert.equal(await button(reader, 'Promote v1').count(), 0);
+  assert.equal(await button(reader, 'Disable').count(), 0);
+  await reader.locator('#run-version').selectOption('2');
+  await button(reader, 'Enable in Claude').click();
+  await reader.getByRole('dialog').getByText(/Check support volume/).waitFor();
+  await button(reader, 'Enable v2').click();
+  await reader.getByText('Enabled v2', { exact: true }).waitFor();
+  await p.locator('#run-version').selectOption('2');
+  await button(p, 'Promote v2').click();
+  await button(dialog, 'Promote v2').click();
+  await p.getByText('Promoted v2', { exact: true }).waitFor();
+  await button(p, 'Roll back to v1').click();
+  await button(dialog, 'Roll back to v1').click();
+  await p.getByText('Promoted v1', { exact: true }).waitFor();
+  await button(p, 'Switch to v2').click();
+  await button(dialog, 'Enable v2').click();
+  await p.getByText('Enabled v2', { exact: true }).waitFor();
+  await button(p, 'Disable').click();
+  await button(dialog, 'Disable v2').click();
+  await button(p, 'Enable in Claude').waitFor();
+  assert.deepEqual(await get('owner', '/api/skills'), []);
+  assert.equal((await get('other', '/api/skills'))[0].frontmatter.name, 'check-launch');
+  assert.equal((await get('owner', api)).latest_version, 2);
+  await reader.reload();
+  await reader.getByText('Promoted v1', { exact: true }).waitFor();
+  assert.equal(await reader.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+});
+
+test('promotion always targets the right-hand output of a skill comparison', async t => {
+  const { base, request, get, tab } = await setup(t);
+  const path = '/releases/SKILL.md', api = '/api/artifacts' + path;
+  const versions = ['Hold', 'Ship', 'More data'];
+  const runs = [];
+  for (const [i, decision] of versions.entries()) {
+    await request('owner', 'PUT', api, `---\nname: launch\ndescription: Check a rollout.\n---\n${decision}`, i ? 200 : 201);
+    if (i < 2) runs.push(await request('owner', 'POST', api + '/runs', {
+      version: i + 1, title: decision, outputs: [{ name: 'decision.txt', content: decision }],
+    }, 201));
+  }
+  const page = await tab('owner');
+  await page.goto(base + path + '?v=3&tab=compare');
+  await page.getByText('No runs for v3 yet').waitFor();
+  await page.locator('#run-version').selectOption('1');
+  assert.equal(await page.getByLabel('Right run').inputValue(), runs[0].id);
+  await page.getByLabel('Right run').selectOption(runs[1].id);
+  await page.waitForURL(url => url.searchParams.get('v') === '2');
+  await page.getByText('Source changes · v1 → v2').waitFor();
+  await button(page, 'Promote v2').click();
+  assert.match(await page.getByRole('dialog').locator('pre').innerText(), /Ship/);
+  await button(page.getByRole('dialog'), 'Promote v2').click();
+  await page.getByText('Promoted v2', { exact: true }).waitFor();
+  assert.equal((await get('owner', api)).claude.promoted_version, 2);
+  assert.equal(await page.getByLabel('Right run').inputValue(), runs[1].id);
+});
+
+test('built-in skills can be inspected before use and are already available on saved runs', async t => {
+  const { base, tab, request, get } = await setup(t);
+  const p = await tab('owner', 375);
+  await p.goto(base + '/?kind=skill');
+  const section = p.getByRole('region', { name: 'Built-in Claude skills' });
+  await section.getByText('/html-server:address-feedback', { exact: true }).click();
+  assert.match(await section.locator('pre:visible').innerText(), /get_open_feedback/);
+  await section.getByText('/html-server:publish-analysis', { exact: true }).click();
+  const source = await section.locator('details[open] pre').filter({ hasText: 'name: publish-analysis' }).textContent();
+  assert.match(source, /get_evidence_guide/);
+  assert.equal(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await link(section, 'MCP setup').click();
+  await p.locator('#skills-over-mcp').waitFor();
+  assert.equal(await p.locator('#skills-over-mcp').count(), 1);
+  await request('owner', 'PUT', '/api/artifacts/analysis.html?visibility=private', '<p>Hold</p>', 201);
+  const { versions } = await get('owner', '/api/artifacts/analysis.html');
+  const run = await request('owner', 'POST', '/api/skills/runs', {
+    skill_uri: 'skill://html-server/builtin/v1/publish-analysis/SKILL.md',
+    builtin_sha256: createHash('sha256').update(source).digest('hex'),
+    output_page: { name: 'analysis.html', version: 1, sha256: versions[0].sha256 },
+  }, 201);
+  await p.goto(base + '/' + run.skill.slug);
+  const controls = p.locator('#skill-controls');
+  await controls.getByText('Built in').waitFor();
+  assert.equal(await button(controls, 'Copy Claude command /html-server:publish-analysis').innerText(), '/html-server:publish-analysis');
+  assert.equal(await button(controls, 'Enable in Claude').count(), 0);
+  assert.equal(await button(controls, 'Promote v1').count(), 0);
 });

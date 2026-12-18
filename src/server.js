@@ -38,6 +38,7 @@ import { buildTypePage, renderTemplate, typeDefinition, typeInfo, typeNamed, typ
 const FILE = '(?<slug>[\\p{L}\\p{N}][\\p{L}\\p{N}\\p{M}_.-]*)'; // a page or asset name (see SLUG_RE)
 const SLUG = '(?<slug>[\\p{L}\\p{N}][\\p{L}\\p{N}\\p{M}_./-]*)'; // a page or asset name (see SLUG_RE)
 const RUN = '(?<rid>[a-f0-9]{24})';
+const SKILL = '(?<handle>[a-f0-9]{24})';
 const CID = '(?<cid>\\d+)';
 
 // [method, path regex, handler, who may call it, what it does]. The /api docs page
@@ -257,6 +258,17 @@ export const ROUTES = [
   ['POST', `/api/artifacts/${SLUG}/restore`, 'restore', 'owner', 'Take out of the trash. Optional `?trashed_at=` must match the trashed page’s `updated_at`'],
   ['GET', `/api/feedback/${SLUG}`, 'openFeedback', 'anyone*',
     'Open threads across versions with replies, anchors, stale flags and Review links. Optional `version`, `thread_id`, `compact=true`, `since` (thread or reply), `limit` (1–50 rows) and `cursor` from `next_cursor`. A continued thread repeats the parent'],
+  ['PUT', `/api/artifacts/${SLUG}/claude`, 'enableSkill', 'signed-in reader',
+    'Enable one exact skill version for your account. Send `version`, its `sha256` and `base_version` (your current pin, or 0 for none)'],
+  ['DELETE', `/api/artifacts/${SLUG}/claude`, 'disableSkill', 'signed-in reader', 'Disable your pin with `?base=n` for the enabled version'],
+  ['PUT', `/api/artifacts/${SLUG}/promotion`, 'promoteSkill', 'owner',
+    'Recommend a skill version, including an earlier one. Send `version`, `sha256` and `base_version` (current promoted version, or 0). Personal pins stay in place'],
+  ['DELETE', `/api/artifacts/${SLUG}/promotion`, 'unpromoteSkill', 'owner', 'Withdraw the recommendation with `?base=n` for the promoted version'],
+  ['GET', '/api/skills', 'skills', 'token', 'MCP manifests for your enabled skill versions. The CLI supplies the two built-ins separately'],
+  ['POST', '/api/skills/runs', 'recordSkillRun', 'comment permission',
+    'Record a private run using `skill_uri` and an `output_page` with name, version and sha256. For built-ins include `builtin_sha256` from the manifest. Repeating a private link returns its existing run'],
+  ['GET', `/api/skills/${SKILL}`, 'skill', 'token', 'The manifest for one of your enabled skills'],
+  ['GET', `/api/skills/${SKILL}/source`, 'skillSource', 'token', 'The exact SKILL.md text of one of your enabled skills'],
   ['GET', `/api/artifacts/${SLUG}/runs`, 'runs', 'anyone*', 'Runs you can see, newest first. Filter by `?version=n`. Supports `limit` (default 50, max 90) and `offset`'],
   ['POST', `/api/artifacts/${SLUG}/runs`, 'addRun', 'comment permission',
     'Attach a run to this prompt or skill. Send JSON with an exact `version` and at least one of `outputs` (array), `trace` or `output_page`.'
@@ -317,7 +329,7 @@ const pageLocation = (slug) => asciiLocation(pageUrl(slug));
 function routePriority(r) {
   if (r.handler === 'render') return 4;
   if (r.handler === 'folder') return 3;
-  if (['describe', 'put', 'review'].includes(r.handler)) return 2;
+  if (['describe', 'put', 'delete', 'review'].includes(r.handler)) return 2;
   return 0;
 }
 
@@ -1305,7 +1317,11 @@ const handlers = {
     const { note = '', dry_run = false } = body;
     if (Object.keys(body).some(k => !['base_version', 'base_check', 'edits', 'note', 'dry_run'].includes(k))) throw new ApiError(400, 'unknown patch fields');
     if (typeof note !== 'string' || note.includes('\0') || typeof dry_run !== 'boolean') throw new ApiError(400, 'invalid note or dry_run');
-    c.json(200, c.store.patchPage(user.id, slug, body), PRIVATE_JSON);
+    const result = c.store.patchPage(user.id, slug, body);
+    if (!result.dry_run && c.query.get('digest') === '1') {
+      result.sha256 = c.store.readVersion(c.store.exact(slug, user.id), result.latest_version).sourceInfo().sha256;
+    }
+    c.json(200, result, PRIVATE_JSON);
   },
   describe(c, { slug }) {
     const mode = c.query.get('summary');
@@ -1340,6 +1356,25 @@ const handlers = {
     if (of === 'files' || of === 'claims') return c.json(200, result, headers);
     c.send(200, 'text/plain; charset=utf-8', unifiedComparison(result), headers);
   },
+  async enableSkill(c, { slug }) {
+    c.json(200, c.store.skills.select(c.user().id, slug, await c.jsonBody()), PRIVATE_JSON);
+  },
+  disableSkill(c, { slug }) {
+    c.json(200, c.store.skills.select(c.user().id, slug, { base_version: c.int('base') }, true), PRIVATE_JSON);
+  },
+  async promoteSkill(c, { slug }) {
+    c.json(200, c.store.skills.promote(c.user().id, slug, await c.jsonBody()), PRIVATE_JSON);
+  },
+  unpromoteSkill(c, { slug }) {
+    c.json(200, c.store.skills.promote(c.user().id, slug, { base_version: c.int('base') }, true), PRIVATE_JSON);
+  },
+  skills(c) { c.json(200, c.store.skills.list(c.user().id), PRIVATE_JSON); },
+  async recordSkillRun(c) {
+    const run = c.store.skills.record(c.user().id, await c.jsonBody());
+    c.json(run.reused ? 200 : 201, run, PRIVATE_JSON);
+  },
+  skill(c, { handle }) { c.json(200, c.store.skills.get(c.user().id, handle), PRIVATE_JSON); },
+  skillSource(c, { handle }) { c.json(200, c.store.skills.get(c.user().id, handle, true), PRIVATE_JSON); },
   runs(c, { slug }) {
     c.json(200, c.store.runs.list(slug, c.viewerId(), c.int('version'), c.int('limit') ?? undefined, c.int('offset') ?? undefined), PRIVATE_JSON);
   },
@@ -1597,7 +1632,8 @@ const handlers = {
     const res = Object.values(sync).some((value) => value !== undefined)
       ? c.store.syncVersion(u.id, slug, doc, sync, options)
       : c.store.putVersion(u.id, slug, doc, options);
-    const result = c.query.get('projection') === 'publish' ? c.store.publishReceipt(res.slug, u.id) : c.pageDetails(res.slug, u.id);
+    const result = c.query.get('projection') === 'publish'
+      ? c.store.publishReceipt(res.slug, u.id, c.query.get('digest') === '1') : c.pageDetails(res.slug, u.id);
     c.json(res.latest_version === 1 ? 201 : 200, result);
   },
   putNoName() {

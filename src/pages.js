@@ -10,6 +10,7 @@ import { HIT, escapeHtml as esc, groupedOpcodes, markHits } from './text.js';
 import { headingId, renderMarkdown } from './markdown.js';
 import { graphIndex } from './graph.js';
 import { isNote } from './notebook.js';
+import { builtins } from './skills.js';
 import { SKILLS, SKILLS_REPO, findExamples } from './examples.js';
 import { encodePath, pageUrl, visualPath } from './paths.js';
 import { usage } from './usage.js';
@@ -650,6 +651,16 @@ export function galleryMenus({ categories = [], conceptTypes = [], base, ...sett
   return tags + types;
 }
 
+function builtInSkills() {
+  const skills = builtins().map(({ entry, text }) => `<details>
+    <summary><code>/html-server:${esc(entry.frontmatter.name)}</code></summary>
+    <pre class="run-source compact" tabindex="0">${esc(text)}</pre>
+  </details>`);
+  return `<section class="builtin-skills" aria-label="Built-in Claude skills">
+    <strong>Built-in skills for Claude Code</strong>${skills.join('')}<a href="/docs#skills-over-mcp">MCP setup</a>
+  </section>`;
+}
+
 /**
  * A browsable set of pages: your pages at / ("pages"), or the bundled examples at
  * /gallery ("gallery"). Category chips, search, sorting (your pages), grid/list and previews.
@@ -705,6 +716,7 @@ ${folders.length ? `<nav class="folder-list" aria-label="Subfolders">${folders.m
 ${folderFiles ? folderIndex(folderFiles) : ''}
 <p class="folder-scope"><a data-folder-depth href="${esc(link({ recursive: recursive ? '' : '1' }))}"${q ? ' hidden' : ''}>${recursive ? 'Show direct contents' : 'Include subfolders'}</a><span data-folder-search${q ? '' : ' hidden'}>Search includes subfolders</span></p>` : ''}
 ${intro}${controls}
+${kind === 'skill' && base === '/' && !isStaticSite() ? builtInSkills() : ''}
 ${recent ? '<section class="recent-lists" data-recent-full="pinned" data-hide-empty data-hide-searching hidden><h2 class="section-title">Pinned by you</h2><ul></ul></section>' : ''}
 <section id="results" class="${view}">${signIn ? '' : resultsBody(items, q, { base, page, pager, ...settings, count, tokenFrames })}</section>
 ${section === 'pages' ? `<div id="bulk" class="bulk" hidden role="region" aria-label="Selected artifacts">
@@ -1361,6 +1373,7 @@ export function runPage(slug, { title = 'Runs', explorer } = {}) {
       </div>
       <button class="run-primary" id="add-run" aria-haspopup="dialog">+ Add run</button>
     </div>
+    <section id="skill-controls" aria-label="Skill versions" hidden></section>
     <nav class="run-tabs" aria-label="Page sections">
       <a data-tab="runs">Runs</a><a data-tab="source">Source</a><a data-tab="history">History</a>
       <a data-tab="compare">Compare runs</a><a id="run-review">Review</a>
@@ -1778,6 +1791,7 @@ const ENDPOINT_SECTIONS = [
   ['Page types and content', ['types', 'type', 'putType', 'content', 'putContent']],
   ['Page data and live rooms', ['data', 'setData', 'deleteData', 'roomTicket']],
   ['Assets', ['assets', 'putAsset', 'assetFile', 'deleteAsset']],
+  ['Skill versions and access', ['enableSkill', 'disableSkill', 'promoteSkill', 'unpromoteSkill', 'skills', 'skill', 'skillSource', 'recordSkillRun']],
   ['Prompts, skills and runs', ['runPage', 'runs', 'addRun', 'run', 'runFile', 'shareRun', 'deleteRun']],
   ['Reviews and comments', ['review', 'reviewChanges', 'markReviewed', 'comments', 'openComments', 'openFeedback', 'addComment', 'resolveComment', 'deleteComment']],
   ['Living artifacts', ['stalePages', 'getMaintenance', 'setMaintenance', 'removeMaintenance', 'proposeUpdate', 'proposalPreview', 'decideUpdate', 'makeMaintenanceToken', 'revokeMaintenanceToken']],
@@ -1926,6 +1940,46 @@ create a restricted key under **Agent access**. Run a separate MCP client with
 \`get_maintenance\` and \`propose_update\` for all your maintained pages, including private
 ones. It runs its own checks outside HTML Server. Only you can approve publication in
 Review. Treat submitted evidence as the agent’s account of its checks.
+
+### Skills over MCP
+
+Use [Claude Code 2.1.331 or newer](https://code.claude.com/docs/en/mcp#use-skills-from-mcp-servers) in an interactive session.
+Sign in to the CLI and this site with the same HTML Server account. Add the server as
+\`html-server\` with the command above. If it already exists, reconnect it in \`/mcp\`
+after installing a new CLI or changing your skills. Your organization may restrict MCP skills.
+
+Two commands ship with the CLI. You can inspect both under **Artifacts → Skills**.
+
+- \`/html-server:publish-analysis\` checks calculations and publishes an HTML report with evidence.
+- \`/html-server:address-feedback\` checks open threads, previews a fix and replies on the original review.
+
+To add your own, create a single Markdown skill with a YAML header and instructions.
+
+\`\`\`md
+---
+name: launch-check
+description: Evaluate a launch decision from an experiment readout.
+---
+
+Check the primary metric and guardrails. Explain what would change the decision.
+\`\`\`
+
+Select a version, choose **Enable in Claude**, and review the exact instructions before confirming.
+Only enable sources you trust. New edits leave your version pinned. Use **Switch** or **Disable**
+to change it. Reconnect in \`/mcp\` and run \`/html-server:launch-check\`. The prefix follows your MCP server name.
+
+Owners can **Compare runs**, **Promote** a version for readers, roll back to the previous
+recommendation or clear it to show the latest by default. A version link always opens that version.
+Each person's Claude selection stays independent.
+
+Choose **Copy run prompt** on an enabled skill and append your task in Claude Code.
+The prompt supplies the exact version identifier and asks for a private run.
+When using a skill to produce your own page, pass its exact \`skill_uri\` to \`publish_page\` or
+\`patch_page\`. This records a private run with the saved version and no trace. For an existing result,
+call \`add_run\` with \`skill_uri\` and \`output_page\` containing \`name\`, \`version\` and \`sha256\`.
+Built-ins save a private copy of the instructions on first use. Recording requires permission
+to comment on the skill. Discovery, reading and dry runs never record usage. If a publish returns
+\`run_error\`, check \`list_runs\` and retry only \`add_run\` with \`run_input\`.
 
 ### Tools
 

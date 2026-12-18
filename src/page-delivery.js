@@ -51,8 +51,11 @@ export class PageDelivery {
     // addresses and folders keep the original query through their redirect.
     if (this.#wantsFrame() && a.state === ACTIVE && !isNote(a.slug)) return this.#frame(a);
     if (this.#wantsBar() && a.state === ACTIVE && !isNote(a.slug)) return this.#bar(a);
-    const r = this.#store.render(slug, this.#int('v'), this.#viewer(), this.#preview() ? null : this.#visit);
-    if (this.#tab() && a.state === ACTIVE && isInstruction(a.kind)) {
+    const instruction = this.#tab() && a.state === ACTIVE && isInstruction(a.kind);
+    // Count the version readers actually see. Raw files and explicit links keep their own version selection.
+    const version = this.#int('v') ?? (instruction && a.kind === 'skill' ? this.#store.skills.status(a).promoted_version : null);
+    const r = this.#store.render(slug, version, this.#viewer(), this.#preview() ? null : this.#visit);
+    if (instruction) {
       const body = runPage(a.slug, { title: a.title, explorer: this.#store.explorer(this.#viewer()) });
       return this.#opened({ kind: 'site', body: this.#richLink(body, a, r.version.n, r.version.source) }, a);
     }
@@ -158,10 +161,10 @@ export class PageDelivery {
     if (!this.#origin || this.#sso || page.visibility !== 'public' || this.#preview() || this.#query.has('raw') || this.#query.has('embed')) return body;
     const pinned = this.#int('v') != null, note = isNote(page.slug);
     let title = page.title, description = note ? page.description : decodeEntities(page.description || '');
-    if (pinned || !description) {
+    if (pinned || n !== page.latest_version || !description) {
       const text = source.toString('utf8');
       const meta = note ? noteHeader(page.slug, text) : { ...extractText(text), description: decodeEntities(metaContent(text, 'description')) };
-      if (pinned) title = meta.title || page.slug;
+      if (pinned || n !== page.latest_version) title = meta.title || page.slug;
       description = meta.description || meta.body || title;
     }
     description = description.replace(/\s+/g, ' ').trim().slice(0, 240);
