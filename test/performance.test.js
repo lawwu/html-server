@@ -1078,7 +1078,9 @@ for (const backend of ['node', 'durable']) {
 }
 
 test('server-drawn pages preload their main fonts and carry a description', async t => {
-  const { store, tokens, get } = await fixture(t, 'node');
+  const { store, tokens, get, base } = await fixture(t, 'node');
+  // Cached for a year, so a preloaded font is not fetched again on the next visit.
+  assert.equal((await fetch(base + '/_static/fonts/funnel-sans.woff2')).headers.get('cache-control'), 'public, max-age=31536000');
   store.putVersion(store.userForToken(tokens.owner).id, 'deck.html', '<!doctype html><title>Deck</title><p>hi</p>', { visibility: 'public' });
   for (const path of ['/', '/docs', '/pages/deck.html']) {
     const html = await get('owner', path, 200, { 'Sec-Fetch-Dest': 'document' });

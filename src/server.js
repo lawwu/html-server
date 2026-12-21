@@ -997,8 +997,10 @@ const handlers = {
   docsSource(c) { c.send(200, 'text/markdown; charset=utf-8', c.docs()); },
   about(c) { c.html(markdownPage({ title: 'About', md: aboutMarkdown(), active: 'about', sourceUrl: '/about.md', explorer: c.explorer() })); },
   aboutSource(c) { c.send(200, 'text/markdown; charset=utf-8', aboutMarkdown()); },
+  // Fonts are cached for a year: browsers do not ask again, so a changed font must ship
+  // under a new file name (and new links in style.css and FONT_PRELOAD) to reach them.
   font(c, { font }) {
-    sendStatic(c, `public/fonts/${font}`, 'font/woff2', 'public, max-age=604800');
+    sendStatic(c, `public/fonts/${font}`, 'font/woff2', 'public, max-age=31536000');
   },
   /** Browser libraries from node_modules (src/vendor.js): Yjs for the note editor, Excalidraw for whiteboards. */
   vendor(c, { file }) {
