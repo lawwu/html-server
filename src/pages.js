@@ -227,9 +227,15 @@ const embedControl = (slug, n, title, pinned) => isStaticSite() ? '' : `<span cl
  * Full-width views such as Review omit the sidebars. The welcome page has its own footer.
  */
 const ICON_LINK = '<link rel="icon" href="/_static/favicon.svg" type="image/svg+xml">';
+// The heading and body faces style.css uses on every page. Preloaded so they are fetched
+// alongside the stylesheet, not after it, and are usually ready before the first paint: no
+// swap from the fallback face that shifts the text once they arrive.
+const FONT_PRELOAD = ['funnel-sans', 'funnel-display']
+  .map((f) => `<link rel="preload" href="/_static/fonts/${f}.woff2" as="font" type="font/woff2" crossorigin>`).join('');
+const SITE_DESCRIPTION = 'Publish, version and search HTML pages, Markdown notes and Jupyter notebooks on your own server.';
 const shell = (title, body, { scripts = [], styles = [], bodyAttrs = '', frame = true, head = '', ownFooter = false } = {}) => `<!doctype html>
 <html lang="en" data-type="software" data-radius="sharp" data-buttons="solid"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${esc(title)}</title>${ICON_LINK}${PREFS_HEAD}${['style.css', 'note.css', ...styles].map((s) => `<link rel="stylesheet" href="/_static/${s}">`).join('')}${head}</head>
+<title>${esc(title)}</title>${head.includes('name="description"') ? '' : `<meta name="description" content="${SITE_DESCRIPTION}">`}${ICON_LINK}${FONT_PRELOAD}${PREFS_HEAD}${['style.css', 'note.css', ...styles].map((s) => `<link rel="stylesheet" href="/_static/${s}">`).join('')}${head}</head>
 <body ${bodyAttrs}>${frame ? `<div class="page">${body}${footer()}</div>` : body + (ownFooter ? '' : footer())}${SIDEBAR_SCRIPT}${(isStaticSite() ? scripts : ['session.js', 'search.js', ...scripts]).map((s) => `<script src="/_static/${s}" type="module"></script>`).join('')}</body></html>`;
 
 const day = (t) => new Date(t * 1000).toLocaleDateString('en-CA');
@@ -599,7 +605,7 @@ function landingPreviews(recent, popular) {
 /** Shown on the first visit to an empty library and when the visitor chooses the logo. */
 export function landingPage(recent = [], popular = []) {
   const command = 'html-server put index.html';
-  const description = 'Publish, version and search HTML pages, Markdown notes and Jupyter notebooks on your own server.';
+  const description = SITE_DESCRIPTION;
   const first = recent.length === 0;
   return shell('HTML Server', `${topBar('home', { sidebar: false, start: true })}
 <main id="main-content">
@@ -1139,7 +1145,7 @@ export function barPage({ page, n, view, bundled, freshness, query = new URLSear
   const item = (attrs, label) => `<li role="none"><${attrs.startsWith('href') ? 'a' : 'button type="button"'} role="menuitem" ${attrs}>${label}</${attrs.startsWith('href') ? 'a' : 'button'}></li>`;
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${esc(page.title)}</title>${ICON_LINK}${PREFS_HEAD}<link rel="stylesheet" href="/_static/style.css"><link rel="stylesheet" href="/_static/page-bar.css"></head>
+<title>${esc(page.title)}</title>${page.description ? `<meta name="description" content="${esc(page.description)}">` : ''}${ICON_LINK}${FONT_PRELOAD}${PREFS_HEAD}<link rel="stylesheet" href="/_static/style.css"><link rel="stylesheet" href="/_static/page-bar.css"></head>
 <body class="bar-page" data-slug="${esc(page.slug)}" data-version="${n}" data-latest="${page.latest_version}"${made?.prompt ? ' data-made' : ''}>
 <header class="page-bar">
 <a class="page-bar-home" href="/" title="All artifacts" aria-label="All artifacts">${BAR_ICONS.home}</a>
