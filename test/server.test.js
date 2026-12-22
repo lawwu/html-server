@@ -276,6 +276,8 @@ test('the docs, from Markdown: /docs in brief for MCP and the API, whose own pag
   const [, mcp] = await req('GET', '/docs/mcp');
   assert.equal((await req('GET', '/api'))[1], api); // /api is the same page
   for (const p of [page, api, mcp]) assert.match(p, /<a href="\/docs" target="_top" class="on"/); // all three are Docs
+  // The opening names each way in and links to it; so do the MCP and API summaries.
+  assert.match(page, /four ways in: the <a href="#browser">browser<\/a>, the <a href="#command-line">command line<\/a>, <a href="\/docs\/mcp">AI apps over MCP<\/a> and the <a href="\/docs\/api">HTTP API<\/a>/);
   assert.match(page, /<a href="\/docs\/mcp">Connect your agent<\/a>/);
   assert.match(page, /<a href="\/docs\/api">Use the API<\/a>/);
   assert.doesNotMatch(page, /<code>patch_page<\/code>|artifacts\/&lt;slug&gt;\/restore/); // the tables are on their own pages

@@ -1942,7 +1942,7 @@ export function docsMarkdown(base, routes, { tools = [], cliHere = false, summar
   return `# Docs
 
 [HTML Server v${VERSION}](${RELEASE_URL}) hosts, versions, searches and links HTML pages and Markdown notes.
-There are four ways in: the **browser**, the **command line**, **AI apps over MCP**, and the **HTTP API**. Source,
+There are four ways in: the [browser](#browser), the [command line](#command-line), [AI apps over MCP](/docs/mcp) and the [HTTP API](/docs/api). Source,
 changelog and every release: [${REPO_URL.replace('https://', '')}](${REPO_URL}). All of the docs on one page, as Markdown: [/docs.md](/docs.md).
 
 ## Browser
