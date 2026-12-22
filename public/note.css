@@ -211,6 +211,7 @@ body.note-body > main.center { max-width: 48rem; margin: 0 auto; padding: 2rem v
 .embedded-note .toc { display: none; }
 .embedded-note .site-nav ul { flex-wrap: wrap; gap: 0 1.2rem; border-top: 1px solid var(--line); }
 .embedded-note .site-nav a { min-height: 2.75rem; }
+.embedded-note .site-nav .subnav { display: none; }
 
 @media (max-width: 800px) {
   .page > main.center { padding-block: 1.5rem 2.5rem; }

@@ -49,25 +49,26 @@ test('⌘Enter, ⌘-click and a middle click on a search result open it alone in
 });
 
 test('MCP tools have linked groups with independent sorting on desktop and mobile', async () => {
-  await page.goto(base + '/docs#tools');
+  await page.goto(base + '/docs#tools'); // where the tools were
+  await page.waitForURL(base + '/docs/mcp#tools');
   const links = page.locator('#tools + ul a');
   const contents = page.locator('.toc');
   for (const link of await links.all()) {
     const hash = await link.getAttribute('href');
-    const heading = page.locator('article h4' + hash);
+    const heading = page.locator('article h3' + hash);
     assert.equal(await heading.count(), 1);
     assert.equal(await heading.textContent(), await link.textContent());
     assert.equal(await contents.locator(`a[href="${hash}"]`).count(), 1);
   }
   await links.getByText('Share pages', { exact: true }).click();
-  await page.waitForURL(base + '/docs#share-pages');
+  await page.waitForURL(base + '/docs/mcp#share-pages');
   const sharing = page.getByRole('table', { name: 'Share pages' });
   await sharing.getByRole('button', { name: 'Tool', exact: true }).click();
   const names = () => sharing.locator('tbody td:first-child').allTextContents();
   const ascending = ['create_share_link', 'get_share_link', 'list_collaborators', 'list_share_links', 'list_teams', 'revoke_collaborator', 'revoke_share_link', 'rotate_share_link', 'set_collaborator', 'set_page_visibility'];
   assert.deepEqual(await names(), ascending);
   await contents.getByRole('link', { name: 'Review comments' }).click();
-  await page.waitForURL(base + '/docs#review-comments');
+  await page.waitForURL(base + '/docs/mcp#review-comments');
   await page.setViewportSize({ width: 375, height: 812 });
   const comments = page.getByRole('table', { name: 'Review comments' });
   await comments.getByRole('button', { name: 'Title' }).press('Enter');
@@ -79,19 +80,19 @@ test('MCP tools have linked groups with independent sorting on desktop and mobil
 });
 
 test('Docs links to endpoint groups from both indexes and sorts each table independently', async () => {
-  await page.goto(base + '/docs#endpoints');
+  await page.goto(base + '/docs/api#endpoints');
   const contents = page.locator('.toc');
   const index = page.locator('#endpoints + ul');
-  const groups = await page.locator('#endpoints ~ h4').allTextContents();
+  const groups = await page.locator('#endpoints ~ h3').allTextContents();
   assert.deepEqual(await index.getByRole('link').allTextContents(), groups);
   await index.getByRole('link', { name: 'Users and tokens' }).click();
-  await page.waitForURL(base + '/docs#users-and-tokens');
+  await page.waitForURL(base + '/docs/api#users-and-tokens');
   const users = page.getByRole('table', { name: 'Users and tokens' });
   assert.equal(await users.count(), 1);
   await users.getByRole('columnheader', { name: 'Method' }).click();
   assert.equal(await users.locator('tbody tr:first-child td:first-child').textContent(), 'DELETE');
   await contents.getByRole('link', { name: 'Assets', exact: true }).click();
-  await page.waitForURL(base + '/docs#assets');
+  await page.waitForURL(base + '/docs/api#assets');
   const assets = page.getByRole('table', { name: 'Assets', exact: true });
   await assets.getByRole('button', { name: 'Method' }).press('Space');
   assert.deepEqual(await assets.locator('tbody td:first-child').allTextContents(), ['DELETE', 'GET', 'GET', 'PUT']);
@@ -215,6 +216,35 @@ test('first publish copies the CLI command and waits for the upload results to b
   await page.locator('.card[data-slug="public.md"]').waitFor();
   assert.equal(await heading.count(), 0);
   assert.equal(await page.locator('.card[data-slug="private.md"]').count(), 0);
+});
+
+test('Docs opens a menu of its pages on hover and focus; Escape puts it away; phones list them', async () => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(base + '/gallery');
+  const docs = page.locator('.has-sub > a');
+  const api = page.locator('.subnav a', { hasText: 'API' });
+  assert.equal(await api.isVisible(), false);
+  await docs.hover();
+  assert.equal(await api.isVisible(), true);
+  await page.keyboard.press('Escape');
+  assert.equal(await api.isVisible(), false);
+  await page.mouse.move(640, 600);
+  await docs.focus();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  assert.equal(await api.evaluate((el) => el === document.activeElement), true);
+  await page.keyboard.press('Escape');
+  assert.equal(await api.isVisible(), false);
+  assert.equal(await docs.evaluate((el) => el === document.activeElement), true);
+  await docs.hover();
+  await page.mouse.move(640, 600);
+  await docs.hover();
+  await api.click();
+  await page.waitForURL(base + '/docs/api');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('[data-menu-toggle]').click();
+  await page.locator('.subnav a', { hasText: 'MCP' }).click();
+  await page.waitForURL(base + '/docs/mcp');
 });
 
 test('mobile navigation, search and filters return focus and preserve the chosen layout', async () => {
