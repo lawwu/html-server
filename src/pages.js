@@ -92,6 +92,14 @@ if(reading){
   document.addEventListener('focusin',outside);
   document.addEventListener('keydown',(e)=>{if(e.key==='Escape'&&reading.open){reading.open=false;reading.querySelector('summary').focus()}});
 }
+// Escape puts away the Docs menu, which hover and focus open, until the pointer or focus leaves it.
+const sub=document.querySelector('.site-nav .has-sub');
+if(sub&&matchMedia('(min-width: 740px)').matches){
+  const inside=()=>sub.contains(document.activeElement);
+  document.addEventListener('keydown',(e)=>{if(e.key==='Escape'&&(sub.matches(':hover')||inside())){if(inside())sub.querySelector('a').focus();sub.dataset.closed=''}});
+  sub.addEventListener('pointerleave',()=>{delete sub.dataset.closed});
+  sub.addEventListener('focusout',(e)=>{if(!sub.contains(e.relatedTarget))delete sub.dataset.closed});
+}
 const menu=document.querySelector('[data-menu-toggle]');
 if(menu){
   const nav=document.querySelector('.site-nav');
@@ -271,7 +279,11 @@ const ICONS = {
 function siteMenu(active) {
   const item = (href, label, key) => `<li><a href="${href}" target="_top"${key === active ? ' class="on" aria-current="page"' : ''}>${label}</a></li>`;
   const live = isStaticSite() ? '' : item('/', 'Artifacts', 'pages');
-  return `<nav class="site-nav" aria-label="Site" id="site-menu"><ul>${live}${item('/gallery', 'Gallery', 'gallery')}${item('/docs', 'Docs', 'docs')}${item('/about', 'About', 'about')}</ul></nav>`;
+  // Docs opens a short menu of its pages (style.css .subnav). On one of them, Docs is marked as its section.
+  const section = active?.startsWith('docs/');
+  const docs = `<li class="has-sub"><a href="/docs" target="_top"${section ? ' class="on" aria-current="true"' : active === 'docs' ? ' class="on" aria-current="page"' : ''}>Docs</a>`
+    + `<ul class="subnav" aria-label="Docs">${item('/docs', 'All', 'docs')}${item('/docs/api', 'API', 'docs/api')}${item('/docs/mcp', 'MCP', 'docs/mcp')}</ul></li>`;
+  return `<nav class="site-nav" aria-label="Site" id="site-menu"><ul>${live}${item('/gallery', 'Gallery', 'gallery')}${docs}${item('/about', 'About', 'about')}</ul></nav>`;
 }
 
 /**

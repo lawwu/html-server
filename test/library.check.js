@@ -218,6 +218,35 @@ test('first publish copies the CLI command and waits for the upload results to b
   assert.equal(await page.locator('.card[data-slug="private.md"]').count(), 0);
 });
 
+test('Docs opens a menu of its pages on hover and focus; Escape puts it away; phones list them', async () => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(base + '/gallery');
+  const docs = page.locator('.has-sub > a');
+  const api = page.locator('.subnav a', { hasText: 'API' });
+  assert.equal(await api.isVisible(), false);
+  await docs.hover();
+  assert.equal(await api.isVisible(), true);
+  await page.keyboard.press('Escape');
+  assert.equal(await api.isVisible(), false);
+  await page.mouse.move(640, 600);
+  await docs.focus();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  assert.equal(await api.evaluate((el) => el === document.activeElement), true);
+  await page.keyboard.press('Escape');
+  assert.equal(await api.isVisible(), false);
+  assert.equal(await docs.evaluate((el) => el === document.activeElement), true);
+  await docs.hover();
+  await page.mouse.move(640, 600);
+  await docs.hover();
+  await api.click();
+  await page.waitForURL(base + '/docs/api');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('[data-menu-toggle]').click();
+  await page.locator('.subnav a', { hasText: 'MCP' }).click();
+  await page.waitForURL(base + '/docs/mcp');
+});
+
 test('mobile navigation, search and filters return focus and preserve the chosen layout', async () => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(base + '/');

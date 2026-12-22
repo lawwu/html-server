@@ -8,7 +8,8 @@ couldn't be migrated would be a major version.
 
 ## Unreleased
 
-- **Pages for connecting an agent and using the API.** The home page links to both.
+- **Pages for connecting an agent and using the API.** The home page links to both, and
+  **Docs** in the top menu opens a list: All, API and MCP.
   `/docs/mcp` has the MCP setup, prompts to try and every tool. `/docs/api` has a
   quickstart with your server's address, the rules and every endpoint. `/docs` now
   sums them up, and links to the sections that moved still arrive. `/api` opens the API

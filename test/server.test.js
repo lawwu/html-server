@@ -275,7 +275,13 @@ test('the docs, from Markdown: /docs in brief for MCP and the API, whose own pag
   const [, api] = await req('GET', '/docs/api');
   const [, mcp] = await req('GET', '/docs/mcp');
   assert.equal((await req('GET', '/api'))[1], api); // /api is the same page
-  for (const p of [page, api, mcp]) assert.match(p, /<a href="\/docs" target="_top" class="on"/); // all three are Docs
+  // All three are under Docs in the menu, which marks the one that's open.
+  for (const [p, open, label] of [[page, '/docs', 'All'], [api, '/docs/api', 'API'], [mcp, '/docs/mcp', 'MCP']]) {
+    assert.match(p, /<a href="\/docs" target="_top" class="on" aria-current="(page|true)">Docs<\/a><ul class="subnav" aria-label="Docs">/);
+    const items = [...p.match(/<ul class="subnav".*?<\/ul>/)[0].matchAll(/<a href="([^"]+)" target="_top"( class="on" aria-current="page")?>(\w+)</g)];
+    assert.deepEqual(items.map((m) => m[3]), ['All', 'API', 'MCP']);
+    assert.deepEqual(items.filter((m) => m[2]).map((m) => [m[1], m[3]]), [[open, label]]);
+  }
   // The opening names each way in and links to it; so do the MCP and API summaries.
   assert.match(page, /four ways in: the <a href="#browser">browser<\/a>, the <a href="#command-line">command line<\/a>, <a href="\/docs\/mcp">AI apps over MCP<\/a> and the <a href="\/docs\/api">HTTP API<\/a>/);
   assert.match(page, /<a href="\/docs\/mcp">Connect your agent<\/a>/);

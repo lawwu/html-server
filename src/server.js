@@ -1004,9 +1004,9 @@ const handlers = {
     c.html(markdownPage({ title: 'Docs', md: c.docs({ summary: true }), source: c.docs(), active: 'docs', sourceUrl: '/docs.md',
       explorer: c.explorer(), moved: movedDocs(c.origin(), ROUTES, c.docsOptions()) }));
   },
-  mcpDocs(c) { c.html(markdownPage({ title: 'Connect your agent', md: c.mcpDocs(), active: 'docs', sourceUrl: '/docs/mcp.md', explorer: c.explorer() })); },
+  mcpDocs(c) { c.html(markdownPage({ title: 'Connect your agent', md: c.mcpDocs(), active: 'docs/mcp', sourceUrl: '/docs/mcp.md', explorer: c.explorer() })); },
   mcpSource(c) { c.send(200, 'text/markdown; charset=utf-8', c.mcpDocs()); },
-  apiDocs(c) { c.html(markdownPage({ title: 'Use the API', md: c.apiDocs(), active: 'docs', sourceUrl: '/docs/api.md', explorer: c.explorer() })); },
+  apiDocs(c) { c.html(markdownPage({ title: 'Use the API', md: c.apiDocs(), active: 'docs/api', sourceUrl: '/docs/api.md', explorer: c.explorer() })); },
   apiSource(c) { c.send(200, 'text/markdown; charset=utf-8', c.apiDocs()); },
   docsSource(c) { c.send(200, 'text/markdown; charset=utf-8', c.docs()); },
   about(c) { c.html(markdownPage({ title: 'About', md: aboutMarkdown(), active: 'about', sourceUrl: '/about.md', explorer: c.explorer() })); },

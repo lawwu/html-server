@@ -224,6 +224,20 @@ details[open] > summary > .chev, .sort .chev { rotate: 90deg; }
   .topbar .site-nav ul { display: flex; gap: .9rem; }
   .topbar .site-nav a { min-height: calc(var(--nav) - 1px); }
 }
+/* The pages under Docs: a menu that hover or focus opens, or a nested list in the phone menu. */
+.site-nav .subnav { padding-left: 1rem; }
+@media (min-width: 740px) {
+  .topbar .has-sub { position: relative; }
+  .topbar .has-sub > a::before { content: ""; order: 1; width: .34rem; height: .34rem; margin: -.2rem 0 0 .45rem;
+    border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+  .topbar .site-nav ul.subnav { display: none; position: absolute; z-index: 9; top: 100%; left: -.9rem; min-width: 9rem;
+    padding: .35rem 0; background: var(--bg); border: 1px solid var(--line); box-shadow: 0 16px 18px rgb(0 0 0 / .06); }
+  .topbar .site-nav .has-sub:not([data-closed]):is(:hover, :focus-within) > ul.subnav { display: block; }
+  .topbar .site-nav .subnav a { min-height: 2.5rem; padding: 0 .9rem; }
+  .topbar .site-nav .subnav a::after { display: none; }
+  .topbar .site-nav .subnav a:is(:hover, :focus-visible) { background: var(--surface); }
+  .topbar .site-nav .subnav a.on { font-weight: 600; }
+}
 @media (max-width: 800px) {
   :root { --gut: max(1.25rem, env(safe-area-inset-left), env(safe-area-inset-right)); --gap: 1rem; }
   .page, .page:has(> .sidebar.right) { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto 1fr auto auto; }
