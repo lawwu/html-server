@@ -8,6 +8,8 @@ couldn't be migrated would be a major version.
 
 ## Unreleased
 
+## 0.39.0 (2026-12-22)
+
 - **Pages for connecting an agent and using the API.** The home page links to both, and
   **Docs** in the top menu opens a list: All, API and MCP.
   `/docs/mcp` has the MCP setup, prompts to try and every tool. `/docs/api` has a
@@ -15,6 +17,12 @@ couldn't be migrated would be a major version.
   sums them up, and links to the sections that moved still arrive. `/api` opens the API
   page. `/docs.md` still has everything, and each page has its own Markdown
   (`/docs/mcp.md`, `/docs/api.md`).
+- **Less text shifting while pages load.** Pages load the site's two main fonts
+  first, and browsers keep fonts for a year instead of a week.
+- Pages the server draws now have a description for search engines and link previews.
+- Markdown links to `/account` open your account page instead of looking for a page
+  with that name.
+- Updated marked to 18.4.1, and Node.js in the Docker image to 24.24.0.
 
 ## 0.38.0 (2026-12-18)
 
