@@ -27,6 +27,8 @@ html:has(body.start) { scrollbar-gutter: auto; }
 .command span { position: absolute; right: 0; bottom: calc(100% + .5rem); }
 .command span:not(:empty) { padding: .5rem .75rem;
   border-radius: var(--r-sm); color: var(--bg); background: var(--fg); white-space: nowrap; pointer-events: none; }
+.ways-in { display: flex; flex-wrap: wrap; gap: .25rem 1.5rem; margin: .75rem 0 0; font-size: .915rem; }
+.ways-in a { display: inline-flex; align-items: center; min-height: 2.75rem; }
 .start .site-foot { padding: .75rem 0 max(1rem, env(safe-area-inset-bottom)); }
 @media (min-width: 740px) {
   .start { --gut: max(4rem, (100vw - 80rem) / 2, 5.55vw); }
@@ -36,11 +38,11 @@ html:has(body.start) { scrollbar-gutter: auto; }
 @media screen and (prefers-reduced-motion: no-preference) {
   .m-enter:not(.m-enter-done) [data-enter] {
     --settle: cubic-bezier(.22, 1, .36, 1);
-    & :where(h1, .hero__lead, .btn-row, .publish-hint, .command) { animation: arrive .46s var(--settle) backwards; }
+    & :where(h1, .hero__lead, .btn-row, .publish-hint, .command, .ways-in) { animation: arrive .46s var(--settle) backwards; }
     & h1 { --rise: .35em; animation-duration: .62s; }
     & .hero__lead { animation-delay: .09s; }
     & :is(.btn-row, .publish-hint) { animation-delay: .15s; }
-    & .command { animation-delay: .21s; }
+    & :is(.command, .ways-in) { animation-delay: .21s; }
     & .hero__media img { animation: settle .68s var(--settle); }
   }
   @keyframes arrive { from { opacity: 0; translate: 0 var(--rise, 12px); } }

@@ -108,8 +108,12 @@ test('the Docs page is the server\'s, from the code: CLI usage, MCP tools, every
   const docs = read('docs.html');
   assert.match(docs, /<link rel="stylesheet" href="_static\/style\.css"><link rel="stylesheet" href="_static\/note\.css">/);
   assert.match(docs, /HTML Server v[\d.]+ · <a href="docs\.md">Markdown<\/a>/);
-  assert.match(docs, /This page is Markdown: <a href="docs\.md">/);
-  assert.match(docs, /<code>publish_page<\/code>/);
+  assert.match(docs, /All of the docs on one page, as Markdown: <a href="docs\.md">/);
+  assert.match(docs, /<a href="docs\/mcp\.html">Connect your agent<\/a>/);
+  assert.match(docs, /<a data-id="endpoints" href="docs\/api\.html#endpoints">/); // old links still arrive
+  assert.match(read('docs/mcp.html'), /<code>publish_page<\/code>/);
+  assert.match(read('docs/api.html'), /<a href="mcp\.html">connect your agent<\/a>/);
+  assert.match(read('docs/mcp.md'), /^# Connect your agent\n/);
   assert.match(read('_static/style.css'), /url\(fonts\/funnel-display\.woff2\)/); // fonts beside the stylesheet
   for (const f of ['funnel-display.woff2', 'funnel-sans.woff2', 'funnel-sans-italic.woff2', 'dm-mono.woff2', 'OFL-funnel.txt', 'OFL-dm-mono.txt']) {
     assert.ok(existsSync(join(site, '_static/fonts', f)), f);

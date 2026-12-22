@@ -8,6 +8,13 @@ couldn't be migrated would be a major version.
 
 ## Unreleased
 
+- **Pages for connecting an agent and using the API.** The home page links to both.
+  `/docs/mcp` has the MCP setup, prompts to try and every tool. `/docs/api` has a
+  quickstart with your server's address, the rules and every endpoint. `/docs` now
+  sums them up, and links to the sections that moved still arrive. `/api` opens the API
+  page. `/docs.md` still has everything, and each page has its own Markdown
+  (`/docs/mcp.md`, `/docs/api.md`).
+
 ## 0.38.0 (2026-12-18)
 
 - **Faster navigation and edits in large libraries.** On a local 10,000-page
