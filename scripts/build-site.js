@@ -15,6 +15,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync,
 import { dirname, join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'parse5';
+import { marked } from 'marked';
 import { FALLBACK_URL, REPO_URL } from '../src/config.js';
 import { examples } from '../src/examples.js';
 import { safeDecode } from '../src/markdown.js';
@@ -41,6 +42,10 @@ function siteMap(guideNotes) {
     ...guideNotes.map((f) => [`/${f}`, f.replace(/\.md$/, '.html')]),
     ['/docs', 'docs.html'],
     ['/docs.md', 'docs.md'],
+    ['/docs/mcp', 'docs/mcp.html'],
+    ['/docs/mcp.md', 'docs/mcp.md'],
+    ['/docs/api', 'docs/api.html'],
+    ['/docs/api.md', 'docs/api.md'],
     ['/about', 'about.html'],
     ['/about.md', 'about.md'],
     ['/gallery', 'gallery/index.html'],
@@ -94,10 +99,11 @@ export function linker(from, site, used) {
     if (repo && existsSync(join(ROOT, repo))) return `${REPO_URL}/blob/main/${repo}`;
     return null;
   };
-  const to = (url) => {
+  const to = (url, preferMarkdown = false) => {
     const at = url.indexOf('#');
     const [u, hash] = at === -1 ? [url, ''] : [url.slice(0, at), url.slice(at)];
-    const target = locate(u.replace(/&amp;/g, '&'));
+    const route = u.replace(/&amp;/g, '&');
+    const target = (preferMarkdown && !hash && site.get(`${route}.md`)) || locate(route);
     if (!target) return url;
     return /^https?:/.test(target) ? target + hash : posix.relative(posix.dirname(from), target) + hash;
   };
@@ -138,7 +144,12 @@ export function linker(from, site, used) {
       : Object.fromEntries(Object.entries(data).map(([slug, p]) => [to(`/pages/${slug}`), p.html ? { ...p, html: markup(p.html, to(`/pages/${slug}`)) } : p]));
     return `<script id="${id}" type="application/json">${JSON.stringify(out).replace(/</g, '\\u003c')}</script>`;
   }).join('');
-  return { markup, page };
+  // The generated Markdown uses inline links and top-level fenced examples.
+  // Preserve the source formatting, and never rewrite paths shown as code.
+  const markdown = (text) => marked.lexer(text).map((token) => token.type === 'code' ? token.raw :
+    token.raw.replace(/(`+)[\s\S]*?\1(?!`)|\]\((\/(?!\/)[^\s)]+|\/)\)/g,
+      (match, code, url) => code ? match : `](${to(url, true)})`)).join('');
+  return { markup, page, markdown };
 }
 
 /** An empty folder to build in: a new one, or an earlier build's (MARK) emptied. Anything else is left alone. */
@@ -174,7 +185,10 @@ export async function buildSite(out) {
     for (const [url, file] of site) {
       const r = await withStaticSite(() => get(store, url));
       if (r.status !== 200) fail(`${url}: the server answered ${r.status} ${r.body}`);
-      write(out, file, r.type.startsWith('text/html') ? linker(file, site, used).page(r.body.toString('utf8')) : r.body);
+      const links = linker(file, site, used);
+      const body = r.type.startsWith('text/html') ? links.page(r.body.toString('utf8'))
+        : file.endsWith('.md') ? links.markdown(r.body.toString('utf8')) : r.body;
+      write(out, file, body);
     }
   } finally {
     store.close();

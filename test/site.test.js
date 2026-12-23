@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
+import { marked } from 'marked';
 import { buildSite, checkLinks, linker } from '../scripts/build-site.js';
 import { exampleHtml, examples } from '../src/examples.js';
 import { TOOLS } from '../src/mcp.js';
@@ -85,7 +86,7 @@ test('what needs a server is left out: search, history, comments, the graph and 
   for (const f of ['index.html', 'changelog.html', 'docs.html', 'gallery/index.html']) {
     const html = read(f);
     const nav = html.match(/<nav class="site-nav"[^>]*>(.*?)<\/nav>/)[1];
-    assert.deepEqual([...nav.matchAll(/>([^<]+)<\/a>/g)].map((m) => m[1]), ['Gallery', 'Docs', 'About'], f);
+    assert.deepEqual([...nav.matchAll(/>([^<]+)<\/a>/g)].map((m) => m[1]), ['Gallery', 'Docs', 'All', 'API', 'MCP', 'About'], f);
     for (const gone of ['class="side-search"', 'Titles only here', 'target="_top">history</a>', 'target="_top">comments</a>',
       'class="graph-expand"', '_static/gallery.js', 'id="search"']) {
       assert.ok(!html.includes(gone), `${f} has ${gone}`);
@@ -104,17 +105,50 @@ test('a static export in progress keeps search available on live pages', async (
 });
 
 test('the Docs page is the server\'s, from the code: CLI usage, MCP tools, every route', () => {
-  assert.equal(read('docs.md'), docsMarkdown('http://127.0.0.1:8765', ROUTES, { tools: TOOLS }));
+  const serverMarkdown = docsMarkdown('http://127.0.0.1:8765', ROUTES, { tools: TOOLS });
+  assert.equal(read('docs.md'), serverMarkdown.replace('](/docs/mcp)', '](docs/mcp.md)')
+    .replace('](/docs/api)', '](docs/api.md)').replace('](/docs.md)', '](docs.md)').replace('](/)', '](index.html)'));
   const docs = read('docs.html');
   assert.match(docs, /<link rel="stylesheet" href="_static\/style\.css"><link rel="stylesheet" href="_static\/note\.css">/);
   assert.match(docs, /HTML Server v[\d.]+ · <a href="docs\.md">Markdown<\/a>/);
-  assert.match(docs, /This page is Markdown: <a href="docs\.md">/);
-  assert.match(docs, /<code>publish_page<\/code>/);
+  assert.match(docs, /All of the docs on one page, as Markdown: <a href="docs\.md">/);
+  assert.match(docs, /<a href="docs\/mcp\.html">Connect your agent<\/a>/);
+  assert.match(docs, /<a data-id="endpoints" href="docs\/api\.html#endpoints">/); // old links still arrive
+  assert.match(read('docs/mcp.html'), /<code>publish_page<\/code>/);
+  assert.match(read('docs/api.html'), /<a href="mcp\.html">connect your agent<\/a>/);
+  assert.match(read('docs/mcp.md'), /^# Connect your agent\n/);
   assert.match(read('_static/style.css'), /url\(fonts\/funnel-display\.woff2\)/); // fonts beside the stylesheet
   for (const f of ['funnel-display.woff2', 'funnel-sans.woff2', 'funnel-sans-italic.woff2', 'dm-mono.woff2', 'OFL-funnel.txt', 'OFL-dm-mono.txt']) {
     assert.ok(existsSync(join(site, '_static/fonts', f)), f);
   }
   for (const f of ['favicon.svg', 'library.css', 'NOTICE.txt']) assert.ok(existsSync(join(site, '_static', f)), f);
+});
+
+test('exported Markdown links stay under the Pages project path and point to files', () => {
+  const root = new URL('https://lawwu.github.io/html-server/');
+  for (const file of ['docs.md', 'docs/api.md', 'docs/mcp.md', 'about.md']) {
+    const current = new URL(file, root);
+    const targets = [];
+    marked.walkTokens(marked.lexer(read(file)), (token) => {
+      if (token.type !== 'link' || /^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i.test(token.href)) return;
+      const target = new URL(token.href, current);
+      assert.ok(target.href.startsWith(root.href), `${file}: ${token.href} leaves the site`);
+      const path = decodeURIComponent(target.pathname.slice(root.pathname.length));
+      assert.ok(existsSync(join(site, path)), `${file}: ${token.href} → ${path} is missing`);
+      targets.push(path);
+    });
+    if (file === 'docs/api.md') {
+      for (const path of ['docs/api.md', 'docs.md', 'docs/mcp.md', 'index.html']) assert.ok(targets.includes(path), path);
+    }
+  }
+});
+
+test('Markdown export rewrites link destinations without touching examples or anchors', () => {
+  const md = linker('docs/api.md', new Map([['/docs.md', 'docs.md']]), new Set()).markdown;
+  const literal = '`[example](/docs.md)`\n\n```sh\n[example](/docs.md)\n```\n';
+  const unchanged = '[anchor](#local) [external](https://example.com/docs.md)\n';
+  assert.equal(md('[reference](/docs.md)\n\n' + literal + '\n' + unchanged),
+    '[reference](../docs.md)\n\n' + literal + '\n' + unchanged);
 });
 
 test('the gallery: every example, its card, and the copy the card previews', () => {

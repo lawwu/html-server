@@ -96,8 +96,8 @@ page. If the original pin is gone, use the reviewed page name, version and diges
 with the [ordinary run workflow](#add-a-run).
 
 The CLI serves the [MCP Skills extension](https://modelcontextprotocol.io/extensions/skills/overview)
-over stdio. See **Docs → Skills over MCP** at `/docs#skills-over-mcp` for setup
-and **Skill versions and access** for the HTTP endpoints.
+over stdio. See **Docs → MCP** at `/docs/mcp#skills-over-mcp` for setup
+and **Skill versions and access** at `/docs/api` for the HTTP endpoints.
 
 ## Add a run
 

@@ -93,6 +93,14 @@ if(reading){
   document.addEventListener('focusin',outside);
   document.addEventListener('keydown',(e)=>{if(e.key==='Escape'&&reading.open){reading.open=false;reading.querySelector('summary').focus()}});
 }
+// Escape puts away the Docs menu, which hover and focus open, until the pointer or focus leaves it.
+const sub=document.querySelector('.site-nav .has-sub');
+if(sub&&matchMedia('(min-width: 740px)').matches){
+  const inside=()=>sub.contains(document.activeElement);
+  document.addEventListener('keydown',(e)=>{if(e.key==='Escape'&&(sub.matches(':hover')||inside())){if(inside())sub.querySelector('a').focus();sub.dataset.closed=''}});
+  sub.addEventListener('pointerleave',()=>{delete sub.dataset.closed});
+  sub.addEventListener('focusout',(e)=>{if(!sub.contains(e.relatedTarget))delete sub.dataset.closed});
+}
 const menu=document.querySelector('[data-menu-toggle]');
 if(menu){
   const nav=document.querySelector('.site-nav');
@@ -228,9 +236,15 @@ const embedControl = (slug, n, title, pinned) => isStaticSite() ? '' : `<span cl
  * Full-width views such as Review omit the sidebars. The welcome page has its own footer.
  */
 const ICON_LINK = '<link rel="icon" href="/_static/favicon.svg" type="image/svg+xml">';
+// The heading and body faces style.css uses on every page. Preloaded so they are fetched
+// alongside the stylesheet, not after it, and are usually ready before the first paint: no
+// swap from the fallback face that shifts the text once they arrive.
+const FONT_PRELOAD = ['funnel-sans', 'funnel-display']
+  .map((f) => `<link rel="preload" href="/_static/fonts/${f}.woff2" as="font" type="font/woff2" crossorigin>`).join('');
+const SITE_DESCRIPTION = 'Publish, version and search HTML pages, Markdown notes and Jupyter notebooks on your own server.';
 const shell = (title, body, { scripts = [], styles = [], bodyAttrs = '', frame = true, head = '', ownFooter = false } = {}) => `<!doctype html>
 <html lang="en" data-type="software" data-radius="sharp" data-buttons="solid"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${esc(title)}</title>${ICON_LINK}${PREFS_HEAD}${['style.css', 'note.css', ...styles].map((s) => `<link rel="stylesheet" href="/_static/${s}">`).join('')}${head}</head>
+<title>${esc(title)}</title>${head.includes('name="description"') ? '' : `<meta name="description" content="${SITE_DESCRIPTION}">`}${ICON_LINK}${FONT_PRELOAD}${PREFS_HEAD}${['style.css', 'note.css', ...styles].map((s) => `<link rel="stylesheet" href="/_static/${s}">`).join('')}${head}</head>
 <body ${bodyAttrs}>${frame ? `<div class="page">${body}${footer()}</div>` : body + (ownFooter ? '' : footer())}${SIDEBAR_SCRIPT}${(isStaticSite() ? scripts : ['session.js', 'search.js', ...scripts]).map((s) => `<script src="/_static/${s}" type="module"></script>`).join('')}</body></html>`;
 
 const day = (t) => new Date(t * 1000).toLocaleDateString('en-CA');
@@ -266,7 +280,11 @@ const ICONS = {
 function siteMenu(active) {
   const item = (href, label, key) => `<li><a href="${href}" target="_top"${key === active ? ' class="on" aria-current="page"' : ''}>${label}</a></li>`;
   const live = isStaticSite() ? '' : item('/', 'Artifacts', 'pages');
-  return `<nav class="site-nav" aria-label="Site" id="site-menu"><ul>${live}${item('/gallery', 'Gallery', 'gallery')}${item('/docs', 'Docs', 'docs')}${item('/about', 'About', 'about')}</ul></nav>`;
+  // Docs opens a short menu of its pages (style.css .subnav). On one of them, Docs is marked as its section.
+  const section = active?.startsWith('docs/');
+  const docs = `<li class="has-sub"><a href="/docs" target="_top"${section ? ' class="on" aria-current="true"' : active === 'docs' ? ' class="on" aria-current="page"' : ''}>Docs</a>`
+    + `<ul class="subnav" aria-label="Docs">${item('/docs', 'All', 'docs')}${item('/docs/api', 'API', 'docs/api')}${item('/docs/mcp', 'MCP', 'docs/mcp')}</ul></li>`;
+  return `<nav class="site-nav" aria-label="Site" id="site-menu"><ul>${live}${item('/gallery', 'Gallery', 'gallery')}${docs}${item('/about', 'About', 'about')}</ul></nav>`;
 }
 
 /**
@@ -600,7 +618,7 @@ function landingPreviews(recent, popular) {
 /** Shown on the first visit to an empty library and when the visitor chooses the logo. */
 export function landingPage(recent = [], popular = []) {
   const command = 'html-server put index.html';
-  const description = 'Publish, version and search HTML pages, Markdown notes and Jupyter notebooks on your own server.';
+  const description = SITE_DESCRIPTION;
   const first = recent.length === 0;
   return shell('HTML Server', `${topBar('home', { sidebar: false, start: true })}
 <main id="main-content">
@@ -614,6 +632,7 @@ export function landingPage(recent = [], popular = []) {
         <p class="publish-hint" data-publish-signin>Sign in from your menu or enter a token when you upload.</p>
         <button type="button" class="command copy-source" title="Copy command" aria-label="Copy command" data-copy-source="page-source"><samp aria-hidden="true">$</samp><code>${command}</code>${COPY_ICON}<span aria-live="polite"></span></button>
         <noscript><p>Publish from the command line with <code>${command}</code>.</p></noscript>
+        <p class="ways-in"><a href="/docs/mcp">Connect an agent</a><a href="/docs/api">Use the API</a></p>
         ${sourceData(command)}
       </div>
       <div class="hero__media"><img src="/_static/pages.svg" width="620" height="540" alt="" fetchpriority="high"></div>
@@ -657,7 +676,7 @@ function builtInSkills() {
     <pre class="run-source compact" tabindex="0">${esc(text)}</pre>
   </details>`);
   return `<section class="builtin-skills" aria-label="Built-in Claude skills">
-    <strong>Built-in skills for Claude Code</strong>${skills.join('')}<a href="/docs#skills-over-mcp">MCP setup</a>
+    <strong>Built-in skills for Claude Code</strong>${skills.join('')}<a href="/docs/mcp#skills-over-mcp">MCP setup</a>
   </section>`;
 }
 
@@ -1151,7 +1170,7 @@ export function barPage({ page, n, view, bundled, freshness, query = new URLSear
   const item = (attrs, label) => `<li role="none"><${attrs.startsWith('href') ? 'a' : 'button type="button"'} role="menuitem" ${attrs}>${label}</${attrs.startsWith('href') ? 'a' : 'button'}></li>`;
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${esc(page.title)}</title>${ICON_LINK}${PREFS_HEAD}<link rel="stylesheet" href="/_static/style.css"><link rel="stylesheet" href="/_static/page-bar.css"></head>
+<title>${esc(page.title)}</title>${page.description ? `<meta name="description" content="${esc(page.description)}">` : ''}${ICON_LINK}${FONT_PRELOAD}${PREFS_HEAD}<link rel="stylesheet" href="/_static/style.css"><link rel="stylesheet" href="/_static/page-bar.css"></head>
 <body class="bar-page" data-slug="${esc(page.slug)}" data-version="${n}" data-latest="${page.latest_version}"${made?.prompt ? ' data-made' : ''}>
 <header class="page-bar">
 <a class="page-bar-home" href="/" title="All artifacts" aria-label="All artifacts">${BAR_ICONS.home}</a>
@@ -1751,7 +1770,7 @@ history, and nobody else can find it. HTML Server gives each page:
 - **Search, links and a graph** across everything: backlinks, hover previews and each
   page's local graph, so pages find each other.
 - **Many ways in:** **Upload** in the browser, the \`html-server\` command line, Claude and
-  other AI apps over MCP, and the HTTP API. See [Docs](/docs).
+  other AI apps [over MCP](/docs/mcp), and the [HTTP API](/docs/api). See [Docs](/docs).
 
 ## Making good pages: effective-html
 
@@ -1801,11 +1820,11 @@ const ENDPOINT_SECTIONS = [
   ['Users and tokens', ['account', 'me', 'rotateOwnToken', 'listUsers', 'createUser', 'resetToken', 'deleteUser']],
   ['Sign-in and claim links', ['oidcLogin', 'oidcCallback', 'oidcLogout', 'claimLink', 'claimPage', 'claim', 'claimCallback']],
   ['Server and CLI', ['health', 'cliInfo', 'cliLatest']],
-  ['Docs and examples', ['docs', 'docsSource', 'llmsTxt', 'about', 'examples', 'example']],
+  ['Docs and examples', ['docs', 'mcpDocs', 'apiDocs', 'docsSource', 'llmsTxt', 'about', 'examples', 'example']],
 ];
 
 // The index and its tables always agree. New tools and routes stay visible until grouped.
-function referenceTables(items, { sections, key, fallback, columns, cells }) {
+function referenceTables(items, { sections, key, fallback, columns, cells, level = 4 }) {
   const pending = Map.groupBy(items, key);
   const groups = sections.map(([title, names]) => {
     const rows = names.flatMap((name) => pending.get(name) ?? []);
@@ -1816,39 +1835,179 @@ function referenceTables(items, { sections, key, fallback, columns, cells }) {
   const line = (values) => `| ${values.map((v) => v.replace(/\|/g, '\\|').replace(/\n/g, ' ')).join(' | ')} |`;
   const header = `${line(columns)}\n${line(columns.map(() => '---'))}`;
   const links = groups.map(([title]) => `- [${title}](#${headingId(title)})`).join('\n');
-  const tables = groups.map(([title, rows]) => `#### ${title}
+  const tables = groups.map(([title, rows]) => `${'#'.repeat(level)} ${title}
 
 ${header}
 ${rows.map((row) => line(cells(row))).join('\n')}`).join('\n\n');
   return `${links}\n\n${tables}`;
 }
 
+const toolTables = (tools, level) => referenceTables(tools, {
+  sections: TOOL_SECTIONS, key: (t) => t.name, fallback: 'Other tools', level,
+  columns: ['Tool', 'Title', 'What it does'],
+  cells: ({ name, title, description }) => {
+    const label = title || name[0].toUpperCase() + name.slice(1).replaceAll('_', ' ');
+    return [`\`${name}\``, label, description.split(/(?<=\.)\s/)[0]];
+  },
+});
+const endpointTables = (routes, level) => referenceTables(routes.filter((r) => r.doc), {
+  sections: ENDPOINT_SECTIONS, key: (r) => r.handler, fallback: 'Other endpoints', level,
+  columns: ['Method', 'Path', 'Who', 'What'],
+  cells: (r) => [r.method, `\`${r.label}\``, r.who, r.doc],
+});
+
+// The static docs site has no account page or index of pages to link to.
+const ACCOUNT = () => (isStaticSite() ? 'Account' : '[Account](/account)');
+const MCP_ADD = 'claude mcp add html-server -- html-server mcp';
+const MCP_SETUP = `\`\`\`sh
+${MCP_ADD}
+\`\`\`
+
+Other apps take the same command in their MCP settings:
+
+\`\`\`json
+{ "mcpServers": { "html-server": { "command": "html-server", "args": ["mcp"] } } }
+\`\`\``;
+const MCP_SKILLS = `Use [Claude Code 2.1.331 or newer](https://code.claude.com/docs/en/mcp#use-skills-from-mcp-servers) in an interactive session.
+Sign in to the CLI and this site with the same HTML Server account. Add the server as
+\`html-server\` with the command above. If it already exists, reconnect it in \`/mcp\`
+after installing a new CLI or changing your skills. Your organization may restrict MCP skills.
+
+Two commands ship with the CLI. You can inspect both under **Artifacts → Skills**.
+
+- \`/html-server:publish-analysis\` checks calculations and publishes an HTML report with evidence.
+- \`/html-server:address-feedback\` checks open threads, previews a fix and replies on the original review.
+
+To add your own, create a single Markdown skill with a YAML header and instructions.
+
+\`\`\`md
+---
+name: launch-check
+description: Evaluate a launch decision from an experiment readout.
+---
+
+Check the primary metric and guardrails. Explain what would change the decision.
+\`\`\`
+
+Select a version, choose **Enable in Claude**, and review the exact instructions before confirming.
+Only enable sources you trust. New edits leave your version pinned. Use **Switch** or **Disable**
+to change it. Reconnect in \`/mcp\` and run \`/html-server:launch-check\`. The prefix follows your MCP server name.
+
+Owners can **Compare runs**, **Promote** a version for readers, roll back to the previous
+recommendation or clear it to show the latest by default. A version link always opens that version.
+Each person's Claude selection stays independent.
+
+Choose **Copy run prompt** on an enabled skill and append your task in Claude Code.
+The prompt supplies the exact version identifier and asks for a private run.
+When using a skill to produce your own page, pass its exact \`skill_uri\` to \`publish_page\` or
+\`patch_page\`. This records a private run with the saved version and no trace. For an existing result,
+call \`add_run\` with \`skill_uri\` and \`output_page\` containing \`name\`, \`version\` and \`sha256\`.
+Built-ins save a private copy of the instructions on first use. Recording requires permission
+to comment on the skill. Discovery, reading and dry runs never record usage. If a publish returns
+\`run_error\`, check \`list_runs\` and retry only \`add_run\` with \`run_input\`.`;
+
+const MCP_NOTES = `**Only \`public: true\` publishes a new MCP page publicly.** A new page with a named or inherited
+team defaults to team visibility. Other new pages are private. With no named team, \`public: false\`
+keeps a new page owner-private in a team folder.
+
+For an existing folder, start with \`get_open_feedback\` and \`list_bundle_files\`. Read just the
+affected path with \`read_bundle_file\` at the listed version. Pass that version as \`base_version\` to
+\`apply_bundle_changes\` to publish one version with all other files intact. If another editor
+published first, reread and merge. Sending \`files\` to \`publish_page\` replaces the entire folder.
+
+**Living artifacts.** Open **Review → Maintenance** on a page you own. Save a plan and
+create a restricted key under **Agent access**. Run a separate MCP client with
+\`HTML_SERVER_URL\` and that key as \`HTML_SERVER_TOKEN\`. It can use \`list_stale_pages\`,
+\`get_maintenance\` and \`propose_update\` for all your maintained pages, including private
+ones. It runs its own checks outside HTML Server. Only you can approve publication in
+Review. Treat submitted evidence as the agent’s account of its checks.`;
+const apiQuickstart = (base) => `\`\`\`sh
+A=${base}
+H="Authorization: Bearer $HTML_SERVER_TOKEN"
+
+# upload, or add a version (the URL must end in / so curl appends the file name)
+curl -T trip-plan.html -H "$H" -H "X-Note: first draft" $A/api/artifacts/
+
+# a Markdown note works the same way
+curl -T weekly-review.md -H "$H" $A/api/artifacts/
+
+# view it, search, read it as text, trash, then delete for good
+open $A/pages/trip-plan
+curl "$A/api/search?q=shelling"
+curl "$A/pages/trip-plan?format=md"            # the page as Markdown
+curl -X DELETE -H "$H" $A/api/artifacts/trip-plan.html
+curl -X DELETE -H "$H" "$A/api/artifacts/trip-plan.html?purge=1"
+\`\`\``;
+const apiRules = () => `- **Folders:** publish with \`--folder research\` or \`--name research/report.html\`. Nested URLs open at \`/research/report.html\`; \`/research/\` lists the folder. Use \`mv FROM TO\` or **Move…** to organize pages without losing versions or old links. Use \`sync DIR --migrate-paths\` to migrate old flat sync addresses explicitly.
+- **The URL is the file name:** \`trip-plan.html\` is served at \`/pages/trip-plan.html\`, and \`/pages/trip-plan\`
+  works too. Names are shared across the whole server: the first user to upload a name owns it.
+- **HTML pages, Markdown notes and notebooks:** a \`.md\` upload is a note, rendered in the site's layout, with
+  \`[[wikilinks]]\`, frontmatter tags and backlinks; an \`.ipynb\` is a Jupyter notebook, shown with its saved
+  outputs. Images and PDFs that notes embed are assets (\`/api/assets\`). A note whose frontmatter names a \`type\` is a
+  concept, as in the [Open Knowledge Format](https://okf.md/): its type, description, resource and trust show on the
+  page, \`?concept_type=\` filters lists and search, and \`sync\` reads a whole bundle (its \`index.md\` and \`log.md\` apart).
+- **anyone\\*** means everyone allowed into the server for public pages, the owner and invited readers for
+  private pages, and the owner alone for metadata and history in the trash.
+- **Named collaborators.** In Review, choose **Manage access** to invite an existing user to a private page.
+  A viewer can read all versions and comments. A commenter can reply and start threads.
+  An editor can also publish, restore and tag. Only the owner manages invitations and share links.
+  Removing an invitation leaves existing share links intact.
+- **Shared with me** (\`?scope=shared\`) lists your private invitations. **Needs my review** (\`?scope=review\`)
+  shows the ones you can comment on where someone else published the current version and you have yet to
+  comment, reply or choose **Mark reviewed** on that version. Use the same scopes in list and search requests.
+- **Teams** are groups of users (\`/api/teams\`, \`html-server team\`). By default, a regular user can create
+  a team and becomes its first maintainer. An admin can create a team in either mode and chooses its members.
+  With \`html-server config teams admin\`, only admins can create teams.
+  Upload with \`?team=NAME\` (a team you're in) and its members can add versions to the page; add
+  \`X-Visibility: team\` and only they (and admins) can read it, which **anyone\\*** then means for that page. Members get such a page's
+  \`share_url\`, since a browser tab sends no token. Only the owner changes a page's team or visibility.
+  A **folder** can be a team's (\`POST /api/folders/team\`, \`html-server team folder\`): only its members make pages there,
+  and a page made there starts as the team's. Who reads a page is still the page's own setting, wherever it is moved.
+- **Opened from outside the site** (a typed or shared link) or from a card on the home page, an HTML page is
+  shown on its own under the page bar (its name with a menu, comments, Share). Opened from the site's other links (sidebar, search, backlinks), or with \`?frame=1\`, it sits in the site's frame
+  (sidebar, title bar, graph, backlinks), sized to the page; ⌘K inside the page opens search, and links it
+  follows open in the tab. Iframes, curl and other clients always get the page itself, as does \`?raw=1\`.
+- **Editing a note in the browser:** \`/review/<name>?edit=1\` (the note's **Edit** link). It saves with \`?base=n\`, so a save
+  made meanwhile is never overwritten; \`POST /api/artifacts/<name>/preview\` renders a draft without storing it.
+- **Page data:** an HTML page with \`<meta name="html-server-data" content="">\` gets \`window.htmlServer.data\` and keeps
+  what its readers do: \`mine\` (a reader's own), \`each\` (every reader's own, read by all: votes, sign-ups) and \`shared\`
+  (one value for everyone). \`/api/artifacts/<name>/data\` reads and writes it from outside the page; it works under the page bar
+  and in the site's frame, where the site's page asks the API for the sandboxed one.
+- **Page types** (\`GET /api/types\`: slides, dashboard, sql, trace, whiteboard) are ready-made pages that draw a JSON document, their content.
+  \`PUT /api/artifacts/<name>/content\` with \`{"type": "slides", "content": {...}}\` makes the page; the same without
+  \`type\` gives it new content as its next version. Content a type doesn't draw is refused, naming the place.
+  \`PUT /api/types/<name>\` with \`{"template": "...", "definition": {...}}\` publishes a type of your own as a type page;
+  pages made from it keep the version they were made with until sent with \`"type_version": "latest"\`.
+- **Duplicate** a page you can read into a private page of your own (\`POST /api/artifacts/<name>/duplicate\`, \`html-server cp\`,
+  \`duplicate_page\`): v1 is its latest version; history, comments and views stay with the original.
+- **Artifacts** uses a page's \`<meta name="description">\` and \`<meta name="category">\` for its card text and
+  category on [the home page](/).
+- **Editing:** by default only a page's owner adds versions. On a server with open editing
+  (\`html-server config editing open\`), anyone signed in can add or restore versions of public pages; a page given
+  to a team takes versions from its members either way. Only the owner trashes, deletes, moves or changes visibility.
+  Every version records who uploaded it. Use \`?base=n\` to require an existing page at version n or
+  \`?base=0\` to create a new page only. Each page's versions are listed at \`/history/<name>\`.
+- **Lifecycle:** active → trashed → purged, or trashed → active again. A trashed page can't take new versions,
+  and only trashed pages can be purged; anything else returns 409 with the allowed actions.
+- **Pages run in a sandbox:** their JavaScript works, but it can't use browser storage or call this API. Links
+  they open in a new tab load as ordinary tabs. \`html-server serve --sandbox-allow PERMISSION\` adds permissions.
+- **Errors** are JSON: \`{"error": "..."}\`. Max ${+(MAX_BODY_BYTES / (1024 * 1024)).toFixed(1)} MB per upload. Reserved
+  names: ${[...RESERVED_SLUGS].sort().map((x) => `\`${x}\``).join(', ')}.`;
+
 /**
  * The docs, as Markdown: how to use HTML Server from the command line, from AI apps over
  * MCP, and over HTTP. Built from the same sources the code uses (the CLI's usage text,
- * the MCP tools, the ROUTES table), so it can't drift. Served as is at /docs.md (for
- * agents, and for anyone who wants the source) and rendered at /docs (and /api).
+ * the MCP tools, the ROUTES table), so it can't drift. /docs.md is all of it, for agents and
+ * for anyone who wants the source. `summary`: as /docs shows it, with MCP and the HTTP API in
+ * brief and the rest on their own pages (mcpMarkdown, apiMarkdown).
  */
-export function docsMarkdown(base, routes, { tools = [], cliHere = false } = {}) {
+export function docsMarkdown(base, routes, { tools = [], cliHere = false, summary = false } = {}) {
   const cli = usage({ backupDir: '~/.html-server/backups', homeDir: '~/.html-server' }).split('\n').slice(2).join('\n');
-  const toolTables = referenceTables(tools, {
-    sections: TOOL_SECTIONS, key: (t) => t.name, fallback: 'Other tools',
-    columns: ['Tool', 'Title', 'What it does'],
-    cells: ({ name, title, description }) => {
-      const label = title || name[0].toUpperCase() + name.slice(1).replaceAll('_', ' ');
-      return [`\`${name}\``, label, description.split(/(?<=\.)\s/)[0]];
-    },
-  });
-  const endpointTables = referenceTables(routes.filter((r) => r.doc), {
-    sections: ENDPOINT_SECTIONS, key: (r) => r.handler, fallback: 'Other endpoints',
-    columns: ['Method', 'Path', 'Who', 'What'],
-    cells: (r) => [r.method, `\`${r.label}\``, r.who, r.doc],
-  });
   return `# Docs
 
 [HTML Server v${VERSION}](${RELEASE_URL}) hosts, versions, searches and links HTML pages and Markdown notes.
-There are four ways in: the **browser**, the **command line**, **AI apps over MCP**, and the **HTTP API**. Source,
-changelog and every release: [${REPO_URL.replace('https://', '')}](${REPO_URL}). This page is Markdown: [/docs.md](/docs.md).
+There are four ways in: the [browser](#browser), the [command line](#command-line), [AI apps over MCP](/docs/mcp) and the [HTTP API](/docs/api). Source,
+changelog and every release: [${REPO_URL.replace('https://', '')}](${REPO_URL}). All of the docs on one page, as Markdown: [/docs.md](/docs.md).
 
 ## Browser
 
@@ -1910,171 +2069,172 @@ Every command (\`html-server help COMMAND\` shows one):
 ${cli}
 \`\`\`
 
-## MCP: Claude and other AI apps
+${summary ? `## MCP: Claude and other AI apps
+
+\`html-server mcp\` lets Claude Code, Claude Desktop, Cursor and other MCP apps publish, read and review pages here.
+With the command line installed and signed in:
+
+\`\`\`sh
+${MCP_ADD}
+\`\`\`
+
+**[Connect your agent](/docs/mcp)** has the setup for each app, prompts to try and all ${tools.length} tools.
+
+## HTTP API
+
+Everything here is also an HTTP request with a bearer token: publish, search, comment, share, and hear about it by webhook.
+
+\`\`\`sh
+curl -T trip-plan.html -H "Authorization: Bearer $HTML_SERVER_TOKEN" ${base}/api/artifacts/
+\`\`\`
+
+**[Use the API](/docs/api)** has a quickstart, the rules pages follow and every endpoint.
+` : `## MCP: Claude and other AI apps
 
 \`html-server mcp\` runs HTML Server as an MCP server, so Claude Code, Claude Desktop, Cursor and other MCP
 clients can publish and manage pages. The app starts it; it uses the server and token the CLI is signed in to.
 
-\`\`\`sh
-claude mcp add html-server -- html-server mcp
-\`\`\`
+${MCP_SETUP}
 
-Other apps take the same command in their MCP settings:
-
-\`\`\`json
-{ "mcpServers": { "html-server": { "command": "html-server", "args": ["mcp"] } } }
-\`\`\`
-
-**Only \`public: true\` publishes a new MCP page publicly.** A new page with a named or inherited
-team defaults to team visibility. Other new pages are private. With no named team, \`public: false\`
-keeps a new page owner-private in a team folder.
-
-For an existing folder, start with \`get_open_feedback\` and \`list_bundle_files\`. Read just the
-affected path with \`read_bundle_file\` at the listed version. Pass that version as \`base_version\` to
-\`apply_bundle_changes\` to publish one version with all other files intact. If another editor
-published first, reread and merge. Sending \`files\` to \`publish_page\` replaces the entire folder.
-
-**Living artifacts.** Open **Review → Maintenance** on a page you own. Save a plan and
-create a restricted key under **Agent access**. Run a separate MCP client with
-\`HTML_SERVER_URL\` and that key as \`HTML_SERVER_TOKEN\`. It can use \`list_stale_pages\`,
-\`get_maintenance\` and \`propose_update\` for all your maintained pages, including private
-ones. It runs its own checks outside HTML Server. Only you can approve publication in
-Review. Treat submitted evidence as the agent’s account of its checks.
+${MCP_NOTES}
 
 ### Skills over MCP
 
-Use [Claude Code 2.1.331 or newer](https://code.claude.com/docs/en/mcp#use-skills-from-mcp-servers) in an interactive session.
-Sign in to the CLI and this site with the same HTML Server account. Add the server as
-\`html-server\` with the command above. If it already exists, reconnect it in \`/mcp\`
-after installing a new CLI or changing your skills. Your organization may restrict MCP skills.
-
-Two commands ship with the CLI. You can inspect both under **Artifacts → Skills**.
-
-- \`/html-server:publish-analysis\` checks calculations and publishes an HTML report with evidence.
-- \`/html-server:address-feedback\` checks open threads, previews a fix and replies on the original review.
-
-To add your own, create a single Markdown skill with a YAML header and instructions.
-
-\`\`\`md
----
-name: launch-check
-description: Evaluate a launch decision from an experiment readout.
----
-
-Check the primary metric and guardrails. Explain what would change the decision.
-\`\`\`
-
-Select a version, choose **Enable in Claude**, and review the exact instructions before confirming.
-Only enable sources you trust. New edits leave your version pinned. Use **Switch** or **Disable**
-to change it. Reconnect in \`/mcp\` and run \`/html-server:launch-check\`. The prefix follows your MCP server name.
-
-Owners can **Compare runs**, **Promote** a version for readers, roll back to the previous
-recommendation or clear it to show the latest by default. A version link always opens that version.
-Each person's Claude selection stays independent.
-
-Choose **Copy run prompt** on an enabled skill and append your task in Claude Code.
-The prompt supplies the exact version identifier and asks for a private run.
-When using a skill to produce your own page, pass its exact \`skill_uri\` to \`publish_page\` or
-\`patch_page\`. This records a private run with the saved version and no trace. For an existing result,
-call \`add_run\` with \`skill_uri\` and \`output_page\` containing \`name\`, \`version\` and \`sha256\`.
-Built-ins save a private copy of the instructions on first use. Recording requires permission
-to comment on the skill. Discovery, reading and dry runs never record usage. If a publish returns
-\`run_error\`, check \`list_runs\` and retry only \`add_run\` with \`run_input\`.
+${MCP_SKILLS}
 
 ### Tools
 
-${toolTables}
+${toolTables(tools, 4)}
 
 ## HTTP API
 
 ### Quickstart
 
-\`\`\`sh
-A=${base}
-H="Authorization: Bearer $HTML_SERVER_TOKEN"
-
-# upload, or add a version (the URL must end in / so curl appends the file name)
-curl -T trip-plan.html -H "$H" -H "X-Note: first draft" $A/api/artifacts/
-
-# a Markdown note works the same way
-curl -T weekly-review.md -H "$H" $A/api/artifacts/
-
-# view it, search, trash, then delete for good
-open $A/pages/trip-plan
-curl "$A/api/search?q=shelling"
-curl -X DELETE -H "$H" $A/api/artifacts/trip-plan.html
-curl -X DELETE -H "$H" "$A/api/artifacts/trip-plan.html?purge=1"
-\`\`\`
+${apiQuickstart(base)}
 
 ### Rules
 
-- **Folders:** publish with \`--folder research\` or \`--name research/report.html\`. Nested URLs open at \`/research/report.html\`; \`/research/\` lists the folder. Use \`mv FROM TO\` or **Move…** to organize pages without losing versions or old links. Use \`sync DIR --migrate-paths\` to migrate old flat sync addresses explicitly.
-- **The URL is the file name:** \`trip-plan.html\` is served at \`/pages/trip-plan.html\`, and \`/pages/trip-plan\`
-  works too. Names are shared across the whole server: the first user to upload a name owns it.
-- **HTML pages, Markdown notes and notebooks:** a \`.md\` upload is a note, rendered in the site's layout, with
-  \`[[wikilinks]]\`, frontmatter tags and backlinks; an \`.ipynb\` is a Jupyter notebook, shown with its saved
-  outputs. Images and PDFs that notes embed are assets (\`/api/assets\`). A note whose frontmatter names a \`type\` is a
-  concept, as in the [Open Knowledge Format](https://okf.md/): its type, description, resource and trust show on the
-  page, \`?concept_type=\` filters lists and search, and \`sync\` reads a whole bundle (its \`index.md\` and \`log.md\` apart).
-- **anyone\\*** means everyone allowed into the server for public pages, the owner and invited readers for
-  private pages, and the owner alone for metadata and history in the trash.
-- **Named collaborators.** In Review, choose **Manage access** to invite an existing user to a private page.
-  A viewer can read all versions and comments. A commenter can reply and start threads.
-  An editor can also publish, restore and tag. Only the owner manages invitations and share links.
-  Removing an invitation leaves existing share links intact.
-- **Shared with me** (\`?scope=shared\`) lists your private invitations. **Needs my review** (\`?scope=review\`)
-  shows the ones you can comment on where someone else published the current version and you have yet to
-  comment, reply or choose **Mark reviewed** on that version. Use the same scopes in list and search requests.
-- **Teams** are groups of users (\`/api/teams\`, \`html-server team\`). By default, a regular user can create
-  a team and becomes its first maintainer. An admin can create a team in either mode and chooses its members.
-  With \`html-server config teams admin\`, only admins can create teams.
-  Upload with \`?team=NAME\` (a team you're in) and its members can add versions to the page; add
-  \`X-Visibility: team\` and only they (and admins) can read it, which **anyone\\*** then means for that page. Members get such a page's
-  \`share_url\`, since a browser tab sends no token. Only the owner changes a page's team or visibility.
-  A **folder** can be a team's (\`POST /api/folders/team\`, \`html-server team folder\`): only its members make pages there,
-  and a page made there starts as the team's. Who reads a page is still the page's own setting, wherever it is moved.
-- **Opened from outside the site** (a typed or shared link) or from a card on the home page, an HTML page is
-  shown on its own under the page bar (its name with a menu, comments, Share). Opened from the site's other links (sidebar, search, backlinks), or with \`?frame=1\`, it sits in the site's frame
-  (sidebar, title bar, graph, backlinks), sized to the page; ⌘K inside the page opens search, and links it
-  follows open in the tab. Iframes, curl and other clients always get the page itself, as does \`?raw=1\`.
-- **Editing a note in the browser:** \`/review/<name>?edit=1\` (the note's **Edit** link). It saves with \`?base=n\`, so a save
-  made meanwhile is never overwritten; \`POST /api/artifacts/<name>/preview\` renders a draft without storing it.
-- **Page data:** an HTML page with \`<meta name="html-server-data" content="">\` gets \`window.htmlServer.data\` and keeps
-  what its readers do: \`mine\` (a reader's own), \`each\` (every reader's own, read by all: votes, sign-ups) and \`shared\`
-  (one value for everyone). \`/api/artifacts/<name>/data\` reads and writes it from outside the page; it works under the page bar
-  and in the site's frame, where the site's page asks the API for the sandboxed one.
-- **Page types** (\`GET /api/types\`: slides, dashboard, sql, trace, whiteboard) are ready-made pages that draw a JSON document, their content.
-  \`PUT /api/artifacts/<name>/content\` with \`{"type": "slides", "content": {...}}\` makes the page; the same without
-  \`type\` gives it new content as its next version. Content a type doesn't draw is refused, naming the place.
-  \`PUT /api/types/<name>\` with \`{"template": "...", "definition": {...}}\` publishes a type of your own as a type page;
-  pages made from it keep the version they were made with until sent with \`"type_version": "latest"\`.
-- **Duplicate** a page you can read into a private page of your own (\`POST /api/artifacts/<name>/duplicate\`, \`html-server cp\`,
-  \`duplicate_page\`): v1 is its latest version; history, comments and views stay with the original.
-- **Artifacts** uses a page's \`<meta name="description">\` and \`<meta name="category">\` for its card text and
-  category on [the home page](/).
-- **Editing:** by default only a page's owner adds versions. On a server with open editing
-  (\`html-server config editing open\`), anyone signed in can add or restore versions of public pages; a page given
-  to a team takes versions from its members either way. Only the owner trashes, deletes, moves or changes visibility.
-  Every version records who uploaded it. Use \`?base=n\` to require an existing page at version n or
-  \`?base=0\` to create a new page only. Each page's versions are listed at \`/history/<name>\`.
-- **Lifecycle:** active → trashed → purged, or trashed → active again. A trashed page can't take new versions,
-  and only trashed pages can be purged; anything else returns 409 with the allowed actions.
-- **Pages run in a sandbox:** their JavaScript works, but it can't use browser storage or call this API. Links
-  they open in a new tab load as ordinary tabs. \`html-server serve --sandbox-allow PERMISSION\` adds permissions.
-- **Errors** are JSON: \`{"error": "..."}\`. Max ${+(MAX_BODY_BYTES / (1024 * 1024)).toFixed(1)} MB per upload. Reserved
-  names: ${[...RESERVED_SLUGS].sort().map((x) => `\`${x}\``).join(', ')}.
+${apiRules()}
 
 ### Endpoints
 
-${endpointTables}
+${endpointTables(routes, 4)}
+`}`;
+}
+
+/** /docs/mcp: connecting an AI app, from installing the command line to the tools it gets. */
+export function mcpMarkdown(base, { tools = [], cliHere = false } = {}) {
+  const here = cliHere && !isStaticSite();
+  return `# Connect your agent
+
+Let Claude Code, Claude Desktop, Cursor or another MCP app publish pages, read them, answer comments
+and propose updates. It works as you, with your token, and can do what you can do.
+
+**It runs on your computer.** Your app starts \`html-server mcp\`, which talks to ${base} for you.
+There is no address to paste into an app that only takes a remote MCP server's URL.
+
+## Set up
+
+**1. Install the command line** (Node.js 24 or newer${here ? '; from this server, the version it runs' : ''}):
+
+\`\`\`sh
+${cliInstall(base, here)}
+\`\`\`
+
+**2. Sign in.** Your token comes from your ${ACCOUNT()} page if you use single sign-on, or else from
+the server's admin. This asks for it, checks it and saves it:
+
+\`\`\`sh
+html-server login --url ${base}
+\`\`\`
+
+**3. Add it to your app.** In Claude Code:
+
+${MCP_SETUP}
+
+If a desktop app can't find the command, use the full path that \`which html-server\` prints.
+
+**4. Check it.** Ask your agent: *Which HTML Server am I connected to, and who am I there?*
+
+## Try asking
+
+- *Turn this analysis into a page on HTML Server and give me the link. Keep it private.*
+- *Find our pages about onboarding and summarize what they disagree on.*
+- *Read the open feedback on my pages, fix what you can, publish new versions and reply to each comment.*
+- *Compare the last two versions of the weekly report and tell me what changed.*
+
+## Good to know
+
+${MCP_NOTES}
+
+## Skills over MCP
+
+${MCP_SKILLS}
+
+## Tools
+
+${toolTables(tools, 3)}
+`;
+}
+
+/** /docs/api: the HTTP API, from the first request to every endpoint. */
+export function apiMarkdown(base, routes) {
+  return `# Use the API
+
+Publish, search, read, comment and share with plain HTTP requests. The command line and the MCP tools use this same API.
+
+Reading public pages needs no token${isStaticSite() ? '' : ', unless the server asks everyone to sign in'}. For the rest, send yours as \`Authorization: Bearer <token>\`. It comes from
+your ${ACCOUNT()} page if you use single sign-on, or else from the server's admin. Keep it out of pages and repositories.
+
+## Quickstart
+
+With your token in \`HTML_SERVER_TOKEN\`:
+
+${apiQuickstart(base)}
+
+## For agents and automation
+
+- **Pages as Markdown:** add \`?format=md\` to a page's address, or send \`Accept: text/markdown\`.
+- **What's here:** ${isStaticSite() ? '`/llms.txt`' : '[/llms.txt](/llms.txt)'} lists the pages you may read, each linked as Markdown.
+- **These docs as Markdown:** [/docs/api.md](/docs/api.md), or everything at [/docs.md](/docs.md).
+- **Webhooks:** an admin can have the server tell Slack, Discord, ntfy or any address when a page is published,
+  commented on or opened by a limited link. See [Webhooks](#webhooks).
+- **AI apps:** [connect your agent](/docs/mcp) over MCP instead of writing requests.
+
+## Rules
+
+${apiRules()}
+
+## Endpoints
+
+${endpointTables(routes, 3)}
 `;
 }
 
 /**
+ * Where a heading of the full docs is now, for those /docs itself only summarizes:
+ * {id: address}. So an old link to /docs#endpoints still arrives (markdownPage's `moved`).
+ */
+export function movedDocs(base, routes, options) {
+  const ids = (md) => [...renderMarkdown(md, {}).matchAll(/<h[2-6] id="([^"]+)"/g)].map(([, id]) => id);
+  const here = new Set(ids(docsMarkdown(base, routes, { ...options, summary: true })));
+  const moved = {};
+  for (const [path, md] of [['/docs/mcp', mcpMarkdown(base, options)], ['/docs/api', apiMarkdown(base, routes)]]) {
+    for (const id of ids(md)) if (!here.has(id)) moved[id] ??= `${path}#${id}`;
+  }
+  return moved;
+}
+
+// A link to a heading that moved to another page (`moved`: {id: address}) goes on to it.
+const movedScript = (moved) => `<nav hidden data-moved>${Object.entries(moved).map(([id, url]) => `<a data-id="${esc(id)}" href="${esc(url)}"></a>`).join('')}</nav>
+<script>(()=>{const go=()=>{const id=location.hash.slice(1),a=id&&!document.getElementById(id)&&document.querySelector('[data-moved] [data-id="'+CSS.escape(id)+'"]');if(a)location.replace(a.href)};addEventListener('hashchange',go);go()})()</script>`;
+
+/**
  * A Markdown document the server itself publishes (the API docs), in the site's note
  * layout: the sidebar, the document, its contents on the right, and a copy-source button.
+ * `source`: what that button copies, when it is more than the page shows. `moved`: headings now elsewhere.
  */
-export function markdownPage({ title, md, active, sourceUrl, explorer }) {
+export function markdownPage({ title, md, source = md, active, sourceUrl, explorer, moved }) {
   const html = renderMarkdown(md, { title });
   const toc = [...html.matchAll(/<h([234]) id="([^"]+)">([\s\S]*?)<\/h\1>/g)]
     .map(([, d, id, inner]) => `<li class="d${d}"><a href="#${esc(id)}">${inner.replace(/<[^>]+>/g, '')}</a></li>`);
@@ -2084,5 +2244,5 @@ export function markdownPage({ title, md, active, sourceUrl, explorer }) {
 <p class="page-actions">${copyButton()}</p>
 <article class="content">${html}</article></main>
 <aside class="sidebar right" aria-label="On this page">${toc.length > 1 ? `<details class="toc" open><summary><h2>Table of Contents</h2>${ICONS.chevron}</summary><ul>${toc.join('')}</ul></details>` : ''}</aside>
-${sourceData(md)}${inlined().copy}${tableScript(html)}`);
+${sourceData(source)}${inlined().copy}${tableScript(html)}${moved ? movedScript(moved) : ''}`);
 }

@@ -1,6 +1,6 @@
 # HTTP API
 
-The full reference is the server's own **Docs** page (`/docs`, or `/docs.md`), generated
+The full reference is the server's own **Use the API** page (`/docs/api`, or `/docs/api.md`), generated
 from the route table. A summary, with `A=http://127.0.0.1:8765` and
 `H="Authorization: Bearer $HTML_SERVER_TOKEN"`:
 

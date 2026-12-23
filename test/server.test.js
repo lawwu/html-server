@@ -269,17 +269,52 @@ test('MCP tool groups list every registered tool once, with a title and a descri
   assert.notEqual(groupOf('restore_page'), groupOf('restore_version'));
 });
 
-test('one docs page for the CLI, MCP and API, from Markdown; static files', async () => {
+test('the docs, from Markdown: /docs in brief for MCP and the API, whose own pages have the rest; static files', async () => {
   const [s, page, h] = await req('GET', '/docs');
   assert.equal(s, 200);
-  assert.equal((await req('GET', '/api'))[1], page); // /api is the same page
-  assert.match(page, /\/api\/artifacts\/&lt;slug&gt;\/restore/);
+  const [, api] = await req('GET', '/docs/api');
+  const [, mcp] = await req('GET', '/docs/mcp');
+  assert.equal((await req('GET', '/api'))[1], api); // /api is the same page
+  // All three are under Docs in the menu, which marks the one that's open.
+  for (const [p, open, label] of [[page, '/docs', 'All'], [api, '/docs/api', 'API'], [mcp, '/docs/mcp', 'MCP']]) {
+    assert.match(p, /<a href="\/docs" target="_top" class="on" aria-current="(page|true)">Docs<\/a><ul class="subnav" aria-label="Docs">/);
+    const items = [...p.match(/<ul class="subnav".*?<\/ul>/)[0].matchAll(/<a href="([^"]+)" target="_top"( class="on" aria-current="page")?>(\w+)</g)];
+    assert.deepEqual(items.map((m) => m[3]), ['All', 'API', 'MCP']);
+    assert.deepEqual(items.filter((m) => m[2]).map((m) => [m[1], m[3]]), [[open, label]]);
+  }
+  // The opening names each way in and links to it; so do the MCP and API summaries.
+  assert.match(page, /four ways in: the <a href="#browser">browser<\/a>, the <a href="#command-line">command line<\/a>, <a href="\/docs\/mcp">AI apps over MCP<\/a> and the <a href="\/docs\/api">HTTP API<\/a>/);
+  assert.match(page, /<a href="\/docs\/mcp">Connect your agent<\/a>/);
+  assert.match(page, /<a href="\/docs\/api">Use the API<\/a>/);
+  assert.doesNotMatch(page, /<code>patch_page<\/code>|artifacts\/&lt;slug&gt;\/restore/); // the tables are on their own pages
+  assert.match(api, /\/api\/artifacts\/&lt;slug&gt;\/restore/);
+  assert.ok(api.includes(`A=${base}`)); // commands name this server
+  assert.match(mcp, /claude mcp add html-server -- html-server mcp/);
+  assert.ok(mcp.includes(`html-server login --url ${base}`));
+  for (const p of [api, mcp]) assert.match(p, /<a href="\/account">Account<\/a>/); // the server's page, not a page called account
+  // An old link to a heading that moved goes on to where it is now; each one named is there.
+  const moved = Object.fromEntries([...page.matchAll(/<a data-id="([^"]+)" href="([^"]+)">/g)].map(([, id, url]) => [id, url]));
+  assert.deepEqual([moved.tools, moved.endpoints, moved['share-pages'], moved.assets], ['/docs/mcp#tools', '/docs/api#endpoints', '/docs/mcp#share-pages', '/docs/api#assets']);
+  assert.equal(moved['skills-over-mcp'], '/docs/mcp#skills-over-mcp');
+  for (const [id, url] of Object.entries(moved)) {
+    assert.ok(!page.includes(` id="${id}"`), id);
+    assert.ok((url.startsWith('/docs/mcp#') ? mcp : api).includes(` id="${id}"`), url);
+  }
+  // The new addresses take none from pages: a folder called mcp works.
+  assert.equal((await put('mcp/setup.html', '<title>Our setup</title>'))[0], 201);
+  assert.equal((await req('GET', '/mcp/setup.html'))[0], 200);
+  for (const [path, title] of [['/docs/mcp.md', 'Connect your agent'], ['/docs/api.md', 'Use the API']]) {
+    const [status, source, headers] = await req('GET', path);
+    assert.equal(status, 200);
+    assert.match(headers.get('content-type'), /text\/markdown/);
+    assert.ok(source.startsWith(`# ${title}\n`));
+  }
   assert.match(page, /<h2 id="command-line">Command line<\/h2>/);
   assert.match(page, /sync DIR \[--private \| \[--team NAME\] \[--team-only\]/); // the CLI's own usage text
-  assert.match(page, /<code>publish_page<\/code>/); // the MCP tools
+  assert.match(mcp, /<code>publish_page<\/code>/); // the MCP tools
   assert.doesNotMatch(page, /\/Users\//); // generic paths, not this machine's
   assert.match(page, /<button type="button" class="copy-source" data-copy-source="page-source">.*<span>Copy markdown<\/span><\/button>/);
-  assert.match(page, /This page is Markdown: <a href="\/docs\.md">/); // its own Markdown, not a page called docs.md
+  assert.match(page, /All of the docs on one page, as Markdown: <a href="\/docs\.md">/); // its own Markdown, not a page called docs.md
   const md = await fetch(`${base}/docs.md`);
   assert.match(md.headers.get('content-type'), /text\/markdown/);
   const text = await md.text();
@@ -789,6 +824,7 @@ test('site header, title and search box', async () => {
   assert.match(page, /data-quick-search aria-label="Search all artifacts ⌘K"/);
   assert.match(page, /<h1 id="first-page">Publish your first page<\/h1>/);
   assert.match(page, /href="\/gallery">Browse gallery /);
+  assert.match(page, /<a href="\/docs\/mcp">Connect an agent<\/a><a href="\/docs\/api">Use the API<\/a>/);
   assert.match(page, /From the gallery/);
   assert.doesNotMatch(page, /data-strip="(?:recent|popular)"/);
   assert.match(page, /data-first-upload/);
@@ -899,7 +935,7 @@ test('footer and docs link to the GitHub release that is running, not the reposi
     assert.doesNotMatch(page, /Source on GitHub/, path);
     assert.match(page, /· <a href="\/docs">Docs<\/a><\/footer>/, path);
   }
-  const [, docs] = await req('GET', '/api');
+  const [, docs] = await req('GET', '/docs');
   assert.match(docs, new RegExp(`<a href="${release}">HTML Server v`));
   assert.match(docs, /npm install -g http:\/\/[^/\s]+\/api\/cli\/html-server\.tgz/); // from this server, the version it runs
   await put('mine.html', '<p>my page</p>');

@@ -1076,3 +1076,19 @@ for (const backend of ['node', 'durable']) {
     await get(null, '/stats?weeks=0&fragment=popular', 400);
   });
 }
+
+test('server-drawn pages preload their main fonts and carry a description', async t => {
+  const { store, tokens, get, base } = await fixture(t, 'node');
+  // Cached for a year, so a preloaded font is not fetched again on the next visit.
+  assert.equal((await fetch(base + '/_static/fonts/funnel-sans.woff2')).headers.get('cache-control'), 'public, max-age=31536000');
+  store.putVersion(store.userForToken(tokens.owner).id, 'deck.html', '<!doctype html><title>Deck</title><p>hi</p>', { visibility: 'public' });
+  for (const path of ['/', '/docs', '/pages/deck.html']) {
+    const html = await get('owner', path, 200, { 'Sec-Fetch-Dest': 'document' });
+    const head = html.slice(0, html.indexOf('</head>'));
+    // Fonts fetched beside the stylesheet, not after it, so text does not shift when they swap in.
+    for (const font of ['funnel-sans', 'funnel-display']) {
+      assert.match(head, new RegExp(`<link rel="preload" href="/_static/fonts/${font}\\.woff2" as="font" type="font/woff2" crossorigin>`), `${path}: ${font}`);
+    }
+    if (path !== '/pages/deck.html') assert.equal(head.match(/<meta name="description"/g)?.length, 1, `${path}: one description`);
+  }
+});

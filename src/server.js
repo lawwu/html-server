@@ -18,7 +18,7 @@ import { ACTIVE, TRASHED } from './lifecycle.js';
 import { cliPackage } from './package.js';
 import { SESSION_COOKIE, clearLoginCookie, clearSessionCookie, finishLogin, logoutUrl, sessionCookie, startLogin } from './sso.js';
 import { logSignInFailure } from './sso-log.js';
-import { VIEWS, aboutMarkdown, accountPage, claimPage, claimProblemPage, claimedPage, sharedLinkPage, countLabel, docsMarkdown, editPage, galleryMenus, galleryPage, landingPage, markdownPage, pagerNav, personSection, popularList, recentPage, resultsBody, reviewPage, runPage, statsPage, trashPage, usageSection } from './pages.js';
+import { VIEWS, aboutMarkdown, accountPage, apiMarkdown, mcpMarkdown, movedDocs, claimPage, claimProblemPage, claimedPage, sharedLinkPage, countLabel, docsMarkdown, editPage, galleryMenus, galleryPage, landingPage, markdownPage, pagerNav, personSection, popularList, recentPage, resultsBody, reviewPage, runPage, statsPage, trashPage, usageSection } from './pages.js';
 import { exampleCategories, exampleHtml, findExamples } from './examples.js';
 import { encodePath, pageUrl, parentPath, validatePath } from './paths.js';
 import { Store, projectPage } from './store.js';
@@ -122,9 +122,13 @@ export const ROUTES = [
   ['GET', '/gallery/?', 'examples', 'anyone', 'Browse the bundled example pages, filter by `?category=` or search with `?q=`'],
   ['GET', '/gallery/(?<file>[A-Za-z0-9][\\w.-]*\\.html)', 'example', 'anyone',
     'One example page, as a page is: on its own, or in the site\'s frame when opened from the site or with `?frame=1`'],
-  ['GET', '/docs/?', 'docs', 'anyone', 'This page: using HTML Server from the command line, MCP and HTTP'],
-  ['GET', '/api/?', 'docs', 'anyone', 'Alias for `/docs`'],
-  ['GET', '/docs\\.md', 'docsSource', 'anyone', 'This page as Markdown'],
+  ['GET', '/docs/?', 'docs', 'anyone', 'The docs: using HTML Server from the browser, the command line, MCP and HTTP'],
+  ['GET', '/docs/mcp', 'mcpDocs', 'anyone', 'Connect an AI app over MCP: setup, prompts to try and every tool. As Markdown: `/docs/mcp.md`'],
+  ['GET', '/docs/api', 'apiDocs', 'anyone', 'The HTTP API: a quickstart, the rules and every endpoint. As Markdown: `/docs/api.md`'],
+  ['GET', '/api/?', 'apiDocs', 'anyone', 'Alias for `/docs/api`'],
+  ['GET', '/docs\\.md', 'docsSource', 'anyone', 'All of the docs on one page, as Markdown'],
+  ['GET', '/docs/mcp\\.md', 'mcpSource', 'anyone', null],
+  ['GET', '/docs/api\\.md', 'apiSource', 'anyone', null],
   ['GET', '/about', 'about', 'anyone', 'About HTML Server: why HTML, why a server for it, and the effective-html skills the gallery\'s examples were made with'],
   ['GET', '/about\\.md', 'aboutSource', 'anyone', null],
   ['GET', '/api/docs\\.md', 'docsSource', 'anyone', null],
@@ -630,8 +634,11 @@ class Ctx {
   /** The page that shows a claimed token, once, with how to use it here. */
   claimed(shown) { return claimedPage({ ...shown, server: this.origin(), cli: !!cliPackage() }); }
 
-  /** The docs page's Markdown: CLI, MCP and API (pages.js docsMarkdown). */
-  docs() { return docsMarkdown(this.origin(), ROUTES, { tools: MCP_TOOLS, cliHere: !!cliPackage() }); }
+  /** The docs' Markdown (pages.js): all of them, or with `summary` as /docs shows them; and the MCP and API pages. */
+  docsOptions() { return { tools: MCP_TOOLS, cliHere: !!cliPackage() }; }
+  docs(options) { return docsMarkdown(this.origin(), ROUTES, { ...this.docsOptions(), ...options }); }
+  mcpDocs() { return mcpMarkdown(this.origin(), this.docsOptions()); }
+  apiDocs() { return apiMarkdown(this.origin(), ROUTES); }
   /** The viewer's pages, for the explorer in every page's sidebar. */
   explorer() { return this.store.explorer(this.viewerId()); }
 
@@ -1005,12 +1012,21 @@ const handlers = {
       'X-Content-Type-Options': 'nosniff', 'X-Source-SHA256': createHash('sha256').update(bytes).digest('hex'),
     });
   },
-  docs(c) { c.html(markdownPage({ title: 'Docs', md: c.docs(), active: 'docs', sourceUrl: '/docs.md', explorer: c.explorer() })); },
+  docs(c) {
+    c.html(markdownPage({ title: 'Docs', md: c.docs({ summary: true }), source: c.docs(), active: 'docs', sourceUrl: '/docs.md',
+      explorer: c.explorer(), moved: movedDocs(c.origin(), ROUTES, c.docsOptions()) }));
+  },
+  mcpDocs(c) { c.html(markdownPage({ title: 'Connect your agent', md: c.mcpDocs(), active: 'docs/mcp', sourceUrl: '/docs/mcp.md', explorer: c.explorer() })); },
+  mcpSource(c) { c.send(200, 'text/markdown; charset=utf-8', c.mcpDocs()); },
+  apiDocs(c) { c.html(markdownPage({ title: 'Use the API', md: c.apiDocs(), active: 'docs/api', sourceUrl: '/docs/api.md', explorer: c.explorer() })); },
+  apiSource(c) { c.send(200, 'text/markdown; charset=utf-8', c.apiDocs()); },
   docsSource(c) { c.send(200, 'text/markdown; charset=utf-8', c.docs()); },
   about(c) { c.html(markdownPage({ title: 'About', md: aboutMarkdown(), active: 'about', sourceUrl: '/about.md', explorer: c.explorer() })); },
   aboutSource(c) { c.send(200, 'text/markdown; charset=utf-8', aboutMarkdown()); },
+  // Fonts are cached for a year: browsers do not ask again, so a changed font must ship
+  // under a new file name (and new links in style.css and FONT_PRELOAD) to reach them.
   font(c, { font }) {
-    sendStatic(c, `public/fonts/${font}`, 'font/woff2', 'public, max-age=604800');
+    sendStatic(c, `public/fonts/${font}`, 'font/woff2', 'public, max-age=31536000');
   },
   /** Browser libraries from node_modules (src/vendor.js): Yjs for the note editor, Excalidraw for whiteboards. */
   vendor(c, { file }) {

@@ -13,6 +13,22 @@ couldn't be migrated would be a major version.
   `publish-analysis` and `address-feedback`. Agents can record private runs that
   link the exact skill and output versions when publishing.
 
+## 0.39.0 (2026-12-22)
+
+- **Pages for connecting an agent and using the API.** The home page links to both, and
+  **Docs** in the top menu opens a list: All, API and MCP.
+  `/docs/mcp` has the MCP setup, prompts to try and every tool. `/docs/api` has a
+  quickstart with your server's address, the rules and every endpoint. `/docs` now
+  sums them up, and links to the sections that moved still arrive. `/api` opens the API
+  page. `/docs.md` still has everything, and each page has its own Markdown
+  (`/docs/mcp.md`, `/docs/api.md`).
+- **Less text shifting while pages load.** Pages load the site's two main fonts
+  first, and browsers keep fonts for a year instead of a week.
+- Pages the server draws now have a description for search engines and link previews.
+- Markdown links to `/account` open your account page instead of looking for a page
+  with that name.
+- Updated marked to 18.4.1, and Node.js in the Docker image to 24.24.0.
+
 ## 0.38.0 (2026-12-18)
 
 - **Faster navigation and edits in large libraries.** On a local 10,000-page

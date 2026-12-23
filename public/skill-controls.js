@@ -91,7 +91,7 @@ export function skillControls(section, page, selected, address) {
       personal.info.append(copyButton('Copy run prompt', prompt));
     }
   }
-  personal.info.append(link('MCP setup', '/docs#skills-over-mcp'));
+  personal.info.append(link('MCP setup', '/docs/mcp#skills-over-mcp'));
   if (!selected.builtin && enabled !== version) {
     const access = page.can_comment ? 'When the agent records a result, the run starts private.' : 'Recording a run requires comment access.';
     personal.actions.append(change(enabled ? `Switch to v${version}` : 'Enable in Claude', version, true, `Enable v${version}`,
