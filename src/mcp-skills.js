@@ -1,7 +1,7 @@
 // MCP Skills over stdio. Never infer use from discovery or a resource read:
 // hosts may be inspecting instructions for approval, or serving them from cache.
 import { api, token, withClient } from './client.js';
-import { builtins, skillHandle } from './skills.js';
+import { builtins, skillFileUri, skillHandle } from './skills.js';
 
 const unknown = () => Object.assign(new Error('Unknown skill or resource'), { code: -32602 });
 
@@ -41,7 +41,7 @@ export const skillUriArg = {
 };
 
 export async function recordRun(input) {
-  const builtin = builtins().find(b => b.entry.uri === input.skill_uri);
+  const builtin = builtins().find(b => b.entry.uri === skillFileUri(input.skill_uri));
   const body = JSON.stringify({ ...input, builtin_sha256: builtin?.entry.resources[0].digest.slice(7) });
   return api('POST', '/api/skills/runs', { auth: 'required', json: true, body });
 }

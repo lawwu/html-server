@@ -31,6 +31,10 @@ CREATE TABLE IF NOT EXISTS skill_promotions (
 const BUILTIN_NAMES = ['publish-analysis', 'address-feedback'];
 export const skillHandle = uri => typeof uri === 'string'
   ? /^skill:\/\/html-server\/([a-f0-9]{24})\/v[1-9]\d*\/[a-z0-9-]{1,64}\/SKILL\.md$/.exec(uri)?.[1] : undefined;
+// Claude Code tells the model where a skill's folder is, not its file. Take
+// either form when recording, still for one exact version.
+export const skillFileUri = uri => typeof uri === 'string' && /^skill:\/\/html-server\/[a-z0-9]+\/v[1-9]\d*\/[a-z0-9-]{1,64}$/.test(uri)
+  ? uri + '/SKILL.md' : uri;
 const maxSize = 1_000_000, maxHeader = 32 * 1024;
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 
@@ -204,7 +208,7 @@ export class Skills {
   // The client must name the exact skill it used. Other skills might have
   // been read concurrently, and a host might have cached the instructions.
   record(userId, input) {
-    const { skill_uri, output_page, prompt, title, agent, model, note } = input;
+    const { output_page, prompt, title, agent, model, note } = input, skill_uri = skillFileUri(input.skill_uri);
     if (Object.keys(input).some(k => !['skill_uri', 'builtin_sha256', 'output_page', 'prompt', 'title', 'agent', 'model', 'note', 'visibility'].includes(k))
       || (input.visibility !== undefined && input.visibility !== 'private')) {
       throw new ApiError(400, 'Use skill_uri with a private output link only. Use name and version for file uploads or sharing.');

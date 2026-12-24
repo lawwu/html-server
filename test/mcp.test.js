@@ -1332,7 +1332,7 @@ test('skill discovery is read-only and publication records the exact pinned skil
   assert.equal((await modern('resources/read', { uri: uri.replace('/v1/', '/v2/') })).error.code, -32602);
   assert.deepEqual(data(await call('list_runs', { name })), []);
   const output = 'launch/outcome.html';
-  const published = data(await call('publish_page', { name: output, html: '<p>Hold</p>', skill_uri: uri }));
+  const published = data(await call('publish_page', { name: output, html: '<p>Hold</p>', skill_uri: uri.replace(/\/SKILL\.md$/, '') })); // as Claude Code names it
   assert.ok(published.run?.id);
   const output_page = { name: output, version: 1, sha256: published.sha256 };
   const run = data(await call('get_run', { id: published.run.id }));
@@ -1375,7 +1375,7 @@ test('built-in workflows record private snapshots on success, reuse the source, 
   assert.equal((await fetch(url + '/api/artifacts/' + snapshot.name)).status, 404);
   const details = await fetch(url + '/api/artifacts/' + snapshot.name, { headers: { Authorization: 'Bearer ' + token } });
   assert.equal((await details.json()).versions[0].builtin, 'publish-analysis');
-  const next = data(await call('publish_page', { ...example, name, skill_uri: analysis.uri, base_version: 1 }));
+  const next = data(await call('publish_page', { ...example, name, skill_uri: analysis.uri.replace(/\/SKILL\.md$/, ''), base_version: 1 }));
   assert.deepEqual(next.run.skill, output.run.skill);
   assert.equal(next.run.output_page.version, 2);
   const root = data(await call('add_comment', { name, version: 2, body: 'Use sentence case in the title.' }));

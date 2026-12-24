@@ -223,7 +223,12 @@ for (const kind of process.env.TEST_WRANGLER ? ['workerd'] : [backend, 'durable'
     await request('owner', 'PUT', '/api/artifacts/theirs.html', body, 201);
     await record({ ...input, output_page: { ...output_page, name: 'theirs.html' } }, 403);
     assert.deepEqual(await get('viewer', api + '/runs'), []);
-    const first = await record(input, 201);
+    // Claude Code tells the model the skill's folder, without the file name.
+    const folder = skill_uri.slice(0, -'/SKILL.md'.length);
+    for (const uri of [folder.replace('/v1/', '/v2/'), folder + '/README.md', folder + '/', folder.slice(0, -1)]) {
+      await record({ ...input, skill_uri: uri }, 404);
+    }
+    const first = await record({ ...input, skill_uri: folder }, 201);
     assert.equal(first.visibility, 'private');
     assert.equal((await record(input, 200)).id, first.id);
     assert.deepEqual(await get('owner', api + '/runs'), []);
@@ -270,7 +275,7 @@ for (const kind of process.env.TEST_WRANGLER ? ['workerd'] : [backend, 'durable'
     assert.deepEqual(await get('owner', '/api/skills'), []);
     await request('owner', 'POST', '/api/moves', { moves: [{ from: first.skill.slug, to: 'kept.skill.md' }] });
     await request('owner', 'PUT', '/api/artifacts/kept.skill.md', v1);
-    const again = await record(input, 200);
+    const again = await record({ ...input, skill_uri: input.skill_uri.replace(/\/SKILL\.md$/, '') }, 200);
     assert.deepEqual([again.id, again.skill.slug, again.skill.version], [first.id, 'kept.skill.md', 1]);
   });
 }
