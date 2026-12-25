@@ -40,7 +40,11 @@ function makeSource(file) {
   s.movePages(a, [{ from: 'old-name.html', to: 'archive/new-name.html' }]);
   s.putAsset(b, 'pic.png', PNG);
   s.pin(s.userForToken(admin), 'plan.html', true);
-  s.putVersion(a, 'travel/SKILL.md', Buffer.from('# Prepare an itinerary'), { visibility: 'private' });
+  const travel = Buffer.from('---\nname: travel\ndescription: Plan a trip.\n---\n# Prepare an itinerary');
+  s.putVersion(a, 'travel/SKILL.md', travel, { visibility: 'private' });
+  const choice = { version: 1, base_version: 0, sha256: createHash('sha256').update(travel).digest('hex') };
+  s.skills.select(a, 'travel/SKILL.md', choice);
+  s.skills.promote(a, 'travel/SKILL.md', choice);
   s.runs.add(a, 'travel/SKILL.md', { version: 1, output_page: { name: 'plan.html', version: 2 },
     trace: { name: 'events.jsonl', content: '{"tool":"lookup"}' },
     outputs: [{ name: 'map.png', base64: PNG.toString('base64') }] });
@@ -96,7 +100,7 @@ test('a preview checks both sides and imports nothing', { skip: live }, () => {
   const before = fileSha(source);
   const r = importSqlite(source, dest);
   assert.deepEqual([r.applied, r.problems], [false, []]);
-  assert.match(r.report[0], /^source: users 2, teams 1, team_members 2, folder_teams 1, artifacts 6, collaborators 1, page_addresses 1, moves 1, versions 7, agent_runs 1, run_files 2, maintenance 1, maintenance_proposals 1, version_verifications 1, bundle_files 2, views 1, api_calls 1, api_calls_daily 1, api_calls_user_daily 1, search_queries_daily 1, comments 2, live_drafts 1, recent_views 0, user_pins 0, hearts 0, share_links 0, version_made 0, page_data 2, tags 1, aliases 1, assets 1, asset_grants 1, meta 6$/);
+  assert.match(r.report[0], /^source: users 2, teams 1, team_members 2, folder_teams 1, artifacts 6, collaborators 1, page_addresses 1, moves 1, versions 7, skill_pins 1, skill_promotions 1, agent_runs 1, run_files 2, maintenance 1, maintenance_proposals 1, version_verifications 1, bundle_files 2, views 1, api_calls 1, api_calls_daily 1, api_calls_user_daily 1, search_queries_daily 1, comments 2, live_drafts 1, recent_views 0, user_pins 0, hearts 0, share_links 0, version_made 0, page_data 2, tags 1, aliases 1, assets 1, asset_grants 1, meta 6$/);
   assert.deepEqual(destinationState(dest), { content: {}, settings: [], telemetry: {} });
   assert.equal(fileSha(source), before); // the source is only ever read
 });
@@ -111,6 +115,7 @@ test('--apply keeps everything: users and tokens, ids, addresses, history, bytes
   const src = new Store(source);
   try {
     for (const sql of ['SELECT id, slug, title, kind, owner_id, visibility, team_id, state, share_id, latest_version, pinned_at, name_key, created_at FROM artifacts ORDER BY id',
+      'SELECT * FROM skill_pins', 'SELECT * FROM skill_promotions',
       'SELECT * FROM agent_runs', 'SELECT run_id, slot, name, size FROM run_files ORDER BY slot',
       'SELECT id, name, token_hash, is_admin FROM users ORDER BY id', 'SELECT path, artifact_id FROM page_addresses',
       'SELECT artifact_id, n, sha256, note, author_id FROM versions ORDER BY artifact_id, n', 'SELECT id, parent_id, body FROM comments ORDER BY id',
@@ -145,6 +150,8 @@ test('--apply keeps everything: users and tokens, ids, addresses, history, bytes
   assert.deepEqual(dest.list(null, { q: 'porto' }).map((p) => p.slug), ['plan.html']); // search rebuilt
   assert.equal(dest.list(bob.id, { q: 'private' }).length, 1); // still bob's private page
   const invited = dest.userForToken(tokens.admin).id;
+  assert.equal(dest.skills.list(invited)[0].frontmatter.name, 'travel');
+  assert.equal(dest.describe('travel/SKILL.md', invited).claude.promoted_version, 1);
   const [run] = dest.runs.list('travel/SKILL.md', invited, 1);
   assert.equal(run.output_page.version, 2);
   assert.deepEqual(Buffer.from(dest.runs.file(run.id, 1, invited).data), PNG);

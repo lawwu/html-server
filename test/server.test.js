@@ -295,6 +295,7 @@ test('the docs, from Markdown: /docs in brief for MCP and the API, whose own pag
   // An old link to a heading that moved goes on to where it is now; each one named is there.
   const moved = Object.fromEntries([...page.matchAll(/<a data-id="([^"]+)" href="([^"]+)">/g)].map(([, id, url]) => [id, url]));
   assert.deepEqual([moved.tools, moved.endpoints, moved['share-pages'], moved.assets], ['/docs/mcp#tools', '/docs/api#endpoints', '/docs/mcp#share-pages', '/docs/api#assets']);
+  assert.equal(moved['skills-over-mcp'], '/docs/mcp#skills-over-mcp');
   for (const [id, url] of Object.entries(moved)) {
     assert.ok(!page.includes(` id="${id}"`), id);
     assert.ok((url.startsWith('/docs/mcp#') ? mcp : api).includes(` id="${id}"`), url);

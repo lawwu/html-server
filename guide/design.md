@@ -180,6 +180,7 @@ ones change:
 | `src/markdown.js` | Markdown notes: frontmatter, wikilinks, callouts, rendering |
 | `src/notebook.js` | Jupyter notebooks: parsing, rendering cells and outputs |
 | `src/highlight.js` | Syntax highlighting for code in notes and notebooks |
+| `src/skills.js`, `src/mcp-skills.js` and `src/skills/` | Skill pins, promotions, MCP discovery, private recording and built-in instructions |
 | `src/mcp.js` | The MCP server and its tools |
 | `src/bundle.js` | Validation of published folders, byte ranges for file reads and operations on one version's files |
 | `src/rate-limit.js` | How many requests a minute one client may make (`/api/search`), and which address a request counts under behind a proxy |

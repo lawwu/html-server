@@ -47,6 +47,8 @@ still exist at version N. Use `--base 0` to create a new page only. Without a ba
 
 ## Claude and other AI apps (MCP)
 
+For Claude Code, see [Skills over MCP](prompts-and-skills.md#skills-over-mcp) to use the built-in report and review workflows or enable your own skills.
+
 `html-server mcp` runs HTML Server as an MCP server;
 apps start it themselves and it uses the same login as the CLI, so sign in (or run the
 first `serve`) once beforehand.

@@ -46,6 +46,7 @@ contents list for each.
 - [Maintaining a published folder over MCP](guide/mcp-maintenance.md) covers reviewing feedback and publishing a change to one file.
 - [What you can host](guide/pages.md): HTML pages, Markdown notes, Jupyter notebooks, static folders; folders and moving pages.
 - [Prompts, skills and runs](guide/prompts-and-skills.md) lets you attach agent traces and outputs to exact versions and compare results. Try the local examples with `npm run demo:runs`.
+- [Skills over MCP](guide/prompts-and-skills.md#skills-over-mcp) covers enabling an exact version in Claude Code, recording results and promoting a version for readers.
 - [Explore a dataset](guide/pages.md#explore-a-dataset) locally from CSV, JSON or Parquet.
 
 **Using it**

@@ -10,6 +10,8 @@ HTML Server publishes pages, keeps their versions, and links them into a shared 
 
 A **prompt** is a reusable instruction written in Markdown. A **skill** describes a procedure in Markdown, often in `SKILL.md`. Each is a page with its own versions.
 
+A **skill pin** selects the exact version one account makes available to Claude over MCP. A **promotion** is the owner's recommended version for readers opening the skill page. Changing the recommendation leaves personal pins intact.
+
 A **run** records one use of an exact prompt version, skill version or both. **Outputs** are files or a linked version of a published page. An optional **run trace** records the agent's steps and has its own sharing setting.
 
 **Asset**: An uploaded image or PDF that a page can reference. Access follows ownership or an authorized page reference.
