@@ -18,7 +18,7 @@ import { ACTIVE, TRASHED } from './lifecycle.js';
 import { cliPackage } from './package.js';
 import { SESSION_COOKIE, clearLoginCookie, clearSessionCookie, finishLogin, logoutUrl, sessionCookie, startLogin } from './sso.js';
 import { logSignInFailure } from './sso-log.js';
-import { VIEWS, aboutMarkdown, accountPage, apiMarkdown, mcpMarkdown, movedDocs, claimPage, claimProblemPage, claimedPage, sharedLinkPage, countLabel, docsMarkdown, editPage, galleryMenus, galleryPage, landingPage, markdownPage, pagerNav, personSection, popularList, recentPage, resultsBody, reviewPage, runPage, statsPage, trashPage, usageSection } from './pages.js';
+import { USAGE_DAYS, VIEWS, aboutMarkdown, accountPage, apiMarkdown, mcpMarkdown, movedDocs, claimPage, claimProblemPage, claimedPage, sharedLinkPage, countLabel, docsMarkdown, editPage, galleryMenus, galleryPage, landingPage, markdownPage, pagerNav, personSection, popularList, recentPage, resultsBody, reviewPage, runPage, statsPage, trashPage, usageSection } from './pages.js';
 import { exampleCategories, exampleHtml, findExamples } from './examples.js';
 import { encodePath, pageUrl, parentPath, validatePath } from './paths.js';
 import { Store, projectPage } from './store.js';
@@ -638,10 +638,10 @@ class Ctx {
   /** The viewer's pages, for the explorer in every page's sidebar. */
   explorer() { return this.store.explorer(this.viewerId()); }
 
-  /** ?days= for the usage stats: a number of days (default 30), or `all`. */
-  usageDays() {
+  /** ?days= for the usage stats: a number of days, or `all`. The API defaults to 30, /stats to USAGE_DAYS. */
+  usageDays(fallback = 30) {
     if (this.query.get('days') === 'all') return null;
-    const d = this.int('days') ?? 30;
+    const d = this.int('days') ?? fallback;
     if (!Number.isInteger(d) || d < 1 || d > 36500) throw new ApiError(400, 'days must be a number of days, or all');
     return d;
   }
@@ -981,9 +981,9 @@ const handlers = {
   },
   // Searches that have settled since the last one came in are counted first, so the numbers are up to date.
   usageData(c) { c.user({ admin: true }); countSearches(c.store, (log) => log.settled()); c.json(200, c.store.usage({ days: c.usageDays() })); },
-  usage(c) { c.user({ admin: true }); countSearches(c.store, (log) => log.settled()); c.html(usageSection(c.store.usage({ days: c.usageDays() }))); },
+  usage(c) { c.user({ admin: true }); countSearches(c.store, (log) => log.settled()); c.html(usageSection(c.store.usage({ days: c.usageDays(USAGE_DAYS) }))); },
   personData(c, { name }) { const u = c.user({ admin: true }); c.json(200, c.store.personActivity(name, { days: c.usageDays() }, u.id)); },
-  person(c, { name }) { const u = c.user({ admin: true }); c.html(personSection(c.store.personActivity(name, { days: c.usageDays() }, u.id))); },
+  person(c, { name }) { const u = c.user({ admin: true }); c.html(personSection(c.store.personActivity(name, { days: c.usageDays(USAGE_DAYS) }, u.id))); },
   graphData(c) {
     const viewer = c.viewerId(), graph = c.store.graph(viewer, c.graphScope());
     if (viewer == null && graph.focus == null && graph.nodes.length > 256 && !sso() && !c.req.headers.authorization) {

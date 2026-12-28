@@ -228,13 +228,14 @@ visits over the last 2 weeks, or the period picked beside it (1 week to a year, 
 reloading a page while you edit it doesn't make it popular; hover a page for its views too.
 
 **API and MCP usage**, for admins, at the bottom of `/stats` (and as JSON at
-`/api/stats/usage`): API calls over the last 30 days by kind of client (MCP tools, the
+`/api/stats/usage`): API calls over the last 90 days by kind of client (MCP tools, the
 CLI, browsers, other HTTP such as curl and scripts), per day, the most used MCP tools and
 CLI commands, the busiest routes and the error rate. The page uses the admin token your
 browser saved (or asks for one). The CLI and MCP label their requests with an
 `X-HTML-Server-Client` header (`cli/<command>`, `mcp/<tool>`), since MCP runs on your
 machine and calls the API like any client. Pick 30 days, 90 days, 1 year or all time; longer
-periods show weekly or monthly bars. Each `/api` request is kept for 90 days as its route's
+periods show weekly or monthly bars. The JSON covers 30 days unless you pass `?days=`.
+Each `/api` request is kept for 90 days as its route's
 pattern, client, status and user (never its query string, body or token), then folded into
 daily totals per client, tool or command and route, which are kept indefinitely.
 With `track-people` on, the server also keeps daily totals by user. MCP calls
