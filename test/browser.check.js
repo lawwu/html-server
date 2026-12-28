@@ -1434,26 +1434,38 @@ test('in Share the owner changes who can open the page and resets its link, afte
   const audience = dialog.getByRole('combobox', { name: 'Who can access' });
   const link = () => store.describe(slug, owner).share_url;
   let asked;
-  const answer = (yes) => page.once('dialog', (d) => { asked = d.message(); return yes ? d.accept() : d.dismiss(); });
+  const question = page.locator('dialog.ask-dialog');
+  const answer = async (yes) => {
+    asked = await question.innerText();
+    await question.locator(yes ? 'button.primary' : 'button:not(.primary)').click();
+    await question.waitFor({ state: 'detached' });
+  };
   await audience.waitFor();
   const options = await audience.locator('option').allTextContents();
   assert.ok(options.includes('Team · audience-team') && !options.includes('Team · audience-others'));
 
-  // Refused, nothing changes.
+  // Refused, nothing changes. Escape refuses too, and leaves Share open.
+  await audience.selectOption('public');
+  const scan = await new AxeBuilder({ page }).include('dialog.ask-dialog').withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze();
+  assert.deepEqual(scan.violations.map((v) => [v.id, v.nodes.map((n) => n.target)]), []);
+  await page.keyboard.press('Escape');
+  await question.waitFor({ state: 'detached' });
+  assert.deepEqual([await dialog.isVisible(), await audience.inputValue()], [true, 'private']);
   const first = link();
   store.createShareLink(owner, slug, { expiresIn: 3600 });
-  answer(false);
   await dialog.getByRole('button', { name: 'Reset share link' }).click();
+  await answer(false);
   assert.equal(link(), first);
-  answer(false);
   await audience.selectOption('public');
+  await answer(false);
   assert.match(asked, /Everyone who can reach this site[^]*roles you gave people by name are paused/);
   assert.equal(await audience.inputValue(), 'private');
+  assert.match(asked, /Make this page public\?[^]*Private[^]*Public/);
   assert.equal(store.describe(slug, owner).visibility, 'private');
 
   // Reset: the old link and the limited one stop, and Copy link gives the new one.
-  answer(true);
   await dialog.getByRole('button', { name: 'Reset share link' }).click();
+  await answer(true);
   await dialog.getByText('Share link reset.').waitFor();
   assert.notEqual(link(), first);
   assert.equal(store.shareLinks(owner, slug).length, 0);
@@ -1464,16 +1476,16 @@ test('in Share the owner changes who can open the page and resets its link, afte
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), base + link());
 
   // A team, then everyone: Review keeps up behind the dialog.
-  answer(true);
   await audience.selectOption('team:audience-team');
+  await answer(true);
   await dialog.getByText('Shared with audience-team.').waitFor();
   assert.ok(!/stop working/.test(asked));
   assert.deepEqual((({ visibility, team }) => [visibility, team])(store.describe(slug, owner)), ['team', 'audience-team']);
   assert.equal(await dialog.getByLabel('Username to invite').isVisible(), false); // only a private page has invitations
   const audit = await new AxeBuilder({ page }).include('dialog[open]').withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze();
   assert.deepEqual(audit.violations.map((v) => [v.id, v.nodes.map((n) => n.target)]), []);
-  answer(true);
   await audience.selectOption('public');
+  await answer(true);
   await dialog.getByText('This page is now public.').waitFor();
   assert.equal(await dialog.getByRole('button', { name: 'Reset share link' }).count(), 0);
 
@@ -1482,8 +1494,8 @@ test('in Share the owner changes who can open the page and resets its link, afte
   await page.locator('#page-share-btn').click();
   await audience.waitFor();
   const open = link();
-  answer(true);
   await audience.selectOption('private');
+  await answer(true);
   await dialog.getByText('This page is now private.').waitFor();
   assert.match(asked, /share link and any limited links will stop working/);
   assert.notEqual(link(), open);
@@ -1493,6 +1505,49 @@ test('in Share the owner changes who can open the page and resets its link, afte
   await page.getByRole('menuitem', { name: 'Copy link' }).click();
   await page.locator('.page-bar-status', { hasText: 'Link copied' }).waitFor();
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), base + link());
+});
+
+test('typing in Share suggests people to invite, by keyboard or pointer, and Escape closes only the list', async () => {
+  const owner = store.userForToken(token).id, slug = 'plans/suggest.html';
+  store.putVersion(owner, slug, Buffer.from('<title>Suggest</title><p>Plan</p>'), { visibility: 'private' });
+  for (const name of ['typed-anna', 'typed-ben']) store.createUser(name);
+  await page.goto(base + '/docs');
+  await page.evaluate((t) => localStorage.setItem('artifact_token', t), token);
+  await page.goto(base + '/review/' + slug);
+  await page.locator('#share-page').click();
+  const dialog = page.getByRole('dialog', { name: 'Share “Suggest”' });
+  const user = dialog.getByRole('combobox', { name: 'Username to invite' });
+  const list = dialog.getByRole('listbox', { name: 'People to invite' }), options = list.getByRole('option');
+  await user.pressSequentially('typed');
+  await options.nth(1).waitFor();
+  assert.deepEqual(await options.allTextContents(), ['typed-anna', 'typed-ben']);
+  const audit = await new AxeBuilder({ page }).include('dialog[open]').withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze();
+  assert.deepEqual(audit.violations.map((v) => [v.id, v.nodes.map((n) => n.target)]), []);
+  if (process.env.SUGGEST_SHOT) await page.screenshot({ path: process.env.SUGGEST_SHOT });
+  await user.press('Escape');
+  await list.waitFor({ state: 'hidden' });
+  assert.equal(await dialog.isVisible(), true);
+
+  // Arrows choose, Enter fills the field, and a second Enter invites.
+  await user.press('-');
+  await options.nth(1).waitFor();
+  await user.press('ArrowDown'); await user.press('ArrowDown');
+  assert.equal(await user.getAttribute('aria-activedescendant'), await options.nth(1).getAttribute('id'));
+  await user.press('Enter');
+  assert.equal(await user.inputValue(), 'typed-ben');
+  assert.deepEqual(store.collaborators(owner, slug), []);
+  await user.press('Enter');
+  await dialog.getByLabel('Role for typed-ben').waitFor();
+
+  // Someone already invited is no longer suggested. A click picks too.
+  await user.pressSequentially('typed');
+  await options.first().waitFor();
+  assert.deepEqual(await options.allTextContents(), ['typed-anna']);
+  await options.first().click();
+  assert.equal(await user.inputValue(), 'typed-anna');
+  await list.waitFor({ state: 'hidden' });
+  await user.press('Escape');
+  await dialog.waitFor({ state: 'detached' });
 });
 
 test('named access in Share lets only the owner invite, change roles and revoke', async () => {

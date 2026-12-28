@@ -42,6 +42,40 @@ for (const kind of process.env.TEST_WRANGLER ? ['workerd'] : [backend, 'durable'
     assert.match(await get(null, page.share_url), /Private draft/);
   });
 
+  test(kind + ' • invite suggestions name only people the owner can already see, unless they are an admin', async (t) => {
+    const { store, request, get, invite } = await fixture(t, kind);
+    if (!store) return t.skip('needs direct access to the store');
+    const user = (name) => { store.createUser(name); return store.one('SELECT * FROM users WHERE name = ?', name); };
+    const [author, mate, reader, hidden, odd] = ['sug-author', 'sug-mate', 'sug-reader', 'sug-hidden', 'x-sug_odd'].map(user);
+    const owner = store.one("SELECT * FROM users WHERE name = 'owner'");
+    const path = '/api/artifacts/draft.md';
+    await request('owner', 'PUT', path + '?visibility=private', '# Draft', 201);
+    const find = (q) => store.invitees({ ...owner, is_admin: 0 }, 'draft.md', q);
+    assert.deepEqual(find('sug'), []);
+    store.putVersion(author.id, 'theirs.md', Buffer.from('# Public'));
+    store.putVersion(hidden.id, 'secret.md', Buffer.from('# Private'), { visibility: 'private' });
+    store.putVersion(owner.id, 'other.md', Buffer.from('# Other'), { visibility: 'private' });
+    store.setCollaborator(owner.id, 'other.md', reader.name, 'viewer');
+    const admin = store.one("SELECT * FROM users WHERE is_admin = 1") ?? { ...hidden, is_admin: 1 };
+    store.createTeam({ ...admin, is_admin: 1 }, 'suggesters');
+    for (const name of ['owner', mate.name]) store.setTeamMember({ ...admin, is_admin: 1 }, 'suggesters', name);
+    assert.deepEqual(find('SUG'), ['sug-author', 'sug-mate', 'sug-reader']);
+    // An admin sees every account, those that start with it first. Wildcards are only text.
+    const all = (q) => store.invitees({ ...owner, is_admin: 1 }, 'draft.md', q);
+    assert.deepEqual(all('sug'), ['sug-author', 'sug-hidden', 'sug-mate', 'sug-reader', odd.name]);
+    assert.deepEqual(all('sug_'), [odd.name]);
+    for (const q of ['%', '!', '', ' ']) assert.deepEqual(all(q), [], q);
+    assert.ok(!all('owner').includes('owner'));
+    store.setCollaborator(owner.id, 'draft.md', mate.name, 'viewer');
+    assert.deepEqual(find('sug'), ['sug-author', 'sug-reader']);
+    // Only the page's owner may ask.
+    await invite('editor');
+    await get('editor', path + '/invitees?q=sug', 403);
+    await get(null, path + '/invitees?q=sug', 401);
+    await request('owner', 'POST', path + '/visibility?to=public');
+    await get('owner', path + '/invitees?q=sug', 409);
+  });
+
   test(kind + ' • comment writes require current permission, even for an old thread ID', async (t) => {
     const { get, request, invite, revoke } = await fixture(t, kind);
     const path = '/api/artifacts/draft.md', comments = path + '/comments';
