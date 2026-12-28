@@ -2130,6 +2130,14 @@ test('a private visual review isolates page data, scopes drafts to After and cle
   await other.evaluate((t) => localStorage.setItem('artifact_token', t), token);
   await page.frameLocator('#before-pane iframe').getByText('Model 1').waitFor();
   assert.equal(await page.locator('#body').inputValue(), 'Check the v2 scale');
+  // A dialog's close event comes later. What it showed must be gone as the account changes.
+  await page.locator('#share-links').click();
+  await page.locator('dialog.link-dialog').waitFor();
+  assert.equal(await page.evaluate(async () => {
+    const auth = (await import('/_static/signin.js')).browserSignIn();
+    auth.save('');
+    return document.querySelectorAll('dialog.link-dialog').length;
+  }), 0);
 });
 
 test('restoring After appends a complete bundle and leaves the original comparison link unchanged', async () => {

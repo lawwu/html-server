@@ -624,7 +624,7 @@ function clearPage() {
   $('role').textContent = '';
   for (const id of ['role', 'edit-note', 'new']) $(id).hidden = true;
   $('edit-note').removeAttribute('href');
-  for (const dialog of document.querySelectorAll('dialog.link-dialog, dialog.share-dialog')) dialog.close();
+  for (const dialog of document.querySelectorAll('dialog.link-dialog, dialog.share-dialog')) { dialog.close(); dialog.remove(); }
   $('history').replaceChildren();
   $('history').hidden = true;
   $('hist').setAttribute('aria-expanded', 'false');
