@@ -578,6 +578,19 @@ html:has(.move-dialog[open]) { overflow: hidden; }
 .link-dialog .link-made label, .link-password input { min-width: 0; }
 .link-password input { max-width: 100%; }
 
+/* Who can access a page (public/share.js), in the same frame. */
+.share-dialog h2 { overflow-wrap: anywhere; }
+.share-dialog h3 { font: 700 1rem/1.3 var(--head-font); margin: 0; }
+.share-dialog .meta { margin: .35rem 0 0; }
+.share-dialog [role=status] { min-height: 1.5em; margin-top: .75rem; }
+.share-dialog ul { list-style: none; margin: .9rem 0 0; padding: 0; border-bottom: 1px solid var(--line); }
+.share-dialog ul:empty { display: none; }
+.share-dialog li { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: .6rem 0; border-top: 1px solid var(--line); }
+.share-dialog li > :first-child { min-width: 0; overflow-wrap: anywhere; color: var(--fg); }
+.share-dialog li small { display: block; color: var(--mute); font-size: .85rem; }
+.share-dialog .share-can { flex: none; color: var(--mute); font-size: .9rem; }
+.share-dialog button.primary { background: var(--action); color: var(--action-ink); border-color: var(--action); }
+
 @media (max-width: 550px) {
   .move-dialog { --inset: 1rem; width: calc(100vw - 1.5rem); max-height: calc(100dvh - 1.5rem); }
   .move-dialog h2 { margin-bottom: .875rem; }

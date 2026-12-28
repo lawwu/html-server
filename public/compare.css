@@ -79,7 +79,7 @@ main:has(#comparison:not([hidden])) > .bar h1 { overflow-wrap: anywhere; }
 #compare-files iframe { display: block; width: 100%; border: 1px solid var(--line); height: min(42vh, 24rem); resize: vertical; }
 @media (max-width: 750px) {
   body:has(#comparison:not([hidden])) .bar { padding: .45rem .65rem; font-size: 14px; gap: .45rem; }
-  body:has(#comparison:not([hidden])) .bar :is(#move-page, #share-links, #restore, #open) { display: none; }
+  body:has(#comparison:not([hidden])) .bar :is(#share-page, #move-page, #share-links, #restore, #open) { display: none; }
   body:has(#comparison:not([hidden])) .bar h1 { flex: 1 0 100%; font-size: 14px; }
   .compare-bar, .compare-info { gap: .6rem; padding-inline: .65rem; }
   .compare-bar { display: grid; grid-template-columns: 1fr auto; justify-items: center; padding-block: .55rem; }

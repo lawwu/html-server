@@ -3,7 +3,7 @@
 // token, the menu's actions, the comments) is in its reach.
 import { showOrigins } from './run-origins.js';
 import { openMove } from './move.js';
-import { browserSignIn } from './signin.js';
+import { browserSignIn, linkToSend } from './signin.js';
 import { latestRequest, singleAction } from './async-state.js';
 import { commentForms, commentList } from './comments.js';
 
@@ -100,16 +100,17 @@ menu.addEventListener('keydown', (e) => {
   else if (e.key === 'End') { e.preventDefault(); items.at(-1)?.focus(); }
 });
 
-async function copyLink() {
-  // A private or team page's own address opens only for those signed in as its readers: they share its link instead.
-  const path = meta?.visibility !== 'public' && meta?.share_url ? meta.share_url : pageUrl(meta?.slug || SLUG);
-  const url = new URL(path, location.origin);
-  if (N !== Number(latest) || new URLSearchParams(location.search).has('v')) url.searchParams.set('v', String(N));
-  try { await navigator.clipboard.writeText(url.href); say('Link copied'); } catch { prompt('Copy this link', url.href); }
+async function copyLink(page = meta) {
+  const pinned = N !== Number(latest) || new URLSearchParams(location.search).has('v');
+  const url = linkToSend(page || { visibility: 'public', url: pageUrl(SLUG) }, pinned ? N : null);
+  try { await navigator.clipboard.writeText(url); say('Link copied'); return true; } catch { prompt('Copy this link', url); return false; }
 }
 
 const ACTIONS = {
-  share: copyLink,
+  copy: () => copyLink(),
+  share: async () => (await import('./share.js')).openShare({
+    slug: meta?.slug || SLUG, title: document.querySelector('.page-bar-title').textContent, version: N, api, copy: copyLink,
+  }),
   access: async () => (await import('./collaborators.js')).manageAccess(meta.slug, api),
   reviewed: () => writing.run(async () => {
     await api(`/api/artifacts/${S}/reviewed`, { method: 'POST', body: JSON.stringify({ version: N }) });
@@ -231,7 +232,7 @@ $('save').onclick = () => { auth.save($('tok').value); $('tok').value = ''; };
 auth.subscribe(() => {
   showOrigins(null);
   meta = null;
-  for (const dialog of document.querySelectorAll('dialog.access, dialog.link-dialog')) dialog.close();
+  for (const dialog of document.querySelectorAll('dialog.access, dialog.link-dialog, dialog.share-dialog')) dialog.close();
   for (const action of ['pin', 'links', 'access', 'reviewed', 'move', 'trash']) show(action, false);
   discussion.context(null);
   comments.cancel();

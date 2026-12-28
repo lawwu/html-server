@@ -9,7 +9,7 @@ import { visualComparison } from './compare.js';
 import { sortableTables } from './tables.js';
 import { privateFrame } from './private-frame.js';
 import { openMove } from './move.js';
-import { browserSignIn, readingPath } from './signin.js';
+import { browserSignIn, linkToSend, readingPath } from './signin.js';
 import { latestRequest, singleAction } from './async-state.js';
 import { commentForms, commentList, esc, openFeedback, when } from './comments.js';
 import { freshnessStrip } from './freshness.js';
@@ -42,7 +42,7 @@ function syncControls() {
   const busy = loading.pending || writing.pending;
   $('ver').disabled = writing.pending;
   $('save').disabled = $('tok').disabled = writing.pending;
-  for (const id of ['copy-view', 'remix', 'move-page', 'manage-access', 'share-links', 'mark-reviewed', 'maintain', 'hist']) $(id).disabled = busy || !meta;
+  for (const id of ['copy-view', 'remix', 'share-page', 'move-page', 'manage-access', 'share-links', 'mark-reviewed', 'maintain', 'hist']) $(id).disabled = busy || !meta;
   $('mark-reviewed').hidden = !meta?.needs_review || cur !== meta.latest_version;
   for (const el of document.querySelectorAll('#proposal button, #update-banner button')) el.disabled = busy || !meta;
   $('restore').disabled = $('show-feedback').disabled = busy || !meta;
@@ -436,6 +436,7 @@ function showVersionDetails() {
   $('new').hidden = auth.signedIn && !meta.can_comment;
   $('role').hidden = !meta.role || meta.role === 'owner';
   $('role').textContent = meta.role || '';
+  $('share-page').hidden = false;
   $('manage-access').hidden = !meta.can_manage_collaborators;
   $('edit-note').hidden = !meta.can_edit || !/\.(md|markdown)$/i.test(meta.slug) || meta.synced || cur !== meta.latest_version;
   $('edit-note').href = `/review/${P}?edit=1`;
@@ -587,6 +588,15 @@ $('manage-access').onclick = async () => {
   const { manageAccess } = await import('./collaborators.js');
   if (meta?.can_manage_collaborators) manageAccess(meta.slug, api);
 };
+$('share-page').onclick = async () => {
+  const { openShare } = await import('./share.js');
+  if (!meta) return;
+  const version = cur, old = cur !== meta.latest_version;
+  openShare({ slug: meta.slug, title: meta.title, version, api, copy: async (page) => {
+    const url = linkToSend(page, old ? version : null);
+    try { await navigator.clipboard.writeText(url); return true; } catch { prompt('Copy this link', url); return false; }
+  } });
+};
 $('mark-reviewed').onclick = () => act(() =>
   api(`/api/artifacts/${encodeURIComponent(meta.slug)}/reviewed`, { method: 'POST', body: JSON.stringify({ version: cur }) }));
 function clearPage() {
@@ -612,7 +622,7 @@ function clearPage() {
   $('role').textContent = '';
   for (const id of ['role', 'manage-access', 'edit-note', 'new']) $(id).hidden = true;
   $('edit-note').removeAttribute('href');
-  for (const dialog of document.querySelectorAll('dialog.access, dialog.link-dialog')) dialog.close();
+  for (const dialog of document.querySelectorAll('dialog.access, dialog.link-dialog, dialog.share-dialog')) dialog.close();
   $('history').replaceChildren();
   $('history').hidden = true;
   $('hist').setAttribute('aria-expanded', 'false');
@@ -620,7 +630,7 @@ function clearPage() {
   $('title').textContent = '';
   $('open').removeAttribute('href');
   $('ver').replaceChildren();
-  $('move-page').hidden = $('share-links').hidden = $('restore').hidden = $('compare-notice').hidden = true;
+  $('share-page').hidden = $('move-page').hidden = $('share-links').hidden = $('restore').hidden = $('compare-notice').hidden = true;
   $('changes').hidden = false;
   $('changes').textContent = 'Show changes';
   $('jump').href = '#comments';

@@ -6,7 +6,7 @@ The owner can remove one person without disturbing anyone else or changing a lin
 ## Invite or remove someone
 
 1. Sign in as the owner and open **Review** for the page. The command `html-server review plans/brief.md` opens it in a browser. The browser needs its own sign-in.
-2. Choose **Manage access**, enter an existing username and select **Viewer**, **Commenter** or **Editor**. On servers with email usernames, enter the full email address.
+2. Choose **Manage access** (also in the **Share** dialog), enter an existing username and select **Viewer**, **Commenter** or **Editor**. On servers with email usernames, enter the full email address.
 3. Choose **Invite**. The page appears in that person's **Shared with me** immediately. No account is created and no email is sent. **Copy review link** gives you an ordinary URL that requires access.
 4. To change a role or remove someone, return to **Manage access** and use the controls beside their name.
 
@@ -137,7 +137,8 @@ For an example page `plans/brief.md`, let `P` be `/api/artifacts/plans/brief.md`
 | `GET /api/search?q=launch&scope=review` | Matching pages pending review for the caller |
 
 Lists and search include `role` and `needs_review`. The page description includes
-`can_comment`, `can_edit`, `can_move` and `can_manage_collaborators`. Comments carry
+`can_comment`, `can_edit`, `can_move` and `can_manage_collaborators`, and `open_editing`
+on a public page that any signed-in user may edit. Comments carry
 `can_change`. A private collaborator never receives the owner's `share_url`.
 A missing sign-in for a personal view returns 401. Unreadable pages return 404 on read.
 An action outside the reader's role returns 403. An upload to an unavailable name

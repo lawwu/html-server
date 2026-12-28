@@ -2839,6 +2839,7 @@ export class Store {
       pinned_by_you: this.hasPin(viewerId, a), // the viewer's own pin; `pinned` is featured, for everyone
       ...this.#hearts(a, viewerId),
       can_edit: access.publish, // for the viewer: may they add or restore versions?
+      ...(a.state === ACTIVE && a.visibility === 'public' && this.editing === 'open' ? { open_editing: true } : {}), // any signed-in user may
       synced: !!a.source, // kept in step with a folder by `sync`: an edit made here is replaced by the next one
     };
     if (freshness && details.can_move) {
