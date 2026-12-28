@@ -613,10 +613,42 @@ html:has(.move-dialog[open]) { overflow: hidden; }
 .link-dialog .link-made label, .link-password input { min-width: 0; }
 .link-password input { max-width: 100%; }
 
+/* Who can access a page (public/share.js), in the same frame. */
+.share-dialog h2 { overflow-wrap: anywhere; }
+.share-dialog h3 { font: 700 1rem/1.3 var(--head-font); margin: 0; }
+.share-dialog .meta { margin: .35rem 0 0; }
+.share-dialog[open] { display: flex; flex-direction: column; }
+.share-dialog form { min-height: 0; }
+/* Beside the buttons, so what happened shows however long the list is. */
+.share-dialog [role=status] { flex: 1 0 100%; margin: 0; color: var(--fg); }
+.share-dialog [role=status]:empty { display: none; }
+.share-dialog ul { list-style: none; margin: .9rem 0 0; padding: 0; border-bottom: 1px solid var(--line); }
+.share-dialog ul:empty { display: none; }
+.share-dialog li { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: .6rem 0; border-top: 1px solid var(--line); }
+.share-dialog li > :first-child { min-width: 0; overflow-wrap: anywhere; color: var(--fg); }
+.share-dialog li small { display: block; color: var(--mute); font-size: .85rem; }
+.share-dialog li > :first-child { flex: 1; }
+.share-dialog li button { flex: none; padding: .2rem .6rem; font-size: .9rem; }
+.share-dialog select { display: block; width: 100%; margin-top: .5rem; padding: .55rem; }
+.share-dialog select[hidden] { display: none; }
+.share-dialog li select { width: auto; margin: 0; padding: .2rem .3rem; font-size: .9rem; }
+.share-invite { display: flex; gap: .5rem; margin-top: .9rem; }
+.share-invite[hidden] { display: none; }
+.move-dialog .share-invite :is(input, select) { width: auto; margin: 0; }
+.move-dialog .share-invite input { flex: 1 1 8rem; }
+.share-dialog [data-invited] button { padding: .1rem .5rem; font-size: inherit; }
+.share-dialog .share-can { flex: none; color: var(--mute); font-size: .9rem; }
+.share-dialog button.primary { background: var(--action); color: var(--action-ink); border-color: var(--action); }
+
 @media (max-width: 550px) {
   .move-dialog { --inset: 1rem; width: calc(100vw - 1.5rem); max-height: calc(100dvh - 1.5rem); }
   .move-dialog h2 { margin-bottom: .875rem; }
   .move-buttons { padding-block: .75rem; }
+  .share-invite { flex-wrap: wrap; }
+  .move-dialog .share-invite input { flex-basis: 100%; }
+  .share-invite select { flex: 1; }
+  .share-dialog .move-buttons { gap: .4rem; }
+  .share-dialog .move-buttons button { padding-inline: .8rem; }
 }
 
 /* A claim link's pages (/api/claim/…): the token shown once, in a box to copy from. */
@@ -667,23 +699,6 @@ body.edit-body { display: flex; flex-direction: column; height: 100vh; height: 1
   .site-nav a::after { transition: none; }
 }
 
-/* Individual access to private artifacts. */
-dialog.access { width: min(34rem, calc(100% - 2rem)); max-height: 85vh; padding: 1.4rem; border: 1px solid var(--line);
-  border-radius: 12px; color: var(--text); background: var(--bg); overflow-wrap: anywhere; }
-dialog.access::backdrop { background: #0007; }
-.access h2 { font: 700 1.25rem/1.2 var(--head-font); color: var(--fg); margin: 0; }
-.access p { margin: .5rem 0 1rem; }
-.access form { display: flex; gap: .55rem; align-items: end; flex-wrap: wrap; }
-.access label { display: grid; gap: .3rem; font-size: .9rem; }
-.access label:first-child { flex: 1 1 9rem; min-width: 0; }
-.access input { min-width: 0; width: 100%; }
-.access ul { padding: 0; border-block: 1px solid var(--line); max-height: min(35dvh, 21rem); overflow: auto; }
-.access li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: .55rem; padding: .7rem 0; align-items: center; }
-.access li + li { border-top: 1px solid var(--line); }
-.access-actions { position: sticky; bottom: 0; display: flex; gap: .5rem; justify-content: space-between; flex-wrap: wrap;
-  background: var(--bg); }
-.access form button, .access [data-done] { background: var(--action); color: var(--action-ink); border-color: var(--action); }
-.access [role=status] { min-height: 1.5em; font-size: .95rem; }
 #role { text-transform: capitalize; font-weight: 600; }
 #frame-slot:empty, .review #err:empty { display: none; }
 .standalone > :not(main), .standalone main > :not(.review), .standalone .review > :not(#frame-slot) { display: none; }
@@ -698,12 +713,6 @@ dialog.access::backdrop { background: #0007; }
 #scope-signin { display: flex; flex-wrap: wrap; align-items: end; gap: .65rem; padding: 1rem; margin-bottom: 1rem;
   background: var(--card); border: 1px solid var(--line); border-radius: 10px; }
 @media (max-width: 500px) {
-  dialog.access { padding: 1rem; max-height: 92dvh; }
-  .access form { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
-  .access label:first-child { grid-column: 1 / -1; }
-  .access li { font-size: .9rem; padding: .5rem 0; gap: .4rem; }
-  .access li :is(button, select) { font-size: inherit; padding-inline: .5rem; }
-  .access p { margin-bottom: .65rem; }
   .scopes { column-gap: .8rem; }
   .scopes a { font-size: .875rem; }
 }

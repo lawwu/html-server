@@ -15,6 +15,14 @@ couldn't be migrated would be a major version.
   to. Filter to unread, mark one or all as read, or mark one unread again. Events from
   before the upgrade aren't listed. The server keeps your newest 500. See
   [Notifications](guide/notifications.md) and [`GET /api/notifications`](guide/api.md).
+- **Share shows who can open the page.** The page bar's **Share** button now opens a
+  dialog, also in Review, that lists the owner, invited people, team members and working links, with what
+  each may do. **Copy link** and **Limited links** are in it. The owner invites
+  people to a private page, changes their roles and removes them there, which replaces
+  the **Manage access** window. The owner
+  can also switch the page between private, team and public there, and reset the share
+  link if it gets out. To copy
+  a link without the dialog, use **Copy link** in the page's menu.
 
 ## 0.39.0 (2026-12-22)
 

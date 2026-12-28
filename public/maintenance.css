@@ -54,7 +54,7 @@
 }
 @media (max-width: 700px) {
   main:has(.proposal-tabs) .bar { padding-block: .65rem; }
-  main:has(.proposal-tabs) .bar :is(#move-page, #share-links) { display: none; }
+  main:has(.proposal-tabs) .bar :is(#share-page, #move-page, #share-links) { display: none; }
   .proposal-tabs { gap: .1rem; padding: .4rem .65rem; }
   .proposal-tabs button, .proposal-tabs a { padding: .45rem .4rem; min-height: 2.75rem; font-size: .84rem; }
   .proposal-tabs .meta { margin-left: .4rem; flex: 1 1 8rem; }

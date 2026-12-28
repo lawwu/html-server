@@ -81,6 +81,15 @@ export function readingPath(page, session) {
   return '/review/' + page.slug.split('/').map(encodeURIComponent).join('/');
 }
 
+/** The address to send someone. A private or team page's own opens only for its readers,
+ * signed in, so those given its share link send that. `n`: stay on this version. */
+export function linkToSend(page, n) {
+  const path = page.visibility !== 'public' && page.share_url ? page.share_url : page.url;
+  const url = new URL(path, location.origin);
+  if (n != null) url.searchParams.set('v', String(n));
+  return url.href;
+}
+
 let browser;
 export function browserSignIn() {
   return browser ??= createSignIn({
