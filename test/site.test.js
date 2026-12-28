@@ -107,11 +107,12 @@ test('a static export in progress keeps search available on live pages', async (
 test('the Docs page is the server\'s, from the code: CLI usage, MCP tools, every route', () => {
   const serverMarkdown = docsMarkdown('http://127.0.0.1:8765', ROUTES, { tools: TOOLS });
   assert.equal(read('docs.md'), serverMarkdown.replace('](/docs/mcp)', '](docs/mcp.md)')
-    .replace('](/docs/api)', '](docs/api.md)').replace('](/docs.md)', '](docs.md)').replace('](/)', '](index.html)'));
+    .replace('](/docs/api)', '](docs/api.md)').replace('](/docs.md)', '](docs.md)').replace('](/)', '](index.html)')
+    .replace(/\]\(\/docs\/guide\/([\w-]+)\)/g, '](guide/$1.html)'));
   const docs = read('docs.html');
   assert.match(docs, /<link rel="stylesheet" href="_static\/style\.css"><link rel="stylesheet" href="_static\/note\.css">/);
   assert.match(docs, /HTML Server v[\d.]+ · <a href="docs\.md">Markdown<\/a>/);
-  assert.match(docs, /All of the docs on one page, as Markdown: <a href="docs\.md">/);
+  assert.match(docs, /The reference on one page, as Markdown: <a href="docs\.md">/);
   assert.match(docs, /<a href="docs\/mcp\.html">Connect your agent<\/a>/);
   assert.match(docs, /<a data-id="endpoints" href="docs\/api\.html#endpoints">/); // old links still arrive
   assert.match(read('docs/mcp.html'), /<code>publish_page<\/code>/);

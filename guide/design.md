@@ -200,6 +200,7 @@ ones change:
 | `gallery/` | The example pages shown at `/gallery` |
 | `types/` | The page types: each one's template (`slides.html`) and its schema and example (`slides.json`); `src/types.js` reads them and writes a page from content |
 | `test/` | `npm test`: units, the HTTP API end to end with a fresh database per test, the CLI, MCP, Markdown, notebooks, the Cloudflare and PostgreSQL adapters and the docs site; `fixture.js` runs them on SQLite, or on PostgreSQL with `TEST_DATABASE_URL` |
+| `src/guide.js` | The guide at `/docs/guide/<name>`, and the search over all the docs |
 | `scripts/build-site.js` | The docs site: the README, this guide, the Docs page, the changelog and the gallery as static pages (`npm run site`) |
 | `Dockerfile`, `.dockerignore` | The [Docker image](docker.md): Debian 13 and Node 24, the PostgreSQL driver built in, data in `/data` |
 | `scripts/docker-smoke.sh` | Checks a built image on SQLite and PostgreSQL before it's published (`scripts/docker-smoke.sh IMAGE`) |
