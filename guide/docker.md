@@ -3,7 +3,7 @@
 ## Run the image
 
 Each release is also an image, **`ghcr.io/lawwu/html-server`**, on Debian 13 (trixie) and
-Node 24, for amd64 and arm64, with the PostgreSQL driver built in. Its tags are the
+Node 26, for amd64 and arm64, with the PostgreSQL driver built in. Its tags are the
 version (`0.17.1`), the minor line (`0.17`) and `latest`, the newest release.
 
 ```bash
