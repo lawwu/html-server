@@ -71,6 +71,17 @@ ${theme ? '<li><button type="button" data-theme-toggle>Switch light or dark</but
 <li data-session hidden><button type="button" data-sign-out>Sign out</button></li>
 </ul></div></div>`;
 };
+// Shown once someone is signed in, and filled in the browser (public/notifications.js).
+const BELL_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9.5a6 6 0 0 1 12 0c0 5 2 6.5 2 6.5H4s2-1.5 2-6.5M10 19.5a2.2 2.2 0 0 0 4 0"/></svg>';
+const notificationMenu = () => `<div class="notice-menu" data-notices hidden>
+<button type="button" class="icon-btn notice-btn" aria-expanded="false" aria-controls="notice-panel" aria-label="Notifications" title="Notifications">${BELL_ICON}<span class="notice-count" aria-hidden="true" hidden></span></button>
+<section id="notice-panel" class="notice-panel" aria-labelledby="notifications-title" hidden>
+<div class="notice-head"><h2 id="notifications-title">Notifications</h2><button type="button" class="link-btn" data-read-all hidden>Mark all as read</button></div>
+<div class="notice-filter" role="group" aria-label="Show"><button type="button" data-show="all" aria-pressed="true">All</button><button type="button" data-show="unread" aria-pressed="false">Unread</button></div>
+<ul></ul>
+<p class="notice-status" role="status"></p>
+<button type="button" class="notice-more" hidden>Show older</button>
+</section></div>`;
 // The switches, and on a phone the explorer starts closed. The sidebar's button says which way it goes.
 const SIDEBAR_SCRIPT = `<script>(()=>{document.querySelectorAll('[data-theme-toggle]').forEach((b)=>b.addEventListener('click',()=>{
 const r=document.documentElement,dark=(r.dataset.theme||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'))==='dark';
@@ -245,7 +256,7 @@ const SITE_DESCRIPTION = 'Publish, version and search HTML pages, Markdown notes
 const shell = (title, body, { scripts = [], styles = [], bodyAttrs = '', frame = true, head = '', ownFooter = false } = {}) => `<!doctype html>
 <html lang="en" data-type="software" data-radius="sharp" data-buttons="solid"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(title)}</title>${head.includes('name="description"') ? '' : `<meta name="description" content="${SITE_DESCRIPTION}">`}${ICON_LINK}${FONT_PRELOAD}${PREFS_HEAD}${['style.css', 'note.css', ...styles].map((s) => `<link rel="stylesheet" href="/_static/${s}">`).join('')}${head}</head>
-<body ${bodyAttrs}>${frame ? `<div class="page">${body}${footer()}</div>` : body + (ownFooter ? '' : footer())}${SIDEBAR_SCRIPT}${(isStaticSite() ? scripts : ['session.js', 'search.js', ...scripts]).map((s) => `<script src="/_static/${s}" type="module"></script>`).join('')}</body></html>`;
+<body ${bodyAttrs}>${frame ? `<div class="page">${body}${footer()}</div>` : body + (ownFooter ? '' : footer())}${SIDEBAR_SCRIPT}${(isStaticSite() ? scripts : ['session.js', 'notifications.js', 'search.js', ...scripts]).map((s) => `<script src="/_static/${s}" type="module"></script>`).join('')}</body></html>`;
 
 const day = (t) => new Date(t * 1000).toLocaleDateString('en-CA');
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : w.endsWith('ch') ? 'es' : 's'}`;
@@ -310,7 +321,7 @@ export function topBar(active, { sidebar = true, menu = true, listing = false, s
   return `${start ? '<header class="topbar nav"><div class="wrap nav__bar">' : '<header class="topbar">'}${skip}${hide}<a class="brand" href="${isStaticSite() ? '/' : '/?home=1'}" target="_top">HTML Server</a>
 <button type="button" class="icon-btn menu-toggle" data-menu-toggle aria-expanded="false" aria-label="Open menu" aria-controls="site-menu" hidden>${ICONS.menu}${ICONS.close}</button>
 ${siteMenu(active)}
-<div class="top-tools">${find}${theme}${isStaticSite() ? '' : menu ? userMenu({ active })
+<div class="top-tools">${find}${theme}${isStaticSite() ? '' : menu ? notificationMenu() + userMenu({ active })
     : `<details class="user-menu reading-menu"><summary class="icon-btn user-menu-btn" aria-label="Your menu" title="Your menu">${USER_ICON}</summary>
 <div class="user-menu-panel"><ul class="user-menu-links">${readingLinks(active)}</ul></div></details>`}</div>${start ? '</div>' : ''}</header>`;
 }
@@ -1205,7 +1216,7 @@ ${heartButton(page.slug, page.title, page.hearts)}
 ${made ? `<button type="button" id="page-about-btn" aria-expanded="false" aria-controls="page-about">${BAR_ICONS.info}<span>Prompt</span></button>` : ''}
 <button type="button" id="page-comments-btn" aria-expanded="false" aria-controls="page-comments">${BAR_ICONS.comment}<span>Comments</span></button>
 <button type="button" id="page-share-btn" data-act="share" aria-haspopup="dialog">${BAR_ICONS.link}<span>Share</span></button>
-${userMenu({ theme: false })}
+${notificationMenu()}${userMenu({ theme: false })}
 </header>
 ${freshnessStrip(freshness, page.slug, n, { historical: old })}
 <div id="made-with" hidden></div>
@@ -1227,7 +1238,7 @@ ${madeFacts(made)}
 <p><button>Post</button></p></form>
 <p id="err" class="err" role="status"></p>
 <div id="list"></div></aside></main>
-${BAR_SCRIPT}<script src="/_static/search.js" type="module"></script>${inlined().copy}<script src="/_static/session.js" type="module"></script><script src="/_static/page-bar.js" type="module"></script><script src="/_static/page-view.js" type="module"></script><script src="/_static/remix.js" type="module"></script><script src="/_static/heart.js" type="module"></script>${data ? '<script src="/_static/data-bridge.js" type="module"></script>' : ''}</body></html>`;
+${BAR_SCRIPT}<script src="/_static/search.js" type="module"></script>${inlined().copy}<script src="/_static/session.js" type="module"></script><script src="/_static/notifications.js" type="module"></script><script src="/_static/page-bar.js" type="module"></script><script src="/_static/page-view.js" type="module"></script><script src="/_static/remix.js" type="module"></script><script src="/_static/heart.js" type="module"></script>${data ? '<script src="/_static/data-bridge.js" type="module"></script>' : ''}</body></html>`;
 }
 
 // The bar's half of public/in-frame.js: a link the page follows opens in the tab, on the
@@ -1805,6 +1816,7 @@ const ENDPOINT_SECTIONS = [
   ['Viewing and sharing', ['render', 'preview', 'renderShare', 'visibility', 'rotateShare', 'collaborators', 'setCollaborator', 'revokeCollaborator', 'shareLinks', 'createShareLink', 'revokeShareLink']],
   ['Folders, tags and pins', ['folder', 'folders', 'movePages', 'syncLookup', 'syncMoves', 'tags', 'tagPages', 'categories', 'setCategories', 'setCategory', 'pinPages', 'pin', 'unpin']],
   ['Reading history and favorites', ['recentPage', 'recent', 'clearRecent', 'pinMine', 'unpinMine', 'hearts', 'heart', 'unheart']],
+  ['Notifications', ['notifications', 'markNotifications']],
   ['Trash and recovery', ['trashPage', 'delete', 'restore']],
   ['Page types and content', ['types', 'type', 'putType', 'content', 'putContent']],
   ['Page data and live rooms', ['data', 'setData', 'deleteData', 'roomTicket']],

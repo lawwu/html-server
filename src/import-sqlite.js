@@ -60,6 +60,7 @@ export const TABLES = [
   { name: 'api_calls_user_daily', key: ['day:text', 'user_id', 'client:text', 'name:text'] },
   { name: 'search_queries_daily', key: ['day:text', 'query:text'] },
   { name: 'comments', key: ['id'] }, // by id, so a reply comes after the comment it answers
+  { name: 'notifications', key: ['id'] }, // after the pages, comments and teams they are about
   { name: 'live_drafts', key: ['artifact_id'], binary: ['state'] },
   { name: 'recent_views', key: ['user_id', 'artifact_id'] },
   { name: 'user_pins', key: ['user_id', 'artifact_id'] },
@@ -80,7 +81,7 @@ const DERIVED = ['links', 'link_targets', 'link_names', 'asset_refs', 'artifacts
 /** What visitors and API calls leave behind: the only rows an unused destination may hold. */
 const TELEMETRY = ['views', 'api_calls', 'api_calls_daily', 'search_queries_daily'];
 /** Tables with an identity id, whose sequence must move past the imported ids. */
-const IDENTITY = ['users', 'teams', 'artifacts', 'moves', 'api_calls', 'comments', 'assets'];
+const IDENTITY = ['users', 'teams', 'artifacts', 'moves', 'api_calls', 'comments', 'notifications', 'assets'];
 
 const keyCols = (t) => t.key.map((k) => k.split(':')[0]);
 /** ORDER BY for a table's digest: text compared byte by byte, as SQLite's BINARY and PostgreSQL's "C" both do. */

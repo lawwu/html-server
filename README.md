@@ -65,6 +65,7 @@ contents list for each.
 
 **People and access**
 
+- [Notifications](guide/notifications.md) covers the bell: which events you hear of, and read and unread.
 - [Named collaborators](guide/collaborators.md) covers invitations, Shared with me, Needs my review and the [permission matrix](guide/collaborators.md#permission-matrix).
 - [Users and admins](guide/users.md): tokens, roles, and handing out tokens from a GitHub workflow.
 - [Teams](guide/teams.md): groups of users who edit a page together, pages only a team reads, and team folders.

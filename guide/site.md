@@ -20,6 +20,8 @@ your menu and see [Named collaborators](collaborators.md) for how to invite a re
   in, you'll see your name, **Shared with me**, **Needs my review**, [Trash](managing-pages.md#restore-from-trash), **Account**
   (with single sign-on) and **Sign out**. Sandboxed notes show just the two links and
   keep the theme switch in the top bar.
+- **[Notifications](notifications.md)** are behind the bell beside your menu once you're
+  signed in, with a count of those you haven't read.
 - **Explorer** lists your folders and pages in the left sidebar. Click a folder name
   to visit it or its arrow to show the pages inside. The button at the left of the top
   bar hides the sidebar and brings it back. Your browser remembers the choice. An
