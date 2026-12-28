@@ -1,6 +1,7 @@
-// The Share dialog, from the page bar and Review: who can open this page, then the link to send them. It only
-// reports access. Manage access and Limited links are where the owner changes it. This
-// module runs only in trusted site UI, never inside uploaded content.
+// The Share dialog, from the page bar and Review: who can open this page, then the link to send them. The
+// owner changes the audience and resets the share link here, and opens Manage access and
+// Limited links from here. This module runs only in trusted site UI, never inside uploaded content.
+import { singleAction } from './async-state.js';
 import { manageAccess } from './collaborators.js';
 import { openShareLinks } from './share-links.js';
 
@@ -13,16 +14,17 @@ function audience(page) {
   return ['Private', 'Only the people below can open this page.'];
 }
 
-/** Everyone with access, as [name, detail, what they can do], and a note on what this viewer can't see. */
+/** Everyone with access, as [name, detail, what they can do, whether it is a link to reset], and a note on what this viewer can't see. */
 async function readers(page, api) {
   const path = `/api/artifacts/${encodeURIComponent(page.slug)}`;
   const mine = page.role === 'owner', isPrivate = page.visibility === 'private';
   // A private page's team gets no access from it. Others may not see who is in a public page's team.
   const team = !isPrivate && page.team;
-  const [people, links, members] = await Promise.all([
+  const [people, links, members, teams] = await Promise.all([
     mine && isPrivate ? api(`${path}/collaborators`) : [],
     mine ? api(`${path}/links`) : [],
     team ? api(`/api/teams/${encodeURIComponent(team)}`).then((t) => t.members, () => null) : [],
+    mine ? api('/api/teams').then((all) => all.filter((t) => t.role).map((t) => t.name)) : [],
   ]);
   const rows = [[page.owner, mine ? 'You' : '', 'Owner']];
   for (const { name, role } of people) rows.push([name, '', ROLES[role]]);
@@ -33,40 +35,93 @@ async function readers(page, api) {
   if (page.visibility === 'public') {
     if (page.open_editing) rows.push(['Anyone signed in', 'Open editing is on for this site', 'Can edit']);
     rows.push(['Everyone', '', 'Can read']);
-  } else if (page.share_url) rows.push(['Anyone with the share link', 'Copy link copies it. No invitation needed', 'Can read']);
+  } else if (page.share_url) rows.push(['Anyone with the share link', 'Copy link copies it. No invitation needed', 'Can read', mine]);
   const active = links.filter((l) => l.active).length;
   if (active) rows.push(['Anyone with a limited link', `${active} active`, 'Can read']);
-  return { rows, note: !mine && isPrivate ? `Only ${page.owner} can see who else has access.` : '' };
+  // A page may still be the team's after its owner left it.
+  if (mine && page.visibility === 'team' && !teams.includes(page.team)) teams.push(page.team);
+  return { rows, teams, invited: people.length, limited: active, note: !mine && isPrivate ? `Only ${page.owner} can see who else has access.` : '' };
 }
 
-/** `copy(page)`: copy the link for the page as just read, resolving to whether it was copied. */
-export function openShare({ slug, title, version, api, copy }) {
+/** What to ask before the audience becomes `to` (and `team`): who gains or loses the page, and what stops working. */
+function question(page, to, team, invited) {
+  const order = ['public', 'team', 'private'];
+  // As the server decides it: fewer readers than before means a new share link.
+  const fewer = order.indexOf(to) > order.indexOf(page.visibility) || (to === 'team' && page.visibility === 'team');
+  return [
+    to === 'public' ? `Make “${page.title}” public? Everyone who can reach this site will be able to read it, with its earlier versions.`
+      : to === 'team' ? `Share “${page.title}” with ${team}? Its members will be able to read and edit it, and site admins to read it.`
+        : `Make “${page.title}” private? Only you and people you invite will be able to open it.`,
+    fewer ? 'Its share link and any limited links will stop working.' : '',
+    page.visibility === 'private' && invited ? 'The roles you gave people by name are paused until it is private again.' : '',
+  ].filter(Boolean).join('\n\n');
+}
+
+/** `copy(page)`: copy the link for the page as just read, resolving to whether it was copied.
+ * `changed()`: the audience or the share link is new, so what the caller knows of the page is old. */
+export function openShare({ slug, title, version, api, copy, changed }) {
   if (document.querySelector('dialog.share-dialog')) return;
   const dialog = document.createElement('dialog');
   dialog.className = 'move-dialog share-dialog';
   dialog.setAttribute('aria-labelledby', 'share-title');
   dialog.innerHTML = `<form method="dialog"><div class="dialog-fields">
     <h2 id="share-title"></h2>
-    <h3 id="share-audience">Who can access</h3><p class="meta" data-audience>Loading…</p>
+    <h3 id="share-audience">Who can access</h3><select aria-labelledby="share-audience" hidden></select><p class="meta" data-audience>Loading…</p>
     <ul aria-labelledby="share-audience"></ul><p class="meta" data-note hidden></p>
     <p class="meta" role="status"></p></div>
     <div class="move-buttons"><button type="button" data-access hidden>Manage access</button><button type="button" data-links hidden>Limited links…</button>
     <button>Done</button><button type="button" class="primary" data-copy disabled>Copy link</button></div></form>`;
   const $ = (selector) => dialog.querySelector(selector);
   $('h2').textContent = `Share “${title}”`;
-  const status = $('[role=status]');
-  let page;
+  const status = $('[role=status]'), select = $('select');
+  let page, now;
+  const write = singleAction((pending) => {
+    for (const el of dialog.querySelectorAll('select, button')) el.disabled = pending || (el.matches('[data-copy]') && !page);
+  });
+  /** Send one change, then read the page again: what is on show is always what the server says. */
+  const change = (path, done) => write.run(async () => {
+    status.textContent = 'Saving…';
+    let result = done;
+    try { await api(`/api/artifacts/${encodeURIComponent(page.slug)}/${path}`, { method: 'POST' }); } catch (e) { result = e.message; }
+    await Promise.all([load(), changed()]);
+    if (page) status.textContent = result;
+  });
+  const choice = (p) => (p.visibility === 'team' ? `team:${p.team}` : p.visibility);
+  select.onchange = async () => {
+    const [to, team] = select.value.split(/:(.*)/s);
+    if (!confirm(question(page, to, team, now.invited))) { select.value = choice(page); return; }
+    await change(`visibility?to=${to}${team ? `&team=${encodeURIComponent(team)}` : ''}`,
+      to === 'team' ? `Shared with ${team}.` : `This page is now ${to}.`);
+    select.focus();
+  };
+  async function reset() {
+    const { limited } = now;
+    if (!confirm(`Reset the share link to “${page.title}”? The old link${limited ? ` and ${limited} limited ${limited === 1 ? 'link' : 'links'}` : ''} will stop working for everyone who has ${limited ? 'them' : 'it'}.`)) return;
+    await change('share', 'Share link reset. Copy link copies the new one.');
+    $('[data-copy]').focus();
+  }
   async function load() {
     try {
       const next = await api(`/api/artifacts/${encodeURIComponent(slug)}?summary=1`);
-      const { rows, note } = await readers(next, api);
+      const found = await readers(next, api);
+      const { rows, note, teams } = found;
       page = next;
+      now = found;
       const [name, text] = audience(page);
-      $('[data-audience]').replaceChildren(element('strong', name + '.'), ` ${text}`);
-      $('ul').replaceChildren(...rows.map(([who, detail, can]) => {
+      select.hidden = !page.can_move;
+      select.replaceChildren(new Option('Private', 'private'), ...teams.map((t) => new Option(`Team · ${t}`, `team:${t}`)), new Option('Public', 'public'));
+      select.value = choice(page);
+      $('[data-audience]').replaceChildren(...(page.can_move ? [text] : [element('strong', name + '.'), ` ${text}`]));
+      $('ul').replaceChildren(...rows.map(([who, detail, can, resets]) => {
         const item = element('li', ''), label = element('span', who);
         if (detail) label.append(element('small', detail));
-        item.append(label, element('span', can, 'share-can'));
+        item.append(label);
+        if (resets) {
+          const button = Object.assign(element('button', 'Reset'), { type: 'button', onclick: reset });
+          button.setAttribute('aria-label', 'Reset share link');
+          item.append(button);
+        }
+        item.append(element('span', can, 'share-can'));
         return item;
       }));
       $('[data-note]').textContent = note;
@@ -78,6 +133,7 @@ export function openShare({ slug, title, version, api, copy }) {
     } catch (e) {
       // Never leave an out-of-date list on show as if it were current.
       page = null;
+      select.hidden = true;
       $('ul').replaceChildren();
       $('[data-audience]').textContent = '';
       $('[data-copy]').disabled = true;

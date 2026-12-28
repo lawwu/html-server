@@ -78,7 +78,8 @@ already loaded them can keep loading those exact files after its limited link en
 
 ## Change page visibility
 
-Make an existing private page public without uploading it again:
+In a browser, open **Share** on the page and choose **Private**, a team or **Public**. From a terminal,
+make an existing private page public without uploading it again:
 
 ```sh
 html-server visibility research/report.html public

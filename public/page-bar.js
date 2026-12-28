@@ -109,7 +109,7 @@ async function copyLink(page = meta) {
 const ACTIONS = {
   copy: () => copyLink(),
   share: async () => (await import('./share.js')).openShare({
-    slug: meta?.slug || SLUG, title: document.querySelector('.page-bar-title').textContent, version: N, api, copy: copyLink,
+    slug: meta?.slug || SLUG, title: document.querySelector('.page-bar-title').textContent, version: N, api, copy: copyLink, changed: describe,
   }),
   access: async () => (await import('./collaborators.js')).manageAccess(meta.slug, api),
   reviewed: () => writing.run(async () => {

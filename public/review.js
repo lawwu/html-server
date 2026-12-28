@@ -595,6 +595,13 @@ $('share-page').onclick = async () => {
   openShare({ slug: meta.slug, title: meta.title, version, api, copy: async (page) => {
     const url = linkToSend(page, old ? version : null);
     try { await navigator.clipboard.writeText(url); return true; } catch { prompt('Copy this link', url); return false; }
+  }, changed: async () => {
+    // Who may read it, and by which link, is new; the version and any draft on show stay.
+    const current = meta;
+    try {
+      const next = await api(`/api/artifacts/${S}`);
+      if (meta === current) { meta = next; showVersionDetails(); syncControls(); }
+    } catch { /* the dialog says so */ }
   } });
 };
 $('mark-reviewed').onclick = () => act(() =>
