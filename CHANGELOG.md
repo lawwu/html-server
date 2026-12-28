@@ -8,10 +8,13 @@ couldn't be migrated would be a major version.
 
 ## Unreleased
 
+## 0.42.0 (2026-12-28)
+
 - **Stats for teams.** `/stats` has a new **Your teams** tab, which shows how a team's pages
   are doing: pages opened, visits, versions published, comments, and what needs attention.
   Members and admins see the same numbers, and nothing says who opened a page. The Account
   page links to each team's stats. The API has the report at `GET /api/stats/teams/<team>`.
+- **Upgrading.** Nothing in the database changes.
 
 ## 0.41.0 (2026-12-28)
 
