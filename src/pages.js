@@ -826,6 +826,9 @@ export function popularList({ weeks, pages }) {
 const fmtNum = (n) => Number(n || 0).toLocaleString('en-US');
 const USAGE_SERIES = [{ key: 'mcp', label: 'MCP' }, { key: 'cli', label: 'CLI' }, { key: 'browser', label: 'Browser' }, { key: 'http', label: 'Other HTTP' }];
 
+/** The period Usage & retention opens with. The JSON API keeps its own default. */
+export const USAGE_DAYS = 90;
+
 /**
  * The API usage section of /stats, for admins (loaded by public/stats.js with the
  * saved token): calls by kind of client, per day, the most used MCP tools and CLI
