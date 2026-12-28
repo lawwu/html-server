@@ -12,6 +12,9 @@ couldn't be migrated would be a major version.
   Owners can promote or roll back the default for readers. The MCP server includes
   `publish-analysis` and `address-feedback`. Agents can record private runs that
   link the exact skill and output versions when publishing.
+
+## 0.40.0 (2026-12-28)
+
 - **Notifications.** A bell beside your account menu shows what others did that concerns
   you, with a count of what you haven't read: invitations and changed roles, comments on
   your pages, replies in your threads, comments resolved, new versions of your pages and of
@@ -27,6 +30,10 @@ couldn't be migrated would be a major version.
   can also switch the page between private, team and public there, and reset the share
   link if it gets out. To copy
   a link without the dialog, use **Copy link** in the page's menu.
+- Signing out or switching accounts in Review removes an open links or Share dialog at once.
+- Updated marked to 18.4.2 and ws to 8.23.4.
+- **Upgrading.** The server adds a table for notifications on startup. Nothing else in
+  the database changes.
 
 ## 0.39.0 (2026-12-22)
 
