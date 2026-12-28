@@ -235,7 +235,8 @@ On a phone the bar keeps its buttons as icons.
 
 **Share**, here and in Review, shows who can open the page and what each may do, then **Copy link**. A private
 page's owner sees everyone invited, whether a share link opens it, and how many limited
-links still work. **Manage access** and **Limited links…** are there too. The owner
+links still work. The owner invites people there, changes their
+roles and removes them, and **Limited links…** is there too. The owner
 can switch the page between private, team and public, or **Reset** the share link so the
 old one stops working. Each asks first. A team page lists its members. Someone invited to a private page sees only the owner and their own role.
 

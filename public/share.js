@@ -1,11 +1,11 @@
 // The Share dialog, from the page bar and Review: who can open this page, then the link to send them. The
-// owner changes the audience and resets the share link here, and opens Manage access and
-// Limited links from here. This module runs only in trusted site UI, never inside uploaded content.
+// owner changes the audience, invites people to a private page and resets the share link
+// here, and opens Limited links from here. This module runs only in trusted site UI, never inside uploaded content.
 import { singleAction } from './async-state.js';
-import { manageAccess } from './collaborators.js';
 import { openShareLinks } from './share-links.js';
 
 const ROLES = { viewer: 'Can read', commenter: 'Can comment', editor: 'Can edit' };
+const roleOptions = () => Object.entries(ROLES).map(([value, label]) => new Option(label, value));
 const element = (tag, text, className) => Object.assign(document.createElement(tag), { textContent: text, ...(className ? { className } : {}) });
 
 function audience(page) {
@@ -14,7 +14,7 @@ function audience(page) {
   return ['Private', 'Only the people below can open this page.'];
 }
 
-/** Everyone with access, as [name, detail, what they can do, whether it is a link to reset], and a note on what this viewer can't see. */
+/** Everyone with access, as [name, detail, what they can do, `resets` for a link to reset or the invited person's `role`], and a note on what this viewer can't see. */
 async function readers(page, api) {
   const path = `/api/artifacts/${encodeURIComponent(page.slug)}`;
   const mine = page.role === 'owner', isPrivate = page.visibility === 'private';
@@ -27,7 +27,7 @@ async function readers(page, api) {
     mine ? api('/api/teams').then((all) => all.filter((t) => t.role).map((t) => t.name)) : [],
   ]);
   const rows = [[page.owner, mine ? 'You' : '', 'Owner']];
-  for (const { name, role } of people) rows.push([name, '', ROLES[role]]);
+  for (const { name, role } of people) rows.push([name, '', ROLES[role], { role }]);
   if (!mine && isPrivate && page.role) rows.push(['You', 'Invited by the owner', ROLES[page.role]]);
   if (members) for (const { name } of members) { if (name !== page.owner) rows.push([name, `In ${team}`, 'Can edit']); }
   else rows.push([`Members of ${team}`, '', 'Can edit']);
@@ -35,7 +35,7 @@ async function readers(page, api) {
   if (page.visibility === 'public') {
     if (page.open_editing) rows.push(['Anyone signed in', 'Open editing is on for this site', 'Can edit']);
     rows.push(['Everyone', '', 'Can read']);
-  } else if (page.share_url) rows.push(['Anyone with the share link', 'Copy link copies it. No invitation needed', 'Can read', mine]);
+  } else if (page.share_url) rows.push(['Anyone with the share link', 'Copy link copies it. No invitation needed', 'Can read', { resets: mine }]);
   const active = links.filter((l) => l.active).length;
   if (active) rows.push(['Anyone with a limited link', `${active} active`, 'Can read']);
   // A page may still be the team's after its owner left it.
@@ -67,37 +67,71 @@ export function openShare({ slug, title, version, api, copy, changed }) {
   dialog.innerHTML = `<form method="dialog"><div class="dialog-fields">
     <h2 id="share-title"></h2>
     <h3 id="share-audience">Who can access</h3><select aria-labelledby="share-audience" hidden></select><p class="meta" data-audience>Loading…</p>
+    <div class="share-invite" hidden><input name="user" autocomplete="off" aria-label="Username to invite" placeholder="Invite by username">
+      <select name="role" aria-label="Role"></select><button value="invite">Invite</button></div>
+    <p class="meta" data-invited hidden>Invited people find this page in <strong>Shared with me</strong>. <button type="button">Copy link for invited people</button></p>
     <ul aria-labelledby="share-audience"></ul><p class="meta" data-note hidden></p>
-    <p class="meta" role="status"></p></div>
-    <div class="move-buttons"><button type="button" data-access hidden>Manage access</button><button type="button" data-links hidden>Limited links…</button>
+    </div>
+    <div class="move-buttons"><p class="meta" role="status"></p><button type="button" data-links hidden>Limited links…</button>
     <button>Done</button><button type="button" class="primary" data-copy disabled>Copy link</button></div></form>`;
   const $ = (selector) => dialog.querySelector(selector);
   $('h2').textContent = `Share “${title}”`;
-  const status = $('[role=status]'), select = $('select');
+  const status = $('[role=status]'), select = $('select'), invite = $('.share-invite');
+  const { user, role: newRole } = $('form').elements;
+  newRole.append(...roleOptions());
   let page, now;
   const write = singleAction((pending) => {
-    for (const el of dialog.querySelectorAll('select, button')) el.disabled = pending || (el.matches('[data-copy]') && !page);
+    for (const el of dialog.querySelectorAll('select, input, button')) el.disabled = pending || (el.matches('[data-copy]') && !page);
   });
   /** Send one change, then read the page again: what is on show is always what the server says. */
-  const change = (path, done) => write.run(async () => {
+  const change = (path, done, opts = { method: 'POST' }) => write.run(async () => {
     status.textContent = 'Saving…';
-    let result = done;
-    try { await api(`/api/artifacts/${encodeURIComponent(page.slug)}/${path}`, { method: 'POST' }); } catch (e) { result = e.message; }
+    let result, saved = true;
+    try { result = done(await api(`/api/artifacts/${encodeURIComponent(page.slug)}/${path}`, opts)); } catch (e) { result = e.message; saved = false; }
     await Promise.all([load(), changed()]);
     if (page) status.textContent = result;
+    return saved;
   });
+  const setRole = (name, role) => change('collaborators',
+    (r) => `${r.name} is invited: ${ROLES[r.role].toLowerCase()}.`, { method: 'PUT', body: JSON.stringify({ name, role }) });
+  // Enter in the username presses Invite, the form's first submit button. Done closes the dialog.
+  $('form').onsubmit = async (e) => {
+    if (e.submitter?.value !== 'invite') return;
+    e.preventDefault();
+    const name = user.value.trim();
+    if (!name) { status.textContent = 'Enter the username of someone with an account here.'; user.focus(); return; }
+    if (await setRole(name, newRole.value)) user.value = '';
+    user.focus();
+  };
+  /** An invited person's role, to change, and Remove. */
+  function invited(name, role) {
+    const roles = document.createElement('select'), remove = Object.assign(element('button', 'Remove'), { type: 'button' });
+    roles.append(...roleOptions());
+    roles.value = role;
+    roles.setAttribute('aria-label', 'Role for ' + name);
+    remove.setAttribute('aria-label', 'Remove ' + name);
+    roles.onchange = async () => {
+      await setRole(name, roles.value);
+      [...dialog.querySelectorAll('li select')].find((el) => el.getAttribute('aria-label') === 'Role for ' + name)?.focus(); // the list is new
+    };
+    remove.onclick = async () => {
+      await change(`collaborators?name=${encodeURIComponent(name)}`, (r) => `Removed ${r.revoked}. Links to this page still work.`, { method: 'DELETE' });
+      user.focus();
+    };
+    return [roles, remove];
+  }
   const choice = (p) => (p.visibility === 'team' ? `team:${p.team}` : p.visibility);
   select.onchange = async () => {
     const [to, team] = select.value.split(/:(.*)/s);
     if (!confirm(question(page, to, team, now.invited))) { select.value = choice(page); return; }
     await change(`visibility?to=${to}${team ? `&team=${encodeURIComponent(team)}` : ''}`,
-      to === 'team' ? `Shared with ${team}.` : `This page is now ${to}.`);
+      () => to === 'team' ? `Shared with ${team}.` : `This page is now ${to}.`);
     select.focus();
   };
   async function reset() {
     const { limited } = now;
     if (!confirm(`Reset the share link to “${page.title}”? The old link${limited ? ` and ${limited} limited ${limited === 1 ? 'link' : 'links'}` : ''} will stop working for everyone who has ${limited ? 'them' : 'it'}.`)) return;
-    await change('share', 'Share link reset. Copy link copies the new one.');
+    await change('share', () => 'Share link reset. Copy link copies the new one.');
     $('[data-copy]').focus();
   }
   async function load() {
@@ -112,10 +146,11 @@ export function openShare({ slug, title, version, api, copy, changed }) {
       select.replaceChildren(new Option('Private', 'private'), ...teams.map((t) => new Option(`Team · ${t}`, `team:${t}`)), new Option('Public', 'public'));
       select.value = choice(page);
       $('[data-audience]').replaceChildren(...(page.can_move ? [text] : [element('strong', name + '.'), ` ${text}`]));
-      $('ul').replaceChildren(...rows.map(([who, detail, can, resets]) => {
+      $('ul').replaceChildren(...rows.map(([who, detail, can, { resets, role } = {}]) => {
         const item = element('li', ''), label = element('span', who);
         if (detail) label.append(element('small', detail));
         item.append(label);
+        if (role) { item.append(...invited(who, role)); return item; }
         if (resets) {
           const button = Object.assign(element('button', 'Reset'), { type: 'button', onclick: reset });
           button.setAttribute('aria-label', 'Reset share link');
@@ -126,27 +161,30 @@ export function openShare({ slug, title, version, api, copy, changed }) {
       }));
       $('[data-note]').textContent = note;
       $('[data-note]').hidden = !note;
-      $('[data-access]').hidden = !page.can_manage_collaborators;
+      invite.hidden = $('[data-invited]').hidden = !page.can_manage_collaborators;
       $('[data-links]').hidden = !page.can_move;
       $('[data-copy]').disabled = false;
       status.textContent = '';
     } catch (e) {
       // Never leave an out-of-date list on show as if it were current.
       page = null;
-      select.hidden = true;
+      select.hidden = invite.hidden = $('[data-invited]').hidden = true;
       $('ul').replaceChildren();
       $('[data-audience]').textContent = '';
       $('[data-copy]').disabled = true;
       status.textContent = `Could not load who has access: ${e.message}`;
     }
   }
-  // Each opens over this dialog, which is read again once the owner is done there.
-  const nested = (selector, open) => async () => {
-    await open();
-    document.querySelector(selector)?.addEventListener('close', load, { once: true });
+  // Limited links opens over this dialog, which is read again once the owner is done there.
+  $('[data-links]').onclick = () => {
+    openShareLinks({ slug: page.slug, title: page.title, version, api });
+    document.querySelector('dialog.link-dialog')?.addEventListener('close', load, { once: true });
   };
-  $('[data-access]').onclick = nested('dialog.access', () => manageAccess(page.slug, api));
-  $('[data-links]').onclick = nested('dialog.link-dialog', () => { openShareLinks({ slug: page.slug, title: page.title, version, api }); });
+  // Review's address holds no share link, and asks someone who isn't signed in to do so.
+  $('[data-invited] button').onclick = async () => {
+    const url = `${location.origin}/review/${page.slug.split('/').map(encodeURIComponent).join('/')}`;
+    try { await navigator.clipboard.writeText(url); status.textContent = 'Link copied. It opens only for invited people, signed in.'; } catch { prompt('Copy this link', url); }
+  };
   $('[data-copy]').onclick = async () => {
     if (!await copy(page)) return;
     status.textContent = page.visibility === 'public' ? 'Link copied.'

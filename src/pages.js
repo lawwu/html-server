@@ -1167,7 +1167,6 @@ export function barPage({ page, n, view, bundled, freshness, query = new URLSear
 <li role="none" class="meta">Edited ${esc(whenAgo(page.updated_at))} · v${n}${old ? ` of ${page.latest_version}` : ''}</li>
 ${item('data-act="copy"', 'Copy link')}
 ${pageActions(page, n, view, bundled, true)}
-${item('data-act="access" hidden', 'Manage access')}
 ${item('data-act="reviewed" hidden', 'Mark reviewed')}
 ${item('data-act="links" hidden', 'Limited links…')}
 ${item(`href="/api/artifacts/${S}/versions/${n}?download=1" download`, 'Download')}
@@ -1396,7 +1395,6 @@ export function reviewPage(slug, direct = '') {
 <button id="move-page" hidden>Move…</button>
 <button id="share-links" hidden>Limited links…</button>
 <span class="meta" id="role" hidden></span>
-<button id="manage-access" hidden>Manage access</button>
 <button id="mark-reviewed" hidden>Mark reviewed</button>
 <a id="edit-note" hidden>Edit</a>
 <button id="copy-view" hidden><span>Copy this view</span></button>
@@ -1897,7 +1895,7 @@ const apiRules = () => `- **Folders:** publish with \`--folder research\` or \`-
   page, \`?concept_type=\` filters lists and search, and \`sync\` reads a whole bundle (its \`index.md\` and \`log.md\` apart).
 - **anyone\\*** means everyone allowed into the server for public pages, the owner and invited readers for
   private pages, and the owner alone for metadata and history in the trash.
-- **Named collaborators.** In Review, choose **Manage access** to invite an existing user to a private page.
+- **Named collaborators.** In Review or the page bar, choose **Share** to invite an existing user to a private page.
   A viewer can read all versions and comments. A commenter can reply and start threads.
   An editor can also publish, restore and tag. Only the owner manages invitations and share links.
   Removing an invitation leaves existing share links intact.

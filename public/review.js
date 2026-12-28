@@ -42,7 +42,7 @@ function syncControls() {
   const busy = loading.pending || writing.pending;
   $('ver').disabled = writing.pending;
   $('save').disabled = $('tok').disabled = writing.pending;
-  for (const id of ['copy-view', 'remix', 'share-page', 'move-page', 'manage-access', 'share-links', 'mark-reviewed', 'maintain', 'hist']) $(id).disabled = busy || !meta;
+  for (const id of ['copy-view', 'remix', 'share-page', 'move-page', 'share-links', 'mark-reviewed', 'maintain', 'hist']) $(id).disabled = busy || !meta;
   $('mark-reviewed').hidden = !meta?.needs_review || cur !== meta.latest_version;
   for (const el of document.querySelectorAll('#proposal button, #update-banner button')) el.disabled = busy || !meta;
   $('restore').disabled = $('show-feedback').disabled = busy || !meta;
@@ -437,7 +437,6 @@ function showVersionDetails() {
   $('role').hidden = !meta.role || meta.role === 'owner';
   $('role').textContent = meta.role || '';
   $('share-page').hidden = false;
-  $('manage-access').hidden = !meta.can_manage_collaborators;
   $('edit-note').hidden = !meta.can_edit || !/\.(md|markdown)$/i.test(meta.slug) || meta.synced || cur !== meta.latest_version;
   $('edit-note').href = `/review/${P}?edit=1`;
   $('move-page').hidden = !meta.can_move;
@@ -584,10 +583,6 @@ $('restore').onclick = () => act(async () => {
   const m = await api(`/api/artifacts/${encodeURIComponent(meta.slug)}/versions/${cur}/restore?summary=1`, { method: 'POST' });
   if (meta === current) await load(m.latest_version);
 });
-$('manage-access').onclick = async () => {
-  const { manageAccess } = await import('./collaborators.js');
-  if (meta?.can_manage_collaborators) manageAccess(meta.slug, api);
-};
 $('share-page').onclick = async () => {
   const { openShare } = await import('./share.js');
   if (!meta) return;
@@ -627,9 +622,9 @@ function clearPage() {
   discussion.mark([]);
   $('list').replaceChildren();
   $('role').textContent = '';
-  for (const id of ['role', 'manage-access', 'edit-note', 'new']) $(id).hidden = true;
+  for (const id of ['role', 'edit-note', 'new']) $(id).hidden = true;
   $('edit-note').removeAttribute('href');
-  for (const dialog of document.querySelectorAll('dialog.access, dialog.link-dialog, dialog.share-dialog')) dialog.close();
+  for (const dialog of document.querySelectorAll('dialog.link-dialog, dialog.share-dialog')) dialog.close();
   $('history').replaceChildren();
   $('history').hidden = true;
   $('hist').setAttribute('aria-expanded', 'false');

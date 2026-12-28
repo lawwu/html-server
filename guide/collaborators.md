@@ -6,9 +6,9 @@ The owner can remove one person without disturbing anyone else or changing a lin
 ## Invite or remove someone
 
 1. Sign in as the owner and open **Review** for the page. The command `html-server review plans/brief.md` opens it in a browser. The browser needs its own sign-in.
-2. Choose **Manage access** (also in the **Share** dialog), enter an existing username and select **Viewer**, **Commenter** or **Editor**. On servers with email usernames, enter the full email address.
-3. Choose **Invite**. The page appears in that person's **Shared with me** immediately. No account is created and no email is sent. **Copy review link** gives you an ordinary URL that requires access.
-4. To change a role or remove someone, return to **Manage access** and use the controls beside their name.
+2. Choose **Share**, enter an existing username and select **Can read** (viewer), **Can comment** (commenter) or **Can edit** (editor). An HTML page's bar has **Share** too. On servers with email usernames, enter the full email address.
+3. Choose **Invite**. The page appears in that person's **Shared with me** immediately. No account is created and no email is sent. **Copy link for invited people** gives you an ordinary URL that requires access.
+4. To change a role or remove someone, return to **Share** and use the controls beside their name.
 
 **Share links are independent.** Anyone with a working [share link](managing-pages.md#limited-links)
 can still open it after you remove them. Rotate the ordinary link or revoke an individual

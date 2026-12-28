@@ -57,7 +57,6 @@ async function describe() {
   show('pin', meta?.can_feature);
   show('mypin', auth.signedIn && !!meta);
   show('move', owner);
-  show('access', meta?.can_manage_collaborators);
   show('reviewed', meta?.needs_review && N === meta.latest_version);
   show('maintenance', owner);
   $('pending-update')?.remove();
@@ -111,7 +110,6 @@ const ACTIONS = {
   share: async () => (await import('./share.js')).openShare({
     slug: meta?.slug || SLUG, title: document.querySelector('.page-bar-title').textContent, version: N, api, copy: copyLink, changed: describe,
   }),
-  access: async () => (await import('./collaborators.js')).manageAccess(meta.slug, api),
   reviewed: () => writing.run(async () => {
     await api(`/api/artifacts/${S}/reviewed`, { method: 'POST', body: JSON.stringify({ version: N }) });
     say(`Marked v${N} reviewed`);
@@ -232,8 +230,8 @@ $('save').onclick = () => { auth.save($('tok').value); $('tok').value = ''; };
 auth.subscribe(() => {
   showOrigins(null);
   meta = null;
-  for (const dialog of document.querySelectorAll('dialog.access, dialog.link-dialog, dialog.share-dialog')) dialog.close();
-  for (const action of ['pin', 'links', 'access', 'reviewed', 'move', 'trash']) show(action, false);
+  for (const dialog of document.querySelectorAll('dialog.link-dialog, dialog.share-dialog')) dialog.close();
+  for (const action of ['pin', 'links', 'reviewed', 'move', 'trash']) show(action, false);
   discussion.context(null);
   comments.cancel();
   $('list').replaceChildren();

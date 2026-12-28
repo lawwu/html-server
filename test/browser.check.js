@@ -1356,26 +1356,25 @@ test('Share lists who can open the page and what they may do, and follows change
     await dialog.locator('li').first().waitFor();
   };
   const dialog = page.getByRole('dialog', { name: 'Share “Shared plan”' });
-  const rows = () => dialog.locator('li').evaluateAll((items) => items.map((li) => [li.firstChild.firstChild.textContent, li.lastChild.textContent].join(': ')));
+  const rows = () => dialog.locator('li').evaluateAll((items) => items.map((li) => [li.firstChild.firstChild.textContent,
+    li.querySelector('select')?.selectedOptions[0].textContent ?? li.lastChild.textContent].join(': ')));
   const copied = () => page.evaluate(() => navigator.clipboard.readText());
 
   // The owner of a private page: everyone invited, and the link that needs no invitation.
   await as(token);
   assert.deepEqual(await rows(), ['browser-owner: Owner', 'share-viewer: Can read', 'Anyone with the share link: Can read']);
-  await dialog.getByRole('button', { name: 'Copy link' }).click();
+  await dialog.getByRole('button', { name: 'Copy link', exact: true }).click();
   await dialog.getByText('Share link copied. Anyone who has it can read this page.').waitFor();
   assert.equal(await copied(), base + store.describe(slug, owner).share_url);
   const audit = await new AxeBuilder({ page }).include('dialog[open]').withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze();
   assert.deepEqual(audit.violations.map((v) => [v.id, v.nodes.map((n) => n.target)]), []);
 
   // Inviting someone and making a limited link from here both show up in the list.
-  await dialog.getByRole('button', { name: 'Manage access' }).click();
-  const manage = page.getByRole('dialog', { name: 'Manage access' });
-  await manage.getByLabel('Username').fill('share-editor');
-  await manage.getByRole('combobox', { name: 'Role', exact: true }).selectOption('editor');
-  await manage.getByRole('button', { name: 'Invite' }).click();
-  await manage.getByText('share-editor is now an editor.').waitFor();
-  await manage.getByRole('button', { name: 'Done' }).click();
+  await dialog.getByLabel('Username to invite').fill('share-editor');
+  await dialog.getByRole('combobox', { name: 'Role', exact: true }).selectOption('editor');
+  await page.keyboard.press('Tab');
+  await dialog.getByLabel('Username to invite').press('Enter'); // Invite, not Done
+  await dialog.getByText('share-editor is invited: can edit.').waitFor();
   await dialog.locator('li', { hasText: 'share-editor' }).waitFor();
   await dialog.getByRole('button', { name: 'Limited links…' }).click();
   await page.locator('dialog.link-dialog button[type=submit]').click();
@@ -1392,9 +1391,9 @@ test('Share lists who can open the page and what they may do, and follows change
   await as(tokens['share-viewer']);
   assert.deepEqual(await rows(), ['browser-owner: Owner', 'You: Can read']);
   await dialog.getByText('Only browser-owner can see who else has access.').waitFor();
-  assert.equal(await dialog.getByRole('button', { name: 'Manage access' }).isVisible(), false);
+  assert.equal(await dialog.getByLabel('Username to invite').isVisible(), false);
   assert.equal(await dialog.getByRole('button', { name: 'Limited links…' }).isVisible(), false);
-  await dialog.getByRole('button', { name: 'Copy link' }).click();
+  await dialog.getByRole('button', { name: 'Copy link', exact: true }).click();
   await dialog.getByText('It opens only for people with access.').waitFor();
   assert.equal(await copied(), `${base}/${slug}`);
 
@@ -1460,7 +1459,7 @@ test('in Share the owner changes who can open the page and resets its link, afte
   assert.equal(store.shareLinks(owner, slug).length, 0);
   assert.equal(await dialog.locator('li', { hasText: 'limited link' }).count(), 0);
   assert.equal((await page.request.get(base + first)).status(), 404);
-  await dialog.getByRole('button', { name: 'Copy link' }).click();
+  await dialog.getByRole('button', { name: 'Copy link', exact: true }).click();
   await dialog.getByText('Share link copied.').waitFor();
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), base + link());
 
@@ -1470,7 +1469,7 @@ test('in Share the owner changes who can open the page and resets its link, afte
   await dialog.getByText('Shared with audience-team.').waitFor();
   assert.ok(!/stop working/.test(asked));
   assert.deepEqual((({ visibility, team }) => [visibility, team])(store.describe(slug, owner)), ['team', 'audience-team']);
-  assert.equal(await page.locator('#manage-access').isHidden(), true);
+  assert.equal(await dialog.getByLabel('Username to invite').isVisible(), false); // only a private page has invitations
   const audit = await new AxeBuilder({ page }).include('dialog[open]').withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze();
   assert.deepEqual(audit.violations.map((v) => [v.id, v.nodes.map((n) => n.target)]), []);
   answer(true);
@@ -1496,19 +1495,21 @@ test('in Share the owner changes who can open the page and resets its link, afte
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), base + link());
 });
 
-test('named access in Review lets only the owner invite, change roles and revoke', async () => {
+test('named access in Share lets only the owner invite, change roles and revoke', async () => {
   const slug = 'team/invites.md', name = 'browser-guest';
   const owner = store.userForToken(token).id;
   store.putVersion(owner, slug, Buffer.from('# Invitations'), { visibility: 'private' });
   store.createUser(name);
   await page.addInitScript((t) => { if (top === window) localStorage.setItem('artifact_token', t); }, token);
   await page.goto(base + '/review/' + slug);
-  await page.getByRole('button', { name: 'Manage access' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Manage access' });
-  const username = dialog.getByLabel('Username'), invite = dialog.getByRole('button', { name: 'Invite' });
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.locator('#share-page').click();
+  const dialog = page.getByRole('dialog', { name: 'Share “Invitations”' });
+  const username = dialog.getByLabel('Username to invite'), invite = dialog.getByRole('button', { name: 'Invite', exact: true });
   await username.fill('missing-account');
   await invite.click();
   await dialog.getByText(/no such user/i).waitFor();
+  assert.equal(await username.inputValue(), 'missing-account');
   await username.fill(name);
   await dialog.getByRole('combobox', { name: 'Role', exact: true }).selectOption('commenter');
   await invite.click();
@@ -1520,13 +1521,17 @@ test('named access in Review lets only the owner invite, change roles and revoke
     store.setCollaborator(owner, slug, user, 'viewer');
   }
   await role.selectOption('editor');
-  await dialog.getByText(/now an editor/).waitFor();
+  await dialog.getByText(name + ' is invited: can edit.').waitFor();
+  assert.equal(await role.evaluate((el) => el === document.activeElement), true);
+  await dialog.getByRole('button', { name: 'Copy link for invited people' }).click();
+  await dialog.getByText('It opens only for invited people, signed in.').waitFor();
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), base + '/review/' + slug);
   assert.equal(store.collaborators(owner, slug)[0].role, 'editor');
   await page.setViewportSize({ width: 375, height: 812 });
   assert.ok(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth));
   await dialog.getByLabel('Role for browser-reader').waitFor();
   assert.ok(await dialog.evaluate((el) => {
-    const actions = el.querySelector('.access-actions').getBoundingClientRect();
+    const actions = el.querySelector('.move-buttons').getBoundingClientRect();
     return actions.top > 0 && actions.bottom <= el.getBoundingClientRect().bottom;
   }), 'the copy and close actions should stay in the dialog on mobile');
   const audit = await new AxeBuilder({ page }).include('dialog[open]').withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze();
@@ -1555,7 +1560,7 @@ test('named reviewers see sandboxed current and older pages and only actions the
   assert.match(await frame.locator('body').innerText(), /Blocked parent\.Blocked storage\./);
   assert.ok(!(await page.content()).includes(share_url.slice(3)));
   await page.getByText('Please check.').waitFor();
-  for (const id of ['manage-access', 'move-page', 'new', 'mark-reviewed']) assert.equal(await page.locator('#' + id).isVisible(), false, id);
+  for (const id of ['share-links', 'move-page', 'new', 'mark-reviewed']) assert.equal(await page.locator('#' + id).isVisible(), false, id);
   assert.equal(await page.locator('#list button').count(), 0);
   await page.locator('#ver').selectOption('1');
   await frame.getByText('First round').waitFor();
@@ -2288,14 +2293,14 @@ test('switching from owner to named editor clears the pending proposal and revie
   await page.evaluate(signIn, token);
   await page.goto(base + '/review/' + slug);
   await page.frameLocator('#frame').getByText('Proposed totals').waitFor();
-  await page.locator('#manage-access').waitFor();
+  await page.locator('#share-links').waitFor();
   assert.equal(new URL(page.url()).searchParams.get('proposal'), proposal_id);
   const other = await context.newPage();
   await other.goto(base + '/docs');
   await other.evaluate(signIn, guest);
   await page.frameLocator('#frame').getByText('Published totals').waitFor();
   assert.equal(await page.locator('#proposal').textContent(), '');
-  for (const id of ['maintain', 'manage-access', 'proposal']) assert.equal(await page.locator('#' + id).isVisible(), false, id);
+  for (const id of ['maintain', 'share-links', 'proposal']) assert.equal(await page.locator('#' + id).isVisible(), false, id);
   assert.doesNotMatch(await page.content(), /Private evidence|Private source|Proposed totals/);
   assert.equal(new URL(page.url()).searchParams.has('proposal'), false);
   await page.locator('#mark-reviewed').click();
@@ -2317,7 +2322,7 @@ test('named comparison readers see only published files and lose both panes when
   await page.frameLocator('#after-pane iframe').getByText('Draft 2').waitFor();
   await page.locator('#compare-files summary').getByText('ui.js', { exact: true }).click();
   await page.frameLocator('#compare-files iframe').getByText(/window.revision = 2/).waitFor();
-  for (const id of ['mark-reviewed', 'manage-access', 'share-links', 'restore', 'new']) {
+  for (const id of ['mark-reviewed', 'share-links', 'restore', 'new']) {
     assert.equal(await page.locator('#' + id).isVisible(), false, id);
   }
   assert.ok(!(await page.content()).includes(first.share_url.slice(3)));
