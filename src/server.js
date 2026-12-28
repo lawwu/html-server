@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto';
 import { fileBytes, fileRevision } from './files.js';
 import {
   CLI_FROM_GITHUB, CARD_SNIPPETS, LIST_LIMIT, MAX_BODY_BYTES, MAX_PUBLISH_LINE_BYTES, MAX_EXCERPTS, SEARCH_LIMIT, SEARCH_RATE, PAGE_SIZE, POPULAR_MAX_WEEKS, POPULAR_WEEKS, PREVIEW_CSP, RENDER_CSP, renderCsp,
+  FALLBACK_URL,
   githubSignIn,
   publicOrigin,
   sso,
@@ -20,6 +21,7 @@ import { SESSION_COOKIE, clearLoginCookie, clearSessionCookie, finishLogin, logo
 import { logSignInFailure } from './sso-log.js';
 import { USAGE_DAYS, VIEWS, aboutMarkdown, accountPage, apiMarkdown, mcpMarkdown, movedDocs, claimPage, claimProblemPage, claimedPage, sharedLinkPage, countLabel, docsMarkdown, editPage, galleryMenus, galleryPage, landingPage, markdownPage, pagerNav, personSection, popularList, recentPage, resultsBody, reviewPage, runPage, statsPage, trashPage, usageSection } from './pages.js';
 import { exampleCategories, exampleHtml, findExamples } from './examples.js';
+import { DocsSearch, guidePage, guideSections, renderGuide } from './guide.js';
 import { encodePath, pageUrl, parentPath, validatePath } from './paths.js';
 import { Store, projectPage } from './store.js';
 import { readOptions, textSlice } from './page-source.js';
@@ -126,6 +128,10 @@ export const ROUTES = [
   ['GET', '/docs/mcp', 'mcpDocs', 'anyone', 'Connect an AI app over MCP: setup, prompts to try and every tool. As Markdown: `/docs/mcp.md`'],
   ['GET', '/docs/api', 'apiDocs', 'anyone', 'The HTTP API: a quickstart, the rules and every endpoint. As Markdown: `/docs/api.md`'],
   ['GET', '/api/?', 'apiDocs', 'anyone', 'Alias for `/docs/api`'],
+  ['GET', '/docs/guide/(?<name>[a-z0-9-]+)', 'guideDocs', 'anyone', 'One page of the guide, such as `/docs/guide/sso`. As Markdown: `/docs/guide/sso.md`'],
+  ['GET', '/docs/guide/(?<name>[a-z0-9-]+)\\.md', 'guideSource', 'anyone', null],
+  ['GET', '/api/docs/search', 'searchDocs', 'anyone*',
+    'Search the docs and the guide by section: `?q=` and `&limit=` (default 5, up to 20). Each result has the section\'s `title`, `page`, `url`, `snippet` and `markdown` (passages only, with `partial`, when it is long). `match` is `any` when no section has every word. Shares the limits of `/api/search`'],
   ['GET', '/docs\\.md', 'docsSource', 'anyone', 'All of the docs on one page, as Markdown'],
   ['GET', '/docs/mcp\\.md', 'mcpSource', 'anyone', null],
   ['GET', '/docs/api\\.md', 'apiSource', 'anyone', null],
@@ -195,7 +201,7 @@ export const ROUTES = [
   ['GET', '/api/search', 'search', 'anyone*',
     'Search readable pages. Narrow by `&kind=prompt` or `&kind=skill`. Filter with `&scope=shared` or `&scope=review`. `?q=` (required; typo-tolerant, titles rank first, then pages with the words whole and close together; words like "how" and "the" aren\'t insisted on beside others; `"quoted words"` match as a phrase and `-word` leaves pages out), `&tag=`, `&concept_type=` (the `type` in a note\'s frontmatter), `&folder=`, `&owner=`, `&team=`,'
     + ' `&limit=` (default 20, up to 200) and `&offset=` for the next ones, `&sort=` (default `relevance`; or updated, created, views, hearts, title, after the pages whose title has the words),'
-    + ' `&match=all|any` (unasked: every word, or any of them when no page has them all), `&excerpts=N` (up to 5 longer passages a page). Answers `total` (every match, not only this page of them),'
+    + ' `&docs=N` (also up to 20 sections of the docs, under `docs`), `&match=all|any` (unasked: every word, or any of them when no page has them all), `&excerpts=N` (up to 5 longer passages a page). Answers `total` (every match, not only this page of them),'
     + ' `match`, and `expanded` (words matched through a typo, another form, or written together or apart); results carry'
     + ' `title_highlight`, `snippet` and `excerpts` with matched words in [brackets]. Answers cross-origin requests (sandboxed'
     + ' notes search with it), which carry no token: public pages only. Up to 300 searches a minute from one address, or 900 by one signed-in user;'
@@ -1028,6 +1034,25 @@ const handlers = {
   mcpSource(c) { c.send(200, 'text/markdown; charset=utf-8', c.mcpDocs()); },
   apiDocs(c) { c.html(markdownPage({ title: 'Use the API', md: c.apiDocs(), active: 'docs/api', sourceUrl: '/docs/api.md', explorer: c.explorer() })); },
   apiSource(c) { c.send(200, 'text/markdown; charset=utf-8', c.apiDocs()); },
+  guideDocs(c, { name }) {
+    const page = guidePage(name);
+    if (!page) throw new ApiError(404, 'no such guide page');
+    c.html(markdownPage({ title: page.title, md: page.md, active: `docs/guide/${name}`, sourceUrl: `${page.url}.md`, render: renderGuide }));
+  },
+  guideSource(c, { name }) {
+    const page = guidePage(name);
+    if (!page) throw new ApiError(404, 'no such guide page');
+    c.send(200, 'text/markdown; charset=utf-8', page.md);
+  },
+  searchDocs(c) {
+    if (limitSearches(c).wait) return;
+    const q = (c.query.get('q') || '').trim();
+    if (!q) throw new ApiError(400, 'search needs ?q=');
+    const limit = c.int('limit') ?? 5;
+    if (!Number.isInteger(limit) || limit < 1) throw new ApiError(400, 'limit must be a number, from 1');
+    const { match, results } = docsSearch().search(q, { limit: Math.min(limit, 20), any: true });
+    c.json(200, { query: q, count: results.length, match, results: results.map(({ md, ...r }) => ({ ...r, markdown: md })) });
+  },
   docsSource(c) { c.send(200, 'text/markdown; charset=utf-8', c.docs()); },
   about(c) { c.html(markdownPage({ title: 'About', md: aboutMarkdown(), active: 'about', sourceUrl: '/about.md', explorer: c.explorer() })); },
   aboutSource(c) { c.send(200, 'text/markdown; charset=utf-8', aboutMarkdown()); },
@@ -1294,14 +1319,8 @@ const handlers = {
   async putAsset(c, { slug }) { const u = c.user(); c.json(200, c.store.putAsset(u.id, slug, await c.body(), c.req.headers['x-upload-plan'])); },
   deleteAsset(c, { slug }) { c.store.deleteAsset(c.user().id, slug); c.json(200, { deleted: slug }); },
   search(c) {
-    // Counted before any work is done: a signed-in caller by who they are, anyone else by address.
-    const viewer = c.viewerId();
-    const client = viewer == null ? `address ${clientAddress(c.req)}` : `user ${viewer}`;
-    const wait = searchLimiter(c.store).take(client, viewer == null ? SEARCH_RATE.anonymous : SEARCH_RATE.signedIn);
-    if (wait) {
-      return c.send(429, 'application/json', `${JSON.stringify({ error: `too many searches: try again in ${wait} second${wait === 1 ? '' : 's'}`, retry_after: wait }, null, 2)}\n`,
-        { 'Retry-After': String(wait), 'Access-Control-Allow-Origin': '*', 'Access-Control-Expose-Headers': 'Retry-After', 'Cache-Control': 'no-store' });
-    }
+    const { viewer, client, wait } = limitSearches(c);
+    if (wait) return;
     const q = (c.query.get('q') || '').trim();
     if (!q) throw new ApiError(400, 'search needs ?q=');
     const filter = (k) => c.query.get(k) || undefined;
@@ -1314,6 +1333,10 @@ const handlers = {
     const { results, ...rest } = found;
     // The first page of an answer is the search; the next ones are the same search read on.
     if (!offset) countSearches(c.store, (log) => log.note(client, q, !found.total));
+    // The ⌘K box asks for the docs' sections too, in the same answer. Once pages have the words
+    // as typed, a guess at a typo ("cartography" as "typography") would only be noise beside them.
+    const docs = Math.min(c.int('docs') ?? 0, 20);
+    if (docs > 0) rest.docs = docsSearch().search(q, { limit: docs, typos: !found.total }).results.map(({ md, partial, ...r }) => r);
     // Readable from sandboxed notes (their origin is opaque), whose ⌘K search calls this.
     // Anonymous there, so only public pages; a token can't ride along cross-origin.
     c.json(200, { query: q, tag: tag ?? null, count: results.length, offset, ...rest, results: c.projectListing(results) },
@@ -1900,6 +1923,28 @@ function logPath(c, url) {
   if (h === 'claim' || h === 'claimPage' || (url.pathname.startsWith('/api/claim/') && h !== 'claimCallback')) return '/api/claim/…';
   return url.pathname;
 }
+
+/** Counts a search against its caller's limit: a signed-in caller by who they are, anyone else by address. Answers 429 itself, with `wait` set. */
+function limitSearches(c) {
+  const viewer = c.viewerId();
+  const client = viewer == null ? `address ${clientAddress(c.req)}` : `user ${viewer}`;
+  const wait = searchLimiter(c.store).take(client, viewer == null ? SEARCH_RATE.anonymous : SEARCH_RATE.signedIn);
+  if (wait) {
+    c.send(429, 'application/json', `${JSON.stringify({ error: `too many searches: try again in ${wait} second${wait === 1 ? '' : 's'}`, retry_after: wait }, null, 2)}\n`,
+      { 'Retry-After': String(wait), 'Access-Control-Allow-Origin': '*', 'Access-Control-Expose-Headers': 'Retry-After', 'Cache-Control': 'no-store' });
+  }
+  return { viewer, client, wait };
+}
+
+// The docs are the same for everyone and for as long as the server runs, but for the address
+// in their examples: the search uses the default one. Indexed at the first search.
+let docsIndex = null;
+const docsSearch = () => docsIndex ??= new DocsSearch([
+  { title: 'Docs', url: '/docs', md: docsMarkdown(FALLBACK_URL, ROUTES, { tools: MCP_TOOLS, cliHere: !!cliPackage(), summary: true }) },
+  { title: 'Connect your agent', url: '/docs/mcp', md: mcpMarkdown(FALLBACK_URL, { tools: MCP_TOOLS, cliHere: !!cliPackage() }) },
+  { title: 'Use the API', url: '/docs/api', md: apiMarkdown(FALLBACK_URL, ROUTES) },
+  ...guideSections().flatMap((s) => s.pages),
+]);
 
 /** "/api/artifacts/(?<slug>…)" → "/api/artifacts/<slug>": how a route shows in the docs and the usage stats. */
 function routeLabel(pattern) {

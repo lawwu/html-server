@@ -314,7 +314,7 @@ test('the docs, from Markdown: /docs in brief for MCP and the API, whose own pag
   assert.match(mcp, /<code>publish_page<\/code>/); // the MCP tools
   assert.doesNotMatch(page, /\/Users\//); // generic paths, not this machine's
   assert.match(page, /<button type="button" class="copy-source" data-copy-source="page-source">.*<span>Copy markdown<\/span><\/button>/);
-  assert.match(page, /All of the docs on one page, as Markdown: <a href="\/docs\.md">/); // its own Markdown, not a page called docs.md
+  assert.match(page, /The reference on one page, as Markdown: <a href="\/docs\.md">/); // its own Markdown, not a page called docs.md
   const md = await fetch(`${base}/docs.md`);
   assert.match(md.headers.get('content-type'), /text\/markdown/);
   const text = await md.text();

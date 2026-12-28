@@ -12,6 +12,7 @@ import { graphIndex } from './graph.js';
 import { isNote } from './notebook.js';
 import { builtins } from './skills.js';
 import { SKILLS, SKILLS_REPO, findExamples } from './examples.js';
+import { guideSections } from './guide.js';
 import { encodePath, pageUrl, visualPath } from './paths.js';
 import { usage } from './usage.js';
 import { galleryHref, galleryParams } from '../public/gallery-links.js';
@@ -331,9 +332,19 @@ ${siteMenu(active)}
  * page, so moving between them shifts nothing.
  */
 export function siteNav(active, { explorer = [], current = null, menu = true, listing = false } = {}) {
+  const docs = active === 'docs' || active?.startsWith('docs/');
   return `${topBar(active, { menu, listing })}<aside class="sidebar left" id="left-sidebar">
-${explorerNav(explorer, current)}
+${docs ? docsNav(active) : explorerNav(explorer, current)}
 </aside>`;
+}
+
+/** The sidebar of the docs, in the explorer's place: their own pages, then the guide by section. */
+function docsNav(active) {
+  const link = (url, title) => `<li><a href="${esc(url)}" target="_top"${url === `/${active}` ? ' class="on" aria-current="page"' : ''}>${ICONS.file}${esc(title)}</a></li>`;
+  return `<details class="explorer" open><summary><span>Docs</span>${ICONS.chevron}</summary><ul class="tree">
+${link('/docs', 'Overview')}${link('/docs/mcp', 'Connect your agent')}${link('/docs/api', 'Use the API')}
+${guideSections().map((s) => `<li class="folder"><details open><summary>${esc(s.title)}${ICONS.chevron}</summary><ul>${s.pages.map((p) => link(p.url, p.title)).join('')}</ul></details></li>`).join('')}
+</ul></details><script>(()=>{const s=document.currentScript.parentElement,a=s.querySelector('[aria-current]'),d=a.getBoundingClientRect().bottom-s.getBoundingClientRect().bottom;if(d>0)s.scrollTop+=d+s.clientHeight/2})()</script>`;
 }
 
 /**
@@ -1797,7 +1808,7 @@ ${skills}
 }
 
 const TOOL_SECTIONS = [
-  ['Find pages and server info', ['list_pages', 'search_pages', 'get_page', 'server_info']],
+  ['Find pages and server info', ['list_pages', 'search_pages', 'get_page', 'search_docs', 'server_info']],
   ['Publish and manage versions', ['publish_page', 'patch_page', 'get_evidence_guide', 'publish_trace', 'duplicate_page', 'page_history', 'diff_versions', 'restore_version']],
   ['Edit a published folder', ['list_bundle_files', 'read_bundle_file', 'apply_bundle_changes']],
   ['Organize pages', ['move_pages', 'list_categories', 'set_page_category', 'tag_pages', 'feature_page']],
@@ -1834,7 +1845,7 @@ const ENDPOINT_SECTIONS = [
   ['Users and tokens', ['account', 'me', 'rotateOwnToken', 'listUsers', 'createUser', 'resetToken', 'deleteUser']],
   ['Sign-in and claim links', ['oidcLogin', 'oidcCallback', 'oidcLogout', 'claimLink', 'claimPage', 'claim', 'claimCallback']],
   ['Server and CLI', ['health', 'cliInfo', 'cliLatest']],
-  ['Docs and examples', ['docs', 'mcpDocs', 'apiDocs', 'docsSource', 'llmsTxt', 'about', 'examples', 'example']],
+  ['Docs and examples', ['docs', 'mcpDocs', 'apiDocs', 'guideDocs', 'searchDocs', 'docsSource', 'llmsTxt', 'about', 'examples', 'example']],
 ];
 
 // The index and its tables always agree. New tools and routes stay visible until grouped.
@@ -2021,7 +2032,11 @@ export function docsMarkdown(base, routes, { tools = [], cliHere = false, summar
 
 [HTML Server v${VERSION}](${RELEASE_URL}) hosts, versions, searches and links HTML pages and Markdown notes.
 There are four ways in: the [browser](#browser), the [command line](#command-line), [AI apps over MCP](/docs/mcp) and the [HTTP API](/docs/api). Source,
-changelog and every release: [${REPO_URL.replace('https://', '')}](${REPO_URL}). All of the docs on one page, as Markdown: [/docs.md](/docs.md).
+changelog and every release: [${REPO_URL.replace('https://', '')}](${REPO_URL}). The reference on one page, as Markdown: [/docs.md](/docs.md).
+
+## Guide
+
+${guideSections().map((s) => `- **${s.title}:** ${s.pages.map((p) => `[${p.title}](${p.url})`).join(', ')}`).join('\n')}
 
 ## Browser
 
@@ -2210,7 +2225,8 @@ ${apiQuickstart(base)}
 
 - **Pages as Markdown:** add \`?format=md\` to a page's address, or send \`Accept: text/markdown\`.
 - **What's here:** ${isStaticSite() ? '`/llms.txt`' : '[/llms.txt](/llms.txt)'} lists the pages you may read, each linked as Markdown.
-- **These docs as Markdown:** [/docs/api.md](/docs/api.md), or everything at [/docs.md](/docs.md).
+- **These docs as Markdown:** [/docs/api.md](/docs/api.md), or the whole reference at [/docs.md](/docs.md).
+  Add \`.md\` to a guide page's address for its Markdown. \`/api/docs/search?q=\` searches all of them.
 - **Webhooks:** an admin can have the server tell Slack, Discord, ntfy or any address when a page is published,
   commented on or opened by a limited link. See [Webhooks](#webhooks).
 - **AI apps:** [connect your agent](/docs/mcp) over MCP instead of writing requests.
@@ -2247,9 +2263,10 @@ const movedScript = (moved) => `<nav hidden data-moved>${Object.entries(moved).m
  * A Markdown document the server itself publishes (the API docs), in the site's note
  * layout: the sidebar, the document, its contents on the right, and a copy-source button.
  * `source`: what that button copies, when it is more than the page shows. `moved`: headings now elsewhere.
+ * `render`: for a document whose links need resolving (the guide's).
  */
-export function markdownPage({ title, md, source = md, active, sourceUrl, explorer, moved }) {
-  const html = renderMarkdown(md, { title });
+export function markdownPage({ title, md, source = md, active, sourceUrl, explorer, moved, render = renderMarkdown }) {
+  const html = render(md, { title });
   const toc = [...html.matchAll(/<h([234]) id="([^"]+)">([\s\S]*?)<\/h\1>/g)]
     .map(([, d, id, inner]) => `<li class="d${d}"><a href="#${esc(id)}">${inner.replace(/<[^>]+>/g, '')}</a></li>`);
   return shell(`${title} · HTML Server`, `${siteNav(active, { explorer })}<main id="main-content" class="center note doc">

@@ -22,8 +22,8 @@ html-server put page.html "first draft"          # → http://127.0.0.1:8765/pag
 
 Every running server documents itself at **`/docs`**, with a page for
 [connecting an agent over MCP](https://lawwu.github.io/html-server/docs/mcp.html) (`/docs/mcp`) and one for
-[the HTTP API](https://lawwu.github.io/html-server/docs/api.html) (`/docs/api`). `/docs.md` is all of it
-as Markdown. Those pages, the guide below, the
+[the HTTP API](https://lawwu.github.io/html-server/docs/api.html) (`/docs/api`). The guide is there
+too, and ⌘K searches all of it. `/docs.md` is the reference as Markdown. Those pages, the guide below, the
 changelog and the example gallery are also online at
 **[lawwu.github.io/html-server](https://lawwu.github.io/html-server/)**, drawn by HTML Server
 itself (see [The docs site](guide/development.md#the-docs-site)).
