@@ -35,7 +35,7 @@ your menu and see [Named collaborators](collaborators.md) for how to invite a re
 - **A random page:** `/random` opens a random page you can see (there's no link to it;
   bookmark it). `/random?folder=research` or `/random?category=trips` picks one in a
   folder or with a tag, and `?not=NAME` skips a page.
-- **Search all artifacts** with ⌘K or Ctrl+K, including inside a framed HTML page.
+- **Search all artifacts and the docs** with ⌘K or Ctrl+K, including inside a framed HTML page.
   Use the arrow keys to select a result and Enter to open it. ⌘Enter, Ctrl+Enter,
   ⌘-click or a middle click opens a new tab. If only titles are available, Enter
   searches all pages unless you choose a title first. Press `/` to focus the filter
@@ -327,7 +327,18 @@ Sixteen of them show the skills of [effective-html](https://github.com/plannotat
 two per skill: filter by **Effective HTML**, or open them from the table on **About**. To make
 one your own, copy it and `html-server put` it.
 
-**Docs** (`/docs`, also `/api`) covers the command line, MCP and the HTTP API on one page.
-Under **MCP → Tools** or **HTTP API → Endpoints**, choose a topic to jump to its sortable
-table. The server generates the tables from the tool definitions and route list.
-Use **Copy markdown** for the source or read it at `/docs.md`.
+**Docs** (`/docs`) covers the browser and the command line, and links to the rest. The sidebar
+lists every docs page in place of your artifacts.
+
+- **Connect your agent** (`/docs/mcp`) has the MCP setup, prompts to try and every tool.
+- **Use the API** (`/docs/api`, also `/api`) has a quickstart, the rules and every endpoint.
+  Under **Tools** and **Endpoints**, choose a topic to jump to its sortable table. The server
+  generates the tables from the tool definitions and route list.
+- **The guide** (`/docs/guide/<name>`) is these pages, for the version the server runs.
+
+**Searching the docs.** ⌘K finds sections of the docs as well as artifacts, marked **Docs**, and
+opens them at the heading. Docs come first when you search from a docs page. Agents use
+`search_docs` over MCP, or `GET /api/docs/search?q=`.
+
+Use **Copy markdown** for a page's source, or add `.md` to its address. `/docs.md` has the
+command line, MCP and API reference in one file, and links to the guide.

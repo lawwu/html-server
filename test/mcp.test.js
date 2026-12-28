@@ -1091,6 +1091,13 @@ test('MCP patches the full bike report without changing any of its 1,284 rows', 
   assert.ok(store.readVersion(store.find(name), 2).source.equals(Buffer.from(html.replace(title, args.edits[0].new_str))));
 });
 
+test('search_docs answers from the server\'s own docs, with addresses that open', async () => {
+  const found = data(await call('search_docs', { query: 'webhook', limit: 1 }));
+  assert.equal(found.count, 1);
+  assert.match(found.results[0].url, /^http:\/\/[^/]+\/docs\/guide\/operations#webhooks$/);
+  assert.match(found.results[0].markdown, /^## Webhooks\n/);
+});
+
 test('MCP can compare evidence in two versions of a report', async () => {
   const { example } = data(await call('get_evidence_guide', {}));
   const name = 'claim-compare.html';
