@@ -20,7 +20,7 @@ import { cliPackage } from './package.js';
 import { SESSION_COOKIE, clearLoginCookie, clearSessionCookie, finishLogin, logoutUrl, sessionCookie, startLogin } from './sso.js';
 import { logSignInFailure } from './sso-log.js';
 import { USAGE_DAYS, VIEWS, aboutMarkdown, accountPage, apiMarkdown, mcpMarkdown, movedDocs, claimPage, claimProblemPage, claimedPage, sharedLinkPage, countLabel, docsMarkdown, editPage, galleryMenus, galleryPage, landingPage, markdownPage, pagerNav, personSection, popularList, recentPage, resultsBody, reviewPage, runPage, statsPage, trashPage, usageSection } from './pages.js';
-import { OUTCOMES_API, OUTCOME_DAYS, outcomesSection, pageOutcomes } from './page-outcomes.js';
+import { OUTCOMES_API, OUTCOME_DAYS, TEAM_OUTCOMES_API, outcomesSection, pageOutcomes, reportTeams, teamOutcomes, teamSection } from './page-outcomes.js';
 import { exampleCategories, exampleHtml, findExamples } from './examples.js';
 import { DocsSearch, guidePage, guideSections, renderGuide } from './guide.js';
 import { encodePath, pageUrl, parentPath, validatePath } from './paths.js';
@@ -106,6 +106,8 @@ export const ROUTES = [
   ['GET', '/api/stats', 'statsData', 'anyone*', 'Get the data from `/stats` as JSON. Use `?weeks=` to set the Popular period'],
   ['GET', '/api/stats/pages', 'outcomesData', 'token', OUTCOMES_API],
   ['GET', '/stats/pages', 'outcomes', 'token', null], // the same, as the section /stats opens with
+  ['GET', '/api/stats/teams/(?<team>[^/]+)', 'teamOutcomesData', 'member or admin', TEAM_OUTCOMES_API],
+  ['GET', '/stats/teams', 'teamOutcomes', 'token', null], // the same, as a section of /stats: ?team=, or the first
   ['GET', '/random', 'random', 'anyone*',
     'Go to a random page you can see (a redirect). `?folder=` or `?category=` picks one in a folder or with a tag; `?not=<name>` skips that page'],
   ['GET', '/api/stats/usage', 'usageData', 'admin',
@@ -991,6 +993,13 @@ const handlers = {
   outcomes(c) {
     const u = c.user();
     c.html(outcomesSection(outcomesFor(c, u), { admin: !!u.is_admin, sso: !!sso() }), { 'Cache-Control': 'private, no-store' });
+  },
+  teamOutcomesData(c, { team }) { c.json(200, teamOutcomes(c.store, c.user(), team, { days: c.usageDays(OUTCOME_DAYS) }), PRIVATE_JSON); },
+  teamOutcomes(c) {
+    const u = c.user(), days = c.usageDays(OUTCOME_DAYS), teams = reportTeams(c.store, u);
+    const name = c.query.get('team') || teams[0]?.name;
+    const report = name ? teamOutcomes(c.store, u, name, { days, teams }) : null;
+    c.html(teamSection(report, teams, { admin: !!u.is_admin, sso: !!sso() }), { 'Cache-Control': 'private, no-store' });
   },
   random(c) {
     const filter = (k) => c.query.get(k) || undefined;

@@ -1035,6 +1035,40 @@ test('Stats opens on the reader\'s own pages, keeps API usage in its own tab and
   assert.equal(await tab('Usage').isVisible(), false); // not an admin
 });
 
+test('Stats shows a member each of their teams, keeps the team across periods and opens team-only pages', async (t) => {
+  const { store, base, owner, token } = await isolatedSite(t);
+  const admin = { id: owner, is_admin: true };
+  const member = store.createUser('team-reader');
+  for (const team of ['design', 'docs']) {
+    store.createTeam(admin, team);
+    for (const name of [store.one('SELECT name FROM users WHERE id = ?', owner).name, 'team-reader']) store.setTeamMember(admin, team, name);
+  }
+  store.putVersion(owner, 'runbook.md', Buffer.from('# Team runbook'), { visibility: 'team', team: 'docs' });
+  store.countView(store.find('runbook.md'), 1, ['10.0.0.1', 'Mozilla/5.0'], 'share');
+
+  await page.goto(base + '/');
+  await page.evaluate((t) => { localStorage.removeItem('artifact_user'); localStorage.setItem('artifact_token', t); }, member);
+  await page.goto(base + '/stats');
+  await page.getByRole('navigation', { name: 'Statistics' }).getByRole('link', { name: 'Your teams' }).click();
+  await page.getByText('This team has no pages its members can read yet').waitFor(); // design comes first
+  await page.getByLabel('Team', { exact: true }).selectOption('docs');
+  await page.getByRole('table', { name: 'Team pages' }).waitFor();
+  assert.equal(new URL(page.url()).searchParams.get('team'), 'docs');
+  assert.deepEqual(await page.locator('#your-teams .hero-tile b').allTextContents(), ['1 of 1', '1', '1', '0']);
+  const axe = await new AxeBuilder({ page }).include('.stats').withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze();
+  assert.deepEqual(axe.violations.map((v) => v.id), []);
+  await page.locator('#your-teams').getByRole('link', { name: '30 days' }).click();
+  await page.locator('#your-teams .range-picker .on', { hasText: '30 days' }).waitFor();
+  assert.equal(page.url(), base + '/stats?team=docs&days=30#your-teams');
+  await page.reload();
+  await page.getByRole('table', { name: 'Team pages' }).getByRole('link', { name: 'Team runbook' }).click();
+  await page.waitForURL(/\/review\/runbook\.md/);
+  await page.frameLocator('iframe').first().getByText('Team runbook').first().waitFor();
+
+  await page.goto(base + '/stats?team=nope#your-teams');
+  await page.getByText('There’s no such team, or you aren’t in it.').waitFor();
+});
+
 test('a stale popular-period failure cannot navigate away from the latest period', async () => {
   await deferReads(['/stats?weeks=']);
   await page.goto(base + '/stats');

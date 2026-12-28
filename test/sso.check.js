@@ -64,7 +64,7 @@ test('an admin can sort Teams and Users with missing sign-in dates last in eithe
   await page.goto(base + '/account');
   const teams = page.getByRole('table', { name: 'Teams' });
   await teams.getByRole('button', { name: 'Team', exact: true }).click();
-  assert.deepEqual(await teams.getByRole('link').allTextContents(), ['team-2', 'team-10']);
+  assert.deepEqual(await teams.locator('td:first-child a').allTextContents(), ['team-2', 'team-10']);
   const table = page.getByRole('table', { name: 'Users' });
   const last = table.getByRole('columnheader', { name: 'Last sign-in' });
   for (const direction of ['ascending', 'descending']) {

@@ -762,8 +762,8 @@ ${section === 'pages' ? `<div id="bulk" class="bulk" hidden role="region" aria-l
 }
 
 /**
- * /stats, in three tabs (public/stats.js shows one at a time; without scripts they follow each
- * other): what happened to the reader's own pages (page-outcomes.js, loaded with their sign-in);
+ * /stats, in four tabs (public/stats.js shows one at a time; without scripts they follow each
+ * other): what happened to the reader's own pages and their teams' (page-outcomes.js, loaded with their sign-in);
  * views and uploads over time, top pages, tags and recent changes; and API usage, for admins.
  */
 export function statsPage(s, { explorer } = {}) {
@@ -784,12 +784,18 @@ export function statsPage(s, { explorer } = {}) {
   const minor = [[t.tags, 'tags'], [t.comments, 'comments'], [t.authors, t.authors === 1 ? 'author' : 'authors'], [kb(t.bytes), 'of pages']];
   return shell('Stats · HTML Server', `${siteNav('stats', { explorer })}<main id="main-content" class="wrap stats">
 <header class="stats-head"><h1>Stats</h1></header>
-<nav class="scopes stats-tabs" aria-label="Statistics"><a href="#your-pages">Your pages</a><a href="#site">Whole site</a><a href="#usage">Usage &amp; retention <span class="badge">Admins</span></a></nav>
+<nav class="scopes stats-tabs" aria-label="Statistics"><a href="#your-pages">Your pages</a><a href="#your-teams">Your teams</a><a href="#site">Whole site</a><a href="#usage">Usage &amp; retention <span class="badge">Admins</span></a></nav>
 
 <section id="your-pages" data-tab aria-labelledby="your-pages-title">
 <h2 class="section-label" id="your-pages-title">Your pages</h2>
-<div id="outcomes-body"><p class="meta" id="outcomes-msg" role="status">Sign in to see whether people open your pages, come back and comment.</p>
-<p id="outcomes-signin" hidden><button type="button">Sign in</button></p></div>
+<div id="outcomes-body"><p class="meta" data-msg role="status">Sign in to see whether people open your pages, come back and comment.</p>
+<p data-signin hidden><button type="button">Sign in</button></p></div>
+</section>
+
+<section id="your-teams" data-tab aria-labelledby="your-teams-title">
+<h2 class="section-label" id="your-teams-title">Your teams</h2>
+<div id="teams-body"><p class="meta" data-msg role="status">Sign in to see what happened to your teams’ pages.</p>
+<p data-signin hidden><button type="button">Sign in</button></p></div>
 </section>
 
 <section id="site" data-tab aria-labelledby="site-title">
@@ -829,7 +835,7 @@ ${barList(s.tags.slice(0, 10).map((x) => ({ label: categoryLabel(x.tag), value: 
 <button>Show usage</button> <span id="usage-msg" class="meta"></span></form></div>
 </section>
 
-<p class="meta foot-note">Data as JSON: <a href="/api/stats">/api/stats</a> · Your pages, with your token: <a href="/api/stats/pages">/api/stats/pages</a> · API usage, for admins: <a href="/api/stats/usage">/api/stats/usage</a>.</p>
+<p class="meta foot-note">Data as JSON: <a href="/api/stats">/api/stats</a> · Your pages, with your token: <a href="/api/stats/pages">/api/stats/pages</a> · A team’s pages, for its members: <code>/api/stats/teams/NAME</code> · API usage, for admins: <a href="/api/stats/usage">/api/stats/usage</a>.</p>
 <div id="tip" class="tip" role="tooltip" hidden></div>
 </main>`, { scripts: ['stats.js'], styles: ['stats.css'] });
 }
@@ -1681,8 +1687,8 @@ which stops working.${idle}</p>
 <p class="claim-token"><input id="claim-token" readonly aria-label="Your new token" spellcheck="false"> <button type="button" data-copy="claim-token">Copy</button></p>
 <p>Then run <code>html-server login</code>, give it <code>${esc(server)}</code>, and paste the token.</p></div>
 <h2>Teams</h2>
-${teams.length ? `<div class="scroll"><table class="users" aria-label="Teams"><thead><tr><th>Team</th><th>Your role</th><th>Members</th><th>Pages</th></tr></thead><tbody>${
-    teams.map((t) => `<tr><td><a href="/?team=${encodeURIComponent(t.name)}">${esc(t.name)}</a></td><td>${esc(t.role ?? 'not a member')}</td><td>${t.members}</td><td>${t.pages}</td></tr>`).join('')}</tbody></table></div>`
+${teams.length ? `<div class="scroll"><table class="users" aria-label="Teams"><thead><tr><th>Team</th><th>Your role</th><th>Members</th><th>Pages</th><th>Stats</th></tr></thead><tbody>${
+    teams.map((t) => `<tr><td><a href="/?team=${encodeURIComponent(t.name)}">${esc(t.name)}</a></td><td>${esc(t.role ?? 'not a member')}</td><td>${t.members}</td><td>${t.pages}</td><td><a href="/stats?team=${encodeURIComponent(t.name)}#your-teams" aria-label="Stats for ${esc(t.name)}">Stats</a></td></tr>`).join('')}</tbody></table></div>`
     : '<p>You aren\'t in a team.</p>'}
 <p class="meta">A page given to a team can be edited by its members, and read only by them and admins if it's set so.
 ${teamHelp} Maintainers manage their team with <code>html-server team</code> or <code>/api/teams</code>.</p>
@@ -1840,7 +1846,7 @@ const ENDPOINT_SECTIONS = [
   ['Prompts, skills and runs', ['runPage', 'runs', 'addRun', 'run', 'runFile', 'shareRun', 'deleteRun']],
   ['Reviews and comments', ['review', 'reviewChanges', 'markReviewed', 'comments', 'openComments', 'openFeedback', 'addComment', 'resolveComment', 'deleteComment']],
   ['Living artifacts', ['stalePages', 'getMaintenance', 'setMaintenance', 'removeMaintenance', 'proposeUpdate', 'proposalPreview', 'decideUpdate', 'makeMaintenanceToken', 'revokeMaintenanceToken']],
-  ['Stats and usage', ['stats', 'statsData', 'outcomesData', 'views', 'usageData', 'personData']],
+  ['Stats and usage', ['stats', 'statsData', 'outcomesData', 'teamOutcomesData', 'views', 'usageData', 'personData']],
   ['Webhooks', ['webhooks', 'addWebhook', 'testWebhook', 'deleteWebhook']],
   ['Teams and access', ['listTeams', 'createTeam', 'team', 'setTeamMember', 'removeTeamMember', 'deleteTeam', 'pageTeam', 'folderTeam', 'adoptFolder']],
   ['Users and tokens', ['account', 'me', 'rotateOwnToken', 'listUsers', 'createUser', 'resetToken', 'deleteUser']],

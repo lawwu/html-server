@@ -70,6 +70,29 @@ admin (`team delete docs`).
   `publish_page` and `create_from_type`: a new page is then the team's alone unless the
   call also says `public: true`.
 
+## Team stats
+
+The **Your teams** tab of [Stats](site.md#usage-and-activity) shows what happened to a team's
+pages over the last 90 days, or the period you pick. If you're in several teams, choose one
+at the top. `/stats?team=docs#your-teams` opens on a team, and the Account page links there.
+
+- **At a glance:** how many of the team's pages were opened, visits, versions published and
+  how many members published them, and comments from people other than the page's owner.
+- **Needs attention:** open threads where someone other than the page's owner has the last
+  word, pages at least 3 days old that nobody but their owner has opened, and pages with 5
+  or more visits and no new version or freshness check in 90 days.
+- **Every page:** its owner, visits, comments, latest version, and when it was last updated
+  and last opened.
+
+Only the team's members and admins can open the report, and they all see the same numbers.
+Admins can pick any team on the server, including teams they aren't in.
+Pages set to `private` are left out, because the team can't read them. The report never says
+who opened a page or how many signed-in readers did, since in a small team that could show
+who it was. A page's owner is left out of its visits only where the server knows who they
+are, as in [Your pages](site.md#usage-and-activity).
+
+As JSON: `GET /api/stats/teams/docs` (`?days=365` or `?days=all`).
+
 ## Team folders
 
 A folder can be a team's, so that its members are the only ones who add pages there:
