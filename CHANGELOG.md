@@ -8,6 +8,17 @@ couldn't be migrated would be a major version.
 
 ## Unreleased
 
+- **Stats opens on what happened to your pages.** `/stats` now has three tabs. **Your pages**
+  shows how many of the pages you shared were opened, visits from others, signed-in readers
+  who came back on another day, and comments, for each page and in total. **Needs attention**
+  lists comments waiting for your reply, pages nobody else has opened, popular pages without
+  an update in 90 days and, for admins with `track-searches` on, searches that still find
+  nothing. Each links to where you fix it. **Whole site** has the charts from before, and
+  **Usage & retention** is its own tab for admins. The API has the report at
+  `GET /api/stats/pages`.
+- **Your own visits no longer make your pages popular** where the server knows they are yours:
+  with `track-people` on, for visits made while signed in through SSO.
+- `/review/<name>?share=1` opens the page's Share dialog.
 - **The guide is in the server.** Every page of the guide opens at `/docs/guide/<name>`, for
   the version you run, and the docs have a sidebar of their own pages in place of the
   explorer. Add `.md` to an address for its Markdown.

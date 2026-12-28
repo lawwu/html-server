@@ -174,9 +174,9 @@ export function sparkline(values, { label = '' } = {}) {
 }
 
 /** A headline card: the number, its label, an optional note, change and sparkline. */
-export function heroTile(value, label, { sub = '', delta = null, spark = '' } = {}) {
+export function heroTile(value, label, { sub = '', delta = null, vs = 'previous 30 days', spark = '' } = {}) {
   const change = delta == null ? '' : `<span class="delta ${delta > 0 ? 'up' : delta < 0 ? 'down' : 'flat'}">`
-    + `${delta > 0 ? '▲' : delta < 0 ? '▼' : '–'} ${Math.abs(delta)}%<span class="vs"> vs previous 30 days</span></span>`;
+    + `${delta > 0 ? '▲' : delta < 0 ? '▼' : '–'} ${Math.abs(delta)}%<span class="vs"> vs ${esc(vs)}</span></span>`;
   return `<div class="hero-tile"><span class="ht-label">${esc(label)}</span><b>${typeof value === 'number' ? fmt(value) : esc(value)}</b>`
     + `${change}${sub ? `<small>${esc(sub)}</small>` : ''}${spark}</div>`;
 }

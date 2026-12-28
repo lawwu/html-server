@@ -20,6 +20,7 @@ import { cliPackage } from './package.js';
 import { SESSION_COOKIE, clearLoginCookie, clearSessionCookie, finishLogin, logoutUrl, sessionCookie, startLogin } from './sso.js';
 import { logSignInFailure } from './sso-log.js';
 import { USAGE_DAYS, VIEWS, aboutMarkdown, accountPage, apiMarkdown, mcpMarkdown, movedDocs, claimPage, claimProblemPage, claimedPage, sharedLinkPage, countLabel, docsMarkdown, editPage, galleryMenus, galleryPage, landingPage, markdownPage, pagerNav, personSection, popularList, recentPage, resultsBody, reviewPage, runPage, statsPage, trashPage, usageSection } from './pages.js';
+import { OUTCOMES_API, OUTCOME_DAYS, outcomesSection, pageOutcomes } from './page-outcomes.js';
 import { exampleCategories, exampleHtml, findExamples } from './examples.js';
 import { DocsSearch, guidePage, guideSections, renderGuide } from './guide.js';
 import { encodePath, pageUrl, parentPath, validatePath } from './paths.js';
@@ -103,6 +104,8 @@ export const ROUTES = [
   ['GET', '/stats', 'stats', 'anyone*',
     `Totals, views and uploads over time, the most popular pages (most visits over the last ${POPULAR_WEEKS} weeks; \`?weeks=\` 1-${POPULAR_MAX_WEEKS} or \`all\`), the most edited, tags, recent uploads`],
   ['GET', '/api/stats', 'statsData', 'anyone*', 'Get the data from `/stats` as JSON. Use `?weeks=` to set the Popular period'],
+  ['GET', '/api/stats/pages', 'outcomesData', 'token', OUTCOMES_API],
+  ['GET', '/stats/pages', 'outcomes', 'token', null], // the same, as the section /stats opens with
   ['GET', '/random', 'random', 'anyone*',
     'Go to a random page you can see (a redirect). `?folder=` or `?category=` picks one in a folder or with a tag; `?not=<name>` skips that page'],
   ['GET', '/api/stats/usage', 'usageData', 'admin',
@@ -882,6 +885,13 @@ function countSearches(store, settled) {
   }
 }
 
+/** One person's page outcomes. Only an admin's include what people searched for, as in the usage stats. */
+function outcomesFor(c, user) {
+  const searches = !!user.is_admin;
+  if (searches) countSearches(c.store, (log) => log.settled());
+  return pageOutcomes(c.store, user.id, { days: c.usageDays(OUTCOME_DAYS), searches });
+}
+
 const handlers = {
   // --- reads, open to everyone subject to visibility ---
   gallery(c) {
@@ -977,6 +987,11 @@ const handlers = {
     c.html(statsPage(c.store.stats(viewer, { popular }), { explorer: c.explorer() }));
   },
   statsData(c) { c.json(200, c.store.stats(c.viewerId(), { popular: c.popularWeeks() })); },
+  outcomesData(c) { c.json(200, outcomesFor(c, c.user()), PRIVATE_JSON); },
+  outcomes(c) {
+    const u = c.user();
+    c.html(outcomesSection(outcomesFor(c, u), { admin: !!u.is_admin, sso: !!sso() }), { 'Cache-Control': 'private, no-store' });
+  },
   random(c) {
     const filter = (k) => c.query.get(k) || undefined;
     const folder = filter('folder');

@@ -400,6 +400,7 @@ async function load(n, { diff = false, visual = false, claims = false, from, mes
   const params = new URLSearchParams(location.search);
   const openMoveOnLoad = meta.can_move && params.get('move');
   const openPlanOnLoad = meta.can_move && params.get('maintenance');
+  const openShareOnLoad = meta.can_move && params.get('share');
   request.finish();
   if (visual) showVisual({ from: from ?? Math.max(cur - 1, 1), to: n ?? cur });
   else if (claims) showDiff({ claims, from: from ?? Math.max(cur - 1, 1), to: n ?? cur });
@@ -408,6 +409,7 @@ async function load(n, { diff = false, visual = false, claims = false, from, mes
   else showPage(anchor);
   if (openMoveOnLoad) $('move-page').click();
   else if (openPlanOnLoad) $('maintain').click();
+  else if (openShareOnLoad) $('share-page').click();
   if (standalone) document.body.classList.add('standalone');
   else {
     if ((direct === 'history' || initial.has('history')) && $('history').hidden) $('hist').click();

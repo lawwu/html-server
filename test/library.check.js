@@ -938,7 +938,7 @@ test('cohort heatmap weights eligible users, distinguishes zero from pending and
 test('statistics ignore old person responses after selection and close, and expose failed refresh recovery', async () => {
   await page.addInitScript((t) => { if (window === window.top) localStorage.setItem('artifact_token', t); }, token);
   await deferReads(['/stats/usage']);
-  await page.goto(base + '/stats');
+  await page.goto(base + '/stats#usage');
   await page.waitForFunction(() => testReads.length === 1);
   await page.evaluate(() => testReads[0].respond('<div class="range-picker"><a href="?days=90" data-days="90">90 days</a></div>'
     + '<button class="person-link" data-person="a">Person A</button><button class="person-link" data-person="b">Person B</button><div id="person-detail" hidden></div>'));
@@ -972,6 +972,7 @@ test('chart tables sort periods across years and remain sortable after a Popular
   assert.ok(original.length >= 52);
   await series.getByRole('columnheader', { name: 'Period' }).dblclick();
   assert.deepEqual(await periods(), original.toReversed());
+  await page.getByRole('link', { name: 'Whole site' }).click();
   await page.locator('#popular select').selectOption('4');
   await page.waitForURL(base + '/stats?weeks=4#popular');
   const popular = page.locator('#popular');
@@ -980,6 +981,58 @@ test('chart tables sort periods across years and remain sortable after a Popular
   await visits.click();
   assert.equal(await visits.getAttribute('aria-sort'), 'ascending');
   assert.equal(await series.locator('[aria-sort]').getAttribute('aria-sort'), 'descending');
+});
+
+test('Stats opens on the reader\'s own pages, keeps API usage in its own tab and links each problem to its fix', async (t) => {
+  const { store, base, owner, token } = await isolatedSite(t);
+  const reader = store.createUser('stats-reader'), readerId = store.userForToken(reader).id;
+  const old = Date.now() / 1000 - 10 * 86400;
+  for (const name of ['opened', 'ignored']) store.putVersion(owner, `${name}.md`, Buffer.from(`# ${name} page`));
+  store.run('UPDATE artifacts SET created_at = ?', old);
+  store.countView(store.find('opened.md'), 1, ['10.0.0.1', 'Mozilla/5.0'], 'url');
+  store.addComment(readerId, 'opened.md', 'Is this current?', 1);
+
+  // Signed out: the site first, and a way in to the rest.
+  await page.goto(base + '/stats');
+  const tab = (name) => page.getByRole('navigation', { name: 'Statistics' }).getByRole('link', { name });
+  assert.equal(await tab('Whole site').getAttribute('aria-current'), 'true');
+  assert.equal(await page.locator('#usage').isVisible(), false);
+  await tab('Your pages').click();
+  await page.getByRole('button', { name: 'Sign in', exact: true }).first().click();
+  const menu = page.locator('[data-user-menu]');
+  await menu.getByLabel('Sign in with your token').fill(token);
+  await menu.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByRole('table', { name: 'Your pages' }).waitFor();
+  await page.keyboard.press('Escape');
+
+  const usageReads = [];
+  page.on('request', (r) => { if (r.url().includes('/stats/usage')) usageReads.push(r.url()); });
+  await page.goto(base + '/stats');
+  await page.getByRole('table', { name: 'Your pages' }).waitFor();
+  assert.equal(await tab('Your pages').getAttribute('aria-current'), 'true');
+  assert.deepEqual(await page.locator('.outcomes .hero-tile b').allTextContents(), ['1 of 2', '1', '—', '1']);
+  const axe = await new AxeBuilder({ page }).include('.stats').withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze();
+  assert.deepEqual(axe.violations.map((v) => v.id), []);
+  assert.deepEqual(usageReads, []); // fetched when its tab opens
+  await page.locator('.outcomes').getByRole('link', { name: '30 days' }).click();
+  await page.waitForURL(base + '/stats?days=30#your-pages');
+  await page.locator('.outcomes .range-picker .on', { hasText: '30 days' }).waitFor();
+  await tab('Usage').click();
+  await page.locator('#usage-body .range-picker .on', { hasText: '30 days' }).waitFor(); // the same period
+  assert.equal(await page.locator('#your-pages').isVisible(), false);
+  await page.goBack();
+  assert.equal(await page.locator('#your-pages').isVisible(), true);
+
+  await page.getByRole('link', { name: 'Reply: opened page' }).click();
+  await page.waitForURL(/\/review\/opened\.md\?v=1#comment-\d+$/);
+  await page.goBack();
+  await page.getByRole('link', { name: 'Share: ignored page' }).click();
+  await page.locator('dialog.share-dialog[open]').waitFor();
+
+  await page.evaluate((t) => { localStorage.removeItem('artifact_user'); localStorage.setItem('artifact_token', t); }, reader);
+  await page.goto(base + '/stats');
+  await page.getByText('You haven’t published a page yet').waitFor();
+  assert.equal(await tab('Usage').isVisible(), false); // not an admin
 });
 
 test('a stale popular-period failure cannot navigate away from the latest period', async () => {
@@ -999,7 +1052,7 @@ test('a stale popular-period failure cannot navigate away from the latest period
 test('a failed usage refresh does not leave cancelled person details loading', async () => {
   await page.addInitScript((t) => { if (window === window.top) localStorage.setItem('artifact_token', t); }, token);
   await deferReads(['/stats/usage']);
-  await page.goto(base + '/stats');
+  await page.goto(base + '/stats#usage');
   await page.waitForFunction(() => testReads.length === 1);
   await page.evaluate(() => testReads[0].respond('<div class="range-picker"><a href="?days=90" data-days="90">90 days</a></div>'
     + '<button class="person-link" data-person="a" aria-expanded="false">Person A</button><div id="person-detail" hidden></div>'));
@@ -1017,7 +1070,7 @@ test('a failed usage refresh does not leave cancelled person details loading', a
 
 test('clearing a pending usage sign-in releases its busy state without accepting the old token', async () => {
   await deferReads(['/stats/usage']);
-  await page.goto(base + '/stats');
+  await page.goto(base + '/stats#usage');
   await page.locator('#usage-token').fill('old-token');
   await page.locator('#usage-signin button').click();
   await page.waitForFunction(() => testReads.length === 1);
