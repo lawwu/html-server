@@ -799,8 +799,8 @@ test('People sorts every column, including formatted calls and relative times, a
   assert.equal(await people.locator('[aria-sort]').textContent(), 'Last seen');
   await detail.getByRole('button', { name: /Close/ }).click();
   assert.equal(await page.locator(':focus').textContent(), 'sort-cam');
-  await page.getByRole('link', { name: '90 days' }).click();
-  await page.waitForURL(base + '/stats?days=90#usage');
+  await page.getByRole('link', { name: '30 days' }).click();
+  await page.waitForURL(base + '/stats?days=30#usage');
   await people.getByRole('button', { name: 'Person', exact: true }).click();
   assert.deepEqual(await order(), names);
 });
@@ -818,8 +818,13 @@ test('admin statistics refresh unique users and return rates with the selected p
   await page.goto(base + '/stats#usage');
   const report = page.getByRole('region', { name: 'User retention' });
   await report.waitFor();
-  assert.deepEqual(await report.locator('.hero-tile b').allTextContents(), ['1', '50%']);
   const rates = report.locator('tbody b');
+  assert.equal(await page.locator('.range-picker [aria-current]').textContent(), '90 days');
+  assert.deepEqual(await report.locator('.hero-tile b').allTextContents(), ['2', '—']);
+  assert.deepEqual(await rates.allTextContents(), ['0%', '0%', '50%']);
+  await page.getByRole('link', { name: '30 days' }).click();
+  await page.waitForURL(base + '/stats?days=30#usage');
+  assert.deepEqual(await report.locator('.hero-tile b').allTextContents(), ['1', '50%']);
   assert.deepEqual(await rates.allTextContents(), ['—', '—', '50%']);
   await report.getByRole('row', { name: /Day 30/ }).focus();
   const tip = page.getByRole('tooltip');
@@ -839,10 +844,6 @@ test('admin statistics refresh unique users and return rates with the selected p
     await report.getByRole('columnheader', { name: 'Return day' }).click();
     assert.deepEqual(await rates.allTextContents(), ['—', '—', '50%']);
   }
-  await page.getByRole('link', { name: '90 days' }).click();
-  await page.waitForURL(base + '/stats?days=90#usage');
-  assert.deepEqual(await report.locator('.hero-tile b').allTextContents(), ['2', '—']);
-  assert.deepEqual(await rates.allTextContents(), ['0%', '0%', '50%']);
 });
 
 test('cohort heatmap weights eligible users, distinguishes zero from pending and supports keyboard navigation', async (t) => {
@@ -903,8 +904,8 @@ test('cohort heatmap weights eligible users, distinguishes zero from pending and
   assert.equal(await daily.isVisible(), true);
   assert.equal(await week.isVisible(), false);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-  await page.getByRole('link', { name: '90 days' }).click();
-  await page.waitForURL(base + '/stats?days=90#usage');
+  await page.getByRole('link', { name: '30 days' }).click();
+  await page.waitForURL(base + '/stats?days=30#usage');
   assert.equal(await daily.isVisible(), true); // explicit interval survives a new range
   await chart.locator('label', { hasText: 'Monthly' }).click();
   assert.equal(await daily.isVisible(), false);

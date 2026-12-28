@@ -12,13 +12,15 @@ couldn't be migrated would be a major version.
   from. Admins search every account. Everyone else sees only members of their teams, owners
   of pages they can read and people they have invited before. Any other username still
   works when typed in full. The API has it at `GET /api/artifacts/<name>/invitees?q=`.
-- **Clearer questions in Share.** Changing who can open a page, or resetting its share
-  link, asks in the site's own dialog, which shows the change and what follows from it,
-  instead of the browser's pop-up.
 - [Enable a skill in Claude Code](guide/prompts-and-skills.md#skills-over-mcp) at the version you reviewed.
   Owners can promote or roll back the default for readers. The MCP server includes
   `publish-analysis` and `address-feedback`. Agents can record private runs that
   link the exact skill and output versions when publishing.
+- **Clearer questions in Share.** Changing who can open a page, or resetting its share
+  link, asks in the site's own dialog, which shows the change and what follows from it,
+  instead of the browser's pop-up.
+- **Usage & retention opens on 90 days.** The admin section of `/stats` showed 30 days until
+  you picked another period. `GET /api/stats/usage` still defaults to 30.
 
 ## 0.40.0 (2026-12-28)
 
