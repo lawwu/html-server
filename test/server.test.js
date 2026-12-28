@@ -1174,6 +1174,8 @@ test('API usage: each /api call recorded by kind of client, shown to admins only
   assert.ok(year.series.length >= 52 && year.series.length <= 54);
   const frag = await (await call('/stats/usage', { authorization: `Bearer ${admin}` })).text();
   assert.match(frag, /API calls per day, by client/);
+  assert.match(frag, /data-days="90" class="on"/); // the page opens on 90 days, the API on 30
+  assert.equal((await req('GET', '/api/stats/usage', { token: admin }))[1].days, 30);
   assert.match(frag, /<nav class="range-picker"[^]*data-days="all">All time<\/a>/);
   assert.match(frag, /<ul class="legend-row"><li><i class="sw s1"><\/i>MCP<\/li>/); // more than one series: a legend
   assert.match(frag, /<code>GET \/api\/artifacts\/&lt;slug&gt;<\/code>/);

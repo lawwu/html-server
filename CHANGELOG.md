@@ -21,6 +21,8 @@ couldn't be migrated would be a major version.
 - **Clearer questions in Share.** Changing who can open a page, or resetting its share
   link, asks in the site's own dialog, which shows the change and what follows from it,
   instead of the browser's pop-up.
+- **Usage & retention opens on 90 days.** The admin section of `/stats` showed 30 days until
+  you picked another period. `GET /api/stats/usage` still defaults to 30.
 
 ## 0.40.0 (2026-12-28)
 
