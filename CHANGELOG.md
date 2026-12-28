@@ -8,6 +8,14 @@ couldn't be migrated would be a major version.
 
 ## Unreleased
 
+- **Notifications.** A bell beside your account menu shows what others did that concerns
+  you, with a count of what you haven't read: invitations and changed roles, comments on
+  your pages, replies in your threads, comments resolved, new versions of your pages and of
+  private pages you were invited to, proposed updates to review, and teams you were added
+  to. Filter to unread, mark one or all as read, or mark one unread again. Events from
+  before the upgrade aren't listed. The server keeps your newest 500. See
+  [Notifications](guide/notifications.md) and [`GET /api/notifications`](guide/api.md).
+
 ## 0.39.0 (2026-12-22)
 
 - **Pages for connecting an agent and using the API.** The home page links to both, and

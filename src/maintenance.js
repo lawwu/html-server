@@ -189,6 +189,7 @@ export class Maintenance {
       this.store.run(`INSERT INTO maintenance_proposals (artifact_id, id, base_version, visibility, team_id, source, summary, checks, submitted_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, a.id, id, base_version, a.visibility, a.team_id,
       Buffer.from(source), text(summary, 'summary', 500), JSON.stringify(results), now());
+      this.store.notifications.proposed(a);
       return { name: a.slug, proposal_id: id, status: 'pending', base_version, review_url: reviewUrl(a.slug, id) };
     });
   }
@@ -212,6 +213,7 @@ export class Maintenance {
     return this.store.tx(() => {
       const { page } = this.pending(userId, slug, proposal_id);
       this.store.run('DELETE FROM maintenance_proposals WHERE artifact_id = ? AND id = ?', page.id, proposal_id);
+      this.store.notifications.settled(page.id);
       return { name: slug, status: 'rejected', latest_version: page.latest_version };
     });
   }
@@ -224,6 +226,7 @@ export class Maintenance {
         id, n, proposal.page.revision, proposal.submitted_at);
     }
     this.store.run('DELETE FROM maintenance_proposals WHERE artifact_id = ?', id);
+    this.store.notifications.settled(id);
   }
 }
 
