@@ -750,7 +750,11 @@ ${section === 'pages' ? `<div id="bulk" class="bulk" hidden role="region" aria-l
 </div>` : ''}</main>`, { styles: isInstruction(kind) ? ['library.css', 'runs.css'] : ['library.css'], scripts: isStaticSite() ? [] : ['gallery.js', 'heart.js', ...(recent ? ['recent.js'] : [])] });
 }
 
-/** /stats: headline numbers, then views and uploads over time, top pages, tags, recent changes; for admins, API usage. */
+/**
+ * /stats, in three tabs (public/stats.js shows one at a time; without scripts they follow each
+ * other): what happened to the reader's own pages (page-outcomes.js, loaded with their sign-in);
+ * views and uploads over time, top pages, tags and recent changes; and API usage, for admins.
+ */
 export function statsPage(s, { explorer } = {}) {
   const t = s.totals;
   const kb = (n) => (n < 1024 * 1024 ? `${Math.round(n / 1024)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
@@ -768,8 +772,18 @@ export function statsPage(s, { explorer } = {}) {
     : '<p class="empty">Nothing yet.</p>';
   const minor = [[t.tags, 'tags'], [t.comments, 'comments'], [t.authors, t.authors === 1 ? 'author' : 'authors'], [kb(t.bytes), 'of pages']];
   return shell('Stats · HTML Server', `${siteNav('stats', { explorer })}<main id="main-content" class="wrap stats">
-<header class="stats-head"><h1>Stats</h1>
-<p class="lede">Across the ${plural(t.pages, 'page')} you can see${t.featured ? `, ${t.featured} featured` : ''}. Views leave out previews, bots and command-line tools.</p></header>
+<header class="stats-head"><h1>Stats</h1></header>
+<nav class="scopes stats-tabs" aria-label="Statistics"><a href="#your-pages">Your pages</a><a href="#site">Whole site</a><a href="#usage">Usage &amp; retention <span class="badge">Admins</span></a></nav>
+
+<section id="your-pages" data-tab aria-labelledby="your-pages-title">
+<h2 class="section-label" id="your-pages-title">Your pages</h2>
+<div id="outcomes-body"><p class="meta" id="outcomes-msg" role="status">Sign in to see whether people open your pages, come back and comment.</p>
+<p id="outcomes-signin" hidden><button type="button">Sign in</button></p></div>
+</section>
+
+<section id="site" data-tab aria-labelledby="site-title">
+<h2 class="section-label" id="site-title">Whole site</h2>
+<p class="lede">Across the ${plural(t.pages, 'page')} you can see${t.featured ? `, ${t.featured} featured` : ''}. Views leave out previews, bots and command-line tools.</p>
 <section class="hero" aria-label="Headline numbers">
 ${heroTile(t.views_recent, 'Views, last 30 days', { delta: change(t.views_recent, t.views_previous),
     spark: sparkline(s.views_by_day.map((d) => d.views), { label: 'Views per day, last 30 days' }) })}
@@ -779,7 +793,7 @@ ${heroTile(t.visitor_days_recent, 'Visitor-days, 30 days', { sub: `${fmtNum(t.vi
 </section>
 <ul class="minor" aria-label="More counts">${minor.map(([v, l]) => `<li><b>${typeof v === 'number' ? fmtNum(v) : esc(v)}</b> ${esc(l)}</li>`).join('')}</ul>
 
-<h2 class="section-label">Activity</h2>
+<h3 class="section-label">Activity</h3>
 <div class="charts two-one">
 ${columnChart(s.views_by_day.map((d) => ({ label: d.day, short: md(d.day), value: d.views, tip: `${md(d.day)}: ${d.views} view${d.views === 1 ? '' : 's'}` })),
     { title: 'Views per day', unit: 'views', headline: `${fmtNum(viewsTotal)} in 30 days`, caption: 'Views per day, last 30 days' })}
@@ -788,22 +802,23 @@ ${columnChart(s.uploads_by_week.map((w) => ({ label: `Week of ${w.week}`, short:
     { title: 'Uploads per week', unit: 'versions', headline: `${fmtNum(uploadsTotal)} in 12 weeks`, caption: 'Versions uploaded per week, last 12 weeks', width: 300, height: 196 })}
 </div>
 
-<h2 class="section-label">Pages</h2>
+<h3 class="section-label">Pages</h3>
 <div class="charts three">
 ${popularList(s.popular)}
 ${barList(s.most_edited.map((p) => ({ label: p.title, value: p.versions, href: p.url })), { title: 'Most edited', unit: 'versions', empty: 'No page has a second version yet.' })}
 ${barList(s.tags.slice(0, 10).map((x) => ({ label: categoryLabel(x.tag), value: x.count, href: `/?category=${encodeURIComponent(x.tag)}` })), { title: 'Pages per tag', unit: 'pages', empty: 'No tags yet.' })}
 </div>
 <figure class="chart recent"><figcaption><span>Recent uploads</span></figcaption>${recent}</figure>
+</section>
 
-<section id="usage" class="usage-slot" aria-labelledby="usage-title">
+<section id="usage" class="usage-slot" data-tab aria-labelledby="usage-title">
 <h2 class="section-label" id="usage-title">Usage &amp; retention <span class="badge">Admins</span></h2>
 <div id="usage-body"><p class="meta">Admins can see how many signed-in users return and how they use the API through MCP tools, the CLI, browsers and scripts.</p>
 <form id="usage-signin" class="usage-signin" hidden><label>Admin token <input id="usage-token" type="password" autocomplete="off" placeholder="ak_…"></label>
 <button>Show usage</button> <span id="usage-msg" class="meta"></span></form></div>
 </section>
 
-<p class="meta foot-note">Data as JSON: <a href="/api/stats">/api/stats</a> · API usage, for admins: <a href="/api/stats/usage">/api/stats/usage</a>.</p>
+<p class="meta foot-note">Data as JSON: <a href="/api/stats">/api/stats</a> · Your pages, with your token: <a href="/api/stats/pages">/api/stats/pages</a> · API usage, for admins: <a href="/api/stats/usage">/api/stats/usage</a>.</p>
 <div id="tip" class="tip" role="tooltip" hidden></div>
 </main>`, { scripts: ['stats.js'], styles: ['stats.css'] });
 }
@@ -1640,7 +1655,7 @@ replace it with <code>POST /api/me/token</code>, or ask an admin to (<code>html-
 ${user.email ? `<dt>Email</dt><dd>${esc(user.email)}</dd>` : ''}
 <dt>Role</dt><dd>${user.is_admin ? 'admin' : 'user'}</dd>
 <dt>Signed in</dt><dd>${user.oidc_sub != null ? `through single sign-on, last ${esc(when(user.last_sso_at))}` : 'with an API token'}</dd></dl>
-${trackPeople ? '<p class="meta">This server records which pages you view while signed in, and how you use the API (the command line, MCP tools and scripts, by day). Admins see both on the Stats page. Views are kept indefinitely; API details for 90 days, then daily totals.</p>' : ''}
+${trackPeople ? '<p class="meta">This server records which pages you view while signed in, and how you use the API (the command line, MCP tools and scripts, by day). Admins see both on the Stats page. Page owners see how many signed-in people read their pages and came back, not who. Views are kept indefinitely; API details for 90 days, then daily totals.</p>' : ''}
 ${trackSearches ? '<p class="meta">This server counts what is searched for here and whether it found anything, by day. Not who searched: admins see the searches on the Stats page, without names, for 90 days.</p>' : ''}
 <h2>The command line</h2>
 <p>Install <code>html-server</code>${cli ? ' from this server' : ''} (it needs Node.js 24 or newer). It's the version this server runs.</p>
@@ -1814,7 +1829,7 @@ const ENDPOINT_SECTIONS = [
   ['Prompts, skills and runs', ['runPage', 'runs', 'addRun', 'run', 'runFile', 'shareRun', 'deleteRun']],
   ['Reviews and comments', ['review', 'reviewChanges', 'markReviewed', 'comments', 'openComments', 'openFeedback', 'addComment', 'resolveComment', 'deleteComment']],
   ['Living artifacts', ['stalePages', 'getMaintenance', 'setMaintenance', 'removeMaintenance', 'proposeUpdate', 'proposalPreview', 'decideUpdate', 'makeMaintenanceToken', 'revokeMaintenanceToken']],
-  ['Stats and usage', ['stats', 'statsData', 'views', 'usageData', 'personData']],
+  ['Stats and usage', ['stats', 'statsData', 'outcomesData', 'views', 'usageData', 'personData']],
   ['Webhooks', ['webhooks', 'addWebhook', 'testWebhook', 'deleteWebhook']],
   ['Teams and access', ['listTeams', 'createTeam', 'team', 'setTeamMember', 'removeTeamMember', 'deleteTeam', 'pageTeam', 'folderTeam', 'adoptFolder']],
   ['Users and tokens', ['account', 'me', 'rotateOwnToken', 'listUsers', 'createUser', 'resetToken', 'deleteUser']],

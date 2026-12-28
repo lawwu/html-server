@@ -1057,6 +1057,72 @@ for (const backend of ['node', 'durable']) {
     assert.ok(count < 25, `one report used ${count} statements`);
   });
 
+  test(backend + ' page outcomes separate the owner from others, never name readers and stay private', async t => {
+    const { store, tokens, get } = await fixture(t, backend);
+    const [owner, admin, viewer] = ['owner', 'admin', 'viewer'].map(n => store.userForToken(tokens[n]).id);
+    const now = Date.now() / 1000, DAY = 86400;
+    const put = (slug, ago, options, versions = 1) => {
+      for (let i = 0; i < versions; i++) store.putVersion(owner, slug, `# ${slug} ${i}`, options);
+      const page = store.find(slug);
+      store.run('UPDATE artifacts SET created_at = ? WHERE id = ?', now - ago * DAY, page.id);
+      store.run('UPDATE versions SET created_at = ? WHERE artifact_id = ?', now - ago * DAY, page.id);
+      return page;
+    };
+    const view = (page, ago, visitor, by = null, n = 1) => {
+      const at = new Date();
+      at.setHours(0, 0, 1, 0);
+      at.setDate(at.getDate() - ago);
+      store.run("INSERT INTO views (artifact_id, n, at, visitor, via, viewer_id) VALUES (?,?,?,?,'url',?)", page.id, n, at / 1000, visitor + ago, by);
+    };
+    const guide = put('guide.md', 200, {}, 2), mine = put('only-mine.md', 10), fresh = put('fresh.md', 1);
+    put('draft.md', 10, { visibility: 'private' });
+    put('invited.md', 10, { visibility: 'private' });
+    store.setCollaborator(owner, 'invited.md', 'viewer', 'viewer');
+    for (const ago of [0, 0, 1, 2, 3, 100]) view(guide, ago, 'anyone');
+    for (const ago of [1, 4]) view(guide, ago, 'viewer', viewer);
+    view(guide, 1, 'admin', admin);
+    for (const page of [guide, mine]) for (const ago of [0, 1, 2]) view(page, ago, 'owner', owner, page.latest_version);
+    const asked = store.addComment(admin, 'guide.md', 'Which one?', 1), answered = store.addComment(admin, 'guide.md', 'Thanks', 1);
+    store.addComment(owner, 'guide.md', 'Welcome', 1, answered.id);
+
+    const { result: o, count } = await statements(store, () => get('owner', '/api/stats/pages'));
+    assert.ok(count <= 20, `the report used ${count} statements`);
+    assert.equal(o.days, 90);
+    assert.deepEqual(o.totals, { pages: 5, pages_shared: 4, pages_opened: 1, visits: 7, visits_previous: 1, own_visits: 6,
+      readers: 2, readers_returned: 1, comments: 2, open_threads: 2, unanswered: 1 });
+    const top = o.pages[0];
+    assert.deepEqual([top.slug, top.visits, top.own_visits, top.readers, top.readers_returned, top.latest_version_visits], ['guide.md', 7, 3, 2, 1, 0]);
+    const kinds = Object.fromEntries(o.attention.map(g => [g.kind, g.items.map(i => i.url)]));
+    assert.deepEqual(Object.keys(kinds), ['unanswered', 'unopened', 'stale']);
+    assert.deepEqual(kinds.unanswered, [`/review/guide.md?v=1#comment-${asked.id}`]);
+    assert.deepEqual(kinds.unopened.sort(), ['/review/invited.md?share=1', '/review/only-mine.md?share=1']); // not the new page, nor the private one
+    assert.deepEqual(kinds.stale, ['/review/guide.md']);
+    assert.doesNotMatch(JSON.stringify(o), /viewer_id|"viewer"/);
+    assert.equal(fresh.latest_version, 1);
+
+    // The owner's recorded views don't make a page popular.
+    assert.deepEqual(store.popularPages(owner).map(p => [p.slug, p.visits]), [['guide.md', 7]]);
+    const all = await get('owner', '/api/stats/pages?days=all');
+    assert.deepEqual([all.days, all.totals.visits, all.totals.visits_previous], [null, 8, null]);
+    assert.equal((await get('viewer', '/api/stats/pages')).totals.pages, 0);
+    await get(null, '/api/stats/pages', 401);
+    await get(null, '/stats/pages', 401);
+    await get('owner', '/stats/pages?days=0', 400);
+
+    // Only admins see searches, and one that finds something now is off the list.
+    store.setTrackSearches('on');
+    for (const query of ['holiday', 'handbook']) store.recordSearch({ query, empty: true });
+    store.putVersion(owner, 'handbook.md', '# Handbook');
+    const searches = o => o.attention.filter(g => g.kind === 'searches').flatMap(g => g.items.map(i => i.title));
+    assert.deepEqual(searches(await get('admin', '/api/stats/pages')), ['holiday']);
+    assert.deepEqual(searches(await get('owner', '/api/stats/pages')), []);
+    store.putVersion(owner, 'xss.md', '# <img src=x>');
+    const html = await get('owner', '/stats/pages');
+    assert.match(html, /data-admin="false"/);
+    assert.match(html, /&lt;img src=x&gt;/);
+    assert.doesNotMatch(html, /<img/);
+  });
+
   test(backend + ' period changes fetch only the visible Popular chart, with the same form and links', async t => {
     const { store, tokens, get, invite, revoke } = await fixture(t, backend);
     const owner = store.userForToken(tokens.owner).id;

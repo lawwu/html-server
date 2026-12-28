@@ -3178,12 +3178,13 @@ export class Store {
   }
 
   /** Same ranking for Stats and the landing page. A visitor's hash changes daily,
-   * so each person contributes one visit per day to any one page. */
+   * so each person contributes one visit per day to any one page. Views recorded as the
+   * owner's own don't make a page popular. */
   popularPages(viewerId, { weeks = POPULAR_WEEKS, limit = 6 } = {}) {
     const since = weeks == null ? 0 : dayStart(7 * weeks - 1).getTime() / 1000;
     const [where, args] = this.access(viewerId).pageFilter();
     const rows = this.all(`SELECT a.slug, a.title, COUNT(DISTINCT x.visitor) AS visits, COUNT(*) AS views FROM views x`
-      + ` JOIN artifacts a ON a.id = x.artifact_id WHERE ${where} AND x.at >= ?`
+      + ` JOIN artifacts a ON a.id = x.artifact_id WHERE ${where} AND x.at >= ? AND (x.viewer_id IS NULL OR x.viewer_id <> a.owner_id)`
       + ` GROUP BY a.id ORDER BY visits DESC, views DESC, a.title, a.id LIMIT ?`, ...args, since, limit);
     return rows.map((r) => ({ ...r, url: pageUrl(r.slug) }));
   }

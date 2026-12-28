@@ -8,6 +8,17 @@ couldn't be migrated would be a major version.
 
 ## Unreleased
 
+- **Stats opens on what happened to your pages.** `/stats` now has three tabs. **Your pages**
+  shows how many of the pages you shared were opened, visits from others, signed-in readers
+  who came back on another day, and comments, for each page and in total. **Needs attention**
+  lists comments waiting for your reply, pages nobody else has opened, popular pages without
+  an update in 90 days and, for admins with `track-searches` on, searches that still find
+  nothing. Each links to where you fix it. **Whole site** has the charts from before, and
+  **Usage & retention** is its own tab for admins. The API has the report at
+  `GET /api/stats/pages`.
+- **Your own visits no longer make your pages popular** where the server knows they are yours:
+  with `track-people` on, for visits made while signed in through SSO.
+- `/review/<name>?share=1` opens the page's Share dialog.
 - **Share suggests people as you type.** The invite field lists matching usernames to pick
   from. Admins search every account. Everyone else sees only members of their teams, owners
   of pages they can read and people they have invited before. Any other username still
