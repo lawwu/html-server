@@ -85,6 +85,7 @@ at the top. `/stats?team=docs#your-teams` opens on a team, and the Account page 
   and last opened.
 
 Only the team's members and admins can open the report, and they all see the same numbers.
+Admins can pick any team on the server, including teams they aren't in.
 Pages set to `private` are left out, because the team can't read them. The report never says
 who opened a page or how many signed-in readers did, since in a small team that could show
 who it was. A page's owner is left out of its visits only where the server knows who they

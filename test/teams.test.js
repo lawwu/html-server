@@ -675,6 +675,13 @@ test('team stats count the pages members can read, for members and admins only, 
   assert.match(html, /Which &lt;b&gt;one/);
   assert.match((await req('GET', '/stats/teams', { token: carol }))[1], /You aren’t in a team yet/);
 
+  // An admin picks from every team, those they aren't in included; a member only from their own.
+  await req('POST', '/api/teams', { token: carol, body: JSON.stringify({ name: 'art' }) });
+  const picks = async (token, query = '') => [...(await req('GET', `/stats/teams${query}`, { token }))[1].matchAll(/<option value="([^"]+)"( selected)?>([^<]+)/g)].map((m) => [m[1], !!m[2], m[3]]);
+  assert.deepEqual(await picks(admin, '?team=docs'), [['art', false, 'art (not a member)'], ['docs', true, 'docs (not a member)']]);
+  assert.deepEqual(await picks(bob), []); // one team, nothing to pick
+  assert.equal((await req('GET', '/api/stats/teams/art', { token: admin }))[0], 200);
+
   await req('DELETE', '/api/teams/docs/members/bob', { token: bob });
   assert.equal((await req('GET', '/api/stats/teams/docs', { token: bob }))[0], 404);
 });
