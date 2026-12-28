@@ -32,7 +32,7 @@ jobs:
       # The full Node suite runs in test.yml. Gate publishing on the site checks here.
       - run: node --test test/site.test.js
       - run: npm run site
-      - uses: actions/upload-pages-artifact@v5.0.0
+      - uses: actions/upload-pages-artifact@v5.0.1
         with:
           path: _site
   deploy:

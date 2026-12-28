@@ -233,6 +233,13 @@ see current" in the bar. The bar is the site's own page and the page under it st
 sandboxed, so nothing in the bar (your sign-in, the menu, the comments) is in the page's reach.
 On a phone the bar keeps its buttons as icons.
 
+**Share**, here and in Review, shows who can open the page and what each may do, then **Copy link**. A private
+page's owner sees everyone invited, whether a share link opens it, and how many limited
+links still work. The owner invites people there, changes their
+roles and removes them, and **Limited links…** is there too. The owner
+can switch the page between private, team and public, or **Reset** the share link so the
+old one stops working. Each asks first. A team page lists its members. Someone invited to a private page sees only the owner and their own role.
+
 **Contents sidebar.** Opened on its own (under the page bar, `?raw=1`, or a share link), a page with at least
 3 `<h2>`/`<h3>` headings gets a table of contents: pinned in the left margin when there's
 room (a centred, readable-width article), otherwise a "Contents" button. It highlights the

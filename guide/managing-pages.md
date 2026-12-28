@@ -48,7 +48,7 @@ structured; no JSON flag is needed.
 
 ## Named access
 
-Choose **Manage access** in Review to invite a viewer, commenter or editor to a private page.
+Choose **Share** in Review or the page bar to invite a viewer, commenter or editor to a private page.
 The [permissions guide](collaborators.md) covers the browser, CLI, MCP and API, including
 how to remove a single user and how **Needs my review** works.
 
@@ -78,7 +78,8 @@ already loaded them can keep loading those exact files after its limited link en
 
 ## Change page visibility
 
-Make an existing private page public without uploading it again:
+In a browser, open **Share** on the page and choose **Private**, a team or **Public**. From a terminal,
+make an existing private page public without uploading it again:
 
 ```sh
 html-server visibility research/report.html public

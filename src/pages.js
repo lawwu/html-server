@@ -1177,9 +1177,8 @@ export function barPage({ page, n, view, bundled, freshness, query = new URLSear
 <div class="page-bar-menu"><button type="button" id="page-menu-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="page-menu"><span class="page-bar-title">${esc(page.title)}</span>${ICONS.chevron}</button>
 <ul id="page-menu" role="menu" hidden>
 <li role="none" class="meta">Edited ${esc(whenAgo(page.updated_at))} · v${n}${old ? ` of ${page.latest_version}` : ''}</li>
-${item('data-act="share"', 'Copy link')}
+${item('data-act="copy"', 'Copy link')}
 ${pageActions(page, n, view, bundled, true)}
-${item('data-act="access" hidden', 'Manage access')}
 ${item('data-act="reviewed" hidden', 'Mark reviewed')}
 ${item('data-act="links" hidden', 'Limited links…')}
 ${item(`href="/api/artifacts/${S}/versions/${n}?download=1" download`, 'Download')}
@@ -1205,7 +1204,7 @@ ${remixButton(remix, '', false)}
 ${heartButton(page.slug, page.title, page.hearts)}
 ${made ? `<button type="button" id="page-about-btn" aria-expanded="false" aria-controls="page-about">${BAR_ICONS.info}<span>Prompt</span></button>` : ''}
 <button type="button" id="page-comments-btn" aria-expanded="false" aria-controls="page-comments">${BAR_ICONS.comment}<span>Comments</span></button>
-<button type="button" id="page-share-btn" data-act="share">${BAR_ICONS.link}<span>Share</span></button>
+<button type="button" id="page-share-btn" data-act="share" aria-haspopup="dialog">${BAR_ICONS.link}<span>Share</span></button>
 ${userMenu({ theme: false })}
 </header>
 ${freshnessStrip(freshness, page.slug, n, { historical: old })}
@@ -1405,10 +1404,10 @@ export function runPage(slug, { title = 'Runs', explorer } = {}) {
 export function reviewPage(slug, direct = '') {
   return shell('Review', `${topBar(null, { sidebar: false })}<main id="main-content"><div class="bar"><h1><span id="title"></span></h1>
 <select id="ver" aria-label="Version"></select>
+<button id="share-page" aria-haspopup="dialog" hidden>Share</button>
 <button id="move-page" hidden>Move…</button>
 <button id="share-links" hidden>Limited links…</button>
 <span class="meta" id="role" hidden></span>
-<button id="manage-access" hidden>Manage access</button>
 <button id="mark-reviewed" hidden>Mark reviewed</button>
 <a id="edit-note" hidden>Edit</a>
 <button id="copy-view" hidden><span>Copy this view</span></button>
@@ -1948,7 +1947,7 @@ const apiRules = () => `- **Folders:** publish with \`--folder research\` or \`-
   page, \`?concept_type=\` filters lists and search, and \`sync\` reads a whole bundle (its \`index.md\` and \`log.md\` apart).
 - **anyone\\*** means everyone allowed into the server for public pages, the owner and invited readers for
   private pages, and the owner alone for metadata and history in the trash.
-- **Named collaborators.** In Review, choose **Manage access** to invite an existing user to a private page.
+- **Named collaborators.** In Review or the page bar, choose **Share** to invite an existing user to a private page.
   A viewer can read all versions and comments. A commenter can reply and start threads.
   An editor can also publish, restore and tag. Only the owner manages invitations and share links.
   Removing an invitation leaves existing share links intact.

@@ -12,6 +12,14 @@ couldn't be migrated would be a major version.
   Owners can promote or roll back the default for readers. The MCP server includes
   `publish-analysis` and `address-feedback`. Agents can record private runs that
   link the exact skill and output versions when publishing.
+- **Share shows who can open the page.** The page bar's **Share** button now opens a
+  dialog, also in Review, that lists the owner, invited people, team members and working links, with what
+  each may do. **Copy link** and **Limited links** are in it. The owner invites
+  people to a private page, changes their roles and removes them there, which replaces
+  the **Manage access** window. The owner
+  can also switch the page between private, team and public there, and reset the share
+  link if it gets out. To copy
+  a link without the dialog, use **Copy link** in the page's menu.
 
 ## 0.39.0 (2026-12-22)
 
