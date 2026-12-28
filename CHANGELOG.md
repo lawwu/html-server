@@ -8,6 +8,8 @@ couldn't be migrated would be a major version.
 
 ## Unreleased
 
+## 0.41.0 (2026-12-28)
+
 - **The Docker image runs Node 26**, the current long-term support release (it was Node 24).
   Pull the new image to get it; there's nothing to change in your data or settings. Installed
   with npm, HTML Server still needs Node 24 or newer, and CI tests both.
@@ -37,6 +39,8 @@ couldn't be migrated would be a major version.
   instead of the browser's pop-up.
 - **Usage & retention opens on 90 days.** The admin section of `/stats` showed 30 days until
   you picked another period. `GET /api/stats/usage` still defaults to 30.
+- Updated hyparquet to 1.35.3.
+- **Upgrading.** Nothing in the database changes.
 
 ## 0.40.0 (2026-12-28)
 
