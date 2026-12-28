@@ -25,6 +25,7 @@ couldn't be migrated would be a major version.
   can also switch the page between private, team and public there, and reset the share
   link if it gets out. To copy
   a link without the dialog, use **Copy link** in the page's menu.
+- Signing out or switching accounts in Review removes an open links or Share dialog at once.
 - Updated marked to 18.4.2 and ws to 8.23.4.
 - **Upgrading.** The server adds a table for notifications on startup. Nothing else in
   the database changes.
