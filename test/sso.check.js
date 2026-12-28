@@ -270,11 +270,11 @@ test('SSO: an owner invites an existing account, the recipient reviews the lates
   store.putVersion(owner.id, slug, Buffer.from('# Project timeline'), { visibility: 'private' });
   const { share_url } = store.describe(slug, owner.id, { summary: true });
   await writer.goto(base + '/review/' + slug);
-  await writer.getByRole('button', { name: 'Manage access' }).click();
-  const dialog = writer.getByRole('dialog', { name: 'Manage access' });
-  await dialog.getByLabel('Username').fill(reviewer.name);
+  await writer.locator('#share-page').click();
+  const dialog = writer.getByRole('dialog', { name: 'Share “Project timeline”' });
+  await dialog.getByLabel('Username to invite').fill(reviewer.name);
   await dialog.getByRole('combobox', { name: 'Role', exact: true }).selectOption('commenter');
-  await dialog.getByRole('button', { name: 'Invite' }).click();
+  await dialog.getByRole('button', { name: 'Invite', exact: true }).click();
   await dialog.getByLabel('Role for ' + reviewer.name).waitFor();
   await reader.goto(base + '/?scope=shared');
   const card = reader.locator('.card[data-role=commenter]');
@@ -282,7 +282,7 @@ test('SSO: an owner invites an existing account, the recipient reviews the lates
   await reader.getByRole('link', { name: 'Needs my review' }).click();
   await card.getByRole('link', { name: /review/i }).click();
   await reader.locator('#mark-reviewed').waitFor();
-  assert.equal(await reader.locator('#manage-access').isVisible(), false);
+  assert.equal(await reader.locator('#share-links').isVisible(), false);
   assert.equal(await reader.locator('#signin').isVisible(), false);
   assert.equal(await reader.evaluate(() => localStorage.getItem('artifact_token')), null);
   await reader.locator('#body').fill('The dates look good.');
