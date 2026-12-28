@@ -6,7 +6,7 @@ The owner can remove one person without disturbing anyone else or changing a lin
 ## Invite or remove someone
 
 1. Sign in as the owner and open **Review** for the page. The command `html-server review plans/brief.md` opens it in a browser. The browser needs its own sign-in.
-2. Choose **Share**, enter an existing username and select **Can read** (viewer), **Can comment** (commenter) or **Can edit** (editor). An HTML page's bar has **Share** too. On servers with email usernames, enter the full email address.
+2. Choose **Share**, enter an existing username and select **Can read** (viewer), **Can comment** (commenter) or **Can edit** (editor). An HTML page's bar has **Share** too. Matching people appear as you type: every account for an admin, and otherwise your teammates, owners of pages you can read and people you have invited before. Anyone else can be invited by their full username, which is the whole email address on servers with email usernames.
 3. Choose **Invite**. The page appears in that person's **Shared with me** immediately. They get a [notification](notifications.md) on the site. No account is created and no email is sent. **Copy link for invited people** gives you an ordinary URL that requires access.
 4. To change a role or remove someone, return to **Share** and use the controls beside their name.
 
@@ -130,6 +130,7 @@ For an example page `plans/brief.md`, let `P` be `/api/artifacts/plans/brief.md`
 | Request | Result |
 | --- | --- |
 | `GET P/collaborators` | Owner sees an array of `{name, role}` records |
+| `GET P/invitees?q=al` | Owner sees up to 8 matching usernames to invite, from the people described above |
 | `PUT P/collaborators` with `{"name":"alex","role":"viewer"}` | Add or update one account, returning its username and role |
 | `DELETE P/collaborators?name=alex` | Remove only Alex, returning `{"revoked":"alex"}` |
 | `POST P/reviewed` with `{"version":3}` | Mark v3 reviewed for the caller if it is still current |

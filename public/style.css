@@ -635,7 +635,23 @@ html:has(.move-dialog[open]) { overflow: hidden; }
 .share-invite { display: flex; gap: .5rem; margin-top: .9rem; }
 .share-invite[hidden] { display: none; }
 .move-dialog .share-invite :is(input, select) { width: auto; margin: 0; }
-.move-dialog .share-invite input { flex: 1 1 8rem; }
+/* A question before a change (public/ask.js), over the dialog that asks it. */
+.ask-dialog { width: min(27rem, 100vw - 2rem); }
+.ask-dialog h2 { font-size: 1.3rem; margin: 0 0 .9rem; overflow-wrap: anywhere; }
+.ask-dialog .ask-change { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; margin: 0 0 1rem; }
+.ask-dialog .ask-change > :is(span, strong):not(.ask-arrow, .sr-only) { padding: .2rem .7rem; border: 1px solid var(--line); border-radius: 99px; font-size: .9rem; color: var(--mute); overflow-wrap: anywhere; }
+.ask-dialog .ask-change > strong { border-color: transparent; background: var(--accent-soft); color: var(--fg); }
+.ask-dialog .ask-arrow { color: var(--mute); }
+.ask-dialog ul { margin: 0; padding-left: 1.1rem; }
+.ask-dialog li + li { margin-top: .45rem; }
+.ask-dialog button.primary { background: var(--action); color: var(--action-ink); border-color: var(--action); }
+.share-user { position: relative; flex: 1 1 8rem; min-width: 0; }
+.move-dialog .share-invite input { width: 100%; }
+.share-dialog .suggestions { position: absolute; inset: calc(100% + .25rem) 0 auto; z-index: 2; margin: 0; padding: .3rem; max-height: 14rem; overflow: auto;
+  background: var(--card); border: 1px solid var(--line); border-radius: var(--r-md); box-shadow: 0 8px 28px rgba(0, 0, 0, .16); }
+.share-dialog .suggestions[hidden] { display: none; }
+.share-dialog .suggestions li { display: block; padding: .45rem .5rem; border: 0; border-radius: var(--r-sm, 4px); color: var(--fg); overflow-wrap: anywhere; cursor: pointer; }
+.share-dialog .suggestions li:is(:hover, [aria-selected="true"]) { background: var(--accent-soft); }
 .share-dialog [data-invited] button { padding: .1rem .5rem; font-size: inherit; }
 .share-dialog .share-can { flex: none; color: var(--mute); font-size: .9rem; }
 .share-dialog button.primary { background: var(--action); color: var(--action-ink); border-color: var(--action); }
@@ -645,7 +661,7 @@ html:has(.move-dialog[open]) { overflow: hidden; }
   .move-dialog h2 { margin-bottom: .875rem; }
   .move-buttons { padding-block: .75rem; }
   .share-invite { flex-wrap: wrap; }
-  .move-dialog .share-invite input { flex-basis: 100%; }
+  .share-user { flex-basis: 100%; }
   .share-invite select { flex: 1; }
   .share-dialog .move-buttons { gap: .4rem; }
   .share-dialog .move-buttons button { padding-inline: .8rem; }
