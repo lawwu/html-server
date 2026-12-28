@@ -184,6 +184,12 @@ export const ROUTES = [
   ['GET', '/api/recent', 'recent', 'anyone*',
     'History and your pages includes `viewed`, the pages you opened last (signed in, your own history, which this browser\'s `recent` cookie is saved into; otherwise that cookie), `added`, the newest pages you may read, whoever made them,'
     + ' `added_by_you`, your own newest, and `pinned`, the pages you pinned for yourself. Newest first; `?limit=` (default 5, up to 200)'],
+  ['GET', '/api/notifications', 'notifications', 'token',
+    'Your notifications, newest first: `{unread, notifications, next_before}`. Each has `id`, `type`, `read`, `at`, `actor`, `page` and `url`, and what its type needs of `version`, `role`, `team` and `comment`.'
+    + ' Types: `page.invited`, `page.role`, `page.published`, `comment.added`, `comment.replied`, `comment.resolved`, `update.proposed`, `team.added`, `team.role`.'
+    + ' `?unread=1` for unread ones, `?limit=` (default 20, up to 100, 0 for the count alone), `?before=<next_before>` for older ones. Not counted in the usage stats'],
+  ['POST', '/api/notifications/read', 'markNotifications', 'token',
+    'Mark your notifications read: `{"ids": [12, 15]}` (up to 100), or `{"through": 15}` for every one up to that id. `"read": false` marks them unread again. Answers `{unread}`'],
   ['DELETE', '/api/recent', 'clearRecent', 'anyone*', 'Forget what you viewed: this browser\'s list and, signed in, your history'],
   ['GET', '/api/search', 'search', 'anyone*',
     'Search readable pages. Narrow by `&kind=prompt` or `&kind=skill`. Filter with `&scope=shared` or `&scope=review`. `?q=` (required; typo-tolerant, titles rank first, then pages with the words whole and close together; words like "how" and "the" aren\'t insisted on beside others; `"quoted words"` match as a phrase and `-word` leaves pages out), `&tag=`, `&concept_type=` (the `type` in a note\'s frontmatter), `&folder=`, `&owner=`, `&team=`,'
@@ -1186,6 +1192,13 @@ const handlers = {
       pinned: c.store.pinsOf(viewer, limit),
     });
   },
+  notifications(c) {
+    c.json(200, c.store.notifications.list(c.user().id, { limit: c.int('limit') ?? undefined, before: c.int('before'), unread: c.query.get('unread') === '1' }));
+  },
+  async markNotifications(c) {
+    const user = c.user();
+    c.json(200, c.store.notifications.mark(user.id, await c.jsonBody()));
+  },
   /** Forget what was viewed: the browser's list, and signed in, the account's. */
   clearRecent(c) {
     const viewer = c.viewerId();
@@ -1401,7 +1414,7 @@ const handlers = {
       const made = c.store.createTeam(u, data.name);
       // Whoever made it is its maintainer already: naming themself among the members doesn't change that.
       const self = (name) => made.role === 'maintainer' && name.trim().toLowerCase() === u.name;
-      for (const [list, role] of lists) for (const name of list ?? []) if (!self(name)) c.store.setTeamMember(u, made.name, name, role);
+      for (const [list, role] of lists) for (const name of list ?? []) if (!self(name)) c.store.addTeamMember(u, made.name, name, role);
       return c.store.team(u, made.name);
     });
     c.json(201, t);
@@ -1830,7 +1843,8 @@ export async function handleRequest(store, req, res, { csp = RENDER_CSP, accessL
         const line = `${req.method} ${logPath(c, url)} ${c.status ?? 500} ${Date.now() - started}ms`;
         accessLog(c.requestId ? `${line} requestId=${c.requestId}` : line);
       }
-      if (url.pathname.startsWith('/api/') && !['docsSource', 'health'].includes(c.route?.handler)) recordApiCall(store, req, c);
+      // The site asks for notifications on every page: that isn't someone using the API.
+      if (url.pathname.startsWith('/api/') && !['docsSource', 'health', 'notifications'].includes(c.route?.handler)) recordApiCall(store, req, c);
     }
   }
 }

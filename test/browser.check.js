@@ -2628,3 +2628,70 @@ test('opening evidence below the fold reveals its close button in mobile Review'
   await close.click();
   await frame.getByRole('dialog').waitFor({ state: 'hidden' });
 });
+
+test('the bell counts what is unread, lists the history, and follows a comment to its place', async (t) => {
+  const { store, base, token, owner } = await isolatedSite(t);
+  const guest = store.userForToken(store.createUser('guest')).id;
+  store.putVersion(owner, 'plan.html', Buffer.from('<title>The <b>plan</title><p>Plan</p>'));
+  for (let i = 1; i <= 25; i++) store.addComment(guest, 'plan.html', `Note ${i} <img src=x onerror=window.pwned=1>`);
+  await page.goto(base + '/');
+  assert.equal(await page.locator('.notice-btn').isVisible(), false, 'nobody is signed in');
+  await page.evaluate(async (value) => (await import('/_static/signin.js')).browserSignIn().save(value), token);
+  const bell = page.locator('.notice-btn'), panel = page.locator('.notice-panel'), rows = panel.locator('li');
+  const unread = (n) => page.getByRole('button', { name: n ? `Notifications, ${n} unread` : 'Notifications', exact: true }).waitFor();
+  await unread(25);
+  await bell.click();
+  await rows.first().waitFor();
+  assert.equal(await rows.count(), 20);
+  assert.match(await rows.first().innerText(), /guest commented on The <b>plan\s+Note 25 <img/);
+  assert.equal(await page.evaluate(() => window.pwned), undefined);
+  for (const colorScheme of ['light', 'dark']) {
+    await page.emulateMedia({ colorScheme });
+    const axe = await new AxeBuilder({ page }).include('.notice-menu').withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze();
+    assert.deepEqual(axe.violations.map((v) => `${colorScheme}: ${v.id} ${v.nodes.map((n) => n.html.slice(0, 100)).join(' | ')}`), []);
+  }
+  await panel.getByRole('button', { name: 'Show older' }).click();
+  await rows.nth(24).waitFor();
+  assert.equal(await panel.getByRole('button', { name: 'Show older' }).isVisible(), false);
+
+  // One read, then unread again; the button keeps the focus.
+  await rows.nth(3).getByRole('button', { name: /^Mark as read/ }).click();
+  await unread(24);
+  assert.match(await page.evaluate(() => document.activeElement.getAttribute('aria-label')), /^Mark as unread/);
+  await page.keyboard.press('Enter');
+  await unread(25);
+
+  await rows.nth(1).locator('a').click();
+  await page.waitForURL(/\/review\/plan\.html\?v=1#comment-24$/);
+  await page.waitForFunction(() => document.activeElement?.id === 'comment-24');
+  await unread(24);
+  // From the review page itself, one that arrived since is loaded, not just scrolled to.
+  store.addComment(guest, 'plan.html', 'Just in');
+  await bell.click();
+  await rows.filter({ hasText: 'Just in' }).locator('a').click();
+  await page.locator('#comment-26', { hasText: 'Just in' }).waitFor();
+  await unread(24);
+
+  await bell.click();
+  await rows.first().waitFor();
+  store.addComment(guest, 'plan.html', 'Arrived while reading');
+  await panel.getByRole('button', { name: 'Mark all as read' }).click();
+  await unread(1);
+  await panel.getByRole('button', { name: 'Unread', exact: true }).click();
+  await rows.filter({ hasText: 'Arrived while reading' }).waitFor();
+  assert.equal(await rows.count(), 1);
+  await page.keyboard.press('Escape');
+  assert.equal(await panel.isVisible(), false);
+  assert.equal(await bell.evaluate((el) => el === document.activeElement), true);
+
+  for (const [path, width] of [['/', 320], ['/', 375], ['/pages/plan.html?bar=1', 320], ['/pages/plan.html?bar=1', 375]]) {
+    await page.setViewportSize({ width, height: 700 });
+    await page.goto(base + path);
+    await bell.click();
+    await rows.first().waitFor();
+    const box = await panel.boundingBox();
+    assert.ok(box.x >= 0 && box.x + box.width <= width && box.y + box.height <= 700, `${path} at ${width}: ${JSON.stringify(box)}`);
+  }
+  await page.evaluate(async () => (await import('/_static/signin.js')).browserSignIn().save(''));
+  assert.equal(await bell.isVisible(), false);
+});

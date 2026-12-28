@@ -8,6 +8,13 @@ couldn't be migrated would be a major version.
 
 ## Unreleased
 
+- **Notifications.** A bell beside your account menu shows what others did that concerns
+  you, with a count of what you haven't read: invitations and changed roles, comments on
+  your pages, replies in your threads, comments resolved, new versions of your pages and of
+  private pages you were invited to, proposed updates to review, and teams you were added
+  to. Filter to unread, mark one or all as read, or mark one unread again. Events from
+  before the upgrade aren't listed. The server keeps your newest 500. See
+  [Notifications](guide/notifications.md) and [`GET /api/notifications`](guide/api.md).
 - **Share shows who can open the page.** The page bar's **Share** button now opens a
   dialog, also in Review, that lists the owner, invited people, team members and working links, with what
   each may do. **Copy link** and **Limited links** are in it. The owner invites

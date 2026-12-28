@@ -24,6 +24,7 @@ import { Version } from './version.js';
 import { ROLES, ViewerAccess, displayName } from './permissions.js';
 import { AgentRuns, RUN_SCHEMA } from './runs.js';
 import { Maintenance } from './maintenance.js';
+import { Notifications } from './notifications.js';
 import {
   assetPaths, indexFolder, isMarkdown, linkCandidates, pageNameKey, noteAssets, noteLinks, noteSlug, noteTags, noteTitle, pageHref, parseFrontmatter, publishedRoot, renderMarkdown, safeDecode,
 } from './markdown.js';
@@ -425,6 +426,24 @@ CREATE TABLE IF NOT EXISTS team_members (
     added_at REAL NOT NULL,
     PRIMARY KEY (team_id, user_id)
 );
+-- What others did that concerns a person: theirs alone to read (src/notifications.js, 0.40.0).
+-- Goes with the page, comment or team it is about. actor_id NULL: an agent, or a deleted account.
+CREATE TABLE IF NOT EXISTS notifications (
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    type TEXT NOT NULL,
+    actor_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    artifact_id INTEGER REFERENCES artifacts(id) ON DELETE CASCADE,
+    n INTEGER,                      -- the version published or commented on
+    comment_id INTEGER REFERENCES comments(id) ON DELETE CASCADE,
+    team_id INTEGER REFERENCES teams(id) ON DELETE CASCADE,
+    role TEXT,                      -- given with an invitation or a team
+    at REAL NOT NULL,
+    read_at REAL                    -- NULL: unread
+);
+CREATE INDEX IF NOT EXISTS notifications_by_user ON notifications (user_id, id);
+CREATE INDEX IF NOT EXISTS notifications_by_page ON notifications (artifact_id);
+CREATE INDEX IF NOT EXISTS notifications_by_comment ON notifications (comment_id);
 CREATE TABLE IF NOT EXISTS sessions (
     id_hash TEXT PRIMARY KEY,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -906,6 +925,7 @@ export class Store {
     this.search = this.db.search ?? sqliteSearch;
     this.runs = new AgentRuns(this);
     this.maintenance = new Maintenance(this);
+    this.notifications = new Notifications(this);
     this.statements = new Map();
     this.db.exec(SCHEMA);
     this.tx(() => {
@@ -1551,15 +1571,20 @@ export class Store {
   }
 
   /** Add someone to a team, or change their role in it: a maintainer of the team, or an admin. */
-  setTeamMember(user, team, name, role = 'member') {
+  setTeamMember(user, team, name, role = 'member') { return this.tx(() => this.addTeamMember(user, team, name, role)); }
+
+  /** The same, as part of a transaction already under way (a team made with its members). */
+  addTeamMember(user, team, name, role) {
     if (!TEAM_ROLES.includes(role)) throw new ApiError(400, `role must be one of ${TEAM_ROLES.join(', ')}`);
     const t = this.#team(user, team);
     if (!user.is_admin && t.role !== 'maintainer') throw new ApiError(403, `only a maintainer of '${t.name}' or an admin changes its members`);
     const u = this.one('SELECT id, claims_only FROM users WHERE name = ?', String(name ?? '').trim().toLowerCase());
     if (!u) throw new ApiError(404, 'no such user');
     if (u.claims_only) throw new ApiError(400, "a claims-only account can't be in a team");
+    const was = this.one('SELECT role FROM team_members WHERE team_id = ? AND user_id = ?', t.id, u.id)?.role;
     this.run('INSERT INTO team_members (team_id, user_id, role, added_at) VALUES (?,?,?,?)'
       + ' ON CONFLICT(team_id, user_id) DO UPDATE SET role = excluded.role', t.id, u.id, role, now());
+    this.notifications.joinedTeam(t.id, u.id, user.id, role, was);
     this.changed();
     return this.team(user, t.name);
   }
@@ -1578,6 +1603,7 @@ export class Store {
     this.tx(() => {
       const { changes } = u ? this.run('DELETE FROM team_members WHERE team_id = ? AND user_id = ?', t.id, u.id) : { changes: 0 };
       if (!changes) throw new ApiError(404, `no such member of '${t.name}'`);
+      this.notifications.leftTeam(t.id, u.id);
       this.#replaceTeamShares(t.id);
     });
     this.changed({ access: 'all' });
@@ -2112,8 +2138,12 @@ export class Store {
     if (!ROLES.includes(role)) throw new ApiError(400, `role must be one of ${ROLES.join(', ')}`);
     const user = this.collaboratorAccount(name);
     if (user.id === userId) throw new ApiError(400, 'the owner already has access');
-    this.run('INSERT INTO collaborators (artifact_id, user_id, role, grant_id) VALUES (?, ?, ?, ?)'
-      + ' ON CONFLICT (artifact_id, user_id) DO UPDATE SET role = excluded.role', page.id, user.id, role, randomBytes(16).toString('hex'));
+    this.tx(() => {
+      const was = this.one('SELECT role FROM collaborators WHERE artifact_id = ? AND user_id = ?', page.id, user.id)?.role;
+      this.run('INSERT INTO collaborators (artifact_id, user_id, role, grant_id) VALUES (?, ?, ?, ?)'
+        + ' ON CONFLICT (artifact_id, user_id) DO UPDATE SET role = excluded.role', page.id, user.id, role, randomBytes(16).toString('hex'));
+      this.notifications.invited(page, user.id, userId, role, was);
+    });
     this.changed({ access: page.id });
     return { name: user.name, role };
   }
@@ -2129,9 +2159,12 @@ export class Store {
   revokeCollaborator(userId, slug, name) {
     const page = this.owned(slug, userId);
     const user = this.collaboratorAccount(name);
-    if (!this.run('DELETE FROM collaborators WHERE artifact_id = ? AND user_id = ?', page.id, user.id).changes) {
-      throw new ApiError(404, 'no such collaborator');
-    }
+    this.tx(() => {
+      if (!this.run('DELETE FROM collaborators WHERE artifact_id = ? AND user_id = ?', page.id, user.id).changes) {
+        throw new ApiError(404, 'no such collaborator');
+      }
+      this.notifications.uninvited(page, user.id);
+    });
     this.changed({ access: page.id });
     return { revoked: user.name };
   }
@@ -2389,7 +2422,10 @@ export class Store {
       const { id, n, title: nextTitle } = this.#advancePage(a, userId, slug, destination, meta, title, t);
       if (a && (a.visibility !== destination.vis || a.team_id !== destination.teamId)) audienceChanged = id;
       Version.append(this, id, n, { source: doc, text, note, at: t, author: userId, basePath: authoredPath, typePin, bundle, inherit, patch });
-      if (a) this.maintenance.published(id, n, proposal);
+      if (a) {
+        this.maintenance.published(id, n, proposal);
+        this.notifications.published(a, destination.vis, n, userId);
+      }
       this.emit({ type: 'page.published', page: id, version: n, by: userId, created: !a, note });
       if (draft) this.saveLiveDraft(id, { ...draft, base: n, unsaved: false, by: userId });
       const index = this.#indexVersion(a, id, slug, text, meta, {
@@ -4682,9 +4718,13 @@ export class Store {
     }
     n ??= a.latest_version;
     if (n < 1 || n > a.latest_version) throw new ApiError(404, 'no such version');
-    const { id } = this.one('INSERT INTO comments (artifact_id, n, parent_id, author_id, body, created_at, anchor) VALUES (?,?,?,?,?,?,?) RETURNING id',
-      a.id, n, parentId || null, userId, body, now(), anchor);
-    this.emit({ type: 'comment.added', page: a.id, version: n, by: userId, comment: Number(id) });
+    const id = this.tx(() => {
+      const comment = Number(this.one('INSERT INTO comments (artifact_id, n, parent_id, author_id, body, created_at, anchor) VALUES (?,?,?,?,?,?,?) RETURNING id',
+        a.id, n, parentId || null, userId, body, now(), anchor).id);
+      this.notifications.commented(a, { id: comment, version: n, parent: parentId }, userId);
+      this.emit({ type: 'comment.added', page: a.id, version: n, by: userId, comment });
+      return comment;
+    });
     return commentForViewer(this.one(`${COMMENT_SELECT} WHERE c.id = ?`, id), userId, access);
   }
 
@@ -4704,7 +4744,11 @@ export class Store {
   resolveComment(userId, id, resolved) {
     const { access, parent } = this.commentForChange(userId, id);
     if (parent) throw new ApiError(400, 'resolve the top-level comment; replies go with it');
-    this.run('UPDATE comments SET resolved_at = ? WHERE id = ?', resolved ? now() : null, id);
+    this.tx(() => {
+      const was = this.one('SELECT id, artifact_id, n, author_id, resolved_at FROM comments WHERE id = ?', id);
+      this.run('UPDATE comments SET resolved_at = ? WHERE id = ?', resolved ? now() : null, id);
+      if (!!was.resolved_at !== !!resolved) this.notifications.resolved(was, userId, resolved);
+    });
     return commentForViewer(this.one(`${COMMENT_SELECT} WHERE c.id = ?`, id), userId, access);
   }
 
