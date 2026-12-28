@@ -48,7 +48,7 @@ updates:
       github-actions:
         patterns: ['*']
         update-types: [major, minor]
-  # The Dockerfile's two FROM lines (one image, pinned by tag and digest). Node 24 only:
+  # The Dockerfile's two FROM lines (one image, pinned by tag and digest). Node 26 only:
   # a new Node major is a decision, not an update.
   - package-ecosystem: docker
     directory: /

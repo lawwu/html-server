@@ -8,6 +8,9 @@ couldn't be migrated would be a major version.
 
 ## Unreleased
 
+- **The Docker image runs Node 26**, the current long-term support release (it was Node 24).
+  Pull the new image to get it; there's nothing to change in your data or settings. Installed
+  with npm, HTML Server still needs Node 24 or newer, and CI tests both.
 - **Stats opens on what happened to your pages.** `/stats` now has three tabs. **Your pages**
   shows how many of the pages you shared were opened, visits from others, signed-in readers
   who came back on another day, and comments, for each page and in total. **Needs attention**

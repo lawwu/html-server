@@ -1,14 +1,14 @@
 # syntax=docker/dockerfile:1
-# HTML Server on Debian 13 (trixie) and Node 24, published to ghcr.io/lawwu/html-server
+# HTML Server on Debian 13 (trixie) and Node 26, published to ghcr.io/lawwu/html-server
 # by .github/workflows/docker.yml. Both stages start from the same official Node image,
-# pinned by digest; Dependabot proposes newer ones (Node 24 only: majors wait for a person).
+# pinned by digest; Dependabot proposes newer ones (Node 26 only: majors wait for a person).
 #
 #   docker run -d --name html-server -p 127.0.0.1:8765:8765 -v html-server:/data ghcr.io/lawwu/html-server
 #
 # SQLite in the /data volume by default; set DATABASE_URL for PostgreSQL (guide/docker.md).
 
 # Build: production dependencies only, with pg-native compiled against Debian's libpq.
-FROM node:24.24.0-trixie-slim@sha256:dba4ec110a0d6a2f5c030319586a231e634325e344b80577e25f9cbf303aa6f7 AS build
+FROM node:26.15.1-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e AS build
 RUN apt-get update \
  && apt-get install -y --no-install-recommends build-essential python3 libpq-dev \
  && rm -rf /var/lib/apt/lists/*
@@ -20,7 +20,7 @@ RUN npm ci --omit=dev --no-audit --no-fund \
  && node -e "require('pg-native')"
 
 # Run: the code, its dependencies, libpq, and nothing to build with.
-FROM node:24.24.0-trixie-slim@sha256:dba4ec110a0d6a2f5c030319586a231e634325e344b80577e25f9cbf303aa6f7
+FROM node:26.15.1-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e
 # libpq5 for PostgreSQL, ca-certificates for its sslrootcert=system, tini to pass
 # `docker stop` on to Node (as PID 1, Node would ignore it and be killed 10 s later).
 RUN apt-get update \
