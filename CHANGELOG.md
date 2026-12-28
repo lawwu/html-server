@@ -8,6 +8,14 @@ couldn't be migrated would be a major version.
 
 ## Unreleased
 
+- **Share suggests people as you type.** The invite field lists matching usernames to pick
+  from. Admins search every account. Everyone else sees only members of their teams, owners
+  of pages they can read and people they have invited before. Any other username still
+  works when typed in full. The API has it at `GET /api/artifacts/<name>/invitees?q=`.
+- **Clearer questions in Share.** Changing who can open a page, or resetting its share
+  link, asks in the site's own dialog, which shows the change and what follows from it,
+  instead of the browser's pop-up.
+
 ## 0.40.0 (2026-12-28)
 
 - **Notifications.** A bell beside your account menu shows what others did that concerns

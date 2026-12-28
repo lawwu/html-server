@@ -253,6 +253,8 @@ export const ROUTES = [
     'Give a page to a team you are in: `?to=NAME`, so its members add versions to it; `?to=` (empty) takes it back. A page only its team could read becomes private when it loses its team'],
   ['POST', `/api/artifacts/${SLUG}/share`, 'rotateShare', 'owner', 'Revoke the old share link and return a new owner-only share_url. The page\'s limited links end with it'],
   ['GET', `/api/artifacts/${SLUG}/collaborators`, 'collaborators', 'owner', 'List named collaborators and their roles'],
+  ['GET', `/api/artifacts/${SLUG}/invitees`, 'invitees', 'owner',
+    'Up to 8 usernames containing `?q=` to invite to an active private page. An admin searches every account. Anyone else finds members of their teams, owners of pages they can read and people they have invited before'],
   ['PUT', `/api/artifacts/${SLUG}/collaborators`, 'setCollaborator', 'owner',
     'Invite an existing user or change their role on an active private page. Send `{"name":"bob","role":"commenter"}`. Roles are viewer, commenter and editor'],
   ['DELETE', `/api/artifacts/${SLUG}/collaborators`, 'revokeCollaborator', 'owner', 'Remove one collaborator by `?name=bob`. Other grants and the share link stay valid'],
@@ -1065,6 +1067,7 @@ const handlers = {
     openShared(c, share, form.get('password') ?? '');
   },
   collaborators(c, { slug }) { c.json(200, c.store.collaborators(c.user().id, slug)); },
+  invitees(c, { slug }) { c.json(200, c.store.invitees(c.user(), slug, c.query.get('q'))); },
   async setCollaborator(c, { slug }) {
     const user = c.user();
     const { name, role } = await c.jsonBody();

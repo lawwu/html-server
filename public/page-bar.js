@@ -230,7 +230,7 @@ $('save').onclick = () => { auth.save($('tok').value); $('tok').value = ''; };
 auth.subscribe(() => {
   showOrigins(null);
   meta = null;
-  for (const dialog of document.querySelectorAll('dialog.link-dialog, dialog.share-dialog')) dialog.close();
+  for (const dialog of document.querySelectorAll('dialog.link-dialog, dialog.share-dialog, dialog.ask-dialog')) dialog.close();
   for (const action of ['pin', 'links', 'reviewed', 'move', 'trash']) show(action, false);
   discussion.context(null);
   comments.cancel();

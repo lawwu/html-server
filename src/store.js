@@ -2148,6 +2148,27 @@ export class Store {
     return { name: user.name, role };
   }
 
+  /**
+   * Usernames to suggest while inviting someone to a page. The full list of accounts is for
+   * admins, so anyone else is offered only people they can already see: members of their
+   * teams, owners of pages they can read and people they have invited before.
+   */
+  invitees(user, slug, text) {
+    const page = this.owned(slug, user.id);
+    if (!this.access(user.id).page(page).manage) throw new ApiError(409, 'only active private pages can be shared with named collaborators');
+    const q = String(text ?? '').trim().toLowerCase();
+    if (!q) return [];
+    const like = q.replace(/[!%_]/g, '!$&');
+    const [readable, args] = this.access(user.id).pageFilter();
+    const known = user.is_admin ? ['', []] : [` AND (u.id IN (SELECT m.user_id FROM team_members m JOIN team_members mine ON mine.team_id = m.team_id WHERE mine.user_id = ?)
+      OR u.id IN (SELECT c.user_id FROM collaborators c JOIN artifacts o ON o.id = c.artifact_id WHERE o.owner_id = ?)
+      OR EXISTS (SELECT 1 FROM artifacts a WHERE a.owner_id = u.id AND ${readable}))`, [user.id, user.id, ...args]];
+    return this.all(`SELECT u.name FROM users u WHERE u.claims_only = 0 AND u.id <> ? AND u.name LIKE ? ESCAPE '!'
+      AND u.id NOT IN (SELECT user_id FROM collaborators WHERE artifact_id = ?)${known[0]}
+      ORDER BY CASE WHEN u.name LIKE ? ESCAPE '!' THEN 0 ELSE 1 END, u.name LIMIT 8`,
+    user.id, `%${like}%`, page.id, ...known[1], `${like}%`).map((r) => r.name);
+  }
+
   collaboratorAccount(name) {
     if (typeof name !== 'string' || !name.trim()) throw new ApiError(400, 'give an existing username');
     // Look up existing accounts even if the deployment has since changed its username rules.
