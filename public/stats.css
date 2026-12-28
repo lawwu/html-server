@@ -37,6 +37,12 @@ h3.section-label { font-size: 1.2rem; }
 .outcomes-table tbody th { white-space: normal; overflow-wrap: anywhere; min-width: 10rem; }
 .outcomes-table .meta { font-size: 12px; }
 
+/* your teams */
+.team-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .6rem 1rem; margin-bottom: .8rem; }
+.outcomes .team-head h3 { margin: 0; overflow-wrap: anywhere; }
+.team-picker { display: inline-flex; align-items: center; gap: .5rem; color: var(--mute); font-size: 14px; }
+.team-picker select { max-width: 16rem; }
+
 /* headline cards: the number large, its label above, a note or change below, a trend line along the bottom */
 .stats .hero { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--chart-gap); }
 .hero-tile { position: relative; overflow: hidden; display: flex; flex-direction: column; gap: .35rem; min-height: 8.5rem;
@@ -192,8 +198,8 @@ h3.section-label { font-size: 1.2rem; }
 .range-picker a:hover { color: var(--fg); }
 .range-picker a.on { color: var(--fg); background: var(--accent-soft); }
 .period-picker { margin: 0; }
-.period-picker select { font: 600 12.5px/1.2 var(--body-font); color: var(--mute); background: var(--card); border: 1px solid var(--line); border-radius: 7px; padding: .3rem .45rem; cursor: pointer; }
-.period-picker select:hover, .period-picker select:focus-visible { color: var(--fg); }
+.period-picker select, .team-picker select { font: 600 12.5px/1.2 var(--body-font); color: var(--mute); background: var(--card); border: 1px solid var(--line); border-radius: 7px; padding: .3rem .45rem; cursor: pointer; }
+:is(.period-picker, .team-picker) select:is(:hover, :focus-visible) { color: var(--fg); }
 
 #usage-body > .hero { margin-bottom: var(--chart-gap); }
 #usage-body .chart figcaption { flex-wrap: wrap; }

@@ -219,8 +219,8 @@ neighbourhood). The separate Graph page was removed in 0.28.0.
 
 ## Usage and activity
 
-**Stats** (`/stats`) has three tabs: **Your pages**, **Whole site** and, for admins,
-**Usage & retention**. Signed in, you start on your own pages. Otherwise you start on the site.
+**Stats** (`/stats`) has four tabs: **Your pages**, **Your teams**, **Whole site** and, for
+admins, **Usage & retention**. Signed in, you start on your own pages. Otherwise you start on the site.
 
 **Your pages** shows what happened to the pages you own over the last 90 days, or the period
 you pick (as JSON at `/api/stats/pages`):
@@ -243,6 +243,8 @@ you pick (as JSON at `/api/stats/pages`):
 Your own visits are left out only when the server knows they are yours. That takes
 `track-people` on and sign-in through SSO. With token sign-in, a browser opens pages
 anonymously, so your visits count like anyone else's.
+
+**Your teams** has the same report for a [team's pages](teams.md#team-stats).
 
 **Whole site**: views over the last 30 days (with a trend line and the change from the
 30 days before), pages, versions and visitor-days; views per day and uploads per week; the
