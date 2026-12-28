@@ -8,6 +8,12 @@ couldn't be migrated would be a major version.
 
 ## Unreleased
 
+- **The guide is in the server.** Every page of the guide opens at `/docs/guide/<name>`, for
+  the version you run, and the docs have a sidebar of their own pages in place of the
+  explorer. Add `.md` to an address for its Markdown.
+- **Search finds the docs.** ⌘K lists matching sections of the docs along with artifacts, and
+  opens them at the heading. Agents have the new MCP tool `search_docs`, and the API has
+  `GET /api/docs/search?q=`.
 - **Share suggests people as you type.** The invite field lists matching usernames to pick
   from. Admins search every account. Everyone else sees only members of their teams, owners
   of pages they can read and people they have invited before. Any other username still

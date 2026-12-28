@@ -28,7 +28,7 @@ test('search contains keyboard focus, restores it, and activates a result', asyn
 
 test('⌘Enter, ⌘-click and a middle click on a search result open it alone in a new tab', async () => {
   const search = async () => {
-    await page.goto(base + '/docs');
+    await page.goto(base + '/about');
     await page.keyboard.press('Control+k');
     await page.locator('.search-modal input').fill('Links');
     await page.locator('.search-results a', { hasText: 'Links' }).first().waitFor();
@@ -43,9 +43,32 @@ test('⌘Enter, ⌘-click and a middle click on a search result open it alone in
     assert.equal(tab.url(), base + '/pages/links.html?bar=1', how);
     await tab.frameLocator('.page-frame').locator('#local').waitFor();
     assert.equal(await tab.locator('#left-sidebar').count(), 0, how);
-    assert.equal(page.url(), base + '/docs', how); // this tab stays where it was
+    assert.equal(page.url(), base + '/about', how); // this tab stays where it was
     await tab.close();
   }
+});
+
+test('⌘K finds the docs after artifacts, first when searching from the docs, and opens the section', async () => {
+  const search = async (path, words) => {
+    await page.goto(base + path);
+    await page.keyboard.press('Control+k');
+    await page.locator('.search-modal input').fill(words);
+    await page.locator('.search-results .page-kind', { hasText: 'Docs' }).first().waitFor();
+    return page.locator('.search-results a').evaluateAll((all) => all.map((a) => a.getAttribute('href').startsWith('/docs')));
+  };
+  const outside = await search('/stats', 'note');
+  assert.deepEqual([outside[0], outside.at(-1)], [false, true]);
+  const inside = await search('/docs/guide/teams', 'note');
+  assert.deepEqual([inside[0], inside.at(-1)], [true, false]);
+  await search('/stats', 'webhook');
+  assert.match(await page.locator('.search-status').textContent(), /No artifacts match/);
+  await page.keyboard.press('Enter');
+  await page.waitForURL(base + '/docs/guide/operations#webhooks');
+  assert.equal(await page.locator('#left-sidebar a[aria-current="page"]').textContent(), 'Running a server');
+  assert.equal(await page.locator('#left-sidebar a.on').evaluate((a) => a.getBoundingClientRect().bottom <= innerHeight), true);
+  assert.deepEqual((await new AxeBuilder({ page }).include('#left-sidebar').analyze()).violations, []);
+  await page.setViewportSize({ width: 375, height: 812 });
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
 });
 
 test('MCP tools have linked groups with independent sorting on desktop and mobile', async () => {

@@ -66,7 +66,7 @@ paths, because apps don't see your shell's PATH:
 }
 ```
 
-See **Docs → MCP → Tools** (`/docs#tools`) for the full list, grouped by task.
+See **Docs → MCP → Tools** (`/docs/mcp#tools`) for the full list, grouped by task.
 
 - Use `search_pages` or `list_pages` to find a page. For `bundled: true` follow
   [Maintaining a published folder over MCP](mcp-maintenance.md). Use

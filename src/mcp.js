@@ -804,6 +804,24 @@ export const TOOLS = [
     },
   },
   {
+    name: 'search_docs',
+    title: 'Search the HTML Server docs',
+    description: 'Search how HTML Server itself works: its guide, CLI, MCP and HTTP API docs, for the version this server runs. Returns the matching sections as Markdown, or passages from a long one (partial). For people\'s pages use search_pages.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Words to search for, e.g. "webhook" or "single sign-on"' },
+        limit: { type: 'integer', description: 'Most sections to return (default 3, max 10)' },
+      },
+      required: ['query'],
+    },
+    annotations: { readOnlyHint: true },
+    async run({ query, limit = 3 }) {
+      const r = await api('GET', `/api/docs/search?${new URLSearchParams({ q: query, limit: String(Math.min(Math.max(limit, 1), 10)) })}`);
+      return { count: r.count, match: r.match, results: r.results.map(({ title, page, url, markdown, partial }) => ({ title, page, url: SERVER + url, markdown, ...(partial ? { partial } : {}) })) };
+    },
+  },
+  {
     name: 'list_pages',
     title: 'List pages',
     description: 'List pages, featured first. For a page marked bundled, use list_bundle_files to inspect its files.',

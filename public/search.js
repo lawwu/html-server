@@ -12,13 +12,14 @@ const trigger = document.querySelector('[data-quick-search]');
 let modal, input, list, status, items = [], at = -1, timer, pending = '', lastRead = -Infinity;
 const reading = latestRequest();
 const cache = new Map(); // anonymous results while the dialog is open
-const LIMIT = 12;
+const LIMIT = 12, DOCS_LIMIT = 4;
+const inDocs = /^\/docs(\/|$)/.test(location.pathname);
 
 const go = (url) => { try { window.top.location.href = url; } catch { location.href = url; } };
 // An HTML page alone; a note has no view but the site's, so it opens as it is.
 const alone = (url) => {
   const u = new URL(url, location.href);
-  if (u.origin === location.origin && !/\.(md|ipynb)$/i.test(u.pathname)) u.searchParams.set('bar', '1');
+  if (u.origin === location.origin && !/\.(md|ipynb)$|^\/docs(\/|$)/i.test(u.pathname)) u.searchParams.set('bar', '1');
   return u.href;
 };
 const goAlone = (url) => window.open(alone(url), '_blank', 'noopener');
@@ -49,7 +50,7 @@ function open() {
     modal = document.createElement('div');
     modal.className = 'search-modal';
     modal.innerHTML = '<div class="search-panel" role="dialog" aria-modal="true" aria-label="Search">'
-      + '<div class="search-field"><input type="search" placeholder="Search all artifacts" aria-label="Search all artifacts" autocomplete="off" role="combobox" aria-controls="global-results" aria-expanded="false" aria-autocomplete="list">'
+      + '<div class="search-field"><input type="search" placeholder="Search artifacts and docs" aria-label="Search artifacts and docs" autocomplete="off" role="combobox" aria-controls="global-results" aria-expanded="false" aria-autocomplete="list">'
       + '<button type="button" aria-label="Close search" aria-keyshortcuts="Escape">Close</button></div>'
       + '<p class="search-status" aria-live="polite"></p><ul id="global-results" class="search-results" role="listbox" aria-label="Search results"></ul></div>';
     document.body.append(modal);
@@ -122,7 +123,12 @@ function show(results, message, selectFirst = true) {
     a.target = '_top';
     const h = document.createElement('span');
     h.className = 'r-title';
-    if (r.kind === 'prompt' || r.kind === 'skill') {
+    if (r.page) {
+      const docs = document.createElement('span');
+      docs.className = 'page-kind';
+      docs.textContent = 'Docs';
+      h.append(docs, ' ');
+    } else if (r.kind === 'prompt' || r.kind === 'skill') {
       const kind = document.createElement('span');
       kind.className = 'page-kind';
       kind.textContent = r.kind === 'skill' ? 'Skill' : 'Prompt';
@@ -130,6 +136,12 @@ function show(results, message, selectFirst = true) {
     }
     h.append(marked(r.title_highlight || r.title));
     a.append(h);
+    if (r.page && r.page !== r.title) {
+      const t = document.createElement('span');
+      t.className = 'r-tags';
+      t.textContent = r.page;
+      a.append(t);
+    }
     if (r.tags?.length || r.concept_type) {
       const t = document.createElement('span');
       t.className = 'r-tags';
@@ -152,7 +164,10 @@ function show(results, message, selectFirst = true) {
 }
 
 // What the line under the box says of an answer: nothing, unless it isn't what was asked for.
-const said = (data) => (!data.results?.length ? 'No matches.' : data.match === 'any' ? 'No page has all of these words. These have some of them.' : '');
+const said = (data) => (!data.results?.length ? data.docs?.length ? 'No artifacts match. These are from the docs.' : 'No matches.' : data.match === 'any' ? 'No page has all of these words. These have some of them.' : '');
+
+// Artifacts, then sections of the docs; the docs first when searching from them.
+const found = ({ results = [], docs = [] }) => (inDocs ? [...docs, ...results] : [...results, ...docs]);
 
 function search() {
   if (modal.hidden) return;
@@ -162,7 +177,7 @@ function search() {
   pending = '';
   if (!q) return show([], '');
   const cached = cache.get(q);
-  if (cached) return show(cached.results, said(cached));
+  if (cached) return show(found(cached), said(cached));
   pending = q;
   show([], 'Searching…');
   // Dispatch immediately after a pause. Coalesce bursts without delaying
@@ -176,7 +191,7 @@ async function run(q) {
   const request = reading.start();
   lastRead = performance.now();
   try {
-    const path = `/api/search?q=${encodeURIComponent(q)}&limit=${LIMIT}&projection=brief`;
+    const path = `/api/search?q=${encodeURIComponent(q)}&limit=${LIMIT}&docs=${DOCS_LIMIT}&projection=brief`;
     let r = await (auth?.request ?? fetch)(path, { signal: request.signal });
     if (!request.current) return;
     if (r.status === 401 && auth?.token) r = await fetch(path, { signal: request.signal });
@@ -193,7 +208,7 @@ async function run(q) {
         if (page.kind === 'skill' || page.kind === 'prompt') page.url += '/runs';
       }
     }
-    show(data.results || [], said(data));
+    show(found(data), said(data));
   } catch (e) {
     if (!request.current) return;
     const hits = titleMatches(q);

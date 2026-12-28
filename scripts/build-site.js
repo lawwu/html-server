@@ -82,6 +82,9 @@ export function linker(from, site, used) {
     // from outside its folder) and /pages/NAME (a link inside a hover preview, found by file name).
     const note = path.match(/^\/pages\/(?:guide\/)?([\w.-]+\.md)$/)?.[1];
     if (note && site.has(`/${GUIDE}/${note}`)) return site.get(`/${GUIDE}/${note}`);
+    // The guide as a server shows it (/docs/guide/NAME) is on the site as the note itself.
+    const guide = path.match(/^\/docs\/guide\/([\w-]+)$/)?.[1];
+    if (guide && site.has(`/${GUIDE}/${guide}.md`)) return site.get(`/${GUIDE}/${guide}.md`);
     // A browser library (src/vendor.js): the whole of its package's files go with it, since
     // it loads more of them (Excalidraw: its fonts and chunks) from beside itself.
     const lib = path.match(/^\/_static\/(vendor\/.+)$/)?.[1];
