@@ -35,10 +35,17 @@ const ROOM_PATH_RE = /^\/api\/artifacts\/(.+)\/room$/;
 export const LIVE_KINDS = [documentKind, sheetKind];
 
 const hubs = new WeakMap();
-/** The one hub of this store's server. */
-export function roomHub(store) {
-  if (!hubs.has(store)) { const hub = new RoomHub(store); attachLiveNotes(hub); attachLivePages(hub, LIVE_KINDS); hubs.set(store, hub); }
-  return hubs.get(store);
+/** The one hub of this store's server. `timings`: { notes, pages }, how long each engine waits,
+ * for tests; only whoever asks first can give them. */
+export function roomHub(store, timings) {
+  let hub = hubs.get(store);
+  if (hub && timings) throw new Error('this store has its rooms already');
+  if (!hub) {
+    hub = new RoomHub(store);
+    hub.engines = [attachLiveNotes(hub, timings?.notes), attachLivePages(hub, LIVE_KINDS, timings?.pages)];
+    hubs.set(store, hub);
+  }
+  return hub;
 }
 
 /** The page a room address is for (/api/artifacts/<name>/room), or null. */
@@ -51,16 +58,25 @@ export class RoomHub {
   constructor(store, { now = () => Date.now() } = {}) {
     this.store = store;
     this.now = now;
-    this.rooms = new Map(); // artifact id -> { id, conns: Set, note? }
+    this.rooms = new Map(); // artifact id -> { id, conns: Set, engine, and what its engine keeps }
     this.nextId = 1;
-    this.handlers = new Map(); // what live notes add (src/live-notes.js): join, binary, json, changed, leave
-    store.pageDataListeners ??= [];
+    /**
+     * What edits pages live: each { owns(page, room), join(conn), binary(conn, bytes),
+     * json(conn, msg) → handled, changed(room, page), leave(conn) }. No two own the same page.
+     */
+    this.engines = [];
     store.pageDataListeners.push((event) => this.#dataChanged(event));
-    store.changeListeners ??= [];
     store.changeListeners.push((access) => {
       if (access == null) this.#scheduleRecheck();
       else this.recheck(access);
     });
+  }
+
+  /** The engine that edits this room's page live, or null. It keeps the room for as long as it owns the page. */
+  #engine(room) {
+    const a = this.store.artifactById(room.id);
+    if (!room.engine?.owns(a, room)) room.engine = this.engines.find((e) => e.owns(a, room)) ?? null;
+    return room.engine;
   }
 
   // --- tickets -----------------------------------------------------------------------
@@ -122,7 +138,7 @@ export class RoomHub {
     if (!restore) {
       this.#send(conn, { t: 'welcome', you: this.#peer(conn, conn), page: a.slug, peers: [...room.conns].filter((c) => c !== conn).map((c) => this.#peer(c, conn)) });
       for (const other of room.conns) if (other !== conn) this.#send(other, { t: 'join', peer: this.#peer(conn, other) });
-      this.handlers.get('join')?.(this, conn);
+      this.#engine(room)?.join(conn);
     }
     return conn;
   }
@@ -139,7 +155,7 @@ export class RoomHub {
     const room = conn?.room;
     if (!room || !room.conns.delete(conn)) return;
     for (const other of room.conns) this.#send(other, { t: 'leave', id: conn.id });
-    this.handlers.get('leave')?.(this, conn);
+    for (const engine of this.engines) engine.leave(conn); // any may still hold something of it
     if (!room.conns.size) this.rooms.delete(room.id);
   }
 
@@ -154,8 +170,8 @@ export class RoomHub {
     conn.budget -= 1;
     if (isBinary) {
       if (data.length > BINARY_MAX_BYTES) return this.#drop(conn, CLOSE.tooBig, 'message too large');
-      const handle = this.handlers.get('binary');
-      return handle ? handle(this, conn, Buffer.from(data)) : this.#drop(conn, CLOSE.badMessage, 'this room takes no binary messages');
+      const engine = this.#engine(conn.room);
+      return engine ? engine.binary(conn, Buffer.from(data)) : this.#drop(conn, CLOSE.badMessage, 'this room takes no binary messages');
     }
     const text = Buffer.isBuffer(data) ? data.toString('utf8') : String(data);
     if (Buffer.byteLength(text) > PRESENCE_MAX_BYTES) return this.#drop(conn, CLOSE.tooBig, 'presence is at most 4 KB');
@@ -165,8 +181,7 @@ export class RoomHub {
       for (const other of conn.room.conns) if (other !== conn) this.#send(other, { t: 'presence', from: conn.id, data: msg.data ?? null });
       return;
     }
-    const handle = this.handlers.get('json');
-    if (handle && handle(this, conn, msg)) return;
+    if (this.#engine(conn.room)?.json(conn, msg)) return;
     this.#send(conn, { t: 'error', error: `unknown message type: ${String(msg?.t).slice(0, 40)}` });
   }
 
@@ -222,7 +237,9 @@ export class RoomHub {
         if (!a || a.state !== ACTIVE) this.#drop(conn, CLOSE.gone, 'this page has gone');
         else if (!viewers.get(conn.viewerId).page(a).read) this.#drop(conn, CLOSE.lostAccess, 'you can no longer read this page');
       }
-      if (a && room.conns.size) this.handlers.get('changed')?.(this, room, a);
+      if (!a || !room.conns.size) continue;
+      for (const conn of room.conns) conn.canEdit = viewers.get(conn.viewerId).page(a).edit;
+      this.#engine(room)?.changed(room, a);
     }
   }
 }

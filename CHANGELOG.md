@@ -8,6 +8,9 @@ couldn't be migrated would be a major version.
 
 ## Unreleased
 
+- **Page data is only for pages that declare it.** A page that merely shows
+  `<meta name="html-server-data">` in a comment, script or template, such as an example, no longer
+  counts as keeping data or having a live room.
 - **Documents.** A new kind of page people write together in the browser, much as in Google
   Docs. Everyone's changes show as they type, comments sit beside the text, and a menu
   switches between **Editing**, **Suggesting** and **Viewing**. In Suggesting your changes

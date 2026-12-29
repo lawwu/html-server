@@ -22,6 +22,7 @@ import { evidenceGuide, withEvidence } from './evidence.js';
 import { MAX_SOURCE_CHARS, textSlice } from './page-source.js';
 import { patchPage, readSource } from './mcp-pages.js';
 import { encodePath } from './paths.js';
+import { editingAddress } from '../public/page-address.js';
 
 const PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05']; // newest first
 const compactArg = { type: 'boolean', description: 'Return fewer fields for triage.' };
@@ -1044,7 +1045,7 @@ export const TOOLS = [
     annotations: { destructiveHint: true, idempotentHint: false },
     async run({ name, ...change }) {
       const r = await api('POST', `/api/artifacts/${enc(name)}/cells`, { body: JSON.stringify(change), auth: 'required', json: true });
-      return { ...r, url: `${SERVER}/review/${encodePath(r.name)}?sheet=1` };
+      return { ...r, url: SERVER + editingAddress(r.name, 'sheet') };
     },
   },
   {
@@ -1065,7 +1066,7 @@ export const TOOLS = [
     annotations: { destructiveHint: false, idempotentHint: false },
     async run({ name, edits }) {
       const r = await api('POST', `/api/artifacts/${enc(name)}/suggestions`, { body: JSON.stringify({ edits }), auth: 'required', json: true });
-      return { ...r, url: `${SERVER}/review/${r.name.split('/').map(encodeURIComponent).join('/')}?doc=1` };
+      return { ...r, url: SERVER + editingAddress(r.name, 'document') };
     },
   },
   {

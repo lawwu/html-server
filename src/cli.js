@@ -17,6 +17,7 @@ import { MAX_BODY_BYTES, VERSION, githubSignIn, isInstruction, publicOrigin, set
 import { noteSlug } from './markdown.js';
 import { encodePath } from './paths.js';
 import { isBuiltInName } from './types.js';
+import { kindLabel } from '../public/page-address.js';
 import { readXlsx } from '../public/sheet-xlsx.js';
 import { packTrace, traceFromFile } from './trace.js';
 import { publisher } from './publish.js';
@@ -366,7 +367,7 @@ const day = (t) => new Date(t * 1000).toLocaleDateString('en-CA');
 const oneLine = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
 
 function accessLabel(a) {
-  return (isInstruction(a.kind) || a.kind === 'document' || a.kind === 'sheet' ? ` [${a.kind}]` : '')
+  return (kindLabel(a.kind) ? ` [${a.kind}]` : '')
     + (a.role && a.role !== 'owner' ? ` [${a.role}]${a.needs_review ? ' [needs review]' : ''}` : '');
 }
 

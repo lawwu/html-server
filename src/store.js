@@ -17,7 +17,8 @@ import { encodePath, isPagePath, pageUrl, parentPath, validatePath } from './pat
 import { checkPath, MAX_FILE_LIST, MAX_FILE_READ } from './bundle.js';
 import { ACTIVE, NONE, PURGED, TRASHED, transition } from './lifecycle.js';
 import { compareEntry, compareVersions } from './comparison.js';
-import { isSheetPage, typeDefinition } from './types.js';
+import { pageDeclarations } from './page-markup.js';
+import { htmlKind, typeDefinition } from './types.js';
 import { graphIndex } from './graph.js';
 import { candidateLists, linkNames } from './link-targets.js';
 import { Version } from './version.js';
@@ -82,7 +83,7 @@ export function pageMeta(slug, text, { path = slug, root = '', kind } = {}) {
   const html = extractText(text);
   const { category, tags } = htmlTags(text);
   return {
-    kind: isSheetPage(text) ? 'sheet' : 'html', title: html.title, description: metaContent(text, 'description'), category,
+    kind: htmlKind(text), title: html.title, description: metaContent(text, 'description'), category,
     tags, body: searchBody(slug, text, null, html),
     links: extractLinks(text, { basePath: path, isSlug: isPagePath }),
     assets: assetPaths(text),
@@ -798,13 +799,6 @@ function commentAnchor(anchor, claim) {
 }
 
 
-/** Does this HTML page say it keeps data from its readers: <meta name="html-server-data" content="..."> (the content may be empty)? */
-export const keepsData = (html) => /<meta\b[^>]*\bname\s*=\s*["']?html-server-data["'\s>/]/i.test(html);
-/** Whether a page asks for its live room (<meta name="html-server-room">): who's here, their cursors, data as it changes (src/rooms.js). */
-/** Whether a page asks who is reading it (<meta name="html-server-viewer">), and nothing more: htmlServer.viewer() alone. */
-export const asksViewer = (html) => /<meta\b[^>]*\bname\s*=\s*["']?html-server-viewer["'\s>/]/i.test(html);
-export const keepsRoom = (html) => /<meta\b[^>]*\bname\s*=\s*["']?html-server-room["'\s>/]/i.test(html);
-
 /** Would page `a` have readers it shouldn't, were it given this visibility and team: a narrower visibility, or another team's alone? */
 const fewerReaders = (a, visibility, teamId) => VISIBILITIES.indexOf(visibility) > VISIBILITIES.indexOf(a.visibility)
   || (visibility === 'team' && a.visibility === 'team' && a.team_id !== teamId);
@@ -930,6 +924,14 @@ export class Store {
     this.maintenance = new Maintenance(this);
     this.notifications = new Notifications(this);
     this.statements = new Map();
+    // What the live rooms (src/rooms.js, src/live-pages.js) hear of: access or pages changed,
+    // a page's data changed, its comments changed.
+    this.changeListeners = [];
+    this.pageDataListeners = [];
+    this.commentListeners = [];
+    // Pages being edited live, whose edits are not all in a version yet. `unsaved(page)` says
+    // whether this one has any, and `flush(page)` makes them its next version.
+    this.liveEdits = null;
     this.db.exec(SCHEMA);
     this.tx(() => {
       for (const [table, added] of Object.entries(ADDED_COLUMNS)) {
@@ -1330,12 +1332,12 @@ export class Store {
     if (blocks) this.memo.set('gzip-blocks', blocks);
     // Access changes have to reach open rooms before another edit or page
     // data broadcast. Other changes (e.g. tag updates) can be coalesced.
-    for (const fn of this.changeListeners ?? []) fn(access);
+    for (const fn of this.changeListeners) fn(access);
   }
 
   /** Tell live rooms (src/rooms.js) that a page's data changed: { artifactId, scope, items, cleared }. */
   #dataChanged(event) {
-    for (const fn of this.pageDataListeners ?? []) fn(event);
+    for (const fn of this.pageDataListeners) fn(event);
   }
 
   /**
@@ -2317,7 +2319,8 @@ export class Store {
   // source, its index and its publication event along with the run.
   archiveSkill(userId, slug, doc) {
     const options = { visibility: 'private', team: '', create: true, kind: 'skill', note: 'Built-in HTML Server skill used for a run' };
-    return this.#commitVersion(userId, slug, options, () => ({ page: this.#currentPage(slug), doc }), true);
+    // The page is always new, so there are no live edits to save first.
+    return this.#appendVersion(userId, slug, options, () => ({ page: this.#currentPage(slug), doc }), undefined, true);
   }
 
   /** A sync may rename the same page in case only. Resolve the old name and change it atomically. */
@@ -2410,13 +2413,31 @@ export class Store {
     });
   }
 
+  /**
+   * Publish a version. Unsaved live edits to the page go first, as a version of their own, so
+   * whoever publishes from a base hears that the page changed. Only a publish that may happen
+   * saves them: one that is refused, or only previews, leaves them where they are.
+   */
+  #commitVersion(userId, slug, options, prepare) {
+    let live = null;
+    const beforeWriting = (page) => {
+      if (!page || !this.liveEdits?.unsaved(page)) return;
+      live = page;
+      throw new Error('unsaved live edits go first'); // undoes this attempt
+    };
+    try { return this.#appendVersion(userId, slug, options, prepare, beforeWriting); } catch (e) {
+      if (!live) throw e;
+    }
+    this.liveEdits.flush(live);
+    return this.#appendVersion(userId, slug, options, prepare); // checked again, against that version
+  }
+
   // Resolve the exact inputs under the same transaction as the write. Only the
   // operation above can supply a draft, proposal or version to inherit from.
-  #commitVersion(userId, slug, options, prepare, inTransaction = false) {
+  // `beforeWriting` runs once the publish is allowed and valid, and may stop it.
+  // `inTransaction`: the caller already has one open, which this version joins.
+  #appendVersion(userId, slug, options, prepare, beforeWriting, inTransaction = false) {
     let audienceChanged, navigation;
-    // Unsaved edits to a live document go first (src/live-pages.js), in a transaction of their own.
-    // Inside someone else's the page is always new, so it has none.
-    if (!inTransaction) this.beforeVersion?.(slug);
     const write = () => {
       this.#uploadAddress(slug, options);
       const { uploadCheck, bundle, made } = options;
@@ -2454,6 +2475,8 @@ export class Store {
         throw new ApiError(400, 'a prompt or skill needs nonempty UTF-8 text');
       }
       const grants = this.#versionGrants(a, access, meta.assets, !!proposal);
+      if (made !== undefined) this.#checkedMade(made);
+      beforeWriting?.(a);
       const namesBefore = a ? this.namesOf(a.id) : [];
       const t = now();
       const { id, n, title: nextTitle } = this.#advancePage(a, userId, slug, destination, meta, title, t);
@@ -2828,7 +2851,7 @@ export class Store {
     return { slug: a.slug, version: v, made: this.madeFor(a, v, userId) };
   }
 
-  #writeMade(id, v, made) {
+  #checkedMade(made) {
     if (made == null || typeof made !== 'object' || Array.isArray(made)) throw new ApiError(400, 'send JSON: {"prompt": "...", "model": "...", "tool": "...", "skills": ["..."], "trace": "..."}');
     const unknown = Object.keys(made).filter((k) => !MADE_FIELDS.includes(k));
     if (unknown.length) throw new ApiError(400, `unknown field ${unknown.join(', ')}: give any of ${MADE_FIELDS.join(', ')}`);
@@ -2843,6 +2866,11 @@ export class Store {
       if (f[k].length > most) throw new ApiError(400, `${k} is at most ${most} characters`);
     }
     if (f.trace) validatePath(f.trace);
+    return f;
+  }
+
+  #writeMade(id, v, made) {
+    const f = this.#checkedMade(made);
     this.run('DELETE FROM version_made WHERE artifact_id = ? AND n = ?', id, v);
     if (MADE_FIELDS.some((k) => f[k])) this.run('INSERT INTO version_made (artifact_id, n, prompt, model, tool, skills, trace) VALUES (?, ?, ?, ?, ?, ?, ?)', id, v, f.prompt, f.model, f.tool, f.skills, f.trace);
   }
@@ -4464,9 +4492,8 @@ export class Store {
     const access = this.access(viewerId).page(a), owner = access.owner;
     if (write && !owner) {
       if (!access.writeData && scope !== 'mine') throw new ApiError(403, 'you need editor access to change data that others see here');
-      const html = this.readVersion(a).source.toString('utf8');
-      if (!keepsData(html)) throw new ApiError(403, `'${a.slug}' doesn't keep data from its readers; its owner can write to it`);
-      const mode = metaContent(html, 'html-server-data').match(/\bshared-write\s*=\s*(anyone|signed-in|owner)\b/)?.[1] ?? 'signed-in';
+      const { saves, sharedWrite: mode } = pageDeclarations(this.readVersion(a).source.toString('utf8'));
+      if (!saves) throw new ApiError(403, `'${a.slug}' doesn't keep data from its readers; its owner can write to it`);
       if (scope === 'shared' && mode === 'owner') throw new ApiError(403, `only ${a.owner} writes this page's shared data`);
       if (scope !== 'mine' && viewerId == null && mode !== 'anyone') throw new ApiError(401, 'sign in to write this');
     }
@@ -4776,7 +4803,7 @@ export class Store {
   }
 
   /** Tell whoever has the page open live (src/live-pages.js) to read its comments again. */
-  #commentsChanged(id) { for (const fn of this.commentListeners ?? []) fn(id); }
+  #commentsChanged(id) { for (const fn of this.commentListeners) fn(id); }
 
   /** A comment ID is never a capability. Recheck access even for its author. */
   commentForChange(userId, id) {

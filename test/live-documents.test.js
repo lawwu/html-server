@@ -8,8 +8,7 @@ import { afterEach, beforeEach, test } from 'node:test';
 import { Fragment, Node, Slice } from 'prosemirror-model';
 import { Step, Transform } from 'prosemirror-transform';
 import WebSocket from 'ws';
-import { documentKind } from '../src/live-documents.js';
-import { attachLivePages, livePages, STEPS } from '../src/live-pages.js';
+import { livePages, STEPS } from '../src/live-pages.js';
 import { bring } from '../src/document-merge.js';
 import { fromMarkdown, toMarkdown } from '../src/document-markdown.js';
 import { schema } from '../src/document-schema.js';
@@ -25,8 +24,8 @@ const START = '# Plan\n\nAlpha beta gamma.\n\nSecond paragraph.\n';
 
 async function start(timing = {}) {
   store = db.open();
+  roomHub(store, { pages: { idleMs: 60 * 60 * 1000, leftMs: 60 * 60 * 1000, readMs: 10, ...timing } });
   server = makeServer(store);
-  attachLivePages(roomHub(store), [documentKind], { idleMs: 60 * 60 * 1000, leftMs: 60 * 60 * 1000, readMs: 10, ...timing });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${server.address().port}`;
 }
@@ -210,6 +209,32 @@ test('a version published elsewhere joins the open document: unsaved edits are k
   assert.match(a.text(), /Third\./);
   assert.deepEqual(suggestions(a.doc).map((x) => [x.removed, x.added]), [['gamma', 'delta']]);
   await until(() => c.doc.eq(a.doc), 'the same for both');
+});
+
+test('a dry run, or a publish that is refused, leaves unsaved edits as they are', async () => {
+  const a = await open(ann);
+  a.change(type('Alpha', ' typed'));
+  await until(() => a.got('state').some((m) => m.unsaved), 'the edit');
+  const patch = (body) => req('PATCH', '/api/artifacts/plan.md', { token: bob, body: { base_version: 1, edits: [{ old_str: 'Second', new_str: '2nd' }], ...body } });
+  const [s, preview] = await patch({ dry_run: true });
+  assert.equal(s, 200, JSON.stringify(preview));
+  assert.equal(preview.dry_run, true);
+  for (const [what, args, status] of [
+    ['a reader', { token: dee }, 403], ['a commenter', { token: cat }, 403], ['a stranger', { token: store.createUser('eve') }, 409], ['nobody', {}, 401],
+    ['an old base', { token: bob, base: 7 }, 409], ['a kind it cannot be', { token: bob, kind: 'skill' }, 409],
+  ]) {
+    const { token, ...query } = args;
+    const [got, r] = await req('PUT', `/api/artifacts/plan.md?${new URLSearchParams(query)}`, { token, body: '# Other\n' });
+    assert.equal(got, status, `${what}: ${JSON.stringify(r)}`);
+    assert.equal(store.find('plan.md').latest_version, 1, what);
+  }
+  assert.throws(() => store.putVersion(id(bob), 'plan.md', Buffer.from('# Other\n'), { made: { prompt: 5 } }), /prompt must be text/);
+  assert.equal(store.find('plan.md').latest_version, 1);
+  assert.ok(store.liveDraft(store.find('plan.md').id).unsaved);
+  // The real patch hears of them, once they are a version.
+  assert.equal((await patch())[0], 409);
+  assert.equal(store.find('plan.md').latest_version, 2);
+  assert.match(source(), /Alpha typed beta/);
 });
 
 test('losing access closes the document; a changed role changes what it takes', async () => {

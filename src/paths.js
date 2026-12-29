@@ -1,7 +1,8 @@
 import { PAGE_EXT_RE, RESERVED_SLUGS, SLUG_RE } from './config.js';
 import { ApiError } from './text.js';
+import { encodePath } from '../public/page-address.js';
 
-export const encodePath = (path) => path.split('/').map(encodeURIComponent).join('/');
+export { encodePath };
 export const pageUrl = (path) => path.includes('/') ? `/${encodePath(path)}` : `/pages/${path}`;
 export const visualPath = (path, from, to) => `/review/${encodePath(path)}?of=visual&from=${from}&to=${to}`;
 export const parentPath = (path) => path.split('/').slice(0, -1).join('/');

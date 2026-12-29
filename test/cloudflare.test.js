@@ -96,7 +96,7 @@ test("deploy reads the Worker's secrets in full or not at all: a guess would rep
 test('rooms on a Durable Object: a live note survives the object hibernating', async () => {
   const { cloudflareRooms } = await import('../cloudflare/rooms.js');
   const { roomHub } = await import('../src/rooms.js');
-  const { attachLiveNotes, SYNC1, SYNC2, UPDATE } = await import('../src/live-notes.js');
+  const { SYNC1, SYNC2, UPDATE } = await import('../src/live-notes.js');
   const Y = await import('yjs');
   const env = { ADMIN_NAME: 'ann', ADMIN_TOKEN: 'ak_given' };
   const storage = fakeStorage();
@@ -108,7 +108,7 @@ test('rooms on a Durable Object: a live note survives the object hibernating', a
   const socket = () => ({ sent: [], att: null, send(d) { this.sent.push(d); }, close() {}, serializeAttachment(a) { this.att = structuredClone(a); }, deserializeAttachment() { return this.att; } });
   class Pair { constructor() { return { 0: socket(), 1: socket() }; } }
   const ctx = { sockets: [], acceptWebSocket(ws) { this.sockets.push(ws); }, getWebSockets() { return this.sockets; } };
-  const open = (s) => { const rooms = cloudflareRooms(s, ctx, { Pair, respond: (client) => ({ status: 101, client }) }); attachLiveNotes(roomHub(s), { draftMs: 5 }); return rooms; };
+  const open = (s) => { roomHub(s, { notes: { draftMs: 5 } }); return cloudflareRooms(s, ctx, { Pair, respond: (client) => ({ status: 101, client }) }); };
   const frame = (kind, bytes) => { const out = new Uint8Array(bytes.length + 1); out[0] = kind; out.set(bytes, 1); return out.buffer; };
   const binary = (ws, kind) => ws.sent.filter((d) => typeof d !== 'string' && d[0] === kind).map((d) => new Uint8Array(d).subarray(1));
 

@@ -6,6 +6,8 @@ HTML Server publishes pages, keeps their versions, and links them into a shared 
 
 **Page**: A published HTML document, Markdown note, prompt, skill or Jupyter notebook, identified by its current address and retaining its history when moved.
 
+**Opening address**: The link that opens a page for one reader, at one version, to read or to edit. A page has one address but many opening addresses: they differ with the page's kind and with how the reader is signed in.
+
 **Version**: An immutable snapshot of a page's source and any bundled files. It keeps the path used to resolve links, any pinned page type version, the author, date and optional note.
 
 A **prompt** is a reusable instruction written in Markdown. A **skill** describes a procedure in Markdown, often in `SKILL.md`. Each is a page with its own versions.

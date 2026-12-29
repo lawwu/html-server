@@ -72,7 +72,7 @@ export function editSource({ kind, folder, maxBytes, page, version, source = '' 
     const params = new URLSearchParams({ kind, base: next - 1, note: f.note.value.trim(), title: f.title.value.trim() });
     if (!page) params.set('visibility', f.private.checked ? 'private' : 'public');
     const result = await json(`${artifact(path)}?${params}`, { token, method: 'PUT', body });
-    return `${pageAddress(result)}?v=${result.latest_version}`;
+    return pageAddress(result, result.latest_version);
   });
   if (page) {
     form.querySelector('[data-base]').textContent = `Starting from v${version}. Publishing creates v${next} and keeps all previous versions and runs.`;
@@ -252,7 +252,7 @@ export function addRun({ page, version, maxBytes }) {
     const body = JSON.stringify(data);
     if (new Blob([body]).size > maxBytes) throw new Error(`Encoded upload exceeds ${formatSize(maxBytes)}. Reduce the file sizes or link a published output page.`);
     const run = await json(artifact(page.slug) + '/runs', { method: 'POST', token, body });
-    return `${pageAddress(page)}?v=${version}&run=${run.id}`;
+    return pageAddress(page, version, { run: run.id });
   });
   form.querySelector('[data-target]').textContent = `${page.slug} · v${version}`;
   const links = linkedPages(form, other);

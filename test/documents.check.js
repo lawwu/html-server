@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import AxeBuilder from '@axe-core/playwright';
+import { renderTyped } from '../src/types.js';
 import { base, browser, context, errors, page, store, token } from './browser-fixture.js';
 
 const START = '# Launch plan\n\nThe app ships in three stages.\n\nSupport answers within a day.\n\n## Goals\n\n- Fast\n- Kind\n';
@@ -211,5 +212,26 @@ test('on a phone the toolbar scrolls and the cards open over the text; dark mode
     await me.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
     const { violations } = await new AxeBuilder({ page: me }).analyze();
     assert.deepEqual(violations.map((v) => [colorScheme, v.id, v.nodes.map((x) => `${x.target} ${x.failureSummary}`)]), []);
+  }
+});
+
+test('Review shows the version you choose of a document or sheet that only its team or invited people read', async () => {
+  const admin = store.userForToken(token);
+  store.createTeam(admin, 'versions-team');
+  store.setTeamMember(admin, 'versions-team', store.userName(admin.id));
+  const sheet = (word) => renderTyped('sheet', { title: 'Numbers', sheets: [{ name: 'Sheet1', cells: { A1: word } }] });
+  for (const audience of [{ visibility: 'team', team: 'versions-team' }, { visibility: 'private' }]) {
+    const doc = make('# Plan\n\nFirst words.\n', audience), book = `book-${audience.visibility}.html`;
+    store.putVersion(owner(), doc, Buffer.from('# Plan\n\nLatest words.\n'));
+    store.putVersion(owner(), book, sheet('First words.'), audience); store.putVersion(owner(), book, sheet('Latest words.'));
+    assert.equal(store.find(book).kind, 'sheet');
+    for (const slug of [doc, book]) {
+      await page.addInitScript((x) => { try { localStorage.setItem('artifact_token', x); } catch { /* a sandboxed preview */ } }, token);
+      await page.goto(`${base}/review/${slug}?v=1`);
+      await page.frameLocator('#frame').getByText('First words.').first().waitFor();
+      await page.goto(await page.locator('#open').evaluate((a) => a.href));
+      await page.getByText('First words.').first().waitFor();
+      assert.equal(await page.getByText('Latest words.').count(), 0);
+    }
   }
 });

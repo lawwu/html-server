@@ -428,9 +428,8 @@ test('legacy /pages/{slug} URLs: new uploads, with or without .html', async () =
   assert.equal((await req('GET', '/pages/'))[0], 404);
   assert.equal((await put('pages', '<p>x</p>'))[0], 400); // reserved name
 
-  // The gallery links to the /pages/ form. Review keeps the exact version it displays.
+  // The gallery links to the /pages/ form.
   assert.match((await req('GET', '/'))[1], /href="\/pages\/roadmap"/);
-  assert.ok((await req('GET', '/_static/review.js'))[1].includes("$('open').href = `${readingPath(meta, auth.session)}?v=${cur}`"));
   assert.match((await req('GET', '/review/roadmap'))[1], /<a id="open" target="_blank" rel="noopener">/);
 });
 

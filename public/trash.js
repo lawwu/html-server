@@ -1,5 +1,7 @@
 // Only the signed-in owner receives their trash. A previous tab or request
 // cannot restore a newer deletion at the same address.
+import { forgetTrashed, wasJustTrashed } from './last-trash.js';
+import { openingAddress } from './page-address.js';
 import { browserSignIn } from './signin.js';
 import { latestRequest, singleAction } from './async-state.js';
 
@@ -25,17 +27,10 @@ async function api(url, options) {
   if (!r.ok) throw new Error(result?.error || r.statusText || 'Could not reach the server.');
   return result;
 }
-function marker() {
-  try { return sessionStorage.getItem('last-trash'); } catch { return null; }
-}
-function matches(item) {
-  return marker() === JSON.stringify([item.slug, item.updated_at]);
-}
 function showRestored(item) {
   notice.replaceChildren(element('span', 'Restored “' + item.title + '”.'));
   const link = element('a', 'Open page');
-  link.href = item.visibility !== 'public' && !auth.session
-    ? '/review/' + item.slug.split('/').map(encodeURIComponent).join('/') : item.url;
+  link.href = openingAddress(item, { session: auth.session, share: false });
   notice.append(link);
   link.focus();
 }
@@ -48,7 +43,7 @@ function restoreButton(item, label) {
       const url = '/api/artifacts/' + encodeURIComponent(item.slug) + '/restore?trashed_at=' + item.updated_at;
       const page = await api(url, { method: 'POST' });
       if (current !== generation) return;
-      if (matches(item)) try { sessionStorage.removeItem('last-trash'); } catch { /* no storage */ }
+      forgetTrashed(item);
       await load(offset);
       if (current === generation) showRestored(page);
     } catch (e) {
@@ -79,7 +74,7 @@ async function load(start) {
     if (start && !items.length) return load(Math.max(0, start - size));
     offset = start;
     more = items.length > size;
-    const last = items.find(matches);
+    const last = items.find(wasJustTrashed);
     if (last) notice.replaceChildren(element('span', 'Moved “' + last.title + '” to Trash.'), restoreButton(last, 'Undo'));
     list.replaceChildren(...items.slice(0, size).map(row));
     status.textContent = items.length ? '' : 'Trash is empty.';

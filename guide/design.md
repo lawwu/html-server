@@ -35,6 +35,8 @@
   optional note until purge.
 - **Publishing.** Each operation prepares its inputs in the same transaction that
   appends the version and updates the page, search index, links, tags and grants.
+  Unsaved live edits to the page become a version of their own first, and only once the
+  publish is known to be allowed and real: a dry run or a refusal leaves them alone.
   An ordinary edit keeps the current files. A restore takes the selected version's files.
   The store returns the path, version number and audience. HTTP callers can ask for
   current metadata or the full history.
@@ -190,7 +192,8 @@ ones change:
 | `src/live-pages.js`, `public/live-page.js` | Pages whose content several people change at once, whatever it is: revisions, keeping up after a drop, the draft, making versions. A kind of page says how its content is read, changed and written |
 | `src/live-documents.js` | Documents as such a kind: what each role may change, and suggestions made and decided through the API |
 | `src/document-schema.js`, `src/document-suggest.js`, `src/document-markdown.js`, `src/document-merge.js` | A document's text as a ProseMirror tree: its shape, suggestions, to and from Markdown, and bringing in a version published elsewhere |
-| `src/document-editor.js`, `public/document.js` | The document editor, built into `public/document-editor.js`, and the page around it: toolbar, modes, comments and suggestions beside the text |
+| `public/live-editor.js` | The page around a live page's editor, for every kind: who may do what, sign-in, status, who else is here, menus, and copying, sharing, saving, moving and trashing. `liveEditorPage` in `src/pages.js` draws its HTML |
+| `src/document-editor.js`, `public/document.js` | The document editor, built into `public/document-editor.js`, and what is its own around it: toolbar, modes, comments and suggestions beside the text |
 | `src/live-sheets.js`, `src/sheet-table.js` | Sheets as such a kind, their cells for the API and agents, and the table of values a version is |
 | `public/sheet-book.js`, `public/sheet-formulas.js` | A workbook, the steps that change it, undo and rebasing, and the formulas. The server and the browser run the same files |
 | `public/sheet.js`, `public/sheet-charts.js` | The sheet editor: draws the cells in view, typing, pointing, the clipboard and files; and moving, sizing and changing charts |
@@ -199,6 +202,7 @@ ones change:
 | `src/vendor.js` | Serves browser libraries from `node_modules` (`/_static/vendor/`): Yjs, its imports rewritten, for the note editor (`public/edit.js`); Excalidraw's UMD build, its fonts and chunks, and React 18, for the whiteboard type. Sent with `Access-Control-Allow-Origin: *`, since sandboxed pages load them from an opaque origin |
 | `src/client.js` | How the CLI and MCP reach a server: saved login, one request helper |
 | `src/sync.js`, `src/sync-remote.js` | Folder reconciliation and its HTTP adapter; structured results/events keep output and exit status in the CLI |
+| `public/page-address.js` | Where a page opens for one reader, at a version, to read or edit, and what each kind is called. The server and the browser share it |
 | `public/signin.js`, `public/session.js`, `public/recent.js` | Shared browser sign-in, the menu at the top right, and the recent pages lists |
 | `src/text.js` | HTML to text, fuzzy matching (the same similarity measure as Python's difflib), search queries, line diffs |
 | `src/lifecycle.js` | The active → trashed → purged state machine |
@@ -208,7 +212,7 @@ ones change:
 | `cloudflare/`, `wrangler.toml` | The Cloudflare Worker and Durable Object, its SQLite adapter, its upload limit, and the file bundler |
 | `public/` | Browser code and styles: search, previews, graphs, the contents sidebar, frame sizing, copy buttons, the upload dialog (`upload.js`); `fonts/` with their licences |
 | `gallery/` | The example pages shown at `/gallery` |
-| `types/` | The page types: each one's template (`slides.html`) and its schema and example (`slides.json`); `src/types.js` reads them and writes a page from content |
+| `types/` | The page types: each one's template (`slides.html`) and its schema and example (`slides.json`); `src/types.js` reads them and writes a page from content, and `src/built-in-types.js` holds what only the server's own types do: draw their body, be a kind of page, and download as another program's file |
 | `test/` | `npm test`: units, the HTTP API end to end with a fresh database per test, the CLI, MCP, Markdown, notebooks, the Cloudflare and PostgreSQL adapters and the docs site; `fixture.js` runs them on SQLite, or on PostgreSQL with `TEST_DATABASE_URL` |
 | `src/guide.js` | The guide at `/docs/guide/<name>`, and the search over all the docs |
 | `scripts/build-site.js` | The docs site: the README, this guide, the Docs page, the changelog and the gallery as static pages (`npm run site`) |

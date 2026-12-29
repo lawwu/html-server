@@ -1,4 +1,5 @@
 // History and your pages, plus the viewer's pins above the main library.
+import { openingAddress } from './page-address.js';
 import { browserSignIn } from './signin.js';
 const auth = browserSignIn();
 
@@ -32,7 +33,7 @@ function fill(list, pages, kind) {
     // A normal link cannot send a saved bearer token. Review authenticates on
     // behalf of the viewer and keeps both user and share tokens out of this list.
     const restricted = p.visibility !== 'public' && !auth.session;
-    const href = restricted ? `/review/${p.slug.split('/').map(encodeURIComponent).join('/')}`
+    const href = restricted ? openingAddress(p, { share: false })
       : /\.(md|markdown|ipynb)$/i.test(p.slug) ? p.url : `${p.url}?bar=1`;
     const a = Object.assign(document.createElement('a'), { href, textContent: p.title || p.slug });
     a.target = '_top';

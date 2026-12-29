@@ -1,9 +1,11 @@
-import { browserSignIn, readingPath } from './signin.js';
+import { encodePath, openingAddress } from './page-address.js';
+import { browserSignIn } from './signin.js';
 
 export const auth = browserSignIn();
-export const pathOf = (slug) => slug.split('/').map(encodeURIComponent).join('/');
+export const pathOf = encodePath;
 export const artifact = (slug) => `/api/artifacts/${pathOf(slug)}`;
-export const pageAddress = (page) => readingPath(page, auth.session);
+/** Where a page opens for this reader, at `version`. `query`: more parameters. */
+export const pageAddress = (page, version, query) => openingAddress(page, { session: auth.session, version, query });
 
 export async function request(path, options) {
   if (!path.startsWith('/api/') || new URL(path, location.href).origin !== location.origin) throw new Error('Invalid API address');
