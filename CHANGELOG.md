@@ -8,6 +8,10 @@ couldn't be migrated would be a major version.
 
 ## Unreleased
 
+- **Saved data shows what is personal and what is shared.** An HTML page that keeps data has a
+  **Saved data** button in the page bar. It lists what the page saved that only you see, what
+  everyone sees under your name, and what everyone shares, and you can delete your own.
+
 ## 0.42.0 (2026-12-28)
 
 - **Stats for teams.** `/stats` has a new **Your teams** tab, which shows how a team's pages
