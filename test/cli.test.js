@@ -155,7 +155,7 @@ test('page types: types, new, content get and content put', async () => {
   const example = JSON.parse(r.out);
   assert.equal(example.title, 'Churn model v3');
   assert.equal(JSON.parse((await cli(['types', 'slides', '--json'], env)).out).schema.required.includes('slides'), true);
-  assert.match((await cli(['types', 'poster'], env)).err, /no page type is named 'poster'; there are: dashboard, slides/);
+  assert.match((await cli(['types', 'poster'], env)).err, /no page type is named 'poster'; there are: dashboard, sheet, slides/);
   const file = join(dir, 'deck.json');
   writeFileSync(file, JSON.stringify(example));
   r = await cli(['new', 'slides', 'talks/churn.html', file, 'first cut', '--private'], env);

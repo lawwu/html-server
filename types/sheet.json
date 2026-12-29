@@ -1,0 +1,63 @@
+{
+  "title": "Sheet",
+  "description": "A spreadsheet people and agents edit together, live, with formulas across tabs. Give each tab's values as rows (lists, from A1) or as cells ({\"B2\": 1200, \"B3\": \"=B2*1.2\"}); text starting with = is a formula. Change cells afterwards with edit_sheet.",
+  "version": 1,
+  "schema": {
+    "type": "object",
+    "required": ["title", "sheets"],
+    "properties": {
+      "title": { "type": "string", "maxLength": 200 },
+      "description": { "type": "string", "maxLength": 400 },
+      "category": { "type": "string", "maxLength": 60 },
+      "sheets": {
+        "type": "array", "minItems": 1, "maxItems": 50,
+        "items": {
+          "type": "object", "required": ["name"],
+          "properties": {
+            "name": { "type": "string", "maxLength": 60 },
+            "rows": { "type": "array", "maxItems": 10000, "items": { "type": "array", "maxItems": 702, "items": { "type": ["string", "number", "boolean", "null"] } } },
+            "cells": { "type": "object" },
+            "formats": { "type": "object" },
+            "widths": { "type": "object" },
+            "frozen": { "type": "object", "properties": { "rows": { "type": "integer" }, "cols": { "type": "integer" } } }
+          }
+        }
+      }
+    }
+  },
+  "example": {
+    "title": "Team offsite budget",
+    "description": "What the offsite costs per person, from a tab of assumptions.",
+    "category": "page-types",
+    "sheets": [
+      {
+        "name": "Budget",
+        "rows": [
+          ["Item", "Quantity", "Unit cost", "Total", "Share"],
+          ["Flights", "=Assumptions!B1", 320, "=B2*C2", "=D2/D$7"],
+          ["Hotel nights", "=Assumptions!B1*Assumptions!B2", 145, "=B3*C3", "=D3/D$7"],
+          ["Meals", "=Assumptions!B1*(Assumptions!B2+1)", 65, "=B4*C4", "=D4/D$7"],
+          ["Meeting room", "=Assumptions!B2", 400, "=B5*C5", "=D5/D$7"],
+          ["Contingency", null, null, "=SUM(D2:D5)*Assumptions!B3", "=D6/D$7"],
+          ["Total", null, null, "=SUM(D2:D6)", "=SUM(E2:E6)"],
+          ["Per person", null, null, "=D7/Assumptions!B1"]
+        ],
+        "formats": {
+          "A1:E1": { "bold": true, "fill": "#e7f0ec" },
+          "B1:E1": { "align": "right" },
+          "C2:D8": { "number": "currency", "decimals": 0 },
+          "E2:E7": { "number": "percent" },
+          "A7:E7": { "bold": true }
+        },
+        "widths": { "A": 150 },
+        "frozen": { "rows": 1, "cols": 0 }
+      },
+      {
+        "name": "Assumptions",
+        "rows": [["People", 12], ["Nights", 3], ["Contingency", 0.1], ["First day", "=DATE(2027,5,11)"]],
+        "formats": { "A1:A4": { "bold": true }, "B3": { "number": "percent" } },
+        "widths": { "A": 130 }
+      }
+    ]
+  }
+}

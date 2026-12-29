@@ -7,6 +7,8 @@
 import { Buffer } from 'node:buffer';
 import { fileText, listFiles } from './files.js';
 import { MAX_BODY_BYTES } from './config.js';
+import { fromContent } from '../public/sheet-book.js';
+import { sheetTables } from './sheet-table.js';
 import { ApiError, escapeHtml } from './text.js';
 
 const TYPE_FILE_RE = /^([a-z][a-z0-9-]*)\.json$/;
@@ -92,9 +94,11 @@ export function renderTemplate(type, content, { title = content?.title, descript
   const json = scriptJson(content);
   if (Buffer.byteLength(json) > MAX_CONTENT_BYTES) throw new ApiError(413, 'content is larger than 1 MB');
   const fill = { title: escapeHtml(String(title ?? '')), description: escapeHtml(String(description ?? '')),
-    category: escapeHtml(String(content.category ?? type.category ?? '')), type: type.version == null ? '' : `${escapeHtml(type.name)}@${type.version}`, content: json };
+    category: escapeHtml(String(content.category ?? type.category ?? '')), type: type.version == null ? '' : `${escapeHtml(type.name)}@${type.version}`, content: json,
+    // A sheet's page is drawn here, as a table of its values, for readers and search alike.
+    ...(type.name === 'sheet' && type.version != null ? { body: sheetTables(content) } : {}) };
   // One pass, by function, so nothing in the content is read as a placeholder or a replacement pattern.
-  return Buffer.from(type.template.replace(/\{\{(title|description|category|type|content)\}\}/g, (_, key) => fill[key]));
+  return Buffer.from(type.template.replace(/\{\{(title|description|category|type|content|body)\}\}/g, (slot, key) => fill[key] ?? slot));
 }
 
 /** The page for this content, drawn by one of the server's own types. */
@@ -110,6 +114,14 @@ export function typedContent(html) {
   const type = text.match(TYPE_RE), content = text.match(CONTENT_RE);
   if (!type || !content) return null;
   try { return { type: unescapeHtml(type[1]), type_version: Number(type[2]), content: JSON.parse(content[1]) }; } catch { return null; }
+}
+
+/** Whether this is a page of the built-in `sheet` type, with content that opens as one. */
+export function isSheetPage(html) {
+  if (!/<meta name="html-server-type" content="sheet@\d+">/.test(html)) return false;
+  const typed = typedContent(html);
+  if (typed?.type !== 'sheet') return false;
+  try { fromContent(typed.content); return true; } catch { return false; }
 }
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);

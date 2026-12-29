@@ -3,8 +3,9 @@
 import { singleAction } from './async-state.js';
 import { browserSignIn, readingPath } from './signin.js';
 
-/** kind → (title) => { ext, body, query }: what is sent to PUT /api/artifacts/<name>. */
+/** kind → (title) => { ext, body, query, tail }: what is sent to PUT /api/artifacts/<name><tail>. */
 const START = {
+  sheet: (title) => ({ ext: '.html', tail: '/content', query: {}, body: JSON.stringify({ type: 'sheet', content: { title, sheets: [{ name: 'Sheet1' }] } }) }),
   document: (title) => ({ ext: '.md', query: { kind: 'document' }, body: `# ${title.replace(/([\\`*_[\]<>#~|])/g, '\\$1')}\n` }),
 };
 
@@ -46,13 +47,13 @@ export function openNew({ kinds, folder = '' }) {
     if (!title) return;
     writing.run(async () => {
       error.textContent = '';
-      const { ext, body, query } = START[kind](title);
+      const { ext, body, query, tail = '' } = START[kind](title);
       const name = (folder ? `${folder}/` : '') + nameFrom(title);
       for (let n = 1; ; n++) {
         const path = `${name}${n > 1 ? `-${n}` : ''}${ext}`;
         let r, data;
         try {
-          r = await auth.request(`/api/artifacts/${encodeURIComponent(path)}?${new URLSearchParams({ ...query, base: 0, visibility, summary: 1 })}`, { method: 'PUT', body, ...(signin.hidden ? {} : { token }) });
+          r = await auth.request(`/api/artifacts/${encodeURIComponent(path)}${tail}?${new URLSearchParams({ ...query, base: 0, visibility, summary: 1 })}`, { method: 'PUT', body, ...(signin.hidden ? {} : { token }) });
           data = await r.json().catch(() => null);
         } catch (err) { error.textContent = `Not created: ${err.message}`; return; }
         if (r.ok) {

@@ -190,6 +190,9 @@ ones change:
 | `src/live-documents.js` | Documents as such a kind: what each role may change, and suggestions made and decided through the API |
 | `src/document-schema.js`, `src/document-suggest.js`, `src/document-markdown.js`, `src/document-merge.js` | A document's text as a ProseMirror tree: its shape, suggestions, to and from Markdown, and bringing in a version published elsewhere |
 | `src/document-editor.js`, `public/document.js` | The document editor, built into `public/document-editor.js`, and the page around it: toolbar, modes, comments and suggestions beside the text |
+| `src/live-sheets.js`, `src/sheet-table.js` | Sheets as such a kind, their cells for the API and agents, and the table of values a version is |
+| `public/sheet-book.js`, `public/sheet-formulas.js` | A workbook, the steps that change it, undo and rebasing, and the formulas. The server and the browser run the same files |
+| `public/sheet.js` | The sheet editor: draws the cells in view, typing, pointing, the clipboard and CSV |
 | `src/vendor.js` | Serves browser libraries from `node_modules` (`/_static/vendor/`): Yjs, its imports rewritten, for the note editor (`public/edit.js`); Excalidraw's UMD build, its fonts and chunks, and React 18, for the whiteboard type. Sent with `Access-Control-Allow-Origin: *`, since sandboxed pages load them from an opaque origin |
 | `src/client.js` | How the CLI and MCP reach a server: saved login, one request helper |
 | `src/sync.js`, `src/sync-remote.js` | Folder reconciliation and its HTTP adapter; structured results/events keep output and exit status in the CLI |

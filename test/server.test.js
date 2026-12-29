@@ -1861,7 +1861,7 @@ test('page types: a page made from content alone, changed by sending new content
   assert.deepEqual(await bad({ type: 'slides', content: { title: 'x', slides: [{ titel: 'typo' }] } }).then(([st, e]) => [st, e.split(';')[0]]), [400, 'content.slides[0].titel is not something this type draws']);
   assert.deepEqual(await bad({ type: 'slides', content: { slides: [{}] } }), [400, 'content.title is required']);
   assert.deepEqual(await bad({ type: 'dashboard', content: { title: 'x', charts: [{ title: 'c', labels: ['a'], series: [{ name: 's', values: ['1'] }] }] } }), [400, 'content.charts[0].series[0].values[0] must be number or null, not string']);
-  assert.match((await bad({ type: 'poster', content: {} }))[1], /no page type is named 'poster'; there are dashboard, slides/);
+  assert.match((await bad({ type: 'poster', content: {} }))[1], /no page type is named 'poster'; there are dashboard, sheet, slides/);
   assert.match((await bad({ content: { title: 'x' } }))[1], /say which type the new page is/);
   assert.match((await bad({ type: 'slides', content: deck }, 'deck.md'))[1], /name ending in \.html/);
   assert.equal((await req('GET', '/api/artifacts/bad.html'))[0], 404); // nothing was written

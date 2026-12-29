@@ -15,7 +15,7 @@ change live, and never the suggestions.
 
 ## Start one
 
-On **Artifacts**, press **New document** and give it a title. It starts private: use
+On **Artifacts**, press **New**, choose **Document** and give it a title. It starts private: use
 **Share** to invite people as readers, commenters or editors ([Collaborators](collaborators.md)).
 The **Documents** tab lists the ones you can find.
 

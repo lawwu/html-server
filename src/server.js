@@ -19,7 +19,7 @@ import { ACTIVE, TRASHED } from './lifecycle.js';
 import { cliPackage } from './package.js';
 import { SESSION_COOKIE, clearLoginCookie, clearSessionCookie, finishLogin, logoutUrl, sessionCookie, startLogin } from './sso.js';
 import { logSignInFailure } from './sso-log.js';
-import { USAGE_DAYS, VIEWS, aboutMarkdown, accountPage, apiMarkdown, mcpMarkdown, movedDocs, claimPage, claimProblemPage, claimedPage, sharedLinkPage, countLabel, docsMarkdown, documentPage, editPage, galleryMenus, galleryPage, landingPage, markdownPage, pagerNav, personSection, popularList, recentPage, resultsBody, reviewPage, runPage, statsPage, trashPage, usageSection } from './pages.js';
+import { USAGE_DAYS, VIEWS, aboutMarkdown, accountPage, apiMarkdown, mcpMarkdown, movedDocs, claimPage, claimProblemPage, claimedPage, sharedLinkPage, countLabel, docsMarkdown, documentPage, editPage, galleryMenus, galleryPage, landingPage, markdownPage, pagerNav, personSection, popularList, recentPage, resultsBody, reviewPage, runPage, sheetPage, statsPage, trashPage, usageSection } from './pages.js';
 import { OUTCOMES_API, OUTCOME_DAYS, TEAM_OUTCOMES_API, outcomesSection, pageOutcomes, reportTeams, teamOutcomes, teamSection } from './page-outcomes.js';
 import { exampleCategories, exampleHtml, findExamples } from './examples.js';
 import { DocsSearch, guidePage, guideSections, renderGuide } from './guide.js';
@@ -33,6 +33,7 @@ import { ApiError } from './text.js';
 import { RateLimiter, clientAddress } from './rate-limit.js';
 import { attachRooms, roomHub } from './rooms.js';
 import { documentSuggestions } from './live-documents.js';
+import { sheetCells } from './live-sheets.js';
 import { SearchLog } from './search-log.js';
 import { vendorFile } from './vendor.js';
 import { Webhooks, webhook, webhookInfo } from './webhooks.js';
@@ -75,7 +76,7 @@ export const ROUTES = [
     + ' The room carries who is there and their presence (`{"t": "presence", "data": ...}`, relayed, never stored), page data as it is written (`{"t": "data", ...}`) and, for a Markdown note, its live edits'],
   ['DELETE', `/api/artifacts/${SLUG}/data`, 'deleteData', 'anyone*', 'Delete your value: `?scope=&key=`. With no key, the owner empties the scope, every reader\'s values included'],
   ['GET', '/api/types', 'types', 'anyone*',
-    'Page types: ready-made pages that draw a small JSON document, their content. The server\'s own (slides, dashboard, sql, trace, whiteboard; `builtin: true`) and the type pages you can read,'
+    'Page types: ready-made pages that draw a small JSON document, their content. The server\'s own (slides, dashboard, sheet, sql, trace, whiteboard; `builtin: true`) and the type pages you can read,'
     + ' named by their path, with their `owner`. Each with its `schema` and an `example`'],
   ['GET', `/api/types/${SLUG}`, 'type', 'anyone*', 'One page type, by a built-in\'s name or a type page\'s path. `?v=n` for an old version of a type page, `?template=1` to include its template'],
   ['PUT', `/api/types/${SLUG}`, 'putType', 'token',
@@ -168,7 +169,7 @@ export const ROUTES = [
   ['POST', '/v/(?<share>[\\w-]+)', 'openShare', 'anyone with the link', null],
   ['GET', `/review/${SLUG}/runs`, 'runPage', 'anyone*', 'View a prompt or skill and its runs. Use `?v=n` to open a specific version'],
   ['GET', `/review/${SLUG}`, 'review', 'anyone*',
-    'Review a page with its comments, version picker, changes and restore. `?of=visual&from=1&to=3` compares two rendered versions. Choose `mode=side|toggle|slider` and `viewport=desktop|tablet|mobile`. `?edit=1`: edit a Markdown note beside its preview and save it as a new version. `?doc=1`: open a document in its editor'],
+    'Review a page with its comments, version picker, changes and restore. `?of=visual&from=1&to=3` compares two rendered versions. Choose `mode=side|toggle|slider` and `viewport=desktop|tablet|mobile`. `?edit=1`: edit a Markdown note beside its preview and save it as a new version. `?doc=1`: open a document in its editor. `?sheet=1`: open a sheet in its editor'],
   ['GET', `/history/${SLUG}`, 'history', 'anyone*',
     'Every version of a page with its date, author and note; view any version, or compare any two'],
   ['GET', `/review/${SLUG}/changes`, 'reviewChanges', 'anyone*',
@@ -302,6 +303,12 @@ export const ROUTES = [
     + ' `find` must appear once. People with the document open see each beside the text, to accept or reject'],
   ['POST', `/api/artifacts/${SLUG}/suggestions/decide`, 'decideSuggestions', 'whoever may edit it',
     'Accept or reject suggestions: body `{"ids": ["..."], "decision": "accept"}` or `"reject"`, or `"ids": "all"`. Anyone may reject their own'],
+  ['GET', `/api/artifacts/${SLUG}/cells`, 'cells', 'anyone*',
+    'Part of a sheet as it is now, unsaved edits included: `{name, version, title, sheets, sheet, range, cells, formulas, shown, errors}`. `?sheet=` names a tab (default: the first) and `?range=A1:D20` a part of it.'
+    + ' `cells` has values, `formulas` the formulas behind them, `shown` numbers as their format shows them. At most 5,000 cells; `next_range` asks for the rest'],
+  ['POST', `/api/artifacts/${SLUG}/cells`, 'changeCells', 'token',
+    'Change one tab of a sheet, all or none: body `{"sheet": "Budget", "cells": {"B2": 1200, "B3": "=B2*1.2", "B4": null}, "formats": {"A1:C1": {"bold": true}}}`. Also `insert` and `remove` (`{"rows": "3:5"}` or `{"columns": "B:C"}`, done first), `widths`, `frozen`, `rename`,'
+    + ' and `"new_sheet": true` to add the tab. People with it open see it at once; it becomes a version a minute after the last edit'],
   ['GET', '/api/comments', 'openComments', 'token',
     'The comments waiting on you: open (unresolved) comments on your own pages, newest first, each with its replies, the version it was made on and'
     + ' whether the page has moved on since (`stale`). `?page=` for one page you may edit or one shared with you by name. `?since=` (seconds, or a date) for those made after'],
@@ -469,6 +476,8 @@ function sendStatic(c, rel, type, policy) {
   c.send(200, type, file.body, headers, file);
 }
 
+/** The server's live sheets, whose cells the API reads and changes. */
+const sheets = (c) => { roomHub(c.store); return sheetCells(c.store); };
 /** The server's live documents, whose suggestions the API reads and makes. */
 const documents = (c) => { roomHub(c.store); return documentSuggestions(c.store); };
 
@@ -1175,7 +1184,7 @@ const handlers = {
   // Always the shell: the script loads the page with the viewer's saved token, so
   // private pages work and missing ones show "not found" in place.
   runPage(c, { slug }) { c.html(runPage(validatePath(slug), { explorer: c.explorer() })); },
-  review(c, { slug }) { c.html(c.query.get('doc') ? documentPage(slug) : c.query.get('edit') ? editPage(slug) : reviewPage(slug)); },
+  review(c, { slug }) { c.html(c.query.get('doc') ? documentPage(slug) : c.query.get('sheet') ? sheetPage(slug) : c.query.get('edit') ? editPage(slug) : reviewPage(slug)); },
   async preview(c, { slug }) {
     c.user();
     const source = (await c.body()).toString('utf8');
@@ -1808,6 +1817,8 @@ const handlers = {
     const purge = ['1', 'true'].includes(c.query.get('purge'));
     c.json(200, c.store.apply(c.user().id, slug, purge ? 'purge' : 'trash'));
   },
+  cells(c, { slug }) { c.json(200, sheets(c).read(slug, c.viewerId(), { sheet: c.query.get('sheet') ?? undefined, range: c.query.get('range') ?? undefined }), PRIVATE_JSON); },
+  async changeCells(c, { slug }) { const u = c.user(); c.json(200, sheets(c).write(slug, u.id, await c.jsonBody())); },
   suggestions(c, { slug }) { c.json(200, documents(c).list(slug, c.user().id), PRIVATE_JSON); },
   async suggest(c, { slug }) { const u = c.user(); c.json(201, documents(c).suggest(slug, u.id, (await c.jsonBody()).edits)); },
   async decideSuggestions(c, { slug }) {

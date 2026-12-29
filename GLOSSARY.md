@@ -54,7 +54,9 @@ A **run** records one use of an exact prompt version, skill version or both. **O
 
 **Mode**: How a document takes your typing: Editing, Suggesting or Viewing. Your role decides which you have.
 
-**Live draft**: The text of a Markdown note or document being edited live, kept by the server between versions. Saving it makes the next version.
+**Sheet**: A typed page of kind `sheet`: a spreadsheet with tabs and formulas, changed live by several people and by agents.
+
+**Live draft**: The text of a Markdown note, document or sheet being edited live, kept by the server between versions. Saving it makes the next version.
 
 **Whiteboard**: The built-in page type that draws an Excalidraw board whose elements are page data, one shared value per element (`el/<id>`), drawn on together live in the page's room.
 
@@ -62,6 +64,6 @@ A **run** records one use of an exact prompt version, skill version or both. **O
 
 **Page delivery**: Preparing a page for a viewer, including its version, presentation mode and permitted surrounding content. Trusted site chrome remains distinct from sandboxed page content.
 
-**Page type**: A ready-made page (slides, dashboard, sql, trace, whiteboard, or a **type page**) that draws a JSON document, the page's **content**. Publishing sends the content; the server writes the HTML page from the type's template, and that page is versioned like any other.
+**Page type**: A ready-made page (slides, dashboard, sheet, sql, trace, whiteboard, or a **type page**) that draws a JSON document, the page's **content**. Publishing sends the content; the server writes the HTML page from the type's template, and that page is versioned like any other.
 
 **Type page**: A user's own page type, stored as an HTML page that shows its example and holds its template and definition (title, description, schema, example). Named by its path; a page made from it records the version it was made with, and keeps it until upgraded.
