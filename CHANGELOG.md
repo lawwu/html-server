@@ -8,9 +8,8 @@ couldn't be migrated would be a major version.
 
 ## Unreleased
 
-- **Page data is only for pages that declare it.** A page that merely shows
-  `<meta name="html-server-data">` in a comment, script or template, such as an example, no longer
-  counts as keeping data or having a live room.
+## 0.43.0 (2026-12-29)
+
 - **Documents.** A new kind of page people write together in the browser, much as in Google
   Docs. Everyone's changes show as they type, comments sit beside the text, and a menu
   switches between **Editing**, **Suggesting** and **Viewing**. In Suggesting your changes
@@ -42,8 +41,12 @@ couldn't be migrated would be a major version.
   everyone sees under your name, and what everyone shares, and you can delete your own.
 - **Invited viewers and commenters can save personal data.** On a private page that keeps data,
   they can now keep `mine` values, such as ticked steps. What others see still takes an editor.
+- **Page data is only for pages that declare it.** A page that merely shows
+  `<meta name="html-server-data">` in a comment, script or template, such as an example, no longer
+  counts as keeping data or having a live room.
 - **Upgrading.** Nothing in the database changes. Notes stay notes unless their owner turns
-  them into documents.
+  them into documents. npm installs still accept Node 24, but CI now tests Node 26 only, so
+  Node 26 is the version to use.
 
 ## 0.42.0 (2026-12-28)
 
