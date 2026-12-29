@@ -423,7 +423,7 @@ export class PageDelivery {
     const viewer = this.#viewer();
     const { n, source, bundled } = this.#store.readVersion(a, this.#int('v'));
     const made = this.#store.madeFor(a, n, viewer);
-    const bar = barPage({ page: this.#store.access(viewer).summary(a), n, freshness: this.#store.maintenance.status(a, n), query: this.#query, bundled, ...live(source), made, remix: this.#remix(a, made, n), deck: typedContent(source)?.type === 'slides' });
+    const bar = barPage({ page: this.#store.access(viewer).summary(a), n, freshness: this.#store.maintenance.status(a, n), query: this.#query, bundled, ...live(source), made, remix: this.#remix(a, made, n), office: { slides: 'pptx', sheet: 'xlsx' }[typedContent(source)?.type] });
     return this.#opened({ kind: 'site', body: this.#richLink(bar, a, n, source) }, a);
   }
 

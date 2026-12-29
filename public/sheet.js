@@ -7,9 +7,10 @@
 import { ask } from './ask.js';
 import { livePage } from './live-page.js';
 import { openMove } from './move.js';
-import { MAX_FROZEN, SheetError, apply, over, readDelimited, undoOf, unpack, writeDelimited } from './sheet-book.js';
+import { MAX_FROZEN, SheetError, apply, fits, fromContent, over, readDelimited, undoOf, unpack, writeDelimited } from './sheet-book.js';
+import { sheetCharts } from './sheet-charts.js';
 import {
-  CellError, MAX_COLS, MAX_ROWS, calculate, cellName, colName, compare, display, editText, formulaFormat, functionNames, isFormula, moveFormula, parseInput, quoteSheet, rangeName, refsIn,
+  CellError, MAX_COLS, MAX_ROWS, calculate, cellName, colName, compare, display, editText, formulaFormat, functionNames, isFormula, moveFormula, parseCell, parseInput, quoteSheet, rangeName, refsIn,
 } from './sheet-formulas.js';
 import { browserSignIn, linkToSend } from './signin.js';
 
@@ -37,7 +38,7 @@ function problem(text = '', ...more) { $('problem').hidden = !text; $('problem')
 // --- the workbook here ---------------------------------------------------------------------
 // `base` is the server's at `rev`; `waiting` the steps made here it hasn't confirmed; `book` both.
 const CLIENT = [...crypto.getRandomValues(new Uint32Array(3))].map((n) => n.toString(36)).join('');
-const EMPTY = { title: '', sheets: [{ id: 's1', name: 'Sheet1', cells: new Map(), formats: new Map(), widths: {}, frozen: { rows: 0, cols: 0 } }] };
+const EMPTY = { title: '', sheets: [{ id: 's1', name: 'Sheet1', cells: new Map(), formats: new Map(), widths: {}, frozen: { rows: 0, cols: 0 }, charts: {} }] };
 let base = EMPTY, book = EMPTY, rev = 0, waiting = [], undone = [], done = [], values = calculate(EMPTY.sheets);
 let tab = 's1'; // the tab on screen
 const sheet = () => book.sheets.find((s) => s.id === tab) ?? book.sheets[0];
@@ -130,12 +131,14 @@ function changed() {
 setInterval(() => { if (book.sheets.some((s) => [...s.cells.values()].some((v) => isFormula(v) && /\b(NOW|TODAY)\(/i.test(v)))) { values = calculate(book.sheets); drawSoon(); } }, 60000);
 
 // --- where cells are -------------------------------------------------------------------------
+let charts = null; // sheetCharts, below
 const scroller = $('sheet-scroll'), space = $('sheet-space'), layer = $('sheet-layer');
 let xs = [0], cols = 26, rows = 200, extra = { rows: 0, cols: 0 };
 /** How far the grid goes: past the last cell, and further as someone scrolls or moves there. */
 function layout() {
   const s = sheet(), size = values.size(index());
-  rows = Math.min(MAX_ROWS, Math.max(200, size.rows + 60, extra.rows)); cols = Math.min(MAX_COLS, Math.max(26, size.cols + 6, extra.cols));
+  const past = Object.values(s.charts).map(({ at, width, height }) => { const p = parseCell(at); return { r: p.r + Math.ceil(height / ROW) + 5, c: p.c + Math.ceil(width / 60) + 2 }; });
+  rows = Math.min(MAX_ROWS, Math.max(200, size.rows + 60, extra.rows, ...past.map((p) => p.r))); cols = Math.min(MAX_COLS, Math.max(26, size.cols + 6, extra.cols, ...past.map((p) => p.c)));
   xs = [0];
   for (let c = 0; c < cols; c++) xs.push(xs[c] + (s.widths[colName(c)] ?? WIDTH));
   space.style.width = `${HEAD_W + xs[cols] + 60}px`; space.style.height = `${HEAD_H + rows * ROW + 40}px`;
@@ -221,6 +224,7 @@ function draw() {
   if (dragFill) overlays.push({ box: dragFill, className: 'filling' });
   for (const p of peersAt.values()) if (p.tab === tab) overlays.push({ box: p.box, className: 'peer', color: colorOf(p.name), label: p.name });
   if (editing && isFormula(input().value)) refsIn(input().value).forEach((ref, n) => { if ((ref.sheet == null ? editing.tab : byName(ref.sheet)?.id) === tab) overlays.push({ box: ref, className: 'ref', color: COLORS[n % COLORS.length] }); });
+  for (const a of charts?.shown() ?? []) if ((a.sheet == null ? tab : byName(a.sheet)?.id) === tab) overlays.push({ box: a, className: 'ref', color: COLORS[6] });
   if (found.length && !$('find').hidden) for (const [k, hit] of found.entries()) if (hit.tab === tab) overlays.push({ box: { r1: hit.r, r2: hit.r, c1: hit.c, c2: hit.c }, className: k === foundAt ? 'found here' : 'found' });
   for (const rowPart of ['frozen', 'rest']) for (const colPart of ['frozen', 'rest']) {
     const [r0, r1] = rowRange[rowPart], [c0, c1] = colRange[colPart];
@@ -268,7 +272,7 @@ function draw() {
   out.push(heads, sides, el('div', { className: 'corner', ariaHidden: 'true', title: 'Select the whole tab', onclick: () => { select(0, 0, rows - 1, cols - 1, false); layer.focus(); } }));
   layer.replaceChildren(...out);
   layer.setAttribute('aria-rowcount', rows + 1); layer.setAttribute('aria-colcount', cols + 1);
-  drawBar(); placeInput();
+  drawBar(); placeInput(); charts?.draw();
 }
 function drawCell(row, s, i, r, c, off) {
   const name = cellName(r, c), format = s.formats.get(name), raw = s.cells.get(name), here = r === sel.r && c === sel.c;
@@ -367,15 +371,19 @@ $('tabs').addEventListener('keydown', (e) => {
 });
 const newId = () => `t${[...crypto.getRandomValues(new Uint32Array(2))].map((n) => n.toString(36)).join('')}`;
 function freshName(from) { from = from.replace(/[!\x00-\x1f]/g, ' ').replace(/^'+|'+$/g, '').trim().slice(0, 50) || 'Sheet'; let name = from; for (let n = 2; byName(name); n++) name = `${from} ${n}`; return name; }
-function addTab(name, { cells = {}, formats = {}, widths = {}, frozen } = {}, at = index() + 1) {
-  finish();
-  const id = newId(), was = tab, steps = [{ op: 'addSheet', sheet: id, name, at }];
-  tab = id; // the chunks go to the new tab
+/** The steps that make a tab, and its id. */
+function tabSteps(name, { cells = {}, formats = {}, widths = {}, frozen, charts: drawings = {} } = {}, at = index() + 1) {
+  const id = newId(), steps = [{ op: 'addSheet', sheet: id, name, at }];
   const make = (op, set) => { const all = Object.entries(set); for (let i = 0; i < all.length; i += 4000) steps.push({ op, sheet: id, set: Object.fromEntries(all.slice(i, i + 4000)) }); };
   make('cells', cells); make('formats', formats);
   if (Object.keys(widths).length) steps.push({ op: 'widths', sheet: id, set: widths });
   if (frozen?.rows || frozen?.cols) steps.push({ op: 'freeze', sheet: id, ...frozen });
-  tab = was;
+  for (const [k, set] of Object.entries(drawings)) steps.push({ op: 'chart', sheet: id, id: k, set });
+  return { id, steps };
+}
+function addTab(name, what, at) {
+  finish();
+  const { id, steps } = tabSteps(name, what, at);
   if (edit(steps)) openTab(id);
 }
 $('add-tab').onclick = () => { let n = book.sheets.length + 1; while (byName(`Sheet${n}`)) n++; addTab(`Sheet${n}`, {}, book.sheets.length); layer.focus(); };
@@ -387,7 +395,7 @@ async function renameTab() {
 }
 const TAB_RUNS = {
   rename: renameTab,
-  duplicate() { const s = sheet(); addTab(freshName(`Copy of ${s.name}`), { cells: Object.fromEntries(s.cells), formats: Object.fromEntries(s.formats), widths: s.widths, frozen: s.frozen }); },
+  duplicate() { const s = sheet(); addTab(freshName(`Copy of ${s.name}`), { cells: Object.fromEntries(s.cells), formats: Object.fromEntries(s.formats), widths: s.widths, frozen: s.frozen, charts: s.charts }); },
   left() { edit([{ op: 'moveSheet', sheet: sheet().id, at: Math.max(0, index() - 1) }]); },
   right() { edit([{ op: 'moveSheet', sheet: sheet().id, at: index() + 1 }]); },
   delete() { const { name, id } = sheet(); if (edit([{ op: 'removeSheet', sheet: id }])) say(`“${name}” was deleted. Undo brings it back.`); },
@@ -562,6 +570,7 @@ addEventListener('keydown', (e) => {
 let drag = null, dragFill = null;
 layer.addEventListener('pointerdown', (e) => {
   if (e.button !== 0 || e.target.closest('.corner')) return;
+  if (!editing) charts.leave();
   const at = cellAt(e);
   if (e.target.classList.contains('grip')) { e.preventDefault(); startResize(e); return; }
   if (editing && at.r >= 0 && at.c >= 0 && canPoint()) { e.preventDefault(); point(at.r, at.c); drag = { kind: 'point', at }; capture(e); return; }
@@ -728,6 +737,13 @@ const RUNS = {
   sortUp: () => sort(1), sortDown: () => sort(-1),
   rowAbove: () => lines('insert', 'row'), rowBelow: () => lines('insert', 'row', true), colLeft: () => lines('insert', 'col'), colRight: () => lines('insert', 'col', true),
   deleteRows: () => lines('remove', 'row'), deleteCols: () => lines('remove', 'col'),
+  chart() {
+    finish();
+    const b = block();
+    if (b.r1 === b.r2 && b.c1 === b.c2) { say('Select the cells to chart first'); return false; }
+    charts.add(rangeName(b));
+    return false;
+  },
   freezeRows: () => freeze({ rows: sel.r + 1 }), freezeCols: () => freeze({ cols: sel.c + 1 }), unfreeze: () => freeze({ rows: 0, cols: 0 }),
   fit() { const b = area(), set = {}; for (let c = b.c1; c <= Math.min(b.c2, values.size(index()).cols - 1); c++) set[colName(c)] = fitWidth(c); if (Object.keys(set).length) edit([{ op: 'widths', sheet: sheet().id, set }]); },
   clearFormats() { finish(); const set = {}; if (each(target(), (r, c, name) => { if (sheet().formats.has(name)) set[name] = null; }) && Object.keys(set).length) edit(setFormats(set)); },
@@ -737,10 +753,25 @@ function freeze(to) {
   if (f.rows > MAX_FROZEN || f.cols > MAX_FROZEN) { say(`At most ${MAX_FROZEN} rows or columns can be frozen`); return; }
   finish(); if (edit([{ op: 'freeze', sheet: sheet().id, ...f }])) { scroller.scrollTop = 0; scroller.scrollLeft = 0; }
 }
+// --- charts --------------------------------------------------------------------------------------------
+charts = sheetCharts({
+  book: () => book, values: () => values, sheet, index, editable: () => can.edit, edit, finish, reveal, say, head: { x: HEAD_W, y: HEAD_H },
+  place: (r, c) => { if (r >= rows || c >= cols) { extra = { rows: Math.max(extra.rows, r + 40), cols: Math.max(extra.cols, c + 6) }; layout(); } const f = sheet().frozen; return { ...placeOf(r, c), frozenRow: r < f.rows, frozenCol: c < f.cols }; },
+  frozen: () => { const f = sheet().frozen; return { x: HEAD_W + xs[f.cols], y: HEAD_H + f.rows * ROW }; },
+  size: () => ({ w: scroller.clientWidth, h: scroller.clientHeight }),
+  /** The cell whose corner is nearest a point of the layer. */
+  cellAt(x, y) {
+    const f = sheet().frozen, gx = Math.max(0, x - HEAD_W + (x - HEAD_W < xs[f.cols] ? 0 : scroller.scrollLeft)), gy = Math.max(0, y - HEAD_H + (y - HEAD_H < f.rows * ROW ? 0 : scroller.scrollTop)), c = colAt(gx);
+    return { r: Math.min(rows - 1, Math.round(gy / ROW)), c: Math.min(cols - 1, gx - xs[c] > (xs[c + 1] - xs[c]) / 2 ? c + 1 : c) };
+  },
+  range: () => rangeName(inUse(area())),
+  focusGrid: () => layer.focus({ preventScroll: true }), redraw: drawSoon,
+});
+
 $('doc-tools').addEventListener('mousedown', (e) => { if (e.target.closest('[data-run]')) e.preventDefault(); });
 document.addEventListener('click', (e) => {
   const run = e.target.closest('[data-run]')?.dataset.run, tabRun = e.target.closest('[data-tab]')?.dataset.tab;
-  if (run) { RUNS[run](); layer.focus({ preventScroll: true }); }
+  if (run && RUNS[run]() !== false) layer.focus({ preventScroll: true });
   if (tabRun) { finish(); TAB_RUNS[tabRun](); }
 });
 $('number-format').onchange = (e) => { const v = e.target.value; format({ number: v || null, decimals: null, currency: v === 'currency' ? activeFormat().currency ?? 'USD' : null }); layer.focus(); };
@@ -914,16 +945,22 @@ async function copyLink(page = meta) {
   const url = linkToSend(page ?? { visibility: 'public', url: `/pages/${path(SLUG)}` });
   try { await navigator.clipboard.writeText(url); say('Link copied'); return true; } catch { prompt('Copy this link', url); return false; }
 }
+const fileName = (ext, more = '') => `${document.title}${more}.${ext}`.replace(/[\\/:*?"<>|]+/g, '-');
 const ACTIONS = {
   copy: () => copyLink(),
   share: async () => (await import('./share.js')).openShare({ slug: meta?.slug ?? SLUG, title: document.title, version: version.base ?? meta?.latest_version, api: json, copy: copyLink, changed: describe }),
   save: async () => { const note = await askText('Save a version', 'What changed (optional)', '', 'Save'); if (note != null) saveNow(note); },
   title: async () => { const title = await askText('Change the title', 'Title', book.title, 'Change'); if (title && title !== book.title) edit([{ op: 'title', title }]); },
   import: () => $('csv-file').click(),
+  async excel() {
+    finish();
+    const { XLSX_TYPE, writeXlsx } = await import('./sheet-xlsx.js');
+    save(new Blob([await writeXlsx(book)], { type: XLSX_TYPE }), fileName('xlsx'));
+  },
   export() {
     finish();
     const s = sheet(), { rows: n, cols: m } = values.size(index()), plain = (r, c) => { const v = values.valueAt(index(), r, c), f = shownFormat(r, c); return typeof v === 'number' && !/^date/.test(f.number ?? '') ? String(v) : display(v, f); };
-    save(new Blob(['\uFEFF', writeDelimited(Array.from({ length: n }, (_, r) => Array.from({ length: m }, (_, c) => plain(r, c))))], { type: 'text/csv' }), `${document.title} - ${s.name}.csv`.replace(/[\\/:*?"<>|]+/g, '-'));
+    save(new Blob(['\uFEFF', writeDelimited(Array.from({ length: n }, (_, r) => Array.from({ length: m }, (_, c) => plain(r, c))))], { type: 'text/csv' }), fileName('csv', ` - ${s.name}`));
   },
   find: openFind,
   move: () => openMove([meta.slug], (out) => { location.href = `/review/${path(out[0].slug)}?sheet=1`; }),
@@ -935,10 +972,15 @@ const ACTIONS = {
   },
 };
 document.addEventListener('click', async (e) => { const run = ACTIONS[e.target.closest('[data-act]')?.dataset.act]; if (run) try { await run(); } catch (err) { say(err.message); } });
-$('csv-file').onchange = async (e) => {
-  const file = e.target.files[0];
-  e.target.value = '';
-  if (!file) return;
+$('csv-file').onchange = (e) => { const file = e.target.files[0]; e.target.value = ''; if (file) importFile(file).catch((err) => say(err.message)); };
+const main = $('sheet-main'), carriesFile = (e) => can.edit && e.dataTransfer?.types.includes('Files');
+main.addEventListener('dragover', (e) => { if (carriesFile(e)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; main.classList.add('dropping'); } });
+main.addEventListener('dragleave', (e) => { if (!main.contains(e.relatedTarget)) main.classList.remove('dropping'); });
+main.addEventListener('drop', (e) => { main.classList.remove('dropping'); if (carriesFile(e)) { e.preventDefault(); if (e.dataTransfer.files[0]) importFile(e.dataTransfer.files[0]).catch((err) => say(err.message)); } });
+/** A file's tabs, after the open one and in one change; in place of the only tab if that is empty. */
+async function importFile(file) {
+  if (/\.xls[xm]?$/i.test(file.name)) return importExcel(file);
+  if (!/^text\/|^$|csv|excel/.test(file.type) || /\.(ods|numbers|xlsb)$/i.test(file.name)) { say('Import an Excel (.xlsx) or CSV file'); return; }
   if (file.size > 5e6) { say('Import a file of at most 5 MB'); return; }
   const list = readDelimited(await file.text()), cells = {}, formats = {};
   if (list.length > MAX_ROWS || list.some((r) => r.length > MAX_COLS)) { say(`A tab holds ${MAX_ROWS.toLocaleString()} rows and ${MAX_COLS} columns: that file has more`); return; }
@@ -946,6 +988,28 @@ $('csv-file').onchange = async (e) => {
   list.forEach((row, r) => row.forEach((t, c) => { const { value, format: f } = t[0] === '=' ? { value: `'${t}` } : parseData(t); if (value !== null) cells[cellName(r, c)] = value; if (f) formats[cellName(r, c)] = f; }));
   addTab(freshName(file.name.replace(/\.[^.]*$/, '')), { cells, formats });
   layer.focus();
+}
+async function importExcel(file) {
+  say(`Reading ${file.name}…`);
+  const { MAX_XLSX_BYTES, readXlsx } = await import('./sheet-xlsx.js');
+  if (file.size > MAX_XLSX_BYTES) { say(`Import a file of at most ${MAX_XLSX_BYTES / 1024 / 1024} MB`); return; }
+  const { sheets, notes } = await readXlsx(await file.arrayBuffer()), many = `${sheets.length} tab${sheets.length > 1 ? 's' : ''}`;
+  if (notes.length && !await ask({ title: `Import ${many} with these changes?`, points: notes.map((n) => `${n[0].toUpperCase()}${n.slice(1)}.`), action: 'Import' })) return;
+  finish();
+  if (!can.edit) return;
+  let from = fromContent({ title: '', sheets });
+  const only = book.sheets.length === 1 && !sheet().cells.size && !sheet().formats.size && !Object.keys(sheet().charts).length ? sheet() : null;
+  // A name another tab has here is changed, in the file's own formulas too.
+  const free = (name) => { for (let n = 1; ; n++) { const t = n > 1 ? `${name.slice(0, 55)} ${n}` : name, is = (s) => s.name.toLowerCase() === t.toLowerCase(); if (!book.sheets.some((s) => s !== only && is(s)) && (n === 1 || !from.sheets.some(is))) return t; } };
+  for (const s of from.sheets) { const name = free(s.name); if (name !== s.name) from = apply(from, [{ op: 'renameSheet', sheet: s.id, name }]); }
+  const at = only ? 0 : index() + 1, first = only && from.sheets.some((s) => s.name.toLowerCase() === only.name.toLowerCase()) ? [{ op: 'renameSheet', sheet: only.id, name: freshName(`${only.name} old`) }] : [];
+  const tabs = from.sheets.map((s, i) => tabSteps(s.name, { cells: Object.fromEntries(s.cells), formats: Object.fromEntries(s.formats), widths: s.widths, frozen: s.frozen, charts: s.charts }, at + i));
+  const steps = [...first, ...tabs.flatMap((t) => t.steps), ...(only ? [{ op: 'removeSheet', sheet: only.id }] : [])];
+  if (!fits(apply(book, steps))) { say('That would make the sheet larger than 900 KB, the most one holds. Import a smaller file.'); return; }
+  if (!edit(steps)) return;
+  openTab(tabs[0].id);
+  layer.focus();
+  say(`Imported ${many}`);
 };
 function saveNow(note = '') {
   if (!can.edit) return;

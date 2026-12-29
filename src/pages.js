@@ -1217,7 +1217,8 @@ const BAR_ICONS = {
  * are public/page-bar.js; what the viewer may not do stays hidden until the API says they
  * may. ?raw=1 is the page with nothing of the site's; ?frame=1 puts it in the site's frame.
  */
-export function barPage({ page, n, view, bundled, freshness, query = new URLSearchParams(), data = false, room = false, saves = false, remix = '', made = null, deck = false }) {
+export function barPage({ page, n, view, bundled, freshness, query = new URLSearchParams(), data = false, room = false, saves = false, remix = '', made = null, office = '' }) {
+  const deck = office === 'pptx';
   const S = encodePath(page.slug);
   const old = n !== page.latest_version;
   const v = `v=${n}&amp;`, compare = compareHref(page, n);
@@ -1236,7 +1237,7 @@ ${pageActions(page, n, view, bundled, true)}
 ${item('data-act="reviewed" hidden', 'Mark reviewed')}
 ${item('data-act="links" hidden', 'Limited links…')}
 ${item(`href="/api/artifacts/${S}/versions/${n}?download=1" download`, 'Download')}
-${deck ? item(`data-act="pptx"`, 'Download PowerPoint') : ''}
+${office ? item(`data-act="${office}"`, office === 'pptx' ? 'Download PowerPoint' : 'Download Excel file') : ''}
 ${item(`href="/pages/${S}?${v}frame=1"`, 'Open in site')}
 ${item(`href="/pages/${S}?${v}raw=1"`, 'Page alone')}
 <li role="separator"></li>
@@ -1631,6 +1632,7 @@ ${tool('strong', 'Bold', 'Mod-b')}${tool('em', 'Italic', 'Mod-i')}${tool('strike
 const SHEET_COLORS = ['#1f2328', '#5c636b', '#b3261e', '#b45309', '#8a6d00', '#1a7f37', '#0b6b50', '#0e7490', '#1d4ed8', '#6d28d9', '#a21caf', '#ffffff',
   '#eceef0', '#fbe3e1', '#fdebd3', '#fff3bf', '#dff3e2', '#e7f0ec', '#dcf1f5', '#e0e9fd', '#ece4fb', '#fae3f6'];
 const SHEET_ICONS = {
+  chart: '<path d="M4 4v16h16M8.500 16v-5M12.500 16V7M16.500 16v-7"/>',
   left: '<path d="M4 6h16M4 11h10M4 16h16M4 21h10"/>', center: '<path d="M4 6h16M7 11h10M4 16h16M7 21h10"/>', right: '<path d="M4 6h16M10 11h10M4 16h16M10 21h10"/>',
   color: '<path d="m6 16 6-12 6 12M8.2 12h7.6"/>', fill: '<path d="m5 11 7-7 7 7-7 6zM12 4 9.5 1.5M20 14c1 1.4 1.5 2.2 1.5 2.9a1.5 1.5 0 0 1-3 0c0-.7.5-1.5 1.5-2.9z"/>',
   sort: '<path d="M7 5v14m0 0-3-3m3 3 3-3M14 7h6M14 12h4.500M14 17h3"/>', lines: '<rect x="4" y="4" width="16" height="16" rx="1.5"/><path d="M4 9.500h16M4 14.500h16M10 4v16"/>', plus: '<path d="M12 5v14M5 12h14"/>',
@@ -1651,7 +1653,7 @@ export function sheetPage(slug, { title = '', description = '' } = {}) {
 <ul role="menu" hidden><li role="none" class="none"><button type="button" role="menuitem" data-color="">${none}</button></li>${SHEET_COLORS.map((c) => `<li role="none"><button type="button" role="menuitem" data-color="${c}" aria-label="${c}" style="--c:${c}"></button></li>`).join('')}</ul></div>`;
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${esc(title || 'Sheet')}</title>${description ? `<meta name="description" content="${esc(description)}">` : ''}${ICON_LINK}${FONT_PRELOAD}${PREFS_HEAD}${['style.css', 'page-bar.css', 'document.css', 'sheet.css'].map((s) => `<link rel="stylesheet" href="/_static/${s}">`).join('')}</head>
+<title>${esc(title || 'Sheet')}</title>${description ? `<meta name="description" content="${esc(description)}">` : ''}${ICON_LINK}${FONT_PRELOAD}${PREFS_HEAD}${['style.css', 'page-bar.css', 'document.css', 'sheet.css', 'sheet-chart.css'].map((s) => `<link rel="stylesheet" href="/_static/${s}">`).join('')}</head>
 <body class="bar-page doc-page sheet-page" data-slug="${esc(slug)}">
 <header class="page-bar"><a class="skip-link" href="#sheet-layer">Skip to the cells</a>
 <a class="page-bar-home" href="/" title="All artifacts" aria-label="All artifacts">${BAR_ICONS.home}</a>
@@ -1663,7 +1665,8 @@ ${item('data-act="save"', 'Save a version…')}
 ${item(`href="/history/${S}"`, 'Version history')}
 ${item(`href="/review/${S}"`, 'Compare and review')}
 ${item('data-act="find"', 'Find…')}
-${item('data-act="import"', 'Import a CSV as a tab…')}
+${item('data-act="import"', 'Import Excel or CSV…')}
+${item('data-act="excel"', 'Download as Excel')}
 ${item('data-act="export"', 'Download this tab as CSV')}
 ${item(`href="/pages/${S}?raw=1"`, 'Published version')}
 <li role="separator" data-owner hidden></li>
@@ -1685,7 +1688,7 @@ ${tool('undo', 'Undo')}${tool('redo', 'Redo')}<span class="doc-gap"></span>
 ${tool('fewer', 'Fewer decimal places', '.0')}${tool('more', 'More decimal places', '.00')}<span class="doc-gap"></span>
 ${tool('bold', 'Bold')}${tool('italic', 'Italic')}${tool('strike', 'Strikethrough')}${colors('text-color', 'Text colour', 'Automatic')}${colors('fill-color', 'Fill colour', 'No fill')}<span class="doc-gap"></span>
 ${tool('left', 'Align left')}${tool('center', 'Align centre')}${tool('right', 'Align right')}<span class="doc-gap"></span>
-<div class="doc-menu" id="lines-menu"><button type="button" aria-haspopup="menu" aria-expanded="false">${icon('lines')}<span>Rows and columns</span>${ICONS.chevron}</button><ul role="menu" hidden>
+${tool('chart', 'Chart the selected cells')}<div class="doc-menu" id="lines-menu"><button type="button" aria-haspopup="menu" aria-expanded="false">${icon('lines')}<span>Rows and columns</span>${ICONS.chevron}</button><ul role="menu" hidden>
 ${item('data-run="rowAbove"', 'Insert row above')}${item('data-run="rowBelow"', 'Insert row below')}${item('data-run="colLeft"', 'Insert column left')}${item('data-run="colRight"', 'Insert column right')}${line}
 ${item('data-run="deleteRows"', 'Delete selected rows')}${item('data-run="deleteCols"', 'Delete selected columns')}${line}
 ${item('data-run="sortUp"', 'Sort by this column, A to Z')}${item('data-run="sortDown"', 'Sort by this column, Z to A')}${line}
@@ -1693,14 +1696,22 @@ ${item('data-run="freezeRows"', 'Freeze rows down to here')}${item('data-run="fr
 ${item('data-run="fit"', 'Fit column width')}${item('data-run="clearFormats"', 'Clear formatting')}</ul></div>
 </div></div>
 <div class="formula-bar"><input id="cell-name" aria-label="Go to a cell" autocomplete="off" spellcheck="false"><span class="fx" aria-hidden="true">fx</span><input id="formula-input" aria-label="Value or formula" autocomplete="off" spellcheck="false" autocapitalize="off"><span id="why" role="status" hidden></span></div>
-<div class="sheet-wrap"><div id="sheet-scroll" tabindex="-1"><div id="sheet-space"><div id="sheet-layer" role="grid" tabindex="0" aria-multiselectable="true"></div></div></div>
+<div class="sheet-body"><div class="sheet-wrap"><div id="sheet-scroll" tabindex="-1"><div id="sheet-space"><div id="sheet-layer" role="grid" tabindex="0" aria-multiselectable="true"></div><div id="sheet-charts"></div></div></div>
 <textarea id="cell-input" aria-label="Cell" rows="1" autocomplete="off" spellcheck="false" autocapitalize="off" hidden></textarea><ul id="names" role="listbox" aria-label="Functions" hidden></ul>
 <div id="find" role="search" hidden><input id="find-text" type="search" aria-label="Find in every tab" placeholder="Find in every tab" autocomplete="off"><span id="find-count" role="status"></span><button type="button" data-find="-1" aria-label="Previous">↑</button><button type="button" data-find="1" aria-label="Next">↓</button><button type="button" data-find="close" aria-label="Close">✕</button></div></div>
+<aside id="chart-panel" aria-labelledby="chart-heading" hidden><form><div class="chart-head"><h2 id="chart-heading">Chart</h2><button type="button" data-chart-run="close" aria-label="Close">✕</button></div>
+<label>Type <select name="type"><option value="column">Column</option><option value="bar">Bar</option><option value="line">Line</option><option value="area">Area</option><option value="pie">Pie</option><option value="scatter">Scatter</option></select></label>
+<label>Title <input name="title" maxlength="200" autocomplete="off"></label>
+<label>Cells <input name="range" maxlength="500" autocomplete="off" spellcheck="false" aria-describedby="chart-hint chart-problem"></label>
+<p id="chart-hint" class="meta">Names in the first row, labels in the first column. Leave columns out with a comma: A1:A9,D1:D9.</p><p id="chart-problem" role="status"></p>
+<button type="button" data-chart-run="selection">Use the selected cells</button>
+<label class="tick"><input type="checkbox" name="stacked"> Stacked</label><label class="tick"><input type="checkbox" name="by_row"> Each row is a series</label>
+<button type="button" class="danger" data-chart-run="delete">Delete chart</button></form></aside></div><div id="chart-tip" hidden></div>
 <footer class="sheet-foot"><button type="button" id="add-tab" aria-label="Add a tab" title="Add a tab">${icon('plus')}</button><div id="tabs" role="tablist" aria-label="Tabs"></div>
 <div class="doc-menu" id="tab-menu"><button type="button" aria-haspopup="menu" aria-expanded="false" aria-label="This tab">${ICONS.chevron}</button><ul role="menu" hidden>${[['rename', 'Rename…'], ['duplicate', 'Duplicate'], ['left', 'Move left'], ['right', 'Move right'], ['delete', 'Delete']].map(([t, l]) => item(`data-tab="${t}"`, l)).join('')}</ul></div>
 <span id="summary"></span></footer></main>
 <noscript><p class="edit-problem">The editor needs JavaScript. <a href="/pages/${S}?raw=1">Read this sheet</a> without it.</p></noscript>
-<input type="file" id="csv-file" accept=".csv,.tsv,.txt,text/csv" aria-label="CSV file" hidden>
+<input type="file" id="csv-file" accept=".xlsx,.xlsm,.csv,.tsv,.txt,text/csv" aria-label="Excel or CSV file" hidden>
 <div class="page-bar-status" role="status"></div>
 <script src="/_static/search.js" type="module"></script><script src="/_static/session.js" type="module"></script><script src="/_static/notifications.js" type="module"></script><script src="/_static/sheet.js" type="module"></script></body></html>`;
 }

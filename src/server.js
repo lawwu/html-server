@@ -39,6 +39,8 @@ import { vendorFile } from './vendor.js';
 import { Webhooks, webhook, webhookInfo } from './webhooks.js';
 import { wantsMarkdown, llmsTxt } from './markdown-form.js';
 import { PPTX_TYPE, deckPptx } from './pptx.js';
+import { fromContent } from '../public/sheet-book.js';
+import { XLSX_TYPE, writeXlsx } from '../public/sheet-xlsx.js';
 import { buildTypePage, renderTemplate, typeDefinition, typeInfo, typeNamed, typedContent, types } from './types.js';
 
 const FILE = '(?<slug>[\\p{L}\\p{N}][\\p{L}\\p{N}\\p{M}_.-]*)'; // a page or asset name (see SLUG_RE)
@@ -84,7 +86,7 @@ export const ROUTES = [
     'Publish a page type of your own as a type page, or its next version: body `{"template": "<!doctype html>...", "definition": {"title", "description", "schema", "example"}}`.'
     + ' The template is one HTML page holding `<script type="application/json" id="page-content">{{content}}</script>` and `<meta name="html-server-type" content="{{type}}">`.'
     + ' The page shows the example, and whoever can read it can make pages from it. Accepts `?note=`, `?visibility=`, `?team=` and `?base=n` as a page upload does'],
-  ['GET', `/api/artifacts/${SLUG}/content`, 'content', 'anyone*', 'The content of a page made from a type, as JSON: `{type, version, content}`. `?format=pptx` downloads a slides page as a PowerPoint file. `?v=n` for an old version. `?summary=1` for the type and version without content or file paths'],
+  ['GET', `/api/artifacts/${SLUG}/content`, 'content', 'anyone*', 'The content of a page made from a type, as JSON: `{type, version, content}`. `?format=pptx` downloads a slides page as a PowerPoint file, `?format=xlsx` a sheet as an Excel file. `?v=n` for an old version. `?summary=1` for the type and version without content or file paths'],
   ['POST', `/api/artifacts/${SLUG}/content`, 'putContent', 'token', 'Create a typed page at a new name. Accepts the same content as `PUT /api/artifacts/<slug>/content` and returns 409 if the name is taken'],
   ['PUT', `/api/artifacts/${SLUG}/content`, 'putContent', 'token',
     'Make a page from a type, or give it new content as its next version: body `{"type": "slides", "content": {...}}` (`type` only for a new page; a type page\'s path for a type of your server\'s).'
@@ -305,10 +307,10 @@ export const ROUTES = [
   ['POST', `/api/artifacts/${SLUG}/suggestions/decide`, 'decideSuggestions', 'whoever may edit it',
     'Accept or reject suggestions: body `{"ids": ["..."], "decision": "accept"}` or `"reject"`, or `"ids": "all"`. Anyone may reject their own'],
   ['GET', `/api/artifacts/${SLUG}/cells`, 'cells', 'anyone*',
-    'Part of a sheet as it is now, unsaved edits included: `{name, version, title, sheets, sheet, range, cells, formulas, shown, errors}`. `?sheet=` names a tab (default: the first) and `?range=A1:D20` a part of it.'
+    'Part of a sheet as it is now, unsaved edits included: `{name, version, title, sheets, sheet, range, cells, formulas, shown, charts, errors}`. `?sheet=` names a tab (default: the first) and `?range=A1:D20` a part of it.'
     + ' `cells` has values, `formulas` the formulas behind them, `shown` numbers as their format shows them. At most 5,000 cells; `next_range` asks for the rest'],
   ['POST', `/api/artifacts/${SLUG}/cells`, 'changeCells', 'token',
-    'Change one tab of a sheet, all or none: body `{"sheet": "Budget", "cells": {"B2": 1200, "B3": "=B2*1.2", "B4": null}, "formats": {"A1:C1": {"bold": true}}}`. Also `insert` and `remove` (`{"rows": "3:5"}` or `{"columns": "B:C"}`, done first), `widths`, `frozen`, `rename`,'
+    'Change one tab of a sheet, all or none: body `{"sheet": "Budget", "cells": {"B2": 1200, "B3": "=B2*1.2", "B4": null}, "formats": {"A1:C1": {"bold": true}}}`. Also `insert` and `remove` (`{"rows": "3:5"}` or `{"columns": "B:C"}`, done first), `widths`, `frozen`, `charts` (`{"sales": {"type": "column", "range": "A1:B9"}}`), `rename`,'
     + ' and `"new_sheet": true` to add the tab. People with it open see it at once; it becomes a version a minute after the last edit'],
   ['GET', '/api/comments', 'openComments', 'token',
     'The comments waiting on you: open (unresolved) comments on your own pages, newest first, each with its replies, the version it was made on and'
@@ -1756,7 +1758,7 @@ const handlers = {
     });
     c.json(res.latest_version === 1 ? 201 : 200, { ...c.pageDetails(res.slug, u.id), type: res.slug, type_version: res.latest_version });
   },
-  content(c, { slug }) {
+  async content(c, { slug }) {
     const a = c.store.readable(slug, c.viewerId());
     const version = c.store.readVersion(a, c.int('v'));
     const { n, source } = version;
@@ -1765,6 +1767,17 @@ const handlers = {
     const info = { name: a.slug, version: n, latest_version: a.latest_version, type: typed.type, type_version: typed.type_version };
     if (c.query.get('summary') === '1') return c.json(200, info);
     const format = c.query.get('format') || 'json';
+    const download = (ext, mime, data) => {
+      const name = `${a.slug.split('/').at(-1).replace(/\.html?$/i, '')}.${ext}`;
+      return c.send(200, mime, data, {
+        'Content-Disposition': `attachment; filename="${name.replace(/[^\x20-\x7e]|["\\]/g, '_')}"; filename*=UTF-8''${encodeURIComponent(name)}`,
+        'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, no-store',
+      });
+    };
+    if (format === 'xlsx') {
+      if (typed.type !== 'sheet') throw new ApiError(400, `only a sheet can be an Excel file; '${a.slug}' is a ${typed.type} page`);
+      return download('xlsx', XLSX_TYPE, Buffer.from(await writeXlsx(fromContent(typed.content))));
+    }
     if (format === 'pptx') {
       if (typed.type !== 'slides') throw new ApiError(400, `only a slides page can be a PowerPoint file; '${a.slug}' is a ${typed.type} page`);
       const viewer = c.viewerId(), signedIn = !sso() || !!c.req.headers.authorization || !!c.sessionUser();
@@ -1773,13 +1786,9 @@ const handlers = {
         const image = c.store.asset(name);
         return image && c.store.canReadAsset(image, viewer, { publicPages: signedIn, sso: !!sso() }) ? Buffer.from(image.data) : null;
       };
-      const name = `${a.slug.split('/').at(-1).replace(/\.html?$/i, '')}.pptx`;
-      return c.send(200, PPTX_TYPE, deckPptx(typed.content, { asset }), {
-        'Content-Disposition': `attachment; filename="${name.replace(/[^\x20-\x7e]|["\\]/g, '_')}"; filename*=UTF-8''${encodeURIComponent(name)}`,
-        'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, no-store',
-      });
+      return download('pptx', PPTX_TYPE, deckPptx(typed.content, { asset }));
     }
-    if (format !== 'json') throw new ApiError(400, 'format must be json or pptx');
+    if (format !== 'json') throw new ApiError(400, 'format must be json, pptx or xlsx');
     const files = version.supportingPaths();
     c.json(200, { ...info, content: typed.content, ...(files.length ? { files } : {}) });
   },

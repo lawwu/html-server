@@ -17,6 +17,7 @@ import { MAX_BODY_BYTES, VERSION, githubSignIn, isInstruction, publicOrigin, set
 import { noteSlug } from './markdown.js';
 import { encodePath } from './paths.js';
 import { isBuiltInName } from './types.js';
+import { readXlsx } from '../public/sheet-xlsx.js';
 import { packTrace, traceFromFile } from './trace.js';
 import { publisher } from './publish.js';
 import {
@@ -673,9 +674,14 @@ const clientCommands = {
     if (opts.from && type !== 'trace') fail('--from reads an agent\'s transcript (Claude Code or Codex), for `new trace NAME --from SESSION.jsonl`');
     const [file, note = ''] = opts.from ? [opts.from, ...rest.slice(0, 1)] : rest;
     if (!type || !name || !file || !existsSync(file) || rest.length > (opts.from ? 1 : 2)) {
-      fail('usage: new TYPE NAME CONTENT.json [NOTE] | new trace NAME --from SESSION.jsonl [NOTE] [--private | [--team NAME] [--team-only]]');
+      fail('usage: new TYPE NAME CONTENT.json [NOTE] | new sheet NAME FILE.xlsx [NOTE] | new trace NAME --from SESSION.jsonl [NOTE] [--private | [--team NAME] [--team-only]]');
     }
-    let content = opts.from ? traceFromFile(file, { title: opts.title }) : readJson(file), files;
+    let content, files;
+    if (type === 'sheet' && /\.xls[xm]?$/i.test(file)) {
+      const { sheets, notes } = await readXlsx(readFileSync(file)).catch((e) => fail(e.message));
+      content = { title: opts.title ?? basename(file).replace(/\.[^.]*$/, ''), sheets };
+      for (const n of notes) console.error(`note: ${n}`);
+    } else content = opts.from ? traceFromFile(file, { title: opts.title }) : readJson(file);
     // A trace keeps its long fields, sub-agents and pictures in files beside the page.
     if (type === 'trace') ({ content, files } = packTrace(content));
     const a = await publish.fromType(name, type, content, { files, note, ...accessOptions(opts) });

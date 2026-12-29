@@ -30,6 +30,9 @@ nav { display: none; gap: 2px; padding: .35rem .75rem; border-top: 1px solid var
 nav button { flex: none; min-height: 2rem; padding: .25rem .8rem; border: 0; border-radius: 6px; background: none; color: var(--mute); font: inherit; cursor: pointer; }
 nav button:hover { color: var(--fg); } nav button[aria-selected="true"] { background: var(--bg); color: var(--accent); font-weight: 600; box-shadow: 0 0 0 1px var(--line); } nav button:focus-visible { outline: 2px solid var(--accent); }
 .sr { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+.grid { position: relative; } .chart { position: absolute; z-index: 1; margin: 0; overflow: hidden; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; --paper: var(--bg); }
+#tip { position: fixed; z-index: 9; max-width: 18rem; padding: .35rem .55rem; border-radius: 6px; background: light-dark(#1f2328, #e6e8ea); color: light-dark(#fff, #16181b); font-size: 12px; white-space: pre-line; pointer-events: none; }
+{{include sheet-chart.css}}
 @media print { html, body { height: auto; } body, main, section, .js section { display: block; } section[hidden] { display: block; } nav, #formula, .js #formula, .js nav { display: none; } .js h2 { display: block; } .scroll { overflow: visible; } }
 </style>
 </head>
@@ -72,6 +75,16 @@ nav button:hover { color: var(--fg); } nav button[aria-selected="true"] { backgr
   nav.addEventListener('keydown', (e) => {
     const at = [...nav.children].indexOf(document.activeElement), to = { ArrowRight: at + 1, ArrowLeft: at - 1 }[e.key];
     if (to != null) { e.preventDefault(); show((to + sections.length) % sections.length, true); }
+  });
+  // The numbers behind a chart's mark, beside the pointer.
+  const tip = Object.assign(document.createElement('div'), { id: 'tip', hidden: true });
+  document.body.append(tip);
+  document.addEventListener('pointermove', (e) => {
+    const text = e.target.dataset?.tip;
+    tip.hidden = !text;
+    if (!text) return;
+    tip.textContent = text;
+    tip.style.left = `${Math.max(4, Math.min(e.clientX + 12, innerWidth - tip.offsetWidth - 4))}px`; tip.style.top = `${Math.max(4, e.clientY - tip.offsetHeight - 10)}px`;
   });
   show(0);
 })();

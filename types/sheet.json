@@ -1,6 +1,6 @@
 {
   "title": "Sheet",
-  "description": "A spreadsheet people and agents edit together, live, with formulas across tabs. Give each tab's values as rows (lists, from A1) or as cells ({\"B2\": 1200, \"B3\": \"=B2*1.2\"}); text starting with = is a formula. Change cells afterwards with edit_sheet.",
+  "description": "A spreadsheet people and agents edit together, live, with formulas across tabs. Give each tab's values as rows (lists, from A1) or as cells ({\"B2\": 1200, \"B3\": \"=B2*1.2\"}); text starting with = is a formula. A chart draws a range with names in its first row and labels in its first column, such as A1:C9 or A1:A9,D1:D9. Change cells afterwards with edit_sheet.",
   "version": 1,
   "schema": {
     "type": "object",
@@ -19,7 +19,22 @@
             "cells": { "type": "object" },
             "formats": { "type": "object" },
             "widths": { "type": "object" },
-            "frozen": { "type": "object", "properties": { "rows": { "type": "integer" }, "cols": { "type": "integer" } } }
+            "frozen": { "type": "object", "properties": { "rows": { "type": "integer" }, "cols": { "type": "integer" } } },
+            "charts": {
+              "type": "array", "maxItems": 30,
+              "items": {
+                "type": "object", "required": ["type", "range"],
+                "properties": {
+                  "id": { "type": "string", "maxLength": 24 },
+                  "type": { "enum": ["column", "bar", "line", "area", "pie", "scatter"] },
+                  "range": { "type": "string", "maxLength": 500 },
+                  "title": { "type": "string", "maxLength": 200 },
+                  "at": { "type": "string", "maxLength": 8 },
+                  "width": { "type": "integer" }, "height": { "type": "integer" },
+                  "stacked": { "type": "boolean" }, "by_row": { "type": "boolean" }
+                }
+              }
+            }
           }
         }
       }
@@ -50,7 +65,8 @@
           "A7:E7": { "bold": true }
         },
         "widths": { "A": 150 },
-        "frozen": { "rows": 1, "cols": 0 }
+        "frozen": { "rows": 1, "cols": 0 },
+        "charts": [{ "id": "costs", "type": "bar", "range": "A1:A6,D1:D6", "title": "Where the money goes", "at": "G2", "width": 480, "height": 260 }]
       },
       {
         "name": "Assumptions",

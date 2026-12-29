@@ -16,6 +16,7 @@
 .color-menu li button:hover, .color-menu li button:focus-visible { background: var(--c); outline: 2px solid var(--accent); outline-offset: 1px; }
 .color-menu li.none { grid-column: 1 / -1; } .sheet-page .color-menu li.none button { width: 100%; justify-content: center; font-size: 13px; }
 
+#sheet-main.dropping { outline: 2px dashed var(--accent); outline-offset: -4px; }
 #sheet-main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .formula-bar { flex: none; display: flex; align-items: center; border-bottom: 1px solid var(--line); background: var(--bg); }
 #cell-name { width: 5.5rem; border: 0; border-right: 1px solid var(--line); border-radius: 0; padding: .3rem .6rem; background: none; font-size: 13px; text-align: center; }
@@ -23,9 +24,10 @@
 #formula-input { flex: 1; min-width: 0; border: 0; border-radius: 0; padding: .35rem .6rem; background: none; font: 14px/1.4 ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
 #why { flex: 0 1 auto; max-width: 50%; padding: 0 .8rem; color: var(--danger); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-.sheet-wrap { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+.sheet-body { flex: 1; min-height: 0; display: flex; }
+.sheet-wrap { position: relative; flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
 #sheet-scroll { position: absolute; inset: 0; overflow: auto; overscroll-behavior: contain; }
-#sheet-space { position: relative; }
+#sheet-space { position: relative; display: grid; align-items: start; justify-items: start; align-content: start; justify-content: start; } #sheet-space > * { grid-area: 1 / 1; }
 #sheet-layer { position: sticky; top: 0; left: 0; overflow: hidden; outline: none; cursor: cell; user-select: none; -webkit-user-select: none; background: var(--bg); color: var(--fg); font: 14px/24px var(--body-font); font-variant-numeric: tabular-nums; --rule: light-dark(#e2e4e7, #30353a); }
 .pane { position: absolute; overflow: hidden; background: repeating-linear-gradient(to bottom, transparent 0 24px, var(--rule) 24px 25px); }
 .pane.fr { border-bottom: 2px solid var(--edge); } .pane.fc { border-right: 2px solid var(--edge); }
@@ -57,6 +59,16 @@
 #find { position: absolute; z-index: 4; top: .5rem; right: 1.25rem; display: flex; align-items: center; gap: .3rem; padding: .4rem; background: var(--card); border: 1px solid var(--line); border-radius: var(--r-md); box-shadow: 0 4px 18px rgb(0 0 0 / .16); }
 #find input { width: 12rem; } #find button { padding: .25rem .5rem; } #find-count { min-width: 4.5rem; color: var(--mute); font-size: 13px; }
 
+#sheet-charts { position: sticky; top: 0; left: 0; overflow: hidden; pointer-events: none; clip-path: inset(25px 0 0 46px); }
+.sheet-chart { position: absolute; left: 0; top: 0; box-sizing: border-box; pointer-events: auto; overflow: hidden; background: var(--card); border-radius: var(--r-md); box-shadow: inset 0 0 0 1px var(--edge); --paper: var(--card); outline: none; user-select: none; -webkit-user-select: none; }
+.sheet-chart[tabindex] { cursor: grab; } .sheet-chart.picked { box-shadow: inset 0 0 0 2px var(--accent); touch-action: none; } .sheet-chart.moving { opacity: .8; cursor: grabbing; }
+.sheet-chart .size { position: absolute; right: 0; bottom: 0; width: 18px; height: 18px; cursor: nwse-resize; } .sheet-chart.picked .size { background: linear-gradient(135deg, transparent 55%, var(--accent) 55%); }
+#chart-tip { position: fixed; z-index: 9; max-width: 18rem; padding: .35rem .55rem; border-radius: var(--r-md); background: var(--fg); color: var(--bg); font-size: 12px; line-height: 1.45; white-space: pre-line; pointer-events: none; }
+#chart-panel { flex: none; width: 16rem; overflow-y: auto; border-left: 1px solid var(--line); background: var(--bg); } #chart-panel form { display: grid; gap: .8rem; padding: 1rem; } #chart-panel h2 { margin: 0; font-size: 1rem; }
+.chart-head { display: flex; align-items: center; justify-content: space-between; } .chart-head button { padding: .2rem .5rem; border-color: transparent; background: none; }
+#chart-panel label { display: grid; gap: .25rem; font-size: 13px; color: var(--mute); } #chart-panel label.tick { display: flex; align-items: center; gap: .45rem; color: var(--fg); font-size: 14px; } #chart-panel :is(input:not([type="checkbox"]), select) { width: 100%; box-sizing: border-box; color: var(--fg); font-size: 14px; }
+#chart-hint { margin: -.4rem 0 0; font-size: 12px; } #chart-problem { margin: -.4rem 0 0; color: var(--danger); font-size: 13px; } #chart-problem:empty { display: none; }
+
 .sheet-foot { flex: none; display: flex; align-items: center; gap: .3rem; padding: .25rem .6rem; border-top: 1px solid var(--line); background: var(--surface); }
 #tabs { display: flex; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; padding: 2px; }
 #tabs button { flex: none; padding: .25rem .8rem; border-color: transparent; background: none; color: var(--mute); font-size: 14px; } #tabs button:hover { color: var(--fg); }
@@ -64,5 +76,5 @@
 .sheet-foot .doc-menu ul { bottom: calc(100% + .35rem); top: auto; left: 0; right: auto; z-index: 6; } .sheet-foot .doc-menu > button, #add-tab { height: 1.9rem; padding: 0 .5rem; border-color: transparent; background: none; }
 .sheet-foot svg { width: 1rem; height: 1rem; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
 #summary { margin-left: auto; padding-left: 1rem; color: var(--mute); font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-nums; }
-@media (max-width: 740px) { .sheet-page .doc-tools .doc-format { flex-wrap: nowrap; overflow-x: auto; } .sheet-page .doc-format .color-menu, .sheet-page .doc-format .doc-menu { position: static; } #summary { display: none; } #why { display: none; } #find input { width: 8rem; } #formula-input, #cell-input { font-size: 16px; } }
+@media (max-width: 740px) { .sheet-body { flex-direction: column; } #chart-panel { width: auto; max-height: 45%; border-left: 0; border-top: 1px solid var(--line); } #chart-panel :is(input:not([type="checkbox"]), select) { font-size: 16px; } .sheet-page .doc-tools .doc-format { flex-wrap: nowrap; overflow-x: auto; } .sheet-page .doc-format .color-menu, .sheet-page .doc-format .doc-menu { position: static; } #summary { display: none; } #why { display: none; } #find input { width: 8rem; } #formula-input, #cell-input { font-size: 16px; } }
 @media print { .sheet-page > :not(.page-bar) { display: none; } }

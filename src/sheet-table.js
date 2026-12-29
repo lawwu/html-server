@@ -3,6 +3,7 @@
 // had (a =TODAY() included). The page around it is types/sheet.html.
 import { SheetError, fromContent } from '../public/sheet-book.js';
 import { CellError, calculate, cellName, colName, display, formulaFormat, isFormula, parseCell } from '../public/sheet-formulas.js';
+import { CHART_NAMES, chartData, chartSvg, chartTree } from '../public/sheet-chart.js';
 import { ApiError, escapeHtml } from './text.js';
 
 const DEFAULT_WIDTH = 104;
@@ -51,7 +52,14 @@ export function sheetTables(content) {
       gap(lastCol + 1);
       body += `<tr${r < sheet.frozen.rows ? ' class="head"' : ''}><th scope="row">${r + 1}</th>${tds}</tr>\n`;
     }
+    const widthOf = (c) => sheet.widths[colName(c)] ?? DEFAULT_WIDTH;
+    let right = 0, bottom = 0;
+    const charts = Object.values(sheet.charts).map((chart) => {
+      const { r, c } = parseCell(chart.at), x = Array.from({ length: c }, (_, k) => widthOf(k)).reduce((a, b) => a + b, 44), y = 25 + r * 25;
+      right = Math.max(right, x + chart.width + 12); bottom = Math.max(bottom, y + chart.height + 12);
+      return `<figure class="chart" aria-label="${escapeHtml(chart.title ?? `${CHART_NAMES[chart.type]} chart`)}" style="left:${x}px;top:${y}px;width:${chart.width}px;height:${chart.height}px">${chartSvg(chartTree(chart, chartData(book, values, i, chart)))}</figure>`;
+    }).join('');
     const size = Array.from({ length: lastCol + 1 }, (_, c) => sheet.widths[colName(c)] ?? DEFAULT_WIDTH).reduce((a, b) => a + b, 44);
-    return `<section aria-label="${escapeHtml(sheet.name)}"><h2>${escapeHtml(sheet.name)}</h2><div class="scroll" tabindex="0" role="region" aria-label="${escapeHtml(sheet.name)} cells"><table style="width:${size}px"><colgroup><col style="width:44px">${cols}</colgroup><thead><tr><th><span class="sr">Row</span></th>${head}</tr></thead><tbody>\n${body}</tbody></table></div></section>`;
+    return `<section aria-label="${escapeHtml(sheet.name)}"><h2>${escapeHtml(sheet.name)}</h2><div class="scroll" tabindex="0" role="region" aria-label="${escapeHtml(sheet.name)} cells"><div class="grid"${right ? ` style="min-width:${right}px;min-height:${bottom}px"` : ''}><table style="width:${size}px"><colgroup><col style="width:44px">${cols}</colgroup><thead><tr><th><span class="sr">Row</span></th>${head}</tr></thead><tbody>\n${body}</tbody></table>${charts}</div></div></section>`;
   }).join('\n');
 }

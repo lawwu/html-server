@@ -4,8 +4,9 @@
 //
 // A version is a typed page like any other (types/sheet.html): its content is the workbook,
 // and the page is a table of the values as they were when it was made (src/sheet-table.js).
-import { SheetError, apply, fits, fromContent, pack, sameBook, toContent, toPublished, unpack } from '../public/sheet-book.js';
+import { SheetError, apply, chartPlace, fits, fromContent, pack, sameBook, toContent, toPublished, unpack } from '../public/sheet-book.js';
 import { CellError, calculate, cellName, display, formulaFormat, isFormula, parseRange, rangeName } from '../public/sheet-formulas.js';
+import { chartData } from '../public/sheet-chart.js';
 import { ACTIVE } from './lifecycle.js';
 import { livePages } from './live-pages.js';
 import { ApiError } from './text.js';
@@ -36,7 +37,7 @@ export const sheetKind = {
   },
 };
 
-const FIELDS = ['sheet', 'new_sheet', 'rename', 'remove', 'insert', 'cells', 'formats', 'widths', 'frozen'];
+const FIELDS = ['sheet', 'new_sheet', 'rename', 'remove', 'insert', 'cells', 'formats', 'widths', 'frozen', 'charts'];
 
 /** A store's sheets, without a browser. */
 export function sheetCells(store) {
@@ -59,6 +60,9 @@ export function sheetCells(store) {
     book.sheets.forEach((s, i) => { for (const [k, v] of s.cells) if (isFormula(v)) { const e = values.value(i, k); if (e instanceof CellError && out.length < 50) out.push({ sheet: s.name, cell: k, formula: v, error: e.code, ...(e.message ? { why: e.message } : {}) }); } });
     return out;
   }
+
+  /** A tab's charts, each with why it draws nothing if it doesn't. */
+  const chartsOf = (book, values, i) => Object.fromEntries(Object.entries(book.sheets[i].charts).map(([id, c]) => { const { error } = chartData(book, values, i, c); return [id, { ...c, ...(error ? { error } : {}) }]; }));
 
   return {
     /** The values and formulas of part of a tab, as people with it open see them now. */
@@ -83,14 +87,14 @@ export function sheetCells(store) {
         if (next) for (const k of Object.keys(cells)) if (Number(k.replace(/\D/g, '')) === parseRange(next).r1 + 1) { delete cells[k]; delete formulas[k]; delete shown[k]; }
         return {
           name: a.slug, version: d.base, title: book.title, sheets: summary(book, values), sheet: book.sheets[i].name, range: rangeName(box.r2 < box.r1 || box.c2 < box.c1 ? want : box),
-          cells, formulas, shown, ...(next ? { next_range: next } : {}), errors: errors(book, values),
+          cells, formulas, shown, ...(next ? { next_range: next } : {}), charts: chartsOf(book, values, i), errors: errors(book, values),
         };
       } finally { pages.release(d); }
     },
 
     /**
      * Change one tab as `user`, all or none, in this order: remove rows or columns, insert
-     * them, then set cells, formats, widths and frozen rows. People with it open see it land.
+     * them, then set cells, formats, widths, frozen rows and charts. People with it open see it land.
      */
     write(slug, user, body) {
       const { a, d, can } = live(slug, user);
@@ -130,11 +134,19 @@ export function sheetCells(store) {
         }
         if (body.widths != null) add({ op: 'widths', sheet: id, set: body.widths });
         if (body.frozen != null) add({ op: 'freeze', sheet: id, rows: body.frozen.rows ?? 0, cols: body.frozen.cols ?? 0 });
-        if (!steps.length) throw new ApiError(400, 'nothing to change: send cells, formats, insert, remove, widths, frozen or rename');
+        if (body.charts != null) {
+          if (typeof body.charts !== 'object' || Array.isArray(body.charts)) throw new ApiError(400, 'charts must be {"sales": {"type": "column", "range": "A1:B9"}}, by the id each chart has or is to have');
+          for (const [chart, patch] of Object.entries(body.charts)) {
+            const old = now().charts[chart];
+            if (patch !== null && (typeof patch !== 'object' || Array.isArray(patch))) throw new ApiError(400, `charts.${chart} must be an object, or null to delete it`);
+            add({ op: 'chart', sheet: id, id: chart, set: patch && { ...(old ?? { at: chartPlace(now()) }), ...patch } });
+          }
+        }
+        if (!steps.length) throw new ApiError(400, 'nothing to change: send cells, formats, insert, remove, widths, frozen, charts or rename');
         pages.commit(d, change(d.value, steps), 'api', { by: user, edits: true });
         const values = calculate(book.sheets), i = book.sheets.findIndex((s) => s.id === id), results = {};
         for (const k of Object.keys(body.cells ?? {}).slice(0, 500)) if (isFormula(body.cells[k])) { const v = values.value(i, k); results[k] = v instanceof CellError ? v.code : v; }
-        return { name: a.slug, version: d.base, sheet: book.sheets[i].name, sheets: summary(book, values), results, errors: errors(book, values) };
+        return { name: a.slug, version: d.base, sheet: book.sheets[i].name, sheets: summary(book, values), results, ...(body.charts != null ? { charts: chartsOf(book, values, i) } : {}), errors: errors(book, values) };
       } finally { pages.release(d); }
     },
   };

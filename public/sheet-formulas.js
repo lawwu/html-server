@@ -160,7 +160,7 @@ export function formatPattern(n, pattern) {
   return `${n < 0 && /[1-9]/.test(s) ? '-' : ''}${pattern.slice(0, m.index)}${s}${pattern.slice(m.index + m[0].length)}`.replace(/"/g, '');
 }
 
-const SYMBOLS = { USD: '$', EUR: '€', GBP: '£', JPY: '¥', INR: '₹', CNY: 'CN¥', KRW: '₩', CAD: 'CA$', AUD: 'A$', CHF: 'CHF ' };
+export const SYMBOLS = { USD: '$', EUR: '€', GBP: '£', JPY: '¥', INR: '₹', CNY: 'CN¥', KRW: '₩', CAD: 'CA$', AUD: 'A$', CHF: 'CHF ' };
 export const CURRENCIES = Object.keys(SYMBOLS);
 
 /** A worked-out value as its cell shows it. */
@@ -314,6 +314,12 @@ function mapRefs(formula, fn) {
   let tokens;
   try { tokens = tokenize(formula); } catch { return formula; }
   return '=' + tokens.map((t) => (t.type === 'ref' ? fn(splitRef(t.text), t.text) : t.text)).join('');
+}
+/** A formula with each function's name passed through `fn`. Null if it can't be read as one. */
+export function mapFunctions(formula, fn) {
+  if (read(formula).error?.code === '#ERROR!') return null;
+  const tokens = tokenize(formula);
+  return '=' + tokens.map((t, i) => (t.type === 'name' && tokens.slice(i + 1).find((x) => x.type !== 'space')?.text === '(' ? fn(t.text.toUpperCase()) : t.text)).join('');
 }
 /** The references in a formula being typed: [{ sheet, r1, c1, r2, c2, at, end }], as far as it can be read. */
 export function refsIn(formula) {

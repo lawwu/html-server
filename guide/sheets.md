@@ -1,7 +1,7 @@
 # Sheets
 
 A **sheet** is a spreadsheet people and agents change together in the browser: tabs,
-formulas that reach across them, number formats, and everyone's edits as they are made.
+formulas that reach across them, charts, number formats, and everyone's edits as they are made.
 
 ## Start one
 
@@ -16,8 +16,7 @@ html-server types sheet > costs.json
 html-server new sheet costs.html costs.json
 ```
 
-To bring in a CSV file, open a sheet and choose **Import a CSV as a tab** from the menu under
-its name. Cells in the file that start with `=` come in as text, not formulas.
+An Excel or CSV file works too: see [Excel and CSV files](#excel-and-csv-files).
 
 ## Work in it
 
@@ -52,6 +51,43 @@ A cell shows one value. A formula that gives several, such as `=UNIQUE(A1:A9)`, 
 `#SPILL!`: use it inside another, as in `=TEXTJOIN(", ", TRUE, UNIQUE(A1:A9))`. Select a cell
 that shows an error to read why.
 
+## Charts
+
+Select cells and press **Chart** in the toolbar. Choose column, bar, line, area, pie or scatter,
+and give it a title. The first row of the cells names each series and the first column labels
+the points. To leave columns out, separate the ranges with a comma: `A1:A9,D1:D9`. A chart
+can show another tab's cells: `Budget!A1:C9`.
+
+Drag a chart to move it and its corner to size it. With the keyboard, Tab to it: the arrow keys
+move it, Shift and arrow keys size it, Enter opens its settings and Delete removes it. A chart
+follows its cells when rows or columns are inserted or removed. It draws up to 8 series and
+1,000 points.
+
+## Excel and CSV files
+
+Choose **Import Excel or CSV** from the menu under the sheet's name, or drop the file on the
+grid. Its tabs are added after the open one, or replace an empty sheet. To start a sheet from
+a file on the command line:
+
+```sh
+html-server new sheet costs.html costs.xlsx
+```
+
+An `.xlsx` file brings its values, formulas, formats, column widths, frozen rows and charts. If
+something will be lost, such as merged cells, dropdowns or conditional formatting, you see what
+before it is imported. A formula that uses a function sheets don't have keeps its last value.
+Older `.xls` files and files with a password have to be saved as `.xlsx` first. In a CSV file,
+cells that start with `=` come in as text, not formulas.
+
+**Download as Excel** in the same menu gives the whole sheet, with working formulas and charts
+Excel can edit. Excel has no `COUNTUNIQUE` or `JOIN`, so formulas that use a Google Sheets
+function show an error there. **Download this tab as CSV** gives the open tab's values. Readers
+can download too, as can scripts:
+
+```sh
+curl -OJ -H "Authorization: Bearer $TOKEN" "$URL/api/artifacts/costs.html/content?format=xlsx"
+```
+
 ## Versions
 
 A sheet is a [typed page](page-types.md), so it has versions, a share link and search. A
@@ -68,8 +104,9 @@ in a version get one of their own first.
 - `create_from_type` with `"sheet"` makes one from rows of values.
 - `read_sheet` gives a tab's values and formulas as they are now, and lists every formula
   that fails.
-- `edit_sheet` sets cells and formats, inserts and removes rows and columns, and adds or
-  renames tabs. People who have it open see each change land.
+- `edit_sheet` sets cells, formats and charts, inserts and removes rows and columns, and adds
+  or renames tabs. A chart is `{"sales": {"type": "column", "range": "A1:C9"}}`, by an id you
+  choose: send only what changes, or `null` to delete it. People who have it open see each change land.
 
 Over HTTP these are `GET` and `POST /api/artifacts/<name>/cells`:
 
@@ -80,6 +117,6 @@ curl -H "Authorization: Bearer $TOKEN" -d '{"sheet":"Items","cells":{"B2":40,"B3
 
 ## Limits
 
-A tab holds 10,000 rows and 702 columns (to ZZ), a sheet 50 tabs and 900 KB. Sheets have no
-charts, conditional formatting, dropdowns, checkboxes, filters, merged cells, comments on a cell or Excel
-files yet. Move data in and out as CSV, or paste it.
+A tab holds 10,000 rows and 702 columns (to ZZ), a sheet 50 tabs and 900 KB. Excel files
+can be up to 20 MB. Sheets have no conditional formatting, dropdowns, checkboxes, filters, merged
+cells or comments on a cell yet.

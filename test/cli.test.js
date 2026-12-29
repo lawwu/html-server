@@ -1,6 +1,8 @@
 // The CLI, run as a real separate process against a real server, the way a person
 // (or an agent) uses it. HTML_SERVER_HOME points at a temp folder, so the user's
 // own ~/.html-server is never touched.
+import { fromContent } from '../public/sheet-book.js';
+import { writeXlsx } from '../public/sheet-xlsx.js';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
@@ -168,6 +170,11 @@ test('page types: types, new, content get and content put', async () => {
   assert.equal(store.find('talks/churn.html').title, 'Churn model v3.1');
   assert.match((await cli(['content', 'put', 'talks/churn.html', file, '--base', '1'], env)).err, /is at v2 now/);
   assert.equal(JSON.parse((await cli(['content', 'get', 'talks/churn.html', '--json'], env)).out).version, 2);
+  const xlsx = join(dir, 'Team costs.xlsx');
+  writeFileSync(xlsx, await writeXlsx(fromContent({ title: 'x', sheets: [{ name: 'Items', cells: { A1: 2, A2: '=A1*21' } }] })));
+  r = await cli(['new', 'sheet', 'costs.html', xlsx, '--private'], env);
+  assert.match(r.out, /\/costs\.html \(sheet, v1\)/, r.err);
+  assert.deepEqual(JSON.parse((await cli(['content', 'get', 'costs.html'], env)).out), { title: 'Team costs', sheets: [{ name: 'Items', cells: { A1: 2, A2: '=A1*21' } }] });
   r = await cli(['new', 'slides', 'talks/churn.html', file], env);
   assert.equal(r.code, 0, r.err);
   assert.match(r.out, /was there already: this is its v3/);

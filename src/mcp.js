@@ -995,7 +995,7 @@ export const TOOLS = [
   {
     name: 'read_sheet',
     title: 'Read a sheet\'s cells',
-    description: 'Read values and formulas from one tab of a sheet (a page made with create_from_type "sheet") as it is now, with edits not yet in a version. Lists every tab, and cells whose formulas fail. Dates are day numbers; shown has them as displayed.',
+    description: 'Read values and formulas from one tab of a sheet (a page made with create_from_type "sheet") as it is now, with edits not yet in a version. Lists every tab, the charts on this one, and cells whose formulas fail. Dates are day numbers; shown has them as displayed.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1011,7 +1011,7 @@ export const TOOLS = [
   {
     name: 'edit_sheet',
     title: 'Change a sheet\'s cells',
-    description: 'Change one tab of a sheet without republishing it. People who have it open see each change land. All of a call is made, or none: rows and columns are removed and inserted first, then cells and formats are set. Returns what new formulas give and any formula that fails: check errors and fix them.',
+    description: 'Change one tab of a sheet without republishing it. People who have it open see each change land. All of a call is made, or none: rows and columns are removed and inserted first, then cells, formats and charts are set. Returns what new formulas give and any formula that fails: check errors and fix them.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1024,6 +1024,7 @@ export const TOOLS = [
         remove: { type: 'object', description: 'Rows or columns to delete: {"rows": "3:5"}', properties: { rows: { type: 'string' }, columns: { type: 'string' } } },
         widths: { type: 'object', description: 'Column widths in pixels: {"A": 180}' },
         frozen: { type: 'object', description: 'How many first rows and columns stay in view', properties: { rows: { type: 'integer' }, cols: { type: 'integer' } } },
+        charts: { type: 'object', description: 'By an id you choose: {"sales": {"type": "column", "range": "A1:C9", "title": "Sales", "at": "F2"}}. type: column, bar, line, area, pie or scatter. range has names in its first row and labels in its first column; join columns with a comma (A1:A9,D1:D9). at: the cell its corner is on. Also width, height (pixels), stacked, by_row (each row is a series). Added to a chart that is there; null deletes it' },
         rename: { type: 'string', description: 'A new name for the tab. Formulas follow' },
       },
       required: ['name'],

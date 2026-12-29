@@ -3,18 +3,20 @@
 // same code, so their copies stay the same; the editor also moves its own steps over other
 // people's (`over`) and undoes them (`undoOf`).
 //
-// A book is { title, description, category, sheets: [{ id, name, cells, formats, widths, frozen }] }
+// A book is { title, description, category, sheets: [{ id, name, cells, formats, widths, frozen, charts }] }
 // and is never changed in place. cells: Map 'B3' -> number, string, true or false (a string
 // starting with "=" is a formula). formats: Map 'B3' -> { number, decimals, currency, bold, ... }.
 // Steps, each with the id of its `sheet`:
 //   {op: 'cells', sheet, set: {B3: value or null}}     {op: 'formats', sheet, set: {B3: format or null}}
+//   {op: 'chart', sheet, id, set: chart or null}: { type, range, title, at, width, height, stacked, by_row }
 //   {op: 'insert' | 'remove', sheet, axis: 'row' | 'col', at, count}
 //   {op: 'widths', sheet, set: {B: pixels or null}}    {op: 'freeze', sheet, rows, cols}
 //   {op: 'addSheet', sheet, name, at}   {op: 'removeSheet', sheet}   {op: 'renameSheet', sheet, name}
 //   {op: 'moveSheet', sheet, at}        {op: 'title', title}         {op: 'book', book} (the server's alone)
-import { CURRENCIES, MAX_COLS, MAX_ROWS, cellName, colIndex, colName, isFormula, parseCell, parseRange, rangeName, renameInFormula, shiftFormula } from './sheet-formulas.js';
+import { CURRENCIES, MAX_COLS, MAX_ROWS, cellName, colIndex, colName, isFormula, parseCell, parseRange, rangeName, refsIn, renameInFormula, shiftFormula } from './sheet-formulas.js';
 
-export const MAX_SHEETS = 50, MAX_TEXT = 20000, MAX_FROZEN = 20;
+export const MAX_SHEETS = 50, MAX_TEXT = 20000, MAX_FROZEN = 20, MAX_CHARTS = 30;
+export const CHART_TYPES = ['column', 'bar', 'line', 'area', 'pie', 'scatter'], CHART_SIZE = { width: 480, height: 300 };
 /** The largest book, as JSON: a page's content is at most 1 MB, and markup in it takes more room. */
 export const MAX_BOOK_CHARS = 900 * 1024;
 const NUMBERS = ['number', 'currency', 'percent', 'date', 'datetime', 'text'], ALIGNS = ['left', 'center', 'right'];
@@ -60,6 +62,35 @@ function cellFormat(f, where) {
 const address = (name) => (/^[A-Z]{1,2}[1-9]\d*$/.test(name) && parseCell(name) ? name : bad(`${quoted(name)} is not a cell: they run from A1 to ${cellName(MAX_ROWS - 1, MAX_COLS - 1)}`));
 const width = (v, where) => (v === null || (Number.isInteger(v) && v >= 24 && v <= 1000) ? v : bad(`${where} must be 24 to 1000 pixels`));
 const frozenCount = (n) => (Number.isInteger(n) && n >= 0 && n <= MAX_FROZEN ? n : bad(`freeze 0 to ${MAX_FROZEN} rows or columns`));
+/** The parts of a chart's range, "A1:A9,D1:D9": [{ sheet, r1, c1, r2, c2 }]. Null if it isn't one. */
+export function chartAreas(range) {
+  if (typeof range !== 'string' || range.length > 500) return null;
+  const text = `=${range}`, refs = refsIn(text);
+  let rest = '', from = 1;
+  for (const f of refs) { rest += text.slice(from, f.at); from = f.end; }
+  return refs.length && refs.length <= 20 && (rest + text.slice(from)).replace(/\s/g, '') === ','.repeat(refs.length - 1) ? refs.map(({ sheet, r1, c1, r2, c2 }) => ({ sheet, r1, c1, r2, c2 })) : null;
+}
+const CHART = ['type', 'range', 'title', 'at', 'width', 'height', 'stacked', 'by_row'];
+/** A chart with only what it may hold, or null. */
+function chartOf(v, where) {
+  if (v === null) return null;
+  if (!isObject(v)) return bad(`${where} must be an object such as {"type": "column", "range": "A1:B5"}`);
+  for (const k of Object.keys(v)) if (k !== 'id' && !CHART.includes(k)) bad(`${where}.${k.slice(0, 40)} is not part of a chart; there are ${CHART.join(', ')}`);
+  const type = v.type ?? 'column';
+  if (!CHART_TYPES.includes(type)) bad(`${where}.type must be one of ${CHART_TYPES.join(', ')}`);
+  if (v.range !== '#REF!' && !chartAreas(v.range)) bad(`${where}.range must be cells such as A1:B5, or A1:A5,D1:D5`);
+  if (v.title != null && (typeof v.title !== 'string' || v.title.length > 200)) bad(`${where}.title must be text of at most 200 characters`);
+  for (const k of ['stacked', 'by_row']) if (v[k] != null && typeof v[k] !== 'boolean') bad(`${where}.${k} must be true or false`);
+  const size = (k, least, most) => { const n = v[k] ?? CHART_SIZE[k]; return Number.isInteger(n) && n >= least && n <= most ? n : bad(`${where}.${k} must be ${least} to ${most} pixels`); };
+  return { type, range: v.range.trim(), ...(v.title?.trim() ? { title: v.title.trim() } : {}), at: address(v.at ?? 'A1'), width: size('width', 160, 2000), height: size('height', 120, 1500), ...(v.stacked ? { stacked: true } : {}), ...(v.by_row ? { by_row: true } : {}) };
+}
+const chartId = (id) => (typeof id === 'string' && /^[\w-]{1,24}$/.test(id) ? id : bad('a chart needs an id of 1 to 24 letters and digits'));
+/** A chart's range passed through a change made to formulas; the parts whose cells are gone drop out. */
+function chartRange(range, fn) {
+  if (range === '#REF!') return range;
+  const refs = refsIn(`=${range}`).map((f) => fn(`=${`=${range}`.slice(f.at, f.end)}`).slice(1)).filter((f) => !f.includes('#REF!'));
+  return refs.length ? refs.join(',') : '#REF!';
+}
 function sheetName(name) {
   if (typeof name !== 'string' || !name.trim() || name.length > 60) return bad('a tab needs a name of 1 to 60 characters');
   return /[\x00-\x1f!]/.test(name) || /^'|'$/.test(name.trim()) ? bad('a tab\'s name can\'t hold "!" or start or end with an apostrophe') : name.trim();
@@ -68,7 +99,7 @@ const nameTaken = (sheets, name, but) => sheets.some((s) => s.id !== but && s.na
 const text = (v, most) => (typeof v === 'string' ? v.slice(0, most) : '');
 
 // --- to and from a page's content ------------------------------------------------------------
-const emptySheet = (id, name) => ({ id, name, cells: new Map(), formats: new Map(), widths: {}, frozen: { rows: 0, cols: 0 } });
+const emptySheet = (id, name) => ({ id, name, cells: new Map(), formats: new Map(), widths: {}, frozen: { rows: 0, cols: 0 }, charts: {} });
 
 /** The book a page's content holds. Tabs get ids by their place; a tab may give `rows` (lists of values) as well as `cells`. */
 export function fromContent(content) {
@@ -103,10 +134,27 @@ export function fromContent(content) {
       sheet.widths[col] = width(w, `${at}.widths.${col}`);
     }
     if (s.frozen != null) sheet.frozen = { rows: frozenCount(s.frozen.rows ?? 0), cols: frozenCount(s.frozen.cols ?? 0) };
+    if (s.charts != null && !Array.isArray(s.charts)) bad(`${at}.charts must be a list`);
+    if (s.charts?.length > MAX_CHARTS) bad(`${at}.charts: a tab has at most ${MAX_CHARTS} charts`);
+    for (const [n, c] of (s.charts ?? []).entries()) {
+      const where = `${at}.charts[${n}]`, chart = chartOf(c, where) ?? bad(`${where} must be an object`);
+      let id = c.id;
+      if (id == null) { let k = n + 1; while (Object.hasOwn(sheet.charts, `chart${k}`) || s.charts.some((x) => x?.id === `chart${k}`)) k++; id = `chart${k}`; }
+      if (Object.hasOwn(sheet.charts, chartId(id))) bad(`${where}: two charts have the id ${quoted(id)}`);
+      if (c.at == null) chart.at = chartPlace(sheet);
+      sheet.charts[id] = chart;
+    }
     sheets.push(sheet);
   });
   if (!sheets.length) sheets.push(emptySheet('s1', 'Sheet1'));
   return { title: text(content.title, 200), description: text(content.description, 400), category: text(content.category, 60), sheets };
+}
+/** Where a chart goes when nobody says: right of the cells, under the charts there. */
+export function chartPlace(sheet) {
+  const c = sheet.cells.size ? Math.min(MAX_COLS - 1, lastCol(sheet) + 2) : 0;
+  let r = 1;
+  for (const { at, height } of Object.values(sheet.charts)) r = Math.max(r, parseCell(at).r + Math.ceil(height / 25) + 1);
+  return cellName(Math.min(MAX_ROWS - 1, r), c);
 }
 const lastRow = (sheet) => { let n = 0; for (const k of sheet.cells.keys()) n = Math.max(n, parseCell(k).r); return n; };
 const lastCol = (sheet) => { let n = 0; for (const k of sheet.cells.keys()) n = Math.max(n, parseCell(k).c); return n; };
@@ -141,20 +189,22 @@ export function toContent(book) {
         name: s.name, cells: Object.fromEntries(inOrder(s.cells).map(({ name, v }) => [name, v])),
         ...(Object.keys(formats).length ? { formats } : {}), ...(Object.keys(widths).length ? { widths } : {}),
         ...(s.frozen.rows || s.frozen.cols ? { frozen: s.frozen } : {}),
+        ...(Object.keys(s.charts).length ? { charts: Object.entries(s.charts).map(([id, c]) => ({ id, ...c })) } : {}),
       };
     }),
   };
 }
 /** To and from the JSON kept and sent, which has the tabs' ids. */
 export const pack = (book) => ({ ...book, sheets: book.sheets.map((s) => ({ ...s, cells: Object.fromEntries(s.cells), formats: Object.fromEntries(s.formats) })) });
-export const unpack = (json) => ({ ...json, sheets: json.sheets.map((s) => ({ ...s, cells: new Map(Object.entries(s.cells)), formats: new Map(Object.entries(s.formats)) })) });
+export const unpack = (json) => ({ ...json, sheets: json.sheets.map((s) => ({ charts: {}, ...s, cells: new Map(Object.entries(s.cells)), formats: new Map(Object.entries(s.formats)) })) });
 
 const sameFormat = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
 const sameMap = (a, b, eq) => { if (a === b) return true; if (a.size !== b.size) return false; for (const [k, v] of a) if (!b.has(k) || !eq(v, b.get(k))) return false; return true; };
 export function sameBook(a, b) {
   return a === b || (a.title === b.title && a.description === b.description && a.category === b.category && a.sheets.length === b.sheets.length
     && a.sheets.every((s, i) => { const t = b.sheets[i]; return s === t || (s.name === t.name && s.frozen.rows === t.frozen.rows && s.frozen.cols === t.frozen.cols
-      && sameMap(s.cells, t.cells, Object.is) && sameMap(s.formats, t.formats, sameFormat) && sameMap(new Map(Object.entries(s.widths)), new Map(Object.entries(t.widths)), Object.is)); }));
+      && sameMap(s.cells, t.cells, Object.is) && sameMap(s.formats, t.formats, sameFormat) && sameMap(new Map(Object.entries(s.widths)), new Map(Object.entries(t.widths)), Object.is)
+      && sameMap(new Map(Object.entries(s.charts)), new Map(Object.entries(t.charts)), sameFormat)); }));
 }
 
 // --- steps -------------------------------------------------------------------------------------
@@ -168,6 +218,14 @@ function moved(name, { op, axis, at, count }) {
   return p[k] < countOf(axis) ? cellName(p.r, p.c) : null;
 }
 const movedCol = (col, step) => moved(`${col}1`, step)?.slice(0, -1) ?? null;
+/** Where a chart is afterwards: one whose own row or column went stays where that was. */
+function movedPlace(at, step) {
+  const to = moved(at, step);
+  if (to) return to;
+  const p = parseCell(at), k = step.axis === 'row' ? 'r' : 'c';
+  p[k] = step.op === 'remove' ? step.at : countOf(step.axis) - 1;
+  return cellName(p.r, p.c);
+}
 const shifted = (formula, home, step, name) => shiftFormula(formula, { sheet: name, home, axis: step.axis, at: step.at, count: step.op === 'insert' ? step.count : -step.count });
 
 /**
@@ -180,15 +238,16 @@ export function apply(book, steps, { server = false } = {}) {
   const own = (id) => {
     const i = next.sheets.findIndex((s) => s.id === id);
     if (i < 0) bad('that tab was removed');
-    if (!mine.has(id)) { const s = next.sheets[i]; next.sheets[i] = { ...s, cells: new Map(s.cells), formats: new Map(s.formats), widths: { ...s.widths }, frozen: { ...s.frozen } }; mine.add(id); }
+    if (!mine.has(id)) { const s = next.sheets[i]; next.sheets[i] = { ...s, cells: new Map(s.cells), formats: new Map(s.formats), widths: { ...s.widths }, frozen: { ...s.frozen }, charts: { ...s.charts } }; mine.add(id); }
     return next.sheets[i];
   };
-  const rewrite = (fn) => { // every formula in the book
+  const rewrite = (fn) => { // every formula in the book, and every chart's range
     for (const { id } of next.sheets) {
       const s = next.sheets.find((x) => x.id === id);
       let changed = null;
       for (const [k, v] of s.cells) if (isFormula(v)) { const w = fn(v, s); if (w !== v) (changed ??= []).push([k, w]); }
       if (changed) { const mineNow = own(id); for (const [k, w] of changed) mineNow.cells.set(k, w); }
+      for (const [k, c] of Object.entries(s.charts)) { const range = chartRange(c.range, (v) => fn(v, s)); if (range !== c.range) own(id).charts[k] = { ...c, range }; }
     }
   };
   for (const step of steps) {
@@ -203,6 +262,11 @@ export function apply(book, steps, { server = false } = {}) {
         }
         break;
       }
+      case 'chart': {
+        const s = own(step.sheet), chart = chartOf(step.set, 'chart');
+        if (chart) { if (!Object.hasOwn(s.charts, chartId(step.id)) && Object.keys(s.charts).length >= MAX_CHARTS) bad(`a tab has at most ${MAX_CHARTS} charts`); s.charts[step.id] = chart; } else delete s.charts[step.id];
+        break;
+      }
       case 'insert': case 'remove': {
         const { axis, at, count } = step;
         if ((axis !== 'row' && axis !== 'col') || !Number.isInteger(at) || !Number.isInteger(count) || at < 0 || count < 1 || at + count > countOf(axis)) bad('those rows or columns are outside the sheet');
@@ -210,6 +274,7 @@ export function apply(book, steps, { server = false } = {}) {
         if (step.op === 'insert') for (const k of s.cells.keys()) if (moved(k, step) === null) bad(`there is no room: a sheet has ${countOf(axis).toLocaleString('en')} ${axis === 'row' ? 'rows' : 'columns'}`);
         for (const part of ['cells', 'formats']) s[part] = new Map([...s[part]].map(([k, v]) => [moved(k, step), v]).filter(([k]) => k));
         if (axis === 'col') s.widths = Object.fromEntries(Object.entries(s.widths).map(([k, v]) => [movedCol(k, step), v]).filter(([k]) => k));
+        for (const [k, c] of Object.entries(s.charts)) s.charts[k] = { ...c, at: movedPlace(c.at, step) };
         const f = axis === 'row' ? 'rows' : 'cols';
         if (at < s.frozen[f]) s.frozen[f] = step.op === 'insert' ? Math.min(MAX_FROZEN, s.frozen[f] + count) : Math.max(at, s.frozen[f] - count);
         rewrite((v, home) => shifted(v, home.name, step, s.name));
@@ -270,6 +335,7 @@ export function apply(book, steps, { server = false } = {}) {
 export const fits = (book) => {
   let n = 0;
   for (const s of book.sheets) {
+    n += Object.keys(s.charts).length ? JSON.stringify(s.charts).length : 0;
     for (const [k, v] of s.cells) { n += k.length + 5 + (typeof v === 'string' ? JSON.stringify(v).length + 2 : 12); if (n > MAX_BOOK_CHARS) return false; }
   }
   return n < MAX_BOOK_CHARS / 4 && book.sheets.every((s) => s.formats.size < 2000) ? true : new TextEncoder().encode(JSON.stringify(toContent(book)).replace(/</g, '\\u003c')).length <= MAX_BOOK_CHARS;
@@ -292,6 +358,7 @@ function differences(a, b) {
     const set = {};
     for (const k of new Set([...Object.keys(s.widths), ...Object.keys(t.widths)])) if (s.widths[k] !== t.widths[k]) set[k] = t.widths[k] ?? null;
     if (Object.keys(set).length) steps.push({ op: 'widths', sheet: t.id, set });
+    for (const k of new Set([...Object.keys(s.charts), ...Object.keys(t.charts)])) if (!sameFormat(s.charts[k], t.charts[k])) steps.push({ op: 'chart', sheet: t.id, id: k, set: t.charts[k] ?? null });
     if (s.frozen.rows !== t.frozen.rows || s.frozen.cols !== t.frozen.cols) steps.push({ op: 'freeze', sheet: t.id, ...t.frozen });
   }
   return steps;
@@ -304,6 +371,7 @@ export function undoOf(book, step) {
   const back = (first) => [...first, ...differences(apply(apply(book, [step]), first), book)];
   switch (step.op) {
     case 'cells': case 'formats': case 'widths': return [was(step.op)];
+    case 'chart': return [{ ...step, set: sheetOf(book, step.sheet).charts[step.id] ?? null }];
     case 'insert': return back([{ ...step, op: 'remove' }]);
     case 'remove': return back([{ ...step, op: 'insert' }]);
     case 'freeze': return [{ op: 'freeze', sheet: step.sheet, ...sheetOf(book, step.sheet).frozen }];
@@ -322,7 +390,7 @@ export function undoOf(book, step) {
  */
 export function over(step, other, book) {
   const name = other.sheet && sheetOf(book, other.sheet)?.name;
-  const formulas = (fn) => (step.op !== 'cells' ? step : { ...step, set: Object.fromEntries(Object.entries(step.set).map(([k, v]) => [k, isFormula(v) ? fn(v) : v])) });
+  const formulas = (fn) => (step.op === 'chart' && step.set ? { ...step, set: { ...step.set, range: chartRange(step.set.range, fn) } } : step.op !== 'cells' ? step : { ...step, set: Object.fromEntries(Object.entries(step.set).map(([k, v]) => [k, isFormula(v) ? fn(v) : v])) });
   switch (other.op) {
     case 'insert': case 'remove': {
       const home = sheetOf(book, step.sheet)?.name ?? '';
@@ -332,6 +400,7 @@ export function over(step, other, book) {
         const set = Object.fromEntries(Object.entries(s.set).map(([k, v]) => [moved(k, other), v]).filter(([k]) => k));
         return Object.keys(set).length ? { ...s, set } : null;
       }
+      if (s.op === 'chart') return s.set ? { ...s, set: { ...s.set, at: movedPlace(s.set.at, other) } } : s;
       if (s.op === 'widths' && other.axis === 'col') return { ...s, set: Object.fromEntries(Object.entries(s.set).map(([k, v]) => [movedCol(k, other), v]).filter(([k]) => k)) };
       if ((s.op === 'insert' || s.op === 'remove') && s.axis === other.axis) {
         const { at, count } = other;

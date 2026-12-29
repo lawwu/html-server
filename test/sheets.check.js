@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import AxeBuilder from '@axe-core/playwright';
+import { fromContent } from '../public/sheet-book.js';
+import { readXlsx, writeXlsx } from '../public/sheet-xlsx.js';
 import { typedContent, renderTyped } from '../src/types.js';
 import { base, browser, errors, page, store, token } from './browser-fixture.js';
 
@@ -117,7 +119,7 @@ test('formats, undo, copying, filling, sorting, and rows put in and taken out', 
   // Frozen rows stay while the rest scrolls.
   await go(me, 'A1'); await lines(me, 'Freeze rows down to here');
   await go(me, 'A150'); await me.locator('.pane.fr').getByText('Price').waitFor();
-  assert.equal(await me.locator(where('A4')).count(), 0);
+  await me.locator(where('A4')).waitFor({ state: 'detached' });
 });
 
 test('tabs are added, copied, moved and deleted, and CSV goes in and out', async (t) => {
@@ -140,6 +142,60 @@ test('tabs are added, copied, moved and deleted, and CSV goes in and out', async
   await has(me, 'cell-name', 'A4');
   await me.keyboard.press('Escape');
   await settled(me);
+});
+
+test('a chart is added from the selected cells, changed, moved, sized and deleted, and others see it', async (t) => {
+  const slug = make(), jo = await open(t, slug, invite(slug, 'jo-s', 'editor')), kim = await open(t, slug, invite(slug, 'kim-s', 'viewer')), me = await open(t, slug);
+  await go(me, 'A1:B4'); await me.locator('[data-run="chart"]').click();
+  const chart = me.locator('.sheet-chart'), theirs = jo.locator('.sheet-chart'), field = (name) => me.locator(`#chart-panel [name="${name}"]`);
+  await chart.waitFor(); await field('title').fill('Prices'); await me.keyboard.press('Enter');
+  await theirs.getByText('Prices', { exact: true }).waitFor(); await kim.locator('.sheet-chart').waitFor();
+  await field('type').selectOption('bar'); await field('range').fill('nonsense'); await field('range').press('Enter');
+  await me.locator('#chart-problem', { hasText: 'Write cells as' }).waitFor();
+  await field('range').fill('A1:A4,C1:C4'); await field('range').press('Enter');
+  await theirs.locator('text', { hasText: '10' }).first().waitFor();
+  await go(me, 'A1:C3'); await chart.dblclick({ position: { x: 60, y: 20 } }); await me.locator('[data-chart-run="selection"]').click();
+  await me.waitForFunction(() => document.querySelector('#chart-panel [name="range"]').value === 'A1:C3');
+  await me.locator('[data-chart-run="close"]').click();
+  const box = await chart.boundingBox(), drag = async (x, y, dx, dy) => { await me.mouse.move(x, y); await me.mouse.down(); await me.mouse.move(x + dx, y + dy, { steps: 5 }); await me.mouse.up(); };
+  await drag(box.x + 60, box.y + 15, 5, 75); await me.waitForFunction((y) => document.querySelector('.sheet-chart').getBoundingClientRect().y > y + 60, box.y);
+  const moved = await chart.boundingBox();
+  await drag(moved.x + moved.width - 5, moved.y + moved.height - 5, -100, -50);
+  await jo.waitForFunction((w) => Math.abs(document.querySelector('.sheet-chart').getBoundingClientRect().width - w) < 5, moved.width - 100);
+  await chart.focus(); await me.keyboard.press('Shift+ArrowRight'); await jo.waitForFunction((w) => document.querySelector('.sheet-chart').getBoundingClientRect().width > w, moved.width - 90);
+  await put(jo, 'B2', '900'); await me.locator('.sheet-chart text', { hasText: /1,?000/ }).waitFor();
+  await kim.locator('.sheet-chart').click(); assert.equal(await kim.locator('#chart-panel').isVisible(), false);
+  await chart.focus(); await me.keyboard.press('Delete'); await theirs.waitFor({ state: 'detached' });
+  await me.keyboard.press('ControlOrMeta+z'); await theirs.waitFor();
+  await settled(me);
+});
+
+test('an Excel file comes in as tabs and goes out with its formulas and charts', async (t) => {
+  const buffer = Buffer.from(await writeXlsx(fromContent({ title: 'x', sheets: [
+    { name: 'Items', rows: [['Item', 'Cost'], ['Rent', 100], ['Food', '=B2*2']], charts: [{ type: 'pie', range: 'A1:B3', title: 'Split', at: 'D2' }] },
+    { name: 'Sum', cells: { A1: '=SUM(Items!B2:B3)' } }] })));
+  const me = await open(t, make()), give = (name, bytes) => me.locator('#csv-file').setInputFiles({ name, mimeType: 'application/octet-stream', buffer: bytes });
+  await give('costs.xlsx', buffer);
+  await me.locator('#tabs').getByRole('tab', { name: 'Items 2', selected: true }).waitFor();
+  assert.deepEqual(await tabs(me), ['Items', 'Items 2', 'Sum', 'Rates']);
+  await reads(me, 'B3', '200'); await me.locator('.sheet-chart').getByText('Split', { exact: true }).waitFor();
+  await me.locator('#tabs').getByRole('tab', { name: 'Sum' }).click(); await reads(me, 'A1', '300'); await go(me, 'A1'); await formula(me, "=SUM('Items 2'!B2:B3)");
+  await settled(me);
+  await me.locator('#page-menu-btn').click(); const down = me.waitForEvent('download'); await me.getByRole('menuitem', { name: 'Download as Excel' }).click();
+  const file = await down; assert.equal(file.suggestedFilename(), 'Costs.xlsx');
+  const { sheets } = await readXlsx(readFileSync(await file.path()));
+  assert.deepEqual([sheets.map((s) => s.name), sheets[2].cells.A1, sheets[1].charts[0].title], [['Items', 'Items 2', 'Sum', 'Rates'], "=SUM('Items 2'!B2:B3)", 'Split']);
+  await give('old.xls', Buffer.from([0xd0, 0xcf, 0x11, 0xe0])); await me.getByText(/older \.xls file/).waitFor();
+  assert.equal((await tabs(me)).length, 4);
+  await me.keyboard.press('ControlOrMeta+z'); await me.waitForFunction(() => document.querySelectorAll('#tabs button').length === 2);
+  // Into an empty sheet, the file's tabs are the sheet.
+  const blank = await open(t, make({ title: 'New', sheets: [{ name: 'Sum' }] }));
+  await blank.locator('#sheet-main').evaluate((el, b64) => {
+    const data = new DataTransfer(); data.items.add(new File([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], 'costs.xlsx'));
+    for (const type of ['dragover', 'drop']) el.dispatchEvent(new DragEvent(type, { dataTransfer: data, bubbles: true, cancelable: true }));
+  }, buffer.toString('base64'));
+  await blank.locator('#tabs').getByRole('tab', { name: 'Items', selected: true }).waitFor(); assert.deepEqual(await tabs(blank), ['Items', 'Sum']);
+  await settled(blank);
 });
 
 test('two people change one sheet at once; a viewer watches; an agent joins in', async (t) => {
@@ -195,6 +251,7 @@ test('New sheet makes one, and it reads as a page without its editor', async (t)
 
 test('the editor has no accessibility faults, light, dark or on a phone', async (t) => {
   const me = await open(t, make());
+  await go(me, 'A1:B4'); await me.locator('[data-run="chart"]').click(); await me.locator('.sheet-chart').waitFor();
   for (const [scheme, size] of [['light', { width: 1280, height: 800 }], ['dark', { width: 1280, height: 800 }], ['light', { width: 390, height: 780 }]]) {
     await me.emulateMedia({ colorScheme: scheme }); await me.setViewportSize(size);
     const { violations } = await new AxeBuilder({ page: me }).analyze();
