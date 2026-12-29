@@ -231,7 +231,8 @@ opens that version's comments beside the page, to read, add, reply to and resolv
 leaving it; sign in there with a token, as on the review page. An old version says "v2 of 6 ·
 see current" in the bar. The bar is the site's own page and the page under it stays
 sandboxed, so nothing in the bar (your sign-in, the menu, the comments) is in the page's reach.
-On a phone the bar keeps its buttons as icons.
+On a phone the bar keeps its buttons as icons. A page that keeps data also has
+**[Saved data](page-data.md#what-readers-see)**: what it saved that is only yours, and what others see.
 
 **Share**, here and in Review, shows who can open the page and what each may do, then **Copy link**. A private
 page's owner sees everyone invited, whether a share link opens it, and how many limited

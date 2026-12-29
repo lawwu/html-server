@@ -612,10 +612,11 @@ function withPageData(doc, bridge, room = false, viewerOnly = false) {
 /**
  * What a page asks of the site around it: page data (`data`), its live room (`room`), or only
  * who is reading it (`viewerOnly`: <meta name="html-server-viewer">). The bridge serves all three.
+ * `saves`: it keeps what readers do, so the site around it offers them Saved data.
  */
 function live(source) {
-  const html = source.toString('utf8'), room = keepsRoom(html), kept = keepsData(html) || room;
-  return { view: viewDeclaration(html), data: kept || asksViewer(html), room, viewerOnly: !kept && asksViewer(html) };
+  const html = source.toString('utf8'), room = keepsRoom(html), saves = keepsData(html), kept = saves || room;
+  return { view: viewDeclaration(html), data: kept || asksViewer(html), room, saves, viewerOnly: !kept && asksViewer(html) };
 }
 
 /** Keep links to a place on the page (#section) on the page: public/in-page-links.js. */
