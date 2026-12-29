@@ -17,6 +17,7 @@ import { encodePath, isPagePath, pageUrl, parentPath, validatePath } from './pat
 import { checkPath, MAX_FILE_LIST, MAX_FILE_READ } from './bundle.js';
 import { ACTIVE, NONE, PURGED, TRASHED, transition } from './lifecycle.js';
 import { compareEntry, compareVersions } from './comparison.js';
+import { pageDeclarations } from './page-markup.js';
 import { isSheetPage, typeDefinition } from './types.js';
 import { graphIndex } from './graph.js';
 import { candidateLists, linkNames } from './link-targets.js';
@@ -795,13 +796,6 @@ function commentAnchor(anchor, claim) {
   return JSON.stringify({ ...(claim ? { claim } : {}), quote, prefix: side(anchor.prefix, 'prefix'), suffix: side(anchor.suffix, 'suffix') });
 }
 
-
-/** Does this HTML page say it keeps data from its readers: <meta name="html-server-data" content="..."> (the content may be empty)? */
-export const keepsData = (html) => /<meta\b[^>]*\bname\s*=\s*["']?html-server-data["'\s>/]/i.test(html);
-/** Whether a page asks for its live room (<meta name="html-server-room">): who's here, their cursors, data as it changes (src/rooms.js). */
-/** Whether a page asks who is reading it (<meta name="html-server-viewer">), and nothing more: htmlServer.viewer() alone. */
-export const asksViewer = (html) => /<meta\b[^>]*\bname\s*=\s*["']?html-server-viewer["'\s>/]/i.test(html);
-export const keepsRoom = (html) => /<meta\b[^>]*\bname\s*=\s*["']?html-server-room["'\s>/]/i.test(html);
 
 /** Would page `a` have readers it shouldn't, were it given this visibility and team: a narrower visibility, or another team's alone? */
 const fewerReaders = (a, visibility, teamId) => VISIBILITIES.indexOf(visibility) > VISIBILITIES.indexOf(a.visibility)
@@ -4469,9 +4463,8 @@ export class Store {
     const access = this.access(viewerId).page(a), owner = access.owner;
     if (write && !owner) {
       if (!access.writeData && scope !== 'mine') throw new ApiError(403, 'you need editor access to change data that others see here');
-      const html = this.readVersion(a).source.toString('utf8');
-      if (!keepsData(html)) throw new ApiError(403, `'${a.slug}' doesn't keep data from its readers; its owner can write to it`);
-      const mode = metaContent(html, 'html-server-data').match(/\bshared-write\s*=\s*(anyone|signed-in|owner)\b/)?.[1] ?? 'signed-in';
+      const { saves, sharedWrite: mode } = pageDeclarations(this.readVersion(a).source.toString('utf8'));
+      if (!saves) throw new ApiError(403, `'${a.slug}' doesn't keep data from its readers; its owner can write to it`);
       if (scope === 'shared' && mode === 'owner') throw new ApiError(403, `only ${a.owner} writes this page's shared data`);
       if (scope !== 'mine' && viewerId == null && mode !== 'anyone') throw new ApiError(401, 'sign in to write this');
     }
