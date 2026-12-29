@@ -164,6 +164,8 @@ test('a chart is added from the selected cells, changed, moved, sized and delete
   await me.locator('[data-chart-run="close"]').click();
   const box = await chart.boundingBox(), drag = async (x, y, dx, dy) => { await me.mouse.move(x, y); await me.mouse.down(); await me.mouse.move(x + dx, y + dy, { steps: 5 }); await me.mouse.up(); };
   await drag(box.x + 60, box.y + 15, 5, 75); await me.waitForFunction((y) => document.querySelector('.sheet-chart').getBoundingClientRect().y > y + 60, box.y);
+  // Dropped, the chart goes to the nearest cell's corner in the next frame; its corner is only where it will stay after that.
+  await me.waitForFunction(() => !document.querySelector('.sheet-chart.moving'));
   const moved = await chart.boundingBox();
   await drag(moved.x + moved.width - 5, moved.y + moved.height - 5, -100, -50);
   await jo.waitForFunction((w) => Math.abs(document.querySelector('.sheet-chart').getBoundingClientRect().width - w) < 5, moved.width - 100);
