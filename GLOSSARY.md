@@ -48,7 +48,13 @@ A **run** records one use of an exact prompt version, skill version or both. **O
 
 **Room**: The live channel of one page, for whoever can read it: who is here, presence such as cursors (relayed, never stored), and the page's data changes as they land. A page opts in with `<meta name="html-server-room">`.
 
-**Live draft**: The text of a Markdown note being edited live, kept by the server between versions. Saving it makes the next version.
+**Document**: A Markdown page of kind `document`, written by several people in a rich text editor.
+
+**Suggestion**: A change someone proposes to a document. It stays out of versions, and out of sight of readers who can't comment, until an editor accepts it.
+
+**Mode**: How a document takes your typing: Editing, Suggesting or Viewing. Your role decides which you have.
+
+**Live draft**: The text of a Markdown note or document being edited live, kept by the server between versions. Saving it makes the next version.
 
 **Whiteboard**: The built-in page type that draws an Excalidraw board whose elements are page data, one shared value per element (`el/<id>`), drawn on together live in the page's room.
 

@@ -447,3 +447,8 @@ html:has(.analysis-dialog[open]) { overflow: hidden; }
   .upload-list .meta { grid-column: 1 / -1; }
   .upload-list .ghost { grid-column: 2; grid-row: 1; width: 2.75rem; height: 2.75rem; }
 }
+
+/* The New dialog (public/new-page.js). */
+.new-kinds { margin: 0; padding: 0; border: 0; }
+.move-dialog :is(.new-kinds label, .new-private) { display: flex; gap: .6rem; align-items: flex-start; font-weight: 400; color: var(--text); }
+.move-dialog :is(.new-kinds, .new-private) input { display: inline; width: auto; flex: none; margin: .3rem 0 0; }

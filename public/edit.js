@@ -441,6 +441,7 @@ async function load() {
     const next = await json(await auth.request(`${api(SLUG)}?summary=1`, { signal: request.signal }));
     if (!request.current) return;
     meta = next;
+    if (meta.kind === 'document' && !meta.synced) { location.replace(`/review/${SLUG.split('/').map(encodeURIComponent).join('/')}?doc=1`); return; }
     if (meta.draft_key) drafts = noteDrafts(meta.draft_key, SLUG);
     document.title = `Edit: ${meta.title}`;
     $('title').textContent = meta.title;

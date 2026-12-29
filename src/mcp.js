@@ -721,7 +721,8 @@ export const TOOLS = [
           },
           required: ['version', 'claims'],
         },
-        kind: { type: 'string', enum: ['prompt', 'skill', 'markdown'], description: 'For Markdown pages. SKILL.md and PROMPT.md are recognized automatically. Omit to preserve an existing type.' },
+        kind: { type: 'string', enum: ['document', 'prompt', 'skill', 'markdown'], description: 'For Markdown pages. A document is one people write together in the browser, with comments and suggested edits.'
+          + ' SKILL.md and PROMPT.md are recognized automatically. Omit to preserve an existing type.' },
         markdown: { type: 'string', description: 'The note\'s Markdown, including any frontmatter (for .md names)' },
         notebook: { type: 'string', description: 'A Jupyter notebook\'s JSON, as saved (for .ipynb names); its saved outputs are shown, nothing runs' },
         note: { type: 'string', description: 'One line on what changed in this version' },
@@ -990,6 +991,35 @@ export const TOOLS = [
       const c = await addComment(name, body, version, parent, quote, claim, { receipt: true });
       return { id: c.id, version: c.version, posted: true };
     },
+  },
+  {
+    name: 'suggest_edits',
+    title: 'Suggest edits to a document',
+    description: 'Propose changes to a page of kind document without making them: its editors see each one beside the text and accept or reject it. Prefer this to patch_page when a person should decide. Read the text with get_page first. All edits are made, or none.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: exactPageArg,
+        edits: { type: 'array', minItems: 1, maxItems: 50, items: { type: 'object', required: ['find', 'replace'], properties: {
+          find: { type: 'string', description: 'Words from one paragraph, as it has them, that appear once in the document. Give more of the words around them if they repeat' },
+          replace: { type: 'string', description: 'What they should be, as Markdown. Empty deletes them. To add, repeat the words found and write the new ones after them' },
+        } } },
+      },
+      required: ['name', 'edits'],
+    },
+    annotations: { destructiveHint: false, idempotentHint: false },
+    async run({ name, edits }) {
+      const r = await api('POST', `/api/artifacts/${enc(name)}/suggestions`, { body: JSON.stringify({ edits }), auth: 'required', json: true });
+      return { ...r, url: `${SERVER}/review/${r.name.split('/').map(encodeURIComponent).join('/')}?doc=1` };
+    },
+  },
+  {
+    name: 'get_suggestions',
+    title: 'Suggestions waiting on a document',
+    description: 'List the suggested edits waiting on a page of kind document, with who made each, the text added and removed and the paragraph around it. Deciding them is left to people, in the browser.',
+    inputSchema: { type: 'object', properties: { name: exactPageArg }, required: ['name'] },
+    annotations: { readOnlyHint: true },
+    async run({ name }) { return api('GET', `/api/artifacts/${enc(name)}/suggestions`, { auth: 'required', json: true }); },
   },
   {
     name: 'list_categories',
