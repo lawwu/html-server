@@ -19,7 +19,7 @@ import { ACTIVE, TRASHED } from './lifecycle.js';
 import { cliPackage } from './package.js';
 import { SESSION_COOKIE, clearLoginCookie, clearSessionCookie, finishLogin, logoutUrl, sessionCookie, startLogin } from './sso.js';
 import { logSignInFailure } from './sso-log.js';
-import { USAGE_DAYS, VIEWS, aboutMarkdown, accountPage, apiMarkdown, mcpMarkdown, movedDocs, claimPage, claimProblemPage, claimedPage, sharedLinkPage, countLabel, docsMarkdown, editPage, galleryMenus, galleryPage, landingPage, markdownPage, pagerNav, personSection, popularList, recentPage, resultsBody, reviewPage, runPage, statsPage, trashPage, usageSection } from './pages.js';
+import { USAGE_DAYS, VIEWS, aboutMarkdown, accountPage, apiMarkdown, mcpMarkdown, movedDocs, claimPage, claimProblemPage, claimedPage, sharedLinkPage, countLabel, deckEditPage, docsMarkdown, editPage, galleryMenus, galleryPage, landingPage, markdownPage, pagerNav, personSection, popularList, recentPage, resultsBody, reviewPage, runPage, statsPage, trashPage, usageSection } from './pages.js';
 import { OUTCOMES_API, OUTCOME_DAYS, TEAM_OUTCOMES_API, outcomesSection, pageOutcomes, reportTeams, teamOutcomes, teamSection } from './page-outcomes.js';
 import { exampleCategories, exampleHtml, findExamples } from './examples.js';
 import { DocsSearch, guidePage, guideSections, renderGuide } from './guide.js';
@@ -36,6 +36,7 @@ import { SearchLog } from './search-log.js';
 import { vendorFile } from './vendor.js';
 import { Webhooks, webhook, webhookInfo } from './webhooks.js';
 import { wantsMarkdown, llmsTxt } from './markdown-form.js';
+import { PPTX_TYPE, deckPptx } from './pptx.js';
 import { buildTypePage, renderTemplate, typeDefinition, typeInfo, typeNamed, typedContent, types } from './types.js';
 
 const FILE = '(?<slug>[\\p{L}\\p{N}][\\p{L}\\p{N}\\p{M}_.-]*)'; // a page or asset name (see SLUG_RE)
@@ -81,7 +82,7 @@ export const ROUTES = [
     'Publish a page type of your own as a type page, or its next version: body `{"template": "<!doctype html>...", "definition": {"title", "description", "schema", "example"}}`.'
     + ' The template is one HTML page holding `<script type="application/json" id="page-content">{{content}}</script>` and `<meta name="html-server-type" content="{{type}}">`.'
     + ' The page shows the example, and whoever can read it can make pages from it. Accepts `?note=`, `?visibility=`, `?team=` and `?base=n` as a page upload does'],
-  ['GET', `/api/artifacts/${SLUG}/content`, 'content', 'anyone*', 'The content of a page made from a type, as JSON: `{type, version, content}`. `?v=n` for an old version. `?summary=1` for the type and version without content or file paths'],
+  ['GET', `/api/artifacts/${SLUG}/content`, 'content', 'anyone*', 'The content of a page made from a type, as JSON: `{type, version, content}`. `?format=pptx` downloads a slides page as a PowerPoint file. `?v=n` for an old version. `?summary=1` for the type and version without content or file paths'],
   ['POST', `/api/artifacts/${SLUG}/content`, 'putContent', 'token', 'Create a typed page at a new name. Accepts the same content as `PUT /api/artifacts/<slug>/content` and returns 409 if the name is taken'],
   ['PUT', `/api/artifacts/${SLUG}/content`, 'putContent', 'token',
     'Make a page from a type, or give it new content as its next version: body `{"type": "slides", "content": {...}}` (`type` only for a new page; a type page\'s path for a type of your server\'s).'
@@ -1164,7 +1165,7 @@ const handlers = {
   // Always the shell: the script loads the page with the viewer's saved token, so
   // private pages work and missing ones show "not found" in place.
   runPage(c, { slug }) { c.html(runPage(validatePath(slug), { explorer: c.explorer() })); },
-  review(c, { slug }) { c.html(c.query.get('edit') ? editPage(slug) : reviewPage(slug)); },
+  review(c, { slug }) { c.html(c.query.get('edit') === 'deck' ? deckEditPage(slug) : c.query.get('edit') ? editPage(slug) : reviewPage(slug)); },
   async preview(c, { slug }) {
     c.user();
     const source = (await c.body()).toString('utf8');
@@ -1740,6 +1741,22 @@ const handlers = {
     if (!typed) throw new ApiError(404, `'${a.slug}' was not made from a page type; its source is at /api/artifacts/<name>/versions/${n}`);
     const info = { name: a.slug, version: n, latest_version: a.latest_version, type: typed.type, type_version: typed.type_version };
     if (c.query.get('summary') === '1') return c.json(200, info);
+    const format = c.query.get('format') || 'json';
+    if (format === 'pptx') {
+      if (typed.type !== 'slides') throw new ApiError(400, `only a slides page can be a PowerPoint file; '${a.slug}' is a ${typed.type} page`);
+      const viewer = c.viewerId(), signedIn = !sso() || !!c.req.headers.authorization || !!c.sessionUser();
+      // Only the images this reader could open themselves.
+      const asset = (name) => {
+        const image = c.store.asset(name);
+        return image && c.store.canReadAsset(image, viewer, { publicPages: signedIn, sso: !!sso() }) ? Buffer.from(image.data) : null;
+      };
+      const name = `${a.slug.split('/').at(-1).replace(/\.html?$/i, '')}.pptx`;
+      return c.send(200, PPTX_TYPE, deckPptx(typed.content, { asset }), {
+        'Content-Disposition': `attachment; filename="${name.replace(/[^\x20-\x7e]|["\\]/g, '_')}"; filename*=UTF-8''${encodeURIComponent(name)}`,
+        'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, no-store',
+      });
+    }
+    if (format !== 'json') throw new ApiError(400, 'format must be json or pptx');
     const files = version.supportingPaths();
     c.json(200, { ...info, content: typed.content, ...(files.length ? { files } : {}) });
   },

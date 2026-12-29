@@ -1825,7 +1825,7 @@ test('page data: the page gets its script only when it asks, and its frame the b
 test('page types: a page made from content alone, changed by sending new content, and read back', async () => {
   const [, list] = await req('GET', '/api/types');
   assert.deepEqual(list.map((t) => t.name), BUILTIN_TYPE_NAMES);
-  for (const t of list) assert.deepEqual([typeof t.description, t.version, t.schema.type, typeof t.example.title, t.template], ['string', ['trace', 'whiteboard'].includes(t.name) ? 2 : 1, 'object', 'string', undefined]);
+  for (const t of list) assert.deepEqual([typeof t.description, t.version, t.schema.type, typeof t.example.title, t.template], ['string', ['slides', 'trace', 'whiteboard'].includes(t.name) ? 2 : 1, 'object', 'string', undefined]);
   const deck = { title: 'Q3 <review>', subtitle: 'What shipped and what slipped', slides: [{ title: 'Latency fell by a third', bullets: ['p95 down </script><script>window.pwned=1</script>'], notes: 'Pause here' }] };
   const send = (name, body, token = admin, query = '') => req('PUT', `/api/artifacts/${name}/content${query}`, { token, body: JSON.stringify(body) });
   assert.equal((await send('deck.html', { type: 'slides', content: deck }, null))[0], 401);
@@ -1834,10 +1834,10 @@ test('page types: a page made from content alone, changed by sending new content
   // The page is an ordinary HTML page: its title and description are the content's, escaped, and the content can't end its script.
   const [, html] = await req('GET', '/api/artifacts/deck.html/versions/1', { token: admin });
   assert.match(html, /<title>Q3 &lt;review&gt;<\/title>/);
-  assert.match(html, /<meta name="html-server-type" content="slides@1">/);
+  assert.match(html, /<meta name="html-server-type" content="slides@2">/);
   assert.doesNotMatch(html, /<script>window\.pwned|\{\{/);
   assert.equal(html.match(/<\/script>/g).length, 2);
-  assert.deepEqual((await req('GET', '/api/artifacts/deck.html/content', { token: admin }))[1], { name: 'deck.html', version: 1, latest_version: 1, type: 'slides', type_version: 1, content: deck });
+  assert.deepEqual((await req('GET', '/api/artifacts/deck.html/content', { token: admin }))[1], { name: 'deck.html', version: 1, latest_version: 1, type: 'slides', type_version: 2, content: deck });
   assert.equal((await req('GET', '/api/artifacts/deck.html/content'))[0], 404); // private
   assert.equal((await req('GET', '/api/search?q=latency', { token: admin }))[1].results[0]?.slug, 'deck.html'); // found by its content
 

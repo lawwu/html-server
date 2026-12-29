@@ -67,6 +67,7 @@ async function describe() {
     link.textContent = 'Review proposed update';
     document.querySelector('.freshness')?.append(link);
   }
+  if ($('page-edit-btn')) $('page-edit-btn').hidden = !meta?.can_edit || N !== meta.latest_version;
   show('links', !!meta?.share_url && !!meta?.can_move);
   show('trash', owner);
   show('duplicate', auth.signedIn && !!meta);
@@ -105,7 +106,36 @@ async function copyLink(page = meta) {
   try { await navigator.clipboard.writeText(url); say('Link copied'); return true; } catch { prompt('Copy this link', url); return false; }
 }
 
+// A deck: present it full screen, from here because the page itself, sandboxed in its frame,
+// may not ask. The deck hides its own controls when told (types/slides.html).
+const frame = () => document.querySelector('.page-frame');
+const tellDeck = (on) => frame()?.contentWindow?.postMessage({ htmlServer: 'present', on }, '*');
+document.addEventListener('fullscreenchange', () => {
+  const on = !!document.fullscreenElement && document.fullscreenElement === frame();
+  tellDeck(on);
+  if (!on) $('page-present-btn')?.focus();
+});
+addEventListener('message', (e) => {
+  if (e.source === frame()?.contentWindow && e.data?.htmlServer === 'present-end' && document.fullscreenElement === frame()) document.exitFullscreen();
+});
+
 const ACTIONS = {
+  edit: () => { location.href = `/review/${SLUG.split('/').map(encodeURIComponent).join('/')}?edit=deck`; },
+  present: async () => {
+    await frame().requestFullscreen();
+    frame().focus();
+  },
+  pptx: async () => {
+    say('Making the PowerPoint file…');
+    const r = await auth.request(`/api/artifacts/${S}/content?format=pptx&v=${N}`);
+    if (!r.ok) throw new Error((await r.json().catch(() => null))?.error || r.statusText);
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(await r.blob());
+    a.download = `${SLUG.split('/').at(-1).replace(/\.html?$/i, '')}.pptx`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    say('PowerPoint file downloaded');
+  },
   copy: () => copyLink(),
   share: async () => (await import('./share.js')).openShare({
     slug: meta?.slug || SLUG, title: document.querySelector('.page-bar-title').textContent, version: N, api, copy: copyLink, changed: describe,
