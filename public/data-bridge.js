@@ -17,7 +17,8 @@ function readerId() {
   } catch { return null; }
 }
 
-async function call(slug, version, { op, scope = 'mine', key, value, ifRev, items }) {
+/** One page data operation on a page, as the viewer. Site code uses it too (public/saved-data.js). */
+export async function pageDataCall(slug, version, { op, scope = 'mine', key, value, ifRev, items }) {
   const path = `/api/artifacts/${encodeURIComponent(slug)}/data`;
   const reader = auth.signedIn ? null : readerId();
   const send = async (url, options = {}) => {
@@ -149,7 +150,7 @@ export function bindPageData(frame, slug, version, keepsRoom) {
       }
       if (d?.htmlServer !== 'data' || typeof d.id !== 'string') return;
       let reply;
-      try { reply = { ok: true, result: await call(slug, version, d) }; } catch (err) { reply = { ok: false, error: err.message, status: err.status ?? 0 }; }
+      try { reply = { ok: true, result: await pageDataCall(slug, version, d) }; } catch (err) { reply = { ok: false, error: err.message, status: err.status ?? 0 }; }
       port.postMessage({ htmlServer: 'data-result', id: d.id, ...reply });
     };
     port.postMessage({ htmlServer: 'connected' });

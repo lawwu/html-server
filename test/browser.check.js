@@ -447,6 +447,60 @@ test('the page data example: sample answers in the gallery, real ones once publi
   if (process.env.BAR_SHOTS) await page.screenshot({ path: join(process.env.BAR_SHOTS, 'lunch-live.png') });
 });
 
+test('saved data: a reader sees what is only theirs, what others see and what is shared, and deletes their own', async () => {
+  const owner = store.userForToken(token).id, reader = store.createUser('saver'), id = store.userForToken(reader).id;
+  store.putVersion(owner, 'saved.html', Buffer.from('<!doctype html><title>Trip plan</title><meta name="html-server-data" content=""><p>Plan</p>'));
+  store.setPageData('saved.html', owner, 'mine', 'draft', 'the owner’s secret');
+  store.setPageData('saved.html', owner, 'each', 'vote', 'train');
+  store.setPageData('saved.html', owner, 'shared', 'packing', ['tent']);
+  store.setPageData('saved.html', id, 'mine', 'note', '<img src=x onerror=window.pwned=1>');
+  store.setPageData('saved.html', id, 'mine', 'seen', true);
+  store.setPageData('saved.html', id, 'each', 'vote', 'bus');
+  await page.goto(base + '/docs');
+  await page.evaluate((t) => localStorage.setItem('artifact_token', t), reader);
+  await page.goto(base + '/pages/saved.html');
+  await page.locator('#page-data-btn').click();
+  const dialog = page.getByRole('dialog', { name: 'Saved data' });
+  const part = (name) => dialog.locator('section').filter({ has: page.getByRole('heading', { name, exact: true }) });
+  await part('Personal').getByText('<img src=x onerror=window.pwned=1>').waitFor();
+  assert.equal(await page.evaluate(() => !!window.pwned), false);
+  assert.doesNotMatch(await dialog.innerText(), /secret|train/);
+  assert.match(await part('Yours, seen by everyone').innerText(), /with your name[^]*Other readers have saved 1[^]*bus/);
+  assert.match(await part('Shared').innerText(), /packing \["tent"\][^]*browser-owner/);
+  assert.equal(await part('Shared').getByRole('button').count(), 0);
+  for (const scheme of ['light', 'dark']) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await new AxeBuilder({ page }).include('.saved-dialog').analyze().then((r) => assert.deepEqual(r.violations.map((v) => v.id), [], scheme));
+  }
+  await dialog.getByRole('button', { name: 'Delete note' }).click();
+  await dialog.getByText('Deleted. Reload the page to see the change.').waitFor();
+  assert.deepEqual(store.pageData('saved.html', id, 'mine').map((i) => i.key), ['seen']);
+  page.once('dialog', (d) => d.accept());
+  await dialog.getByRole('button', { name: 'Delete all of mine' }).click();
+  await dialog.getByRole('button', { name: 'Delete all of mine' }).waitFor({ state: 'hidden' });
+  assert.deepEqual(store.pageData('saved.html', id, 'mine'), []);
+  assert.deepEqual(store.pageData('saved.html', id, 'each').map((i) => i.value), ['train']); // only the reader's went
+  assert.equal(store.pageData('saved.html', owner, 'mine').length, 1);
+  assert.equal(store.pageData('saved.html', id, 'shared').length, 1);
+  await dialog.getByRole('button', { name: 'Reload page' }).click();
+  await dialog.waitFor({ state: 'detached' });
+
+  // On a phone it is in the title's menu; the site's frame has it too; a guest sees their own browser's.
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.locator('#page-menu-btn').click();
+  await page.getByRole('menuitem', { name: 'Saved data…' }).click();
+  await part('Shared').waitFor();
+  assert.equal(await page.locator('#page-menu').isHidden(), true);
+  assert.equal(await dialog.evaluate((d) => d.scrollWidth <= d.clientWidth), true);
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  await page.evaluate(() => localStorage.removeItem('artifact_token'));
+  await page.goto(base + '/pages/saved.html?frame=1');
+  await page.getByRole('button', { name: 'Saved data' }).click();
+  await part('Personal').getByText('it stays with this browser').waitFor();
+  await page.goto(base + '/pages/links.html');
+  assert.equal(await page.locator('[data-saved-data]').count(), 0);
+});
+
 test('frame navigation ignores spoofed sources, unsafe protocols, and messages without a gesture', async () => {
   await page.goto(base + '/pages/no-gesture.html?frame=1');
   await page.waitForTimeout(250); // the artifact's own timer posts without a DevTools-created gesture

@@ -53,6 +53,7 @@ body.bar-page { display: flex; flex-direction: column; height: 100vh; height: 10
 /* Give actions their own row before the title and version link run out of room.
    Keep the text in the accessibility tree when only the icons fit. */
 @media (max-width: 1060px) {
+  #page-data-btn { display: none; } /* it's in the title's menu too */
   .page-bar { flex-wrap: wrap; justify-content: space-between; padding: 0 .5rem; gap: 0; }
   .page-bar-menu { flex: 1 1 0; min-width: 44px; }
   .page-bar-by { display: none; }

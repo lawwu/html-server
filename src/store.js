@@ -4428,7 +4428,7 @@ export class Store {
    * Who may do what with a page's data. Reading it takes being able to read the page. The
    * owner may always write. Anyone else may only on a page that says it keeps data
    * (<meta name="html-server-data">, in its latest version): their own values ('mine') whoever
-   * they are, and 'each' and 'shared' when signed in, or anyone when the page says
+   * they are, invited viewers and commenters too, and 'each' and 'shared' when signed in, or anyone when the page says
    * shared-write=anyone; shared-write=owner keeps 'shared' to the owner.
    * `anon`: the id a browser that isn't signed in keeps for itself.
    */
@@ -4440,7 +4440,7 @@ export class Store {
     const reader = scope === 'shared' ? '' : viewerId != null ? `u${viewerId}` : anon != null ? `a${anon}` : null;
     const access = this.access(viewerId).page(a), owner = access.owner;
     if (write && !owner) {
-      if (!access.writeData) throw new ApiError(403, 'you need editor access to change page data');
+      if (!access.writeData && scope !== 'mine') throw new ApiError(403, 'you need editor access to change data that others see here');
       const html = this.readVersion(a).source.toString('utf8');
       if (!keepsData(html)) throw new ApiError(403, `'${a.slug}' doesn't keep data from its readers; its owner can write to it`);
       const mode = metaContent(html, 'html-server-data').match(/\bshared-write\s*=\s*(anyone|signed-in|owner)\b/)?.[1] ?? 'signed-in';

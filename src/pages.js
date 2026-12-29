@@ -1156,7 +1156,7 @@ const previewData = (previews) => `<script id="page-previews" type="application/
  * sized to the window so its own scrolling, sticky headers and full-height layouts work.
  * Below it, its local graph and backlinks. ?raw=1 is the page alone.
  */
-export function htmlFramePage({ page, n, view, bundled, freshness, pinned = false, query, canEmbed = false, data = false, room = false, backlinks, explorer, graph, previews = {}, remix = '' }) {
+export function htmlFramePage({ page, n, view, bundled, freshness, pinned = false, query, canEmbed = false, data = false, room = false, saves = false, backlinks, explorer, graph, previews = {}, remix = '' }) {
   const S = encodePath(page.slug), compare = compareHref(page, n);
   const old = n !== page.latest_version;
   const day = new Date(page.updated_at * 1000).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
@@ -1168,12 +1168,12 @@ export function htmlFramePage({ page, n, view, bundled, freshness, pinned = fals
   · <a href="/history/${S}">history</a>${compare ? ` · <a ${compare}>compare visually</a>` : ''} · <a href="/review/${S}?v=${n}">comments</a>
   · <a href="/pages/${S}?v=${n}&amp;raw=1">full page ↗</a></p>
 <p class="content-meta" id="made-with" data-output="${esc(page.slug)}" data-version="${n}" hidden></p>
-<p class="page-actions">${pageActions(page, n, view, bundled)} <button type="button" class="copy-source" data-src="/api/artifacts/${S}/versions/${n}">${COPY_ICON}<span>Copy HTML</span></button> ${heartButton(page.slug, page.title, page.hearts)} ${remixButton(remix)} ${canEmbed ? embedControl(page.slug, n, page.title, pinned) : ''} ${page.visibility !== 'private' || page.role === 'owner' ? `<a href="/review/${S}?move=1">Move…</a>` : ''}</p>
+<p class="page-actions">${pageActions(page, n, view, bundled)} <button type="button" class="copy-source" data-src="/api/artifacts/${S}/versions/${n}">${COPY_ICON}<span>Copy HTML</span></button> ${heartButton(page.slug, page.title, page.hearts)} ${remixButton(remix)} ${canEmbed ? embedControl(page.slug, n, page.title, pinned) : ''} ${saves ? `<button type="button" ${savedData(page)}>Saved data</button>` : ''} ${page.visibility !== 'private' || page.role === 'owner' ? `<a href="/review/${S}?move=1">Move…</a>` : ''}</p>
 </div>${page.tags.length ? `<ul class="note-tags">${page.tags.map((t) => `<li><a class="tag-link" href="/?category=${encodeURIComponent(t)}">${esc(t)}</a></li>`).join('')}</ul>` : ''}</header>
 ${freshnessStrip(freshness, page.slug, n, { historical: old })}
 ${pageIframe(page, n, query, '1', data, room, view)}
 <div class="frame-foot">${graph ? localGraph(graph, page.slug) : ''}${backlinksSection(backlinks)}</div>
-</main>${previewData(previews)}${inlined().popover}${inlined().copy}${FRAME_SCRIPT}`, { scripts: ['heart.js', 'page-view.js', 'run-origins.js', 'remix.js', ...(data ? ['data-bridge.js'] : [])] });
+</main>${previewData(previews)}${inlined().popover}${inlined().copy}${FRAME_SCRIPT}`, { scripts: ['heart.js', 'page-view.js', 'run-origins.js', 'remix.js', ...(data ? ['data-bridge.js'] : []), ...(saves ? ['saved-data.js'] : [])] });
 }
 
 // The wrapper and its discussion are already bound to n. Pin the inner request
@@ -1196,9 +1196,13 @@ function pageIframe(page, n, query, mode, data, room, view) {
 })()</script>`;
 }
 
+/** Opens what the page has saved, personal and shared (public/saved-data.js). */
+const savedData = (page) => `aria-haspopup="dialog" data-saved-data="${esc(page.slug)}" data-title="${esc(page.title)}"`;
+
 const BAR_ICONS = {
   edit: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4"/></svg>',
   present: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H4zM12 16v4M8 20h8M10.5 8v5l4-2.5z"/></svg>',
+  data: '<svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="6" rx="7" ry="2.8"/><path d="M5 6v12c0 1.5 3.1 2.8 7 2.8s7-1.3 7-2.8V6M5 12c0 1.5 3.1 2.8 7 2.8s7-1.3 7-2.8"/></svg>',
   info: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5M12 7.6v.2"/></svg>',
   home: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11 12 4l8 7v8a1 1 0 0 1-1 1h-4v-6h-6v6H5a1 1 0 0 1-1-1z"/></svg>',
   comment: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-7l-5 4v-4H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z"/></svg>',
@@ -1212,7 +1216,7 @@ const BAR_ICONS = {
  * are public/page-bar.js; what the viewer may not do stays hidden until the API says they
  * may. ?raw=1 is the page with nothing of the site's; ?frame=1 puts it in the site's frame.
  */
-export function barPage({ page, n, view, bundled, freshness, query = new URLSearchParams(), data = false, room = false, remix = '', made = null, deck = false }) {
+export function barPage({ page, n, view, bundled, freshness, query = new URLSearchParams(), data = false, room = false, saves = false, remix = '', made = null, deck = false }) {
   const S = encodePath(page.slug);
   const old = n !== page.latest_version;
   const v = `v=${n}&amp;`, compare = compareHref(page, n);
@@ -1235,6 +1239,7 @@ ${deck ? item(`data-act="pptx"`, 'Download PowerPoint') : ''}
 ${item(`href="/pages/${S}?${v}frame=1"`, 'Open in site')}
 ${item(`href="/pages/${S}?${v}raw=1"`, 'Page alone')}
 <li role="separator"></li>
+${saves ? item(savedData(page), 'Saved data…') : ''}
 ${item(`href="/history/${S}"`, 'History')}
 ${compare ? item(compare, 'Compare visually') : ''}
 ${item(`href="/history/${S}#made"`, 'How it was made')}
@@ -1254,6 +1259,7 @@ ${remixButton(remix, '', false)}
 ${heartButton(page.slug, page.title, page.hearts)}
 ${made ? `<button type="button" id="page-about-btn" aria-expanded="false" aria-controls="page-about">${BAR_ICONS.info}<span>Prompt</span></button>` : ''}
 ${deck ? `<button type="button" id="page-edit-btn" data-act="edit" hidden>${BAR_ICONS.edit}<span>Edit</span></button><button type="button" id="page-present-btn" data-act="present">${BAR_ICONS.present}<span>Present</span></button>` : ''}
+${saves ? `<button type="button" id="page-data-btn" ${savedData(page)}>${BAR_ICONS.data}<span>Saved data</span></button>` : ''}
 <button type="button" id="page-comments-btn" aria-expanded="false" aria-controls="page-comments">${BAR_ICONS.comment}<span>Comments</span></button>
 <button type="button" id="page-share-btn" data-act="share" aria-haspopup="dialog">${BAR_ICONS.link}<span>Share</span></button>
 ${notificationMenu()}${userMenu({ theme: false })}
@@ -1278,7 +1284,7 @@ ${madeFacts(made)}
 <p><button>Post</button></p></form>
 <p id="err" class="err" role="status"></p>
 <div id="list"></div></aside></main>
-${BAR_SCRIPT}<script src="/_static/search.js" type="module"></script>${inlined().copy}<script src="/_static/session.js" type="module"></script><script src="/_static/notifications.js" type="module"></script><script src="/_static/page-bar.js" type="module"></script><script src="/_static/page-view.js" type="module"></script><script src="/_static/remix.js" type="module"></script><script src="/_static/heart.js" type="module"></script>${data ? '<script src="/_static/data-bridge.js" type="module"></script>' : ''}</body></html>`;
+${BAR_SCRIPT}<script src="/_static/search.js" type="module"></script>${inlined().copy}<script src="/_static/session.js" type="module"></script><script src="/_static/notifications.js" type="module"></script><script src="/_static/page-bar.js" type="module"></script><script src="/_static/page-view.js" type="module"></script><script src="/_static/remix.js" type="module"></script><script src="/_static/heart.js" type="module"></script>${data ? '<script src="/_static/data-bridge.js" type="module"></script>' : ''}${saves ? '<script src="/_static/saved-data.js" type="module"></script>' : ''}</body></html>`;
 }
 
 // The bar's half of public/in-frame.js: a link the page follows opens in the tab, on the

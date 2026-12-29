@@ -49,7 +49,8 @@ an invitation, members of an associated team, and guests.
 | See pending versions and mark reviewed | No | No | Yes | Yes | No | No |
 | Publish a version, patch or replace a bundle, or restore a version | Yes | No | No | Yes | No | No |
 | Edit a live Markdown note, change tags, category or version attribution | Yes | No | No | Yes | No | No |
-| Write page data | Yes | No | No | If enabled | No | No |
+| Save personal page data (`mine`) | Yes | If enabled | If enabled | If enabled | No | No |
+| Write page data others see | Yes | No | No | If enabled | No | No |
 | Change the sync source, rename, move or view detailed traffic | Yes | No | No | No | No | No |
 | See or change collaborators, retrieve or rotate a share link, manage limited links | Yes | No | No | No | No | No |
 | Manage maintenance instructions, see a pending proposal or approve or reject it | Yes | No | No | No | No | No |
