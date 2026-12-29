@@ -52,7 +52,7 @@ export function noteHeader(slug, text, kind, nb = notebookOf(slug, text)) {
   const tags = noteTags(nb ? { tags: data.tags ?? data.keywords ?? [] } : data).map(normalizeTag).filter(Boolean);
   const category = normalizeTag(data.category);
   if (category && !tags.includes(category)) tags.push(category);
-  kind ??= isInstruction(data.kind) ? data.kind : slug.match(/(?:^|[/.])(skill|prompt)\.(md|markdown)$/i)?.[1].toLowerCase() ?? 'markdown';
+  kind ??= isInstruction(data.kind) || data.kind === 'document' ? data.kind : slug.match(/(?:^|[/.])(skill|prompt)\.(md|markdown)$/i)?.[1].toLowerCase() ?? 'markdown';
   const title = nb ? (data.title ? String(data.title) : noteTitle({}, body, slug.replace(/\.ipynb$/i, '.md')))
     : noteTitle(isInstruction(kind) && !data.title && data.name ? { title: data.name } : data, body, slug);
   return {
@@ -337,7 +337,7 @@ CREATE TABLE IF NOT EXISTS version_made (
 -- Durable Object loses nothing typed; a version is still made only by saving.
 CREATE TABLE IF NOT EXISTS live_drafts (
     artifact_id INTEGER PRIMARY KEY REFERENCES artifacts(id) ON DELETE CASCADE,
-    state BLOB NOT NULL,            -- Y.encodeStateAsUpdate
+    state BLOB NOT NULL,            -- Y.encodeStateAsUpdate; a document's is JSON (src/live-pages.js)
     gen TEXT NOT NULL,              -- which document this is: a browser holding another starts over
     base_version INTEGER NOT NULL,
     unsaved INTEGER NOT NULL DEFAULT 0,
@@ -2355,7 +2355,7 @@ export class Store {
   saveLiveVersion(userId, slug, doc, { id, gen, state, base, note }) {
     return this.#commitVersion(userId, slug, { base, note }, () => {
       const page = this.#currentPage(slug);
-      if (!page || page.id !== id || page.state !== ACTIVE || page.source || !isMarkdown(page.slug)
+      if (!page || page.id !== id || page.state !== ACTIVE || page.source
           || !this.one('SELECT 1 AS ok FROM live_drafts WHERE artifact_id = ? AND gen = ?', id, gen)) {
         throw new ApiError(409, 'this note or its draft has been replaced');
       }
@@ -2401,6 +2401,7 @@ export class Store {
   // operation above can supply a draft, proposal or version to inherit from.
   #commitVersion(userId, slug, options, prepare) {
     let audienceChanged, navigation;
+    this.beforeVersion?.(slug); // unsaved edits to a live document go first (src/live-pages.js)
     const result = this.tx(() => {
       this.#uploadAddress(slug, options);
       const { uploadCheck, bundle, made } = options;
@@ -2427,11 +2428,11 @@ export class Store {
       const text = content.text ?? doc.toString('utf8');
       const sameSource = sync.source && a?.source === sync.source && a.path === sync.path;
       const authoredPath = basePath || (sameSource ? previous.basePath : slug.includes('/') ? slug : sync.path ?? a?.path ?? slug);
-      if (kind != null && (!isMarkdown(slug) || !(isInstruction(kind) || kind === 'markdown'))) {
-        throw new ApiError(400, 'use kind=prompt, skill or markdown with a .md or .markdown page');
+      if (kind != null && (!isMarkdown(slug) || !(isInstruction(kind) || kind === 'document' || kind === 'markdown'))) {
+        throw new ApiError(400, 'use kind=document, prompt, skill or markdown with a .md or .markdown page');
       }
       if (kind && a && a.kind !== kind && !(access.owner && a.kind === 'markdown')) {
-        throw new ApiError(409, 'only the owner can turn a note into a prompt or skill, and that choice is permanent');
+        throw new ApiError(409, 'only the owner can turn a note into a document, prompt or skill, and that choice is permanent');
       }
       const meta = pageMeta(slug, text, { path: authoredPath, root: publishedRoot(authoredPath, sync.path ?? a?.path), kind: kind ?? a?.kind });
       if (isInstruction(meta.kind) && (!text.trim() || text.includes('\0') || !Buffer.from(text).equals(doc))) {
@@ -4747,8 +4748,12 @@ export class Store {
       this.emit({ type: 'comment.added', page: a.id, version: n, by: userId, comment });
       return comment;
     });
+    this.#commentsChanged(a.id);
     return commentForViewer(this.one(`${COMMENT_SELECT} WHERE c.id = ?`, id), userId, access);
   }
+
+  /** Tell whoever has the page open live (src/live-pages.js) to read its comments again. */
+  #commentsChanged(id) { for (const fn of this.commentListeners ?? []) fn(id); }
 
   /** A comment ID is never a capability. Recheck access even for its author. */
   commentForChange(userId, id) {
@@ -4760,23 +4765,25 @@ export class Store {
     if (!access.changeComment(c.author_id)) {
       throw new ApiError(403, "only the comment's author with comment access or the page's owner can do that");
     }
-    return { access, parent: c.parent_id };
+    return { access, parent: c.parent_id, page: c.id };
   }
 
   resolveComment(userId, id, resolved) {
-    const { access, parent } = this.commentForChange(userId, id);
+    const { access, parent, page } = this.commentForChange(userId, id);
     if (parent) throw new ApiError(400, 'resolve the top-level comment; replies go with it');
     this.tx(() => {
       const was = this.one('SELECT id, artifact_id, n, author_id, resolved_at FROM comments WHERE id = ?', id);
       this.run('UPDATE comments SET resolved_at = ? WHERE id = ?', resolved ? now() : null, id);
       if (!!was.resolved_at !== !!resolved) this.notifications.resolved(was, userId, resolved);
     });
+    this.#commentsChanged(page);
     return commentForViewer(this.one(`${COMMENT_SELECT} WHERE c.id = ?`, id), userId, access);
   }
 
   deleteComment(userId, id) {
-    const { access } = this.commentForChange(userId, id);
+    const { access, page } = this.commentForChange(userId, id);
     this.run('DELETE FROM comments WHERE id = ?', id); // replies cascade
+    this.#commentsChanged(page);
     // Removing the last comment can put this page back in the review queue.
     return { deleted: id, ...(access.reviewer && { needs_review: access.needsReview }) };
   }

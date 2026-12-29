@@ -58,6 +58,7 @@ contents list for each.
 - [Page data](guide/page-data.md): pages that keep what their readers do: votes, sign-ups, checklists.
 - [Agent traces](guide/traces.md): a coding agent's session, from its transcript, as a page to read and share.
 - [Whiteboards](guide/whiteboard.md): Excalidraw boards people draw on together, live; agents write them as page data.
+- [Slides](guide/slides.md): edit a deck in the browser, present it, and download it as PowerPoint.
 - [Syncing a folder or Quartz repo](guide/sync.md): keep a notes folder published on every git commit.
 - [Knowledge bundles](guide/okf.md): browse an [Open Knowledge Format](https://okf.md/) bundle, such as a data catalog, by type, folder and link.
 - [Managing pages](guide/managing-pages.md): trash, share links, downloads, assets, comments and visibility from the CLI and MCP.

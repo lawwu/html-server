@@ -5,7 +5,8 @@ import { fileText } from './files.js';
 import { freshnessStrip } from '../public/freshness.js';
 import { isInstruction, MAX_INLINE_BYTES, TOC_MIN_HEADINGS } from './config.js';
 import { ACTIVE } from './lifecycle.js';
-import { barPage, diffPage, exampleFramePage, historyPage, htmlFramePage, isStaticSite, notePage, remixPrompt, runPage } from './pages.js';
+import { isDocument } from './live-documents.js';
+import { barPage, diffPage, documentPage, exampleFramePage, historyPage, htmlFramePage, isStaticSite, notePage, remixPrompt, runPage } from './pages.js';
 import { exampleHtml, examples } from './examples.js';
 import { evidenceScript } from './evidence.js';
 import { viewDeclaration } from './page-markup.js';
@@ -56,6 +57,12 @@ export class PageDelivery {
     if (this.#tab() && a.state === ACTIVE && isInstruction(a.kind)) {
       const body = runPage(a.slug, { title: a.title, explorer: this.#store.explorer(this.#viewer()) });
       return this.#opened({ kind: 'site', body: this.#richLink(body, a, r.version.n, r.version.source) }, a);
+    }
+    // A document opens in its editor, which shows each reader what they may do. An old version,
+    // and a page asked for by anything but a tab, is the note its Markdown makes.
+    if (this.#tab() && isDocument(a) && !this.#query.has('v') && !isStaticSite()) {
+      const body = documentPage(a.slug, { title: a.title, description: a.description });
+      return this.#opened({ kind: 'site', body: this.#richLink(body, a, r.version.n, r.version.source).toString('utf8') }, a);
     }
     const path = encodePath(r.page.slug);
     // The trusted shell learns which bridge to attach from the authorized

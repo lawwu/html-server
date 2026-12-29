@@ -375,6 +375,10 @@ async function load(n, { diff = false, visual = false, claims = false, from, mes
     }
     return;
   }
+  if (request.current && direct === 'named' && next.kind === 'document' && !next.synced && !initial.has('v')) {
+    location.replace(`/review/${next.slug.split('/').map(encodeURIComponent).join('/')}?doc=1${location.hash}`);
+    return;
+  }
   if (request.current && direct === 'named' && ['skill', 'prompt'].includes(next.kind)) {
     const path = next.slug.split('/').map(encodeURIComponent).join('/');
     location.replace(`/review/${path}/runs${location.search}${location.hash}`);
@@ -440,7 +444,7 @@ function showVersionDetails() {
   $('role').textContent = meta.role || '';
   $('share-page').hidden = false;
   $('edit-note').hidden = !meta.can_edit || !/\.(md|markdown)$/i.test(meta.slug) || meta.synced || cur !== meta.latest_version;
-  $('edit-note').href = `/review/${P}?edit=1`;
+  $('edit-note').href = `/review/${P}?${meta.kind === 'document' ? 'doc' : 'edit'}=1`;
   $('move-page').hidden = !meta.can_move;
   $('share-links').hidden = !meta.can_move;
   $('share-links').onclick = async () => (await import('./share-links.js')).openShareLinks({ slug: meta.slug, title: meta.title, version: cur, api });

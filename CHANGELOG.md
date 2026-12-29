@@ -8,6 +8,17 @@ couldn't be migrated would be a major version.
 
 ## Unreleased
 
+- **Edit slides in the browser.** A page of the `slides` type has an **Edit** button for
+  whoever may edit it. Type on the slide itself, and add, reorder, duplicate and delete slides
+  beside it. Bullets, columns, tables, quotes, big numbers, code, images and speaker notes can
+  all be added there. Saving makes a new version, and if someone else saved first you choose
+  whose to keep. **New → Slides** in the library starts an empty deck.
+- **Present full screen.** **Present** shows a deck's slides alone; ← →, space and 1 to 9 move
+  between them and Esc ends it.
+- **Download a deck as PowerPoint** from the page's menu, or with
+  `GET /api/artifacts/<name>/content?format=pptx`. Text, bullets, tables and notes stay
+  editable there.
+
 ## 0.42.0 (2026-12-28)
 
 - **Stats for teams.** `/stats` has a new **Your teams** tab, which shows how a team's pages

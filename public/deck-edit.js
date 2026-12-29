@@ -58,8 +58,8 @@ function drawStage() {
       el.contentEditable = 'plaintext-only';
       if (el.contentEditable !== 'plaintext-only') el.contentEditable = 'true';
       el.dataset.hint = hintFor(el.dataset.path);
-      el.setAttribute('role', 'textbox');
-      el.setAttribute('aria-label', labelFor(el.dataset.path));
+      // A heading, bullet or cell already says what it is, and stays one.
+      if (/^(P|SPAN|PRE)$/.test(el.tagName)) { el.setAttribute('role', 'textbox'); el.setAttribute('aria-label', labelFor(el.dataset.path)); if (/^(text|code)$/.test(el.dataset.path)) el.setAttribute('aria-multiline', 'true'); }
     }
     const img = section.querySelector('img');
     if (img) { img.tabIndex = 0; img.dataset.image = ''; }
@@ -83,8 +83,9 @@ function drawThumbs() {
   while (thumbs.length > all.length) thumbs.pop().item.remove();
   while (thumbs.length < all.length) {
     const item = document.createElement('li'), button = document.createElement('button'), number = document.createElement('span'), host = document.createElement('span');
-    button.type = 'button'; button.className = 'deck-thumb'; number.className = 'deck-n'; host.className = 'deck-mini';
-    button.append(number, host); item.append(button); list.append(item);
+    button.type = 'button'; button.className = 'deck-thumb'; number.className = 'deck-n'; host.className = 'deck-mini'; host.setAttribute('aria-hidden', 'true');
+    // The picture lies beside the button, which covers it: its words aren't the button's name.
+    button.append(number); item.append(host, button); list.append(item);
     thumbs.push({ item, button, number, root: surface(host) });
   }
   all.forEach((_, i) => drawThumb(i));
@@ -92,9 +93,9 @@ function drawThumbs() {
 }
 function drawThumb(i) {
   const t = thumbs[i], s = slides()[i];
-  drawInto(t.root, i, false).setAttribute('aria-hidden', 'true');
+  drawInto(t.root, i, false);
   t.number.textContent = String(i + 1);
-  t.button.setAttribute('aria-label', `Slide ${i + 1}${s.title ? `: ${s.title}` : ''}`);
+  t.button.setAttribute('aria-label', `${i + 1}${s.title ? `: ${s.title}` : ''}`);
   t.item.draggable = editable && i > 0;
 }
 function markThumb() {
@@ -210,7 +211,7 @@ function step(from, to) {
 const dirty = () => editable && !!deck && JSON.stringify(deck) !== original;
 let draftTimer;
 function changed() {
-  say('Unsaved changes'); sync();
+  say(dirty() ? 'Unsaved changes' : `v${base}`); sync();
   clearTimeout(draftTimer);
   draftTimer = setTimeout(keepDraft, 300);
 }

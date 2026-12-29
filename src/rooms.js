@@ -1,7 +1,8 @@
 // Rooms: the live channel of one page. Whoever can read a page can join its room, and sees
 // who else is there, their cursors (presence the page relays and never stores), changes to
 // the page's data as they're written (from a browser, the CLI, MCP or an agent), and, for a
-// Markdown note, its edits as they're typed (src/live-notes.js).
+// Markdown note, its edits as they're typed (src/live-notes.js) or, for a document, its
+// edits and suggestions (src/live-documents.js).
 //
 // The hub is runtime-neutral and holds rooms in memory, which is right because one process
 // serves a database (src/postgres.js) and Cloudflare sends every request to one Durable
@@ -16,7 +17,9 @@ import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { ACTIVE } from './lifecycle.js';
 import { displayName } from './permissions.js';
 import { ApiError } from './text.js';
+import { documentKind } from './live-documents.js';
 import { attachLiveNotes } from './live-notes.js';
+import { attachLivePages } from './live-pages.js';
 
 export const TICKET_SECONDS = 30;
 export const ROOM_MAX_CONNECTIONS = 50;
@@ -27,10 +30,13 @@ export const BINARY_MAX_BYTES = 1024 * 1024;
 export const CLOSE = { lostAccess: 4403, full: 4429, tooBig: 4413, badMessage: 4400, gone: 4404 };
 const ROOM_PATH_RE = /^\/api\/artifacts\/(.+)\/room$/;
 
+/** The kinds of page edited live as something other than text (src/live-pages.js). */
+export const LIVE_KINDS = [documentKind];
+
 const hubs = new WeakMap();
 /** The one hub of this store's server. */
 export function roomHub(store) {
-  if (!hubs.has(store)) { const hub = new RoomHub(store); attachLiveNotes(hub); hubs.set(store, hub); }
+  if (!hubs.has(store)) { const hub = new RoomHub(store); attachLiveNotes(hub); attachLivePages(hub, LIVE_KINDS); hubs.set(store, hub); }
   return hubs.get(store);
 }
 
