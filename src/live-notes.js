@@ -38,10 +38,10 @@ const frame = (kind, bytes) => { const out = new Uint8Array(bytes.length + 1); o
 /** Is this page one whose room edits it live? A Markdown note that sync doesn't own. */
 export const isLiveNote = (a) => !!a && a.kind !== 'document' && NOTE_RE.test(a.slug) && !a.source && a.state === ACTIVE;
 
-/** Teach a room hub (src/rooms.js) to edit Markdown notes live. Timers are the hub's to override in tests. */
+/** The engine that edits Markdown notes live in a hub's rooms (src/rooms.js). */
 export function attachLiveNotes(hub, { draftMs = DRAFT_SAVE_MS, autosaveMs = AUTOSAVE_MS } = {}) {
   const store = hub.store;
-  const detached = hub.detachedDrafts ??= new Map(); // empty rooms waiting for autosave
+  const detached = new Map(); // empty rooms waiting for autosave
   const text = (n) => n.doc.getText('source');
 
   /** The note a room edits, loaded the first time it's needed: from its draft, or its latest version. */
@@ -164,12 +164,12 @@ export function attachLiveNotes(hub, { draftMs = DRAFT_SAVE_MS, autosaveMs = AUT
     return res;
   }
 
-  hub.handlers.set('join', (_, conn) => {
+  function join(conn) {
     const n = noteOf(conn.room);
     if (!n) return;
     conn.joinedGen = n.gen;
     sync(conn, n);
-  });
+  }
 
   function sync(conn, n) {
     hub.send(conn, state(n, conn));
@@ -187,7 +187,7 @@ export function attachLiveNotes(hub, { draftMs = DRAFT_SAVE_MS, autosaveMs = AUT
     sync(conn, n);
   }
 
-  hub.handlers.set('binary', (_, conn, bytes) => {
+  function binary(conn, bytes) {
     const n = noteOf(conn.room);
     if (!n) return hub.refuse(conn, 'this room takes no binary messages');
     const kind = bytes[0], body = bytes.subarray(1);
@@ -214,9 +214,9 @@ export function attachLiveNotes(hub, { draftMs = DRAFT_SAVE_MS, autosaveMs = AUT
         scheduleDraft(conn.room, n); // also acknowledge an idempotent replay
       }
     } catch { return hub.refuse(conn, 'not a Yjs update'); }
-  });
+  }
 
-  hub.handlers.set('json', (_, conn, msg) => {
+  function json(conn, msg) {
     if (msg?.t !== 'save' && msg?.t !== 'reset') return false;
     const n = noteOf(conn.room);
     if (!n) return false;
@@ -235,11 +235,10 @@ export function attachLiveNotes(hub, { draftMs = DRAFT_SAVE_MS, autosaveMs = AUT
       else reseed(n, a, conn.room);
     }
     return true;
-  });
+  }
 
   // A version made elsewhere (the CLI, MCP, a restore), a page moved, an editor's rights changed.
-  hub.handlers.set('changed', (_, room, full) => {
-    for (const c of room.conns) c.canEdit = store.access(c.viewerId).page(full).edit;
+  function changed(room, full) {
     const n = room.note;
     if (!n) return;
     n.latest = full.latest_version;
@@ -250,9 +249,9 @@ export function attachLiveNotes(hub, { draftMs = DRAFT_SAVE_MS, autosaveMs = AUT
       for (const c of room.conns) hub.send(c, { t: 'newer', version: full.latest_version });
     }
     announce(room, n);
-  });
+  }
 
-  hub.handlers.set('leave', (_, conn) => {
+  function leave(conn) {
     const room = conn.room, n = room.note;
     if (!n || room.conns.size) return;
     // Keep the generation even when clean: the last editor may keep typing offline.
@@ -260,7 +259,8 @@ export function attachLiveNotes(hub, { draftMs = DRAFT_SAVE_MS, autosaveMs = AUT
     if (n.draftTimer) { try { writeDraft(room, n); } catch (e) { console.error('live draft not kept:', e.message); } }
     if (n.unsaved && n.by != null && n.idleTimer) detached.set(room.id, n);
     else { clearTimeout(n.idleTimer); n.doc.destroy(); }
-  });
+  }
 
-  return { noteOf, save };
+  // A note that becomes a document stays one here until everyone has left its room.
+  return { owns: (a, room) => !!room.note || isLiveNote(a), join, binary, json, changed, leave };
 }

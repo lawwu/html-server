@@ -8,8 +8,7 @@ import { afterEach, beforeEach, test } from 'node:test';
 import { Fragment, Node, Slice } from 'prosemirror-model';
 import { Step, Transform } from 'prosemirror-transform';
 import WebSocket from 'ws';
-import { documentKind } from '../src/live-documents.js';
-import { attachLivePages, livePages, STEPS } from '../src/live-pages.js';
+import { livePages, STEPS } from '../src/live-pages.js';
 import { bring } from '../src/document-merge.js';
 import { fromMarkdown, toMarkdown } from '../src/document-markdown.js';
 import { schema } from '../src/document-schema.js';
@@ -25,8 +24,8 @@ const START = '# Plan\n\nAlpha beta gamma.\n\nSecond paragraph.\n';
 
 async function start(timing = {}) {
   store = db.open();
+  roomHub(store, { pages: { idleMs: 60 * 60 * 1000, leftMs: 60 * 60 * 1000, readMs: 10, ...timing } });
   server = makeServer(store);
-  attachLivePages(roomHub(store), [documentKind], { idleMs: 60 * 60 * 1000, leftMs: 60 * 60 * 1000, readMs: 10, ...timing });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${server.address().port}`;
 }

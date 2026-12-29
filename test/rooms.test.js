@@ -6,9 +6,9 @@ import { tmpdir } from 'node:os';
 import { join as joinPath } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import WebSocket from 'ws';
-import { CLOSE } from '../src/rooms.js';
+import { CLOSE, roomHub } from '../src/rooms.js';
 import { makeServer } from '../src/server.js';
-import { typeNamed, validateContent } from '../src/types.js';
+import { renderTyped, typeNamed, validateContent } from '../src/types.js';
 import { testDatabase } from './fixture.js';
 
 let dir, db, store, server, base, ann, bob;
@@ -169,6 +169,14 @@ test('someone who can no longer read the page is dropped from its room', async (
   await req('PUT', '/api/artifacts/b.html/data', { token: ann, body: { scope: 'shared', key: 'k', value: 1 } });
   assert.equal((await a.next('data')).items[0].key, 'k', 'the owner stays');
   a.ws.close();
+});
+
+test('each page has at most one live engine, whatever order they are asked in', () => {
+  const id = store.userForToken(ann).id, hub = roomHub(store);
+  const make = (slug, body, options) => { store.putVersion(id, slug, Buffer.from(body), options); return store.find(slug); };
+  const pages = [make('note.md', 'n'), make('doc.md', 'd', { kind: 'document' }), make('sheet.html', renderTyped('sheet', { title: 'S', sheets: [{ name: 'A' }] })), make('plain.html', '<p>x</p>')];
+  assert.deepEqual(pages.map((a) => hub.engines.map((e) => e.owns(a, { id: a.id }))), [[true, false], [false, true], [false, true], [false, false]]);
+  assert.throws(() => roomHub(store, { notes: { draftMs: 1 } }), /has its rooms already/);
 });
 
 test('presence is limited in size, and a room says what it relays only', async () => {

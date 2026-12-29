@@ -8,7 +8,7 @@ import { afterEach, beforeEach, test } from 'node:test';
 import WebSocket from 'ws';
 import * as Y from 'yjs';
 import { editFrame } from '../public/note-protocol.js';
-import { SYNC1, SYNC2, UPDATE, attachLiveNotes } from '../src/live-notes.js';
+import { SYNC1, SYNC2, UPDATE } from '../src/live-notes.js';
 import { CLOSE, roomHub } from '../src/rooms.js';
 import { makeServer } from '../src/server.js';
 import { testDatabase } from './fixture.js';
@@ -16,10 +16,10 @@ import { testDatabase } from './fixture.js';
 let dir, db, store, server, base, ann, bob, cat;
 const clients = [];
 
-async function start() {
+async function start(notes = {}) {
   store = db.open();
+  roomHub(store, { notes: { draftMs: 20, autosaveMs: 60 * 60 * 1000, ...notes } });
   server = makeServer(store);
-  attachLiveNotes(roomHub(store), { draftMs: 20, autosaveMs: 60 * 60 * 1000 });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${server.address().port}`;
 }
@@ -204,8 +204,7 @@ test('unsaved changes outlive the server, and are autosaved as a version', async
   // The same document as before (gen): a browser that kept it carries on from it.
   assert.equal(b.state.gen, a.state.gen);
 
-  attachLiveNotes(roomHub(store), { draftMs: 20, autosaveMs: 50 });
-  b.ws.close();
+  await stop(); await start({ autosaveMs: 50 });
   const c = await open('plan.md', ann);
   typeAt(c, 0, '> ');
   await until(() => latest('plan.md') === 2, 'the autosave');
@@ -215,7 +214,7 @@ test('unsaved changes outlive the server, and are autosaved as a version', async
 });
 
 test('the last editor can reconnect to the same generation and autosave the latest draft', async () => {
-  attachLiveNotes(roomHub(store), { draftMs: 10, autosaveMs: 500 });
+  await stop(); await start({ draftMs: 10, autosaveMs: 500 });
   await req('PUT', '/api/artifacts/reconnect.md', { token: ann, body: 'A' });
   const leave = (c) => new Promise((resolve) => { c.ws.once('close', resolve); c.ws.close(); });
   const a = await open('reconnect.md', ann);
@@ -234,8 +233,8 @@ test('the last editor can reconnect to the same generation and autosave the late
 });
 
 test('a pending draft save follows a move and expires with its original page', async () => {
+  await stop(); await start({ draftMs: 10, autosaveMs: 200 });
   const id = store.userForToken(ann).id;
-  attachLiveNotes(roomHub(store), { draftMs: 10, autosaveMs: 200 });
   for (const name of ['move.md', 'remove.md']) {
     store.putVersion(id, name, Buffer.from('A'));
     const c = await open(name, ann);
