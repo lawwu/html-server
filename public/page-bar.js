@@ -3,6 +3,7 @@
 // token, the menu's actions, the comments) is in its reach.
 import { showOrigins } from './run-origins.js';
 import { openMove } from './move.js';
+import { rememberTrashed } from './last-trash.js';
 import { editingAddress } from './page-address.js';
 import { browserSignIn, linkToSend } from './signin.js';
 import { latestRequest, singleAction } from './async-state.js';
@@ -174,8 +175,7 @@ const ACTIONS = {
     if (!confirm(`Move “${meta.title}” to the trash? You can restore it from there.`)) return null;
     return writing.run(async () => {
       const page = await api(`/api/artifacts/${S}`, { method: 'DELETE' });
-      // Match this exact deletion in the owner's list. Never put a private name or link in the URL.
-      try { sessionStorage.setItem('last-trash', JSON.stringify([page.slug, page.updated_at])); } catch { /* Restore is still available */ }
+      rememberTrashed(page);
       location.replace('/account/trash');
     });
   },

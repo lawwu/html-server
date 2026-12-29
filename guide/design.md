@@ -191,7 +191,8 @@ ones change:
 | `src/live-pages.js`, `public/live-page.js` | Pages whose content several people change at once, whatever it is: revisions, keeping up after a drop, the draft, making versions. A kind of page says how its content is read, changed and written |
 | `src/live-documents.js` | Documents as such a kind: what each role may change, and suggestions made and decided through the API |
 | `src/document-schema.js`, `src/document-suggest.js`, `src/document-markdown.js`, `src/document-merge.js` | A document's text as a ProseMirror tree: its shape, suggestions, to and from Markdown, and bringing in a version published elsewhere |
-| `src/document-editor.js`, `public/document.js` | The document editor, built into `public/document-editor.js`, and the page around it: toolbar, modes, comments and suggestions beside the text |
+| `public/live-editor.js` | The page around a live page's editor, for every kind: who may do what, sign-in, status, who else is here, menus, and copying, sharing, saving, moving and trashing. `liveEditorPage` in `src/pages.js` draws its HTML |
+| `src/document-editor.js`, `public/document.js` | The document editor, built into `public/document-editor.js`, and what is its own around it: toolbar, modes, comments and suggestions beside the text |
 | `src/live-sheets.js`, `src/sheet-table.js` | Sheets as such a kind, their cells for the API and agents, and the table of values a version is |
 | `public/sheet-book.js`, `public/sheet-formulas.js` | A workbook, the steps that change it, undo and rebasing, and the formulas. The server and the browser run the same files |
 | `public/sheet.js`, `public/sheet-charts.js` | The sheet editor: draws the cells in view, typing, pointing, the clipboard and files; and moving, sizing and changing charts |

@@ -1,40 +1,21 @@
 // A sheet in its editor (/pages/<name> in a tab, or /review/<name>?sheet=1). The workbook and
-// the changes to it are sheet-book.js, the formulas sheet-formulas.js, and live-page.js keeps
-// this copy in step with the server's, which decides who may change it (src/live-sheets.js).
+// the changes to it are sheet-book.js, the formulas sheet-formulas.js, and the page around it
+// live-editor.js. The server decides who may change it (src/live-sheets.js).
 //
 // Only the cells in view are drawn, in up to four panes (frozen rows and columns stay put
 // while the rest scrolls). A cell's text is only ever set as text.
 import { ask } from './ask.js';
-import { livePage } from './live-page.js';
-import { openMove } from './move.js';
+import { $, COLORS, colorOf, el, form, liveEditor, saveFile } from './live-editor.js';
 import { MAX_FROZEN, SheetError, apply, fits, fromContent, over, readDelimited, undoOf, unpack, writeDelimited } from './sheet-book.js';
 import { sheetCharts } from './sheet-charts.js';
 import {
   CellError, MAX_COLS, MAX_ROWS, calculate, cellName, colName, compare, display, editText, formulaFormat, functionNames, isFormula, moveFormula, parseCell, parseInput, quoteSheet, rangeName, refsIn,
 } from './sheet-formulas.js';
-import { editingAddress } from './page-address.js';
-import { browserSignIn, linkToSend } from './signin.js';
 
-const auth = browserSignIn();
-const SLUG = document.body.dataset.slug;
-const $ = (id) => document.getElementById(id);
-const el = (tag, props = {}, ...children) => { const node = Object.assign(document.createElement(tag), props); node.append(...children.filter((c) => c != null && c !== false)); return node; };
-const path = (slug) => slug.split('/').map(encodeURIComponent).join('/');
-const api = (tail = '') => `/api/artifacts/${encodeURIComponent(meta?.slug ?? SLUG)}${tail}`;
+const page = liveEditor('sheet');
+const { say } = page;
 const APPLE = /Mac|iPhone|iPad/.test(navigator.platform);
 const ROW = 25, HEAD_W = 46, HEAD_H = 25, WIDTH = 104, MAX_TOUCHED = 20000;
-
-let meta = null, can = { edit: false }, version = { base: null, unsaved: false }, epoch = 0, opened = false;
-
-async function json(url, opts = {}) {
-  const r = await auth.request(url, { ...opts, headers: typeof opts.body === 'string' ? { 'Content-Type': 'application/json' } : {} });
-  const data = r.headers.get('Content-Type')?.includes('json') ? await r.json() : null;
-  if (!r.ok) throw Object.assign(new Error(data?.error || r.statusText), { status: r.status });
-  return data;
-}
-let sayTimer;
-function say(text) { const p = document.querySelector('.page-bar-status'); p.textContent = text; clearTimeout(sayTimer); sayTimer = setTimeout(() => { p.textContent = ''; }, 5000); }
-function problem(text = '', ...more) { $('problem').hidden = !text; $('problem').replaceChildren(text, ...more); }
 
 // --- the workbook here ---------------------------------------------------------------------
 // `base` is the server's at `rev`; `waiting` the steps made here it hasn't confirmed; `book` both.
@@ -90,7 +71,7 @@ const editor = {
 
 /** Make these steps here, and send them. One undo takes them all back. */
 function edit(steps, { history = 'do' } = {}) {
-  if (!can.edit || !steps.length) return false;
+  if (!page.can.edit || !steps.length) return false;
   const back = [];
   let next = book;
   try { for (const s of steps) { back.unshift(...undoOf(next, s)); next = apply(next, [s]); } } catch (e) { if (!(e instanceof SheetError)) throw e; say(`${e.message[0].toUpperCase()}${e.message.slice(1)}.`); return false; }
@@ -100,7 +81,7 @@ function edit(steps, { history = 'do' } = {}) {
   book = next;
   waiting.push(...steps);
   changed();
-  live.changed();
+  page.changed();
   return true;
 }
 function undo(from, history) {
@@ -124,8 +105,8 @@ function changed() {
   if (!book.sheets.some((s) => s.id === tab)) { tab = book.sheets[0].id; sel = { r: 0, c: 0, r2: 0, c2: 0 }; }
   if (editing && !book.sheets.some((s) => s.id === editing.tab)) stopEditing();
   values = calculate(book.sheets);
-  const title = book.title || meta?.title || 'Sheet';
-  if (opened && document.title !== title) { document.title = title; document.querySelector('.page-bar-title').textContent = $('sheet-title').textContent = title; }
+  const title = book.title || page.meta?.title || 'Sheet';
+  if (page.opened && document.title !== title) { document.title = title; document.querySelector('.page-bar-title').textContent = $('sheet-title').textContent = title; }
   layout(); drawTabs(); drawSoon();
 }
 // =NOW() and =TODAY() move on by themselves.
@@ -206,8 +187,6 @@ const shown = (r, c) => display(values.valueAt(index(), r, c), shownFormat(r, c)
 const measure = document.createElement('canvas').getContext('2d');
 let font = '';
 const isDark = (hex) => { const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)); return r * 299 + g * 587 + b * 114 < 128000; };
-const COLORS = ['#c2185b', '#0e7490', '#7c3aed', '#b45309', '#15803d', '#be123c', '#1d4ed8', '#a21caf'];
-const colorOf = (name) => COLORS[[...String(name)].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7) % COLORS.length];
 const peersAt = new Map(); // connection -> { name, tab, box }
 let frame = 0;
 const drawSoon = () => { frame ||= requestAnimationFrame(() => { frame = 0; draw(); }); };
@@ -249,7 +228,7 @@ function draw() {
       const node = el('div', { className: `over ${o.className}`, ariaHidden: 'true' }), x0 = xs[Math.min(l, cols)], x1 = xs[Math.min(g + 1, cols)];
       node.style.cssText = `left:${x0 - x - dx - 1}px;top:${a * ROW - y - dy - 1}px;width:${x1 - x0 + 1}px;height:${(z - a + 1) * ROW + 1}px;${o.color ? `--who:${o.color}` : ''}`;
       if (o.label) node.append(el('span', { textContent: o.label, className: a === 0 ? 'below' : '' }));
-      if (o.className === 'range' && can.edit && !editing && z < MAX_ROWS - 1) node.append(el('b', { className: 'handle' }));
+      if (o.className === 'range' && page.can.edit && !editing && z < MAX_ROWS - 1) node.append(el('b', { className: 'handle' }));
       pane.append(node);
     }
     out.push(pane);
@@ -259,7 +238,7 @@ function draw() {
   heads.setAttribute('aria-rowindex', 1);
   for (const part of ['rest', 'frozen']) {
     for (let c = colRange[part][0]; c <= colRange[part][1]; c++) {
-      const node = el('div', { className: `head${part === 'frozen' ? ' fc' : ''}${c >= b.c1 && c <= b.c2 ? ' on' : ''}`, role: 'columnheader', textContent: colName(c) }, can.edit && el('i', { className: 'grip' }));
+      const node = el('div', { className: `head${part === 'frozen' ? ' fc' : ''}${c >= b.c1 && c <= b.c2 ? ' on' : ''}`, role: 'columnheader', textContent: colName(c) }, page.can.edit && el('i', { className: 'grip' }));
       node.setAttribute('aria-colindex', c + 2);
       node.style.cssText = `left:${xs[c] - (part === 'frozen' ? 0 : left)}px;width:${xs[c + 1] - xs[c]}px`;
       heads.append(node);
@@ -315,13 +294,13 @@ function drawBar() {
   const b = area(), f = sheet().formats.get(cellName(sel.r, sel.c)) ?? {}, v = values.valueAt(index(), sel.r, sel.c);
   if (document.activeElement !== $('cell-name')) $('cell-name').value = editing ? cellName(editing.r, editing.c) : b.r1 === b.r2 && b.c1 === b.c2 ? cellName(sel.r, sel.c) : rangeName(b);
   if (!editing) bar.value = editText(rawAt(sel.r, sel.c), f);
-  bar.readOnly = !can.edit;
+  bar.readOnly = !page.can.edit;
   $('why').textContent = !editing && v instanceof CellError ? v.message : ''; $('why').hidden = !$('why').textContent;
   for (const button of document.querySelectorAll('.doc-format [data-run]')) {
     const run = button.dataset.run;
     if (['bold', 'italic', 'strike'].includes(run)) button.setAttribute('aria-pressed', String(!!f[run]));
     else if (['left', 'center', 'right'].includes(run)) button.setAttribute('aria-pressed', String(f.align === run));
-    button.disabled = !can.edit || (run === 'undo' && !done.some((e) => e.steps.length)) || (run === 'redo' && !undone.some((e) => e.steps.length));
+    button.disabled = !page.can.edit || (run === 'undo' && !done.some((e) => e.steps.length)) || (run === 'redo' && !undone.some((e) => e.steps.length));
   }
   $('number-format').value = f.number ?? '';
   if (!/^#/.test(f.color ?? '')) $('text-color').style.removeProperty('--ink'); else $('text-color').style.setProperty('--ink', f.color);
@@ -339,7 +318,7 @@ function drawSummary(b) {
 }
 let tabsDrawn = '';
 function drawTabs() {
-  const key = JSON.stringify([book.sheets.map((s) => [s.id, s.name]), sheet().id, can.edit]);
+  const key = JSON.stringify([book.sheets.map((s) => [s.id, s.name]), sheet().id, page.can.edit]);
   if (key === tabsDrawn) return;
   tabsDrawn = key;
   const focused = $('tabs').contains(document.activeElement);
@@ -349,7 +328,7 @@ function drawTabs() {
     return b;
   }));
   if (focused) $('tabs').querySelector('[aria-selected="true"]').focus();
-  $('tab-menu').hidden = $('add-tab').hidden = !can.edit;
+  $('tab-menu').hidden = $('add-tab').hidden = !page.can.edit;
   layer.setAttribute('aria-label', `${sheet().name} cells`);
 }
 const places = new Map(); // where each tab was left
@@ -389,7 +368,7 @@ function addTab(name, what, at) {
 }
 $('add-tab').onclick = () => { let n = book.sheets.length + 1; while (byName(`Sheet${n}`)) n++; addTab(`Sheet${n}`, {}, book.sheets.length); layer.focus(); };
 async function renameTab() {
-  if (!can.edit) return;
+  if (!page.can.edit) return;
   finish();
   const s = sheet(), name = await askText('Rename tab', 'Name', s.name, 'Rename');
   if (name && name !== s.name) edit([{ op: 'renameSheet', sheet: s.id, name }]);
@@ -406,7 +385,7 @@ const TAB_RUNS = {
 let editing = null; // { tab, r, c, quick, bar, span }: quick: arrows leave the cell; span: the reference being pointed at
 const input = () => (editing?.bar ? bar : cellInput);
 function startEditing({ text, quick = false, inBar = false } = {}) {
-  if (!can.edit) { if (opened) say('You can read this sheet, not change it'); return; }
+  if (!page.can.edit) { if (page.opened) say('You can read this sheet, not change it'); return; }
   editing = { tab, r: sel.r, c: sel.c, quick, bar: inBar };
   const value = text ?? editText(rawAt(sel.r, sel.c), sheet().formats.get(cellName(sel.r, sel.c)));
   cellInput.value = value; if (!inBar || text != null) bar.value = value;
@@ -460,7 +439,7 @@ function typed(e) {
 }
 cellInput.addEventListener('input', typed);
 bar.addEventListener('input', typed);
-bar.addEventListener('focus', () => { if (!editing && can.edit) startEditing({ inBar: true }); else if (editing) { bar.value = cellInput.value; editing.bar = true; } });
+bar.addEventListener('focus', () => { if (!editing && page.can.edit) startEditing({ inBar: true }); else if (editing) { bar.value = cellInput.value; editing.bar = true; } });
 cellInput.addEventListener('focus', () => { if (editing) editing.bar = false; });
 function editKeys(e) {
   if (!editing || e.isComposing) return;
@@ -539,7 +518,7 @@ layer.addEventListener('keydown', (e) => {
   const mod = APPLE ? e.metaKey : e.ctrlKey, key = e.key.length === 1 ? e.key.toLowerCase() : e.key, arrow = ARROWS[key];
   const go = (r, c) => { if (e.shiftKey) select(sel.r, sel.c, r, c); else select(r, c); };
   if (arrow) { e.preventDefault(); const [r, c] = e.shiftKey ? [sel.r2, sel.c2] : [sel.r, sel.c]; if (mod) go(...jump(r, c, arrow)); else go(clampR(r + arrow[0]), clampC(c + arrow[1])); return; }
-  const used = values.size(index()), page = Math.max(1, Math.floor((scroller.clientHeight - HEAD_H) / ROW) - 2);
+  const used = values.size(index()), screenful = Math.max(1, Math.floor((scroller.clientHeight - HEAD_H) / ROW) - 2);
   const at = e.shiftKey ? [sel.r2, sel.c2] : [sel.r, sel.c];
   const run = {
     Tab: () => { step.around = true; step(0, e.shiftKey ? -1 : 1); step.around = false; },
@@ -547,10 +526,10 @@ layer.addEventListener('keydown', (e) => {
     F2: () => startEditing(), Delete: clear, Backspace: clear,
     Escape: () => { if (!$('find').hidden) closeFind(); else select(sel.r, sel.c); },
     Home: () => go(mod ? 0 : at[0], 0), End: () => go(mod ? Math.max(0, used.rows - 1) : at[0], Math.max(0, used.cols - 1)),
-    PageDown: () => go(clampR(at[0] + page), at[1]), PageUp: () => go(clampR(at[0] - page), at[1]),
+    PageDown: () => go(clampR(at[0] + screenful), at[1]), PageUp: () => go(clampR(at[0] - screenful), at[1]),
   }[key];
   if (run) {
-    if (key === 'Tab' && !can.edit) return; // a reader tabs on past the grid
+    if (key === 'Tab' && !page.can.edit) return; // a reader tabs on past the grid
     e.preventDefault(); run(); return;
   }
   const chord = mod && !e.altKey && { b: () => RUNS.bold(), i: () => RUNS.italic(), u: () => format({ underline: !activeFormat().underline }), a: () => select(0, 0, Math.max(0, used.rows - 1), Math.max(0, used.cols - 1), false), d: () => fillWithin('row'), r: () => fillWithin('col') }[key];
@@ -562,7 +541,7 @@ layer.addEventListener('keydown', (e) => {
 addEventListener('keydown', (e) => {
   const mod = e.metaKey || e.ctrlKey, key = e.key.toLowerCase();
   if (!mod || e.altKey || document.querySelector('dialog[open]')) return;
-  if (key === 's' && !e.shiftKey) { e.preventDefault(); finish(); saveNow(); }
+  if (key === 's' && !e.shiftKey) { e.preventDefault(); finish(); page.save(); }
   else if (key === 'f' && !e.shiftKey) { e.preventDefault(); openFind(); }
   else if ((key === 'z' || key === 'y') && !editing && !/^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName)) { e.preventDefault(); if (key === 'y' || e.shiftKey) undo(undone, 'redo'); else undo(done, 'undo'); }
 });
@@ -756,7 +735,7 @@ function freeze(to) {
 }
 // --- charts --------------------------------------------------------------------------------------------
 charts = sheetCharts({
-  book: () => book, values: () => values, sheet, index, editable: () => can.edit, edit, finish, reveal, say, head: { x: HEAD_W, y: HEAD_H },
+  book: () => book, values: () => values, sheet, index, editable: () => page.can.edit, edit, finish, reveal, say, head: { x: HEAD_W, y: HEAD_H },
   place: (r, c) => { if (r >= rows || c >= cols) { extra = { rows: Math.max(extra.rows, r + 40), cols: Math.max(extra.cols, c + 6) }; layout(); } const f = sheet().frozen; return { ...placeOf(r, c), frozenRow: r < f.rows, frozenCol: c < f.cols }; },
   frozen: () => { const f = sheet().frozen; return { x: HEAD_W + xs[f.cols], y: HEAD_H + f.rows * ROW }; },
   size: () => ({ w: scroller.clientWidth, h: scroller.clientHeight }),
@@ -800,14 +779,14 @@ function copyOut(e, cut) {
   if (!each(b, (r, c, name) => { if (c === b.c1) { text.push([]); cells.push([]); formats.push([]); } text.at(-1).push(shown(r, c)); cells.at(-1).push(rawAt(r, c) ?? null); formats.at(-1).push(sheet().formats.get(name) ?? null); })) return;
   e.clipboardData.setData('text/plain', writeDelimited(text, '\t'));
   e.clipboardData.setData(CLIP, JSON.stringify({ r: b.r1, c: b.c1, cut, cells, formats }));
-  if (cut && can.edit) clear();
+  if (cut && page.can.edit) clear();
 }
 document.addEventListener('copy', (e) => copyOut(e, false));
 document.addEventListener('cut', (e) => copyOut(e, true));
 document.addEventListener('paste', (e) => {
   if (!onGrid()) return;
   e.preventDefault();
-  if (!can.edit) { say('You can read this sheet, not change it'); return; }
+  if (!page.can.edit) { say('You can read this sheet, not change it'); return; }
   const own = e.clipboardData.getData(CLIP), b = area();
   let clip = null;
   try { clip = own ? JSON.parse(own) : null; } catch { /* the text will do */ }
@@ -850,77 +829,48 @@ $('find').addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preve
 $('find').addEventListener('click', (e) => { const go = e.target.closest('[data-find]')?.dataset.find; if (go === 'close') closeFind(); else if (go) nextFound(Number(go)); });
 
 // --- the connection ------------------------------------------------------------------------------------------
-const initials = (name) => String(name || 'G').replace(/@.*/, '').slice(0, 2).toUpperCase();
-function lost(why) {
-  const typedIn = waiting.filter((s) => s.op === 'cells').flatMap((s) => Object.entries(s.set).filter(([, v]) => v !== null).map(([k, v]) => `${base.sheets.find((x) => x.id === s.sheet)?.name ?? 'New tab'}!${k}\t${editText(v)}`)).slice(0, 500).join('\n');
-  if (!typedIn) { if (why) say(why); return; }
-  const kept = el('textarea', { value: typedIn, readOnly: true, rows: 4, ariaLabel: 'What you typed' });
-  problem(`${why || 'This sheet changed while you were away.'} What you typed was not kept:`, kept, el('button', { type: 'button', textContent: 'Copy', onclick: async () => { try { await navigator.clipboard.writeText(typedIn); say('Copied'); } catch { kept.select(); } } }), ' ', el('button', { type: 'button', textContent: 'Dismiss', onclick: () => problem() }));
-}
-const live = livePage({ auth, editor, on: {
-  peers(peers) {
-    const names = [...new Set([...peers.values()].map((p) => p.name))];
-    $('who').hidden = !names.length;
-    $('who').replaceChildren(...names.slice(0, 5).map((name) => { const s = el('span', { className: 'who', textContent: initials(name), title: name, role: 'img', ariaLabel: name }); s.style.background = colorOf(name); return s; }), ...(names.length > 5 ? [el('span', { className: 'who more', textContent: `+${names.length - 5}` })] : []));
-    lastSent = ''; presenceSoon();
+const content = {
+  pending: () => waiting.length > 0,
+  settled: () => (page.can.edit ? 'Saved' : 'View only'),
+  size: () => `${book.sheets.length} tab${book.sheets.length === 1 ? '' : 's'}`,
+  lost(why) {
+    page.keep(why, waiting.filter((s) => s.op === 'cells').flatMap((s) => Object.entries(s.set).filter(([, v]) => v !== null).map(([k, v]) => `${base.sheets.find((x) => x.id === s.sheet)?.name ?? 'New tab'}!${k}\t${editText(v)}`)).slice(0, 500).join('\n'));
   },
+  peers() { lastSent = ''; presenceSoon(); },
   presence(id, peer, at) {
     const n = at?.b, ok = peer && typeof at?.t === 'string' && Array.isArray(n) && n.length === 4 && n.every((x) => Number.isSafeInteger(x) && x >= 0 && x < MAX_ROWS);
     if (ok) peersAt.set(id, { name: peer.name, tab: at.t, box: { r1: n[0], c1: n[1], r2: n[2], c2: n[3] } }); else peersAt.delete(id);
     drawSoon();
   },
-  allowed(m) {
-    can = m.can; version = { base: m.base, unsaved: m.unsaved };
-    if (!can.edit && editing) stopEditing();
-    $('doc-tools').hidden = !can.edit; $('sheet-main').hidden = false;
-    document.body.classList.toggle('reading', !can.edit);
-    for (const b of document.querySelectorAll('[data-edits]')) b.hidden = !can.edit;
-    const first = !opened;
-    opened = true; tabsDrawn = '';
-    changed(); status();
+  allowed(first) {
+    const { edit: editable } = page.can;
+    if (!editable && editing) stopEditing();
+    $('doc-tools').hidden = !editable; $('sheet-main').hidden = false;
+    document.body.classList.toggle('reading', !editable);
+    tabsDrawn = '';
+    changed();
     if (first) layer.focus({ preventScroll: true });
   },
-  status, people() {}, error: say, lost, comments() {},
-  state(m) { version = { base: m.base, unsaved: m.unsaved }; status(); },
-  saved(m) { version = { base: m.version, unsaved: false }; if (m.note !== 'autosaved') say(`Saved as v${m.version}${m.by ? ` by ${m.by}` : ''}`); status(); },
-  closed: () => load(),
-} });
+  forget() {
+    if (editing) stopEditing();
+    base = book = EMPTY; waiting = []; done = []; undone = []; peersAt.clear(); found = [];
+    $('sheet-main').hidden = true;
+  },
+};
 let presenceTimer = null, lastSent = '';
 function presenceSoon() {
   presenceTimer ||= setTimeout(() => {
     presenceTimer = null;
     const b = area(), at = { t: tab, b: [b.r1, b.c1, b.r2, b.c2] }, text = JSON.stringify(at);
-    if (text === lastSent || !live.synced || !live.peers.size) return;
-    lastSent = text; live.presence(at);
+    if (text === lastSent || !page.synced || !page.peers.size) return;
+    lastSent = text; page.presence(at);
   }, 120);
-}
-function status() {
-  const { synced } = live, pending = waiting.length > 0, p = $('doc-status');
-  if (!opened && live.failures > 3 && $('problem').hidden) problem('This sheet can’t be opened for editing: the connection to the server keeps failing. ', el('a', { href: `/pages/${path(SLUG)}?raw=1`, textContent: 'Read the published version' }));
-  const text = !opened ? '' : !synced ? (pending ? 'Offline · Keep this tab open' : 'Offline') : pending ? 'Saving…' : can.edit ? 'Saved' : 'View only';
-  if (p.textContent !== text) p.textContent = text;
-  p.classList.toggle('off', opened && !synced);
-  p.title = !can.edit || version.base == null ? '' : version.unsaved ? `Kept as you type. v${version.base} is the latest version: the next is made a minute after the last edit.` : `v${version.base} has every edit.`;
-  $('doc-facts').textContent = [version.base && `v${version.base}`, meta && (meta.visibility === 'team' ? meta.team : meta.visibility), `${book.sheets.length} tab${book.sheets.length === 1 ? '' : 's'}`].filter(Boolean).join(' · ');
 }
 
 // --- menus and dialogs ------------------------------------------------------------------------------------------
-function menuOf(button, list) {
-  const items = () => [...list.querySelectorAll('[role^="menuitem"]')].filter((i) => !i.hidden && !i.parentElement.hidden);
-  const open = (on) => { list.hidden = !on; button.setAttribute('aria-expanded', String(on)); if (on) items()[0]?.focus(); };
-  button.onclick = () => { if (list.hidden) finish(); open(list.hidden); };
-  document.addEventListener('click', (e) => { if (!list.hidden && !button.parentElement.contains(e.target)) open(false); });
-  list.addEventListener('click', (e) => { if (e.target.closest('[role^="menuitem"]')) open(false); });
-  list.addEventListener('keydown', (e) => {
-    const all = items(), at = all.indexOf(document.activeElement), to = { ArrowDown: at + 1, ArrowRight: at + 1, ArrowUp: at - 1, ArrowLeft: at - 1, Home: 0, End: all.length - 1 }[e.key];
-    if (e.key === 'Escape') { e.stopPropagation(); open(false); button.focus(); } else if (to != null) { e.preventDefault(); all[(to + all.length) % all.length]?.focus(); }
-  });
-}
-menuOf($('page-menu-btn'), $('page-menu'));
-for (const menu of document.querySelectorAll('.doc-menu')) menuOf(menu.querySelector('button'), menu.querySelector('ul'));
 // A right click opens the same menu of rows and columns, at the pointer.
 layer.addEventListener('contextmenu', (e) => {
-  if (!can.edit) return;
+  if (!page.can.edit) return;
   e.preventDefault();
   const at = cellAt(e), b = area(), inside = (at.r < 0 || (at.r >= b.r1 && at.r <= b.r2)) && (at.c < 0 || (at.c >= b.c1 && at.c <= b.c2));
   finish(); if (!inside) begin(at, false);
@@ -931,50 +881,25 @@ layer.addEventListener('contextmenu', (e) => {
 });
 $('lines-menu').querySelector('button').addEventListener('click', () => { $('lines-menu').querySelector('ul').style.cssText = ''; });
 
-function askText(title, label, value, action) {
-  return new Promise((resolve) => {
-    const field = el('input', { type: 'text', value, maxLength: 200, autocomplete: 'off' });
-    const dialog = el('dialog', { className: 'move-dialog doc-dialog' }, el('form', { method: 'dialog' }, el('div', { className: 'dialog-fields' }, el('h2', { id: 'ask-title', textContent: title }), el('label', {}, label, field)),
-      el('div', { className: 'move-buttons' }, el('button', { type: 'button', textContent: 'Cancel', onclick: () => dialog.close('') }), el('button', { type: 'submit', value: 'ok', className: 'primary', textContent: action }))));
-    dialog.setAttribute('aria-labelledby', 'ask-title');
-    dialog.addEventListener('close', () => { dialog.remove(); resolve(dialog.returnValue === 'ok' ? field.value.trim() : null); });
-    document.body.append(dialog); dialog.showModal(); field.select();
-  });
-}
-const save = (blob, name) => { const url = URL.createObjectURL(blob); el('a', { href: url, download: name }).click(); setTimeout(() => URL.revokeObjectURL(url), 10000); };
-async function copyLink(page = meta) {
-  const url = linkToSend(page ?? { visibility: 'public', url: `/pages/${path(SLUG)}` });
-  try { await navigator.clipboard.writeText(url); say('Link copied'); return true; } catch { prompt('Copy this link', url); return false; }
-}
+const askText = async (title, label, value, action) => (await form({ title, action, fields: [{ name: 'text', label, value, maxLength: 200 }] }))?.text ?? null;
 const fileName = (ext, more = '') => `${document.title}${more}.${ext}`.replace(/[\\/:*?"<>|]+/g, '-');
-const ACTIONS = {
-  copy: () => copyLink(),
-  share: async () => (await import('./share.js')).openShare({ slug: meta?.slug ?? SLUG, title: document.title, version: version.base ?? meta?.latest_version, api: json, copy: copyLink, changed: describe }),
-  save: async () => { const note = await askText('Save a version', 'What changed (optional)', '', 'Save'); if (note != null) saveNow(note); },
+const actions = {
   title: async () => { const title = await askText('Change the title', 'Title', book.title, 'Change'); if (title && title !== book.title) edit([{ op: 'title', title }]); },
   import: () => $('csv-file').click(),
   async excel() {
     finish();
     const { XLSX_TYPE, writeXlsx } = await import('./sheet-xlsx.js');
-    save(new Blob([await writeXlsx(book)], { type: XLSX_TYPE }), fileName('xlsx'));
+    saveFile(new Blob([await writeXlsx(book)], { type: XLSX_TYPE }), fileName('xlsx'));
   },
   export() {
     finish();
     const s = sheet(), { rows: n, cols: m } = values.size(index()), plain = (r, c) => { const v = values.valueAt(index(), r, c), f = shownFormat(r, c); return typeof v === 'number' && !/^date/.test(f.number ?? '') ? String(v) : display(v, f); };
-    save(new Blob(['\uFEFF', writeDelimited(Array.from({ length: n }, (_, r) => Array.from({ length: m }, (_, c) => plain(r, c))))], { type: 'text/csv' }), fileName('csv', ` - ${s.name}`));
+    saveFile(new Blob(['\uFEFF', writeDelimited(Array.from({ length: n }, (_, r) => Array.from({ length: m }, (_, c) => plain(r, c))))], { type: 'text/csv' }), fileName('csv', ` - ${s.name}`));
   },
   find: openFind,
-  move: () => openMove([meta.slug], (out) => { location.href = editingAddress(out[0].slug, 'sheet'); }),
-  async trash() {
-    if (!await ask({ title: `Move “${document.title}” to the trash?`, points: ['You can restore it from there.'], action: 'Move to trash' })) return;
-    const page = await json(api(), { method: 'DELETE' });
-    try { sessionStorage.setItem('last-trash', JSON.stringify([page.slug, page.updated_at])); } catch { /* Restore is still available */ }
-    location.replace('/account/trash');
-  },
 };
-document.addEventListener('click', async (e) => { const run = ACTIONS[e.target.closest('[data-act]')?.dataset.act]; if (run) try { await run(); } catch (err) { say(err.message); } });
 $('csv-file').onchange = (e) => { const file = e.target.files[0]; e.target.value = ''; if (file) importFile(file).catch((err) => say(err.message)); };
-const main = $('sheet-main'), carriesFile = (e) => can.edit && e.dataTransfer?.types.includes('Files');
+const main = $('sheet-main'), carriesFile = (e) => page.can.edit && e.dataTransfer?.types.includes('Files');
 main.addEventListener('dragover', (e) => { if (carriesFile(e)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; main.classList.add('dropping'); } });
 main.addEventListener('dragleave', (e) => { if (!main.contains(e.relatedTarget)) main.classList.remove('dropping'); });
 main.addEventListener('drop', (e) => { main.classList.remove('dropping'); if (carriesFile(e)) { e.preventDefault(); if (e.dataTransfer.files[0]) importFile(e.dataTransfer.files[0]).catch((err) => say(err.message)); } });
@@ -997,7 +922,7 @@ async function importExcel(file) {
   const { sheets, notes } = await readXlsx(await file.arrayBuffer()), many = `${sheets.length} tab${sheets.length > 1 ? 's' : ''}`;
   if (notes.length && !await ask({ title: `Import ${many} with these changes?`, points: notes.map((n) => `${n[0].toUpperCase()}${n.slice(1)}.`), action: 'Import' })) return;
   finish();
-  if (!can.edit) return;
+  if (!page.can.edit) return;
   let from = fromContent({ title: '', sheets });
   const only = book.sheets.length === 1 && !sheet().cells.size && !sheet().formats.size && !Object.keys(sheet().charts).length ? sheet() : null;
   // A name another tab has here is changed, in the file's own formulas too.
@@ -1012,41 +937,6 @@ async function importExcel(file) {
   layer.focus();
   say(`Imported ${many}`);
 };
-function saveNow(note = '') {
-  if (!can.edit) return;
-  if (!version.unsaved && !waiting.length) { say(`v${version.base} already has every edit`); return; }
-  if (live.synced) live.save(note); else say('Offline: save again when the connection is back');
-}
-addEventListener('beforeunload', (e) => { if (editing) finish(); if (waiting.length) { e.preventDefault(); e.returnValue = true; } });
+addEventListener('beforeunload', () => { if (editing) finish(); }); // before the page asks whether anything is waiting
 
-// --- opening it --------------------------------------------------------------------------------------------------------
-async function describe() {
-  meta = await json(`/api/artifacts/${encodeURIComponent(SLUG)}?summary=1`);
-  for (const name of ['move', 'trash']) document.querySelector(`[data-act="${name}"]`).hidden = !meta.can_move;
-  document.querySelector('[data-owner]').hidden = !meta.can_move;
-  status();
-}
-/** Open it as whoever is signed in now, forgetting what anyone before could see. */
-async function load() {
-  const mine = ++epoch;
-  problem(); if (editing) stopEditing();
-  live.close();
-  meta = null; opened = false; can = { edit: false }; base = book = EMPTY; waiting = []; done = []; undone = []; peersAt.clear(); found = [];
-  $('sheet-main').hidden = $('doc-tools').hidden = $('signin').hidden = true;
-  try {
-    await describe();
-    if (mine !== epoch) return;
-    if (meta.kind !== 'sheet' || meta.synced || meta.state !== 'active') { location.replace(meta.kind === 'sheet' ? `/review/${path(meta.slug)}` : meta.url); return; }
-    live.open(SLUG);
-  } catch (e) {
-    if (mine !== epoch) return;
-    if ([401, 403, 404].includes(e.status)) {
-      document.title = 'Sheet'; document.querySelector('.page-bar-title').textContent = 'Sheet';
-      problem(auth.signedIn ? 'There is no such sheet, or this account can’t open it.' : 'There is no such sheet, or you need to sign in to open it.');
-      $('signin').hidden = auth.signedIn || 'sso' in document.body.dataset; $('signin').open = true;
-    } else problem(`This sheet could not be opened: ${e.message}. `, el('button', { type: 'button', textContent: 'Try again', onclick: load }));
-  }
-}
-$('save-token').onclick = () => { auth.save($('tok').value); $('tok').value = ''; };
-auth.subscribe(load);
-load();
+page.start({ editor, content, actions, opening: () => finish() });
