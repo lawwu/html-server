@@ -30,7 +30,7 @@ export let MAX_BODY_BYTES = 16 * 1024 * 1024; // 16 MB per version
 export const MAX_PUBLISH_LINE_BYTES = 64 * 1024; // excluding the line feed
 
 // A document is Markdown written in the browser as rich text (src/live-documents.js).
-export const PAGE_KINDS = ['html', 'markdown', 'notebook', 'document', 'prompt', 'skill'];
+export const PAGE_KINDS = ['html', 'markdown', 'notebook', 'document', 'sheet', 'prompt', 'skill'];
 export const isInstruction = (kind) => kind === 'prompt' || kind === 'skill';
 
 // A page's name is its uploaded file name: no slashes or spaces, starts with a letter or

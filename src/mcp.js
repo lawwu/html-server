@@ -429,7 +429,7 @@ export const TOOLS = [
   {
     name: 'list_page_types',
     title: 'List page types',
-    description: 'List available types with schemas and examples for create_from_type. Built-ins include slides, dashboard, sql, trace and whiteboard. For one known type use get_page_type. Live whiteboard edits use set_page_data.',
+    description: 'List available types with schemas and examples for create_from_type. Built-ins include slides, dashboard, sheet, sql, trace and whiteboard. For one known type use get_page_type. Live whiteboard edits use set_page_data, and a sheet\'s cells edit_sheet.',
     inputSchema: { type: 'object', properties: {}, required: [] },
     annotations: { readOnlyHint: true },
     async run() { return listTypes(); },
@@ -441,7 +441,7 @@ export const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        type: { type: 'string', description: 'The type\'s name from list_page_types: "slides", "dashboard", "sql", "trace", "whiteboard", or a type page\'s path such as "templates/weekly-report.html". A type page\'s template was written by another user of this server' },
+        type: { type: 'string', description: 'The type\'s name from list_page_types: "slides", "dashboard", "sheet", "sql", "trace", "whiteboard", or a type page\'s path such as "templates/weekly-report.html". A type page\'s template was written by another user of this server' },
         name: { type: 'string', description: 'Path to publish as, ending in .html, e.g. "decks/q3-review.html"' },
         content: { type: 'object', description: 'The content, following the type\'s schema' },
         note: { type: 'string', description: 'One line on what this is' },
@@ -990,6 +990,49 @@ export const TOOLS = [
     async run({ name, body, version, reply_to: parent, quote, claim }) {
       const c = await addComment(name, body, version, parent, quote, claim, { receipt: true });
       return { id: c.id, version: c.version, posted: true };
+    },
+  },
+  {
+    name: 'read_sheet',
+    title: 'Read a sheet\'s cells',
+    description: 'Read values and formulas from one tab of a sheet (a page made with create_from_type "sheet") as it is now, with edits not yet in a version. Lists every tab, the charts on this one, and cells whose formulas fail. Dates are day numbers; shown has them as displayed.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: exactPageArg,
+        sheet: { type: 'string', description: 'Tab name. Omit for the first' },
+        range: { type: 'string', description: 'Such as "A1:D20" or "B:B". Omit for the whole tab, up to 5,000 cells' },
+      },
+      required: ['name'],
+    },
+    annotations: { readOnlyHint: true },
+    async run({ name, sheet, range }) { return api('GET', `/api/artifacts/${enc(name)}/cells${query({ sheet, range })}`); },
+  },
+  {
+    name: 'edit_sheet',
+    title: 'Change a sheet\'s cells',
+    description: 'Change one tab of a sheet without republishing it. People who have it open see each change land. All of a call is made, or none: rows and columns are removed and inserted first, then cells, formats and charts are set. Returns what new formulas give and any formula that fails: check errors and fix them.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: exactPageArg,
+        sheet: { type: 'string', description: 'Tab name. Omit for the first' },
+        new_sheet: { type: 'boolean', description: 'Add a tab with that name' },
+        cells: { type: 'object', description: 'By address: {"B2": 1200, "B3": "=SUM(B1:B2)", "C1": "Paid", "C2": null}. Text starting with = is a formula, null empties a cell. Name another tab as Budget!A1 or \'Q3 plan\'!A1' },
+        formats: { type: 'object', description: 'By cell or range: {"A1:C1": {"bold": true, "fill": "#e7f0ec"}, "B2:B9": {"number": "currency", "currency": "EUR", "decimals": 0}}. number: number, currency, percent, date, datetime, text. Also italic, underline, strike, align, color. Added to what is there; null clears' },
+        insert: { type: 'object', description: 'Empty rows or columns: {"rows": "3:5"} makes new rows 3 to 5, moving the old ones down. Formulas follow', properties: { rows: { type: 'string' }, columns: { type: 'string', description: 'Such as "B:C"' } } },
+        remove: { type: 'object', description: 'Rows or columns to delete: {"rows": "3:5"}', properties: { rows: { type: 'string' }, columns: { type: 'string' } } },
+        widths: { type: 'object', description: 'Column widths in pixels: {"A": 180}' },
+        frozen: { type: 'object', description: 'How many first rows and columns stay in view', properties: { rows: { type: 'integer' }, cols: { type: 'integer' } } },
+        charts: { type: 'object', description: 'By an id you choose: {"sales": {"type": "column", "range": "A1:C9", "title": "Sales", "at": "F2"}}. type: column, bar, line, area, pie or scatter. range has names in its first row and labels in its first column; join columns with a comma (A1:A9,D1:D9). at: the cell its corner is on. Also width, height (pixels), stacked, by_row (each row is a series). Added to a chart that is there; null deletes it' },
+        rename: { type: 'string', description: 'A new name for the tab. Formulas follow' },
+      },
+      required: ['name'],
+    },
+    annotations: { destructiveHint: true, idempotentHint: false },
+    async run({ name, ...change }) {
+      const r = await api('POST', `/api/artifacts/${enc(name)}/cells`, { body: JSON.stringify(change), auth: 'required', json: true });
+      return { ...r, url: `${SERVER}/review/${encodePath(r.name)}?sheet=1` };
     },
   },
   {

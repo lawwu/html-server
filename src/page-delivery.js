@@ -6,7 +6,8 @@ import { freshnessStrip } from '../public/freshness.js';
 import { isInstruction, MAX_INLINE_BYTES, TOC_MIN_HEADINGS } from './config.js';
 import { ACTIVE } from './lifecycle.js';
 import { isDocument } from './live-documents.js';
-import { barPage, diffPage, documentPage, exampleFramePage, historyPage, htmlFramePage, isStaticSite, notePage, remixPrompt, runPage } from './pages.js';
+import { isSheet } from './live-sheets.js';
+import { barPage, diffPage, documentPage, exampleFramePage, historyPage, htmlFramePage, isStaticSite, notePage, remixPrompt, runPage, sheetPage } from './pages.js';
 import { exampleHtml, examples } from './examples.js';
 import { evidenceScript } from './evidence.js';
 import { viewDeclaration } from './page-markup.js';
@@ -51,17 +52,18 @@ export class PageDelivery {
     }
     // Resolve addresses and authorize the page before parsing its version. Old
     // addresses and folders keep the original query through their redirect.
-    if (this.#wantsFrame() && a.state === ACTIVE && !isNote(a.slug)) return this.#frame(a);
-    if (this.#wantsBar() && a.state === ACTIVE && !isNote(a.slug)) return this.#bar(a);
+    // A document or a sheet opens in its editor, which shows each reader what they may do. An old version,
+    // and a page asked for by anything but a tab, is the page that version makes.
+    const editor = !this.#tab() || this.#query.has('v') || isStaticSite() ? null : isDocument(a) ? documentPage : isSheet(a) ? sheetPage : null;
+    if (!editor && this.#wantsFrame() && a.state === ACTIVE && !isNote(a.slug)) return this.#frame(a);
+    if (!editor && this.#wantsBar() && a.state === ACTIVE && !isNote(a.slug)) return this.#bar(a);
     const r = this.#store.render(slug, this.#int('v'), this.#viewer(), this.#preview() ? null : this.#visit);
     if (this.#tab() && a.state === ACTIVE && isInstruction(a.kind)) {
       const body = runPage(a.slug, { title: a.title, explorer: this.#store.explorer(this.#viewer()) });
       return this.#opened({ kind: 'site', body: this.#richLink(body, a, r.version.n, r.version.source) }, a);
     }
-    // A document opens in its editor, which shows each reader what they may do. An old version,
-    // and a page asked for by anything but a tab, is the note its Markdown makes.
-    if (this.#tab() && isDocument(a) && !this.#query.has('v') && !isStaticSite()) {
-      const body = documentPage(a.slug, { title: a.title, description: a.description });
+    if (editor) {
+      const body = editor(a.slug, { title: a.title, description: a.description });
       return this.#opened({ kind: 'site', body: this.#richLink(body, a, r.version.n, r.version.source).toString('utf8') }, a);
     }
     const path = encodePath(r.page.slug);
@@ -421,7 +423,7 @@ export class PageDelivery {
     const viewer = this.#viewer();
     const { n, source, bundled } = this.#store.readVersion(a, this.#int('v'));
     const made = this.#store.madeFor(a, n, viewer);
-    const bar = barPage({ page: this.#store.access(viewer).summary(a), n, freshness: this.#store.maintenance.status(a, n), query: this.#query, bundled, ...live(source), made, remix: this.#remix(a, made, n), deck: typedContent(source)?.type === 'slides' });
+    const bar = barPage({ page: this.#store.access(viewer).summary(a), n, freshness: this.#store.maintenance.status(a, n), query: this.#query, bundled, ...live(source), made, remix: this.#remix(a, made, n), office: { slides: 'pptx', sheet: 'xlsx' }[typedContent(source)?.type] });
     return this.#opened({ kind: 'site', body: this.#richLink(bar, a, n, source) }, a);
   }
 

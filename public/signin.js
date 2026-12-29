@@ -77,6 +77,7 @@ export function readingPath(page, session) {
   if (page.visibility === 'public' || session) return page.url;
   if (page.kind === 'prompt' || page.kind === 'skill') return '/review/' + page.slug.split('/').map(encodeURIComponent).join('/') + '/runs';
   if (page.kind === 'document') return '/review/' + page.slug.split('/').map(encodeURIComponent).join('/') + '?doc=1';
+  if (page.kind === 'sheet') return '/review/' + page.slug.split('/').map(encodeURIComponent).join('/') + '?sheet=1';
   if (page.share_url) return page.share_url;
   // A named reader uses a trusted shell that can attach the saved token.
   return '/review/' + page.slug.split('/').map(encodeURIComponent).join('/');

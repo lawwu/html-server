@@ -119,23 +119,26 @@ addEventListener('message', (e) => {
   if (e.source === frame()?.contentWindow && e.data?.htmlServer === 'present-end' && document.fullscreenElement === frame()) document.exitFullscreen();
 });
 
+/** The page as an Office file, made by the server. */
+async function office(format, app) {
+  say(`Making the ${app} file…`);
+  const r = await auth.request(`/api/artifacts/${S}/content?format=${format}&v=${N}`);
+  if (!r.ok) throw new Error((await r.json().catch(() => null))?.error || r.statusText);
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(await r.blob());
+  a.download = `${SLUG.split('/').at(-1).replace(/\.html?$/i, '')}.${format}`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  say(`${app} file downloaded`);
+}
 const ACTIONS = {
   edit: () => { location.href = `/review/${SLUG.split('/').map(encodeURIComponent).join('/')}?edit=deck`; },
   present: async () => {
     await frame().requestFullscreen();
     frame().focus();
   },
-  pptx: async () => {
-    say('Making the PowerPoint file…');
-    const r = await auth.request(`/api/artifacts/${S}/content?format=pptx&v=${N}`);
-    if (!r.ok) throw new Error((await r.json().catch(() => null))?.error || r.statusText);
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(await r.blob());
-    a.download = `${SLUG.split('/').at(-1).replace(/\.html?$/i, '')}.pptx`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
-    say('PowerPoint file downloaded');
-  },
+  pptx: () => office('pptx', 'PowerPoint'),
+  xlsx: () => office('xlsx', 'Excel'),
   copy: () => copyLink(),
   share: async () => (await import('./share.js')).openShare({
     slug: meta?.slug || SLUG, title: document.querySelector('.page-bar-title').textContent, version: N, api, copy: copyLink, changed: describe,
