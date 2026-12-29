@@ -19,7 +19,8 @@ import { ACTIVE, TRASHED } from './lifecycle.js';
 import { cliPackage } from './package.js';
 import { SESSION_COOKIE, clearLoginCookie, clearSessionCookie, finishLogin, logoutUrl, sessionCookie, startLogin } from './sso.js';
 import { logSignInFailure } from './sso-log.js';
-import { USAGE_DAYS, VIEWS, aboutMarkdown, accountPage, apiMarkdown, mcpMarkdown, movedDocs, claimPage, claimProblemPage, claimedPage, sharedLinkPage, countLabel, docsMarkdown, editPage, galleryMenus, galleryPage, landingPage, markdownPage, pagerNav, personSection, popularList, recentPage, resultsBody, reviewPage, runPage, statsPage, trashPage, usageSection } from './pages.js';
+import { USAGE_DAYS, VIEWS, aboutMarkdown, accountPage, apiMarkdown, mcpMarkdown, movedDocs, claimPage, claimProblemPage, claimedPage, sharedLinkPage, countLabel, docsMarkdown, documentPage, editPage, galleryMenus, galleryPage, landingPage, markdownPage, pagerNav, personSection, popularList, recentPage, resultsBody, reviewPage, runPage, statsPage, trashPage, usageSection } from './pages.js';
+import { OUTCOMES_API, OUTCOME_DAYS, TEAM_OUTCOMES_API, outcomesSection, pageOutcomes, reportTeams, teamOutcomes, teamSection } from './page-outcomes.js';
 import { exampleCategories, exampleHtml, findExamples } from './examples.js';
 import { DocsSearch, guidePage, guideSections, renderGuide } from './guide.js';
 import { encodePath, pageUrl, parentPath, validatePath } from './paths.js';
@@ -31,6 +32,7 @@ import { unifiedComparison } from './comparison.js';
 import { ApiError } from './text.js';
 import { RateLimiter, clientAddress } from './rate-limit.js';
 import { attachRooms, roomHub } from './rooms.js';
+import { documentSuggestions } from './live-documents.js';
 import { SearchLog } from './search-log.js';
 import { vendorFile } from './vendor.js';
 import { Webhooks, webhook, webhookInfo } from './webhooks.js';
@@ -67,7 +69,7 @@ export const ROUTES = [
     'Set a value: body `{"scope": "shared", "key": "agenda", "value": <any JSON>}`; `"if_rev": n` refuses (409) if it has changed since rev n (0: if it exists).'
     + ' Or several, all or none: `{"scope": "shared", "items": [{"key", "value", "if_rev"} or {"key", "delete": true}, …]}`, up to 100.'
     + ' To initialize untouched shared data once, send `initialize` with the displayed version number and `items` with up to 1,000 distinct keys and values. A concurrent change returns 409.'
-    + ' The owner always may. Named viewers and commenters have read-only access. Others only on a page with `<meta name="html-server-data">`: `mine` anyone, `each` and `shared` when signed in'
+    + ' The owner always may. On a private page, named viewers and commenters write only `mine`. Others only on a page with `<meta name="html-server-data">`: `mine` anyone, `each` and `shared` when signed in'
     + ' (`content="shared-write=anyone"` opens them to all, `shared-write=owner` keeps `shared` to the owner)'],
   ['POST', `/api/artifacts/${SLUG}/room-ticket`, 'roomTicket', 'anyone*',
     'A ticket to the page\'s live room, for whoever may read it: `{ticket, expires_at, url}`. Open a WebSocket to `url?ticket=` within 30 seconds; the ticket opens one connection.'
@@ -104,6 +106,10 @@ export const ROUTES = [
   ['GET', '/stats', 'stats', 'anyone*',
     `Totals, views and uploads over time, the most popular pages (most visits over the last ${POPULAR_WEEKS} weeks; \`?weeks=\` 1-${POPULAR_MAX_WEEKS} or \`all\`), the most edited, tags, recent uploads`],
   ['GET', '/api/stats', 'statsData', 'anyone*', 'Get the data from `/stats` as JSON. Use `?weeks=` to set the Popular period'],
+  ['GET', '/api/stats/pages', 'outcomesData', 'token', OUTCOMES_API],
+  ['GET', '/stats/pages', 'outcomes', 'token', null], // the same, as the section /stats opens with
+  ['GET', '/api/stats/teams/(?<team>[^/]+)', 'teamOutcomesData', 'member or admin', TEAM_OUTCOMES_API],
+  ['GET', '/stats/teams', 'teamOutcomes', 'token', null], // the same, as a section of /stats: ?team=, or the first
   ['GET', '/random', 'random', 'anyone*',
     'Go to a random page you can see (a redirect). `?folder=` or `?category=` picks one in a folder or with a tag; `?not=<name>` skips that page'],
   ['GET', '/api/stats/usage', 'usageData', 'admin',
@@ -163,7 +169,7 @@ export const ROUTES = [
   ['POST', '/v/(?<share>[\\w-]+)', 'openShare', 'anyone with the link', null],
   ['GET', `/review/${SLUG}/runs`, 'runPage', 'anyone*', 'View a prompt or skill and its runs. Use `?v=n` to open a specific version'],
   ['GET', `/review/${SLUG}`, 'review', 'anyone*',
-    'Review a page with its comments, version picker, changes and restore. `?of=visual&from=1&to=3` compares two rendered versions. Choose `mode=side|toggle|slider` and `viewport=desktop|tablet|mobile`. `?edit=1`: edit a Markdown note beside its preview and save it as a new version'],
+    'Review a page with its comments, version picker, changes and restore. `?of=visual&from=1&to=3` compares two rendered versions. Choose `mode=side|toggle|slider` and `viewport=desktop|tablet|mobile`. `?edit=1`: edit a Markdown note beside its preview and save it as a new version. `?doc=1`: open a document in its editor'],
   ['GET', `/history/${SLUG}`, 'history', 'anyone*',
     'Every version of a page with its date, author and note; view any version, or compare any two'],
   ['GET', `/review/${SLUG}/changes`, 'reviewChanges', 'anyone*',
@@ -186,7 +192,7 @@ export const ROUTES = [
     'Make or replace your maintenance key. It can discover, read and propose updates for all your active maintained pages, including private ones'],
   ['DELETE', '/api/maintenance/token', 'revokeMaintenanceToken', 'owner', 'Revoke your maintenance key'],
   ['GET', '/api/artifacts/?', 'list', 'anyone*',
-    'List readable pages, featured first, then recently updated. Filter by `?kind=prompt` or `?kind=skill`. Run counts cover visible runs on the latest version. Sign in for `?scope=shared` or `?scope=review`. `?sort=updated|created|views|title`, `?q=` search, `?category=`, `?concept_type=` (the `type` in a note\'s frontmatter), `?owner=`, `?team=`, `?limit=` (up to 500) and `?offset=` for the next ones, `?state=trashed` (your own trash, token required).'
+    'List readable pages, featured first, then recently updated. Filter by `?kind=document`, `?kind=prompt` or `?kind=skill`. Run counts cover visible runs on the latest version. Sign in for `?scope=shared` or `?scope=review`. `?sort=updated|created|views|title`, `?q=` search, `?category=`, `?concept_type=` (the `type` in a note\'s frontmatter), `?owner=`, `?team=`, `?limit=` (up to 500) and `?offset=` for the next ones, `?state=trashed` (your own trash, token required).'
     + ' For sync, `?inventory=1&source=DIR` lists your files from that source with their address, source path, state, OKF role and latest SHA-256'],
   ['GET', '/api/recent', 'recent', 'anyone*',
     'History and your pages includes `viewed`, the pages you opened last (signed in, your own history, which this browser\'s `recent` cookie is saved into; otherwise that cookie), `added`, the newest pages you may read, whoever made them,'
@@ -199,7 +205,7 @@ export const ROUTES = [
     'Mark your notifications read: `{"ids": [12, 15]}` (up to 100), or `{"through": 15}` for every one up to that id. `"read": false` marks them unread again. Answers `{unread}`'],
   ['DELETE', '/api/recent', 'clearRecent', 'anyone*', 'Forget what you viewed: this browser\'s list and, signed in, your history'],
   ['GET', '/api/search', 'search', 'anyone*',
-    'Search readable pages. Narrow by `&kind=prompt` or `&kind=skill`. Filter with `&scope=shared` or `&scope=review`. `?q=` (required; typo-tolerant, titles rank first, then pages with the words whole and close together; words like "how" and "the" aren\'t insisted on beside others; `"quoted words"` match as a phrase and `-word` leaves pages out), `&tag=`, `&concept_type=` (the `type` in a note\'s frontmatter), `&folder=`, `&owner=`, `&team=`,'
+    'Search readable pages. Narrow by `&kind=document`, `&kind=prompt` or `&kind=skill`. Filter with `&scope=shared` or `&scope=review`. `?q=` (required; typo-tolerant, titles rank first, then pages with the words whole and close together; words like "how" and "the" aren\'t insisted on beside others; `"quoted words"` match as a phrase and `-word` leaves pages out), `&tag=`, `&concept_type=` (the `type` in a note\'s frontmatter), `&folder=`, `&owner=`, `&team=`,'
     + ' `&limit=` (default 20, up to 200) and `&offset=` for the next ones, `&sort=` (default `relevance`; or updated, created, views, hearts, title, after the pages whose title has the words),'
     + ' `&docs=N` (also up to 20 sections of the docs, under `docs`), `&match=all|any` (unasked: every word, or any of them when no page has them all), `&excerpts=N` (up to 5 longer passages a page). Answers `total` (every match, not only this page of them),'
     + ' `match`, and `expanded` (words matched through a typo, another form, or written together or apart); results carry'
@@ -237,7 +243,7 @@ export const ROUTES = [
   ['PUT', `/api/artifacts/${SLUG}/made`, 'setMade', 'whoever may edit it',
     'Say how a version was made (the latest, or `?v=`), as JSON: `prompt`, `model`, `tool`, `skills` (names) and `trace` (a trace page\'s name), each optional; `{}` takes it away. Readers of the page see it (`made` on the page and on each of its versions). It is the publisher\'s word: nothing checks it'],
   ['PUT', `/api/artifacts/${SLUG}`, 'put', 'token',
-    'Upload a page or add a version to a page you may edit, including as an invited editor. Set `?kind=prompt`, `?kind=skill` or `X-Kind` for Markdown. SKILL.md and PROMPT.md are recognized automatically. `?note=` / `X-Note`,'
+    'Upload a page or add a version to a page you may edit, including as an invited editor. Set `?kind=document`, `?kind=prompt`, `?kind=skill` or `X-Kind` for Markdown. SKILL.md and PROMPT.md are recognized automatically. `?note=` / `X-Note`,'
     + ' `X-Title`, `X-Visibility: private` (or `team`), `?team=` / `X-Team` (a team you are in: its members may add versions; a new page in a team\'s folder is that team\'s unless you say otherwise, and only its members make one there); use `?new_visibility=team-or-private` or `private` in place of `visibility` to set access only on creation. The former uses team visibility when the new page has a team, otherwise private. `?base=n` requires an existing page at version n. Use `?base=0` to create only. The name is exact: a'
     + ' new name that another page already answers to (`report` while `report.html` exists) is refused, naming that page.'
     + ' `?rename_from=` your page whose name differs only in case renames it (what `sync` does when a file is renamed so).'
@@ -301,6 +307,13 @@ export const ROUTES = [
   ['POST', `/api/artifacts/${SLUG}/comments`, 'addComment', 'token with comment access',
     'Comment: body `{"body": "..."}`, optionally `"version": n` (default latest) or `"parent": id` to reply.'
     + ' `"quote": "text from the page"` says which words the comment is about (or `"anchor": {"quote", "prefix", "suffix"}`, with the text on either side when the words appear more than once); the page shows it there. `claim` names a report claim on that version'],
+  ['GET', `/api/artifacts/${SLUG}/suggestions`, 'suggestions', 'token with comment access',
+    'The suggestions waiting on a document: `{name, version, suggestions}`. Each has its `id`, `author`, `created_at`, the text `added` and `removed`, `format` changes and the paragraph around it as `context`'],
+  ['POST', `/api/artifacts/${SLUG}/suggestions`, 'suggest', 'token with comment access',
+    'Suggest edits to a document without changing it: body `{"edits": [{"find": "words in one paragraph", "replace": "Markdown, or empty to delete them"}]}`, up to 50, all or none.'
+    + ' `find` must appear once. People with the document open see each beside the text, to accept or reject'],
+  ['POST', `/api/artifacts/${SLUG}/suggestions/decide`, 'decideSuggestions', 'whoever may edit it',
+    'Accept or reject suggestions: body `{"ids": ["..."], "decision": "accept"}` or `"reject"`, or `"ids": "all"`. Anyone may reject their own'],
   ['GET', '/api/comments', 'openComments', 'token',
     'The comments waiting on you: open (unresolved) comments on your own pages, newest first, each with its replies, the version it was made on and'
     + ' whether the page has moved on since (`stale`). `?page=` for one page you may edit or one shared with you by name. `?since=` (seconds, or a date) for those made after'],
@@ -467,6 +480,9 @@ function sendStatic(c, rel, type, policy) {
   if (matches) return c.send(304, type, '', headers);
   c.send(200, type, file.body, headers, file);
 }
+
+/** The server's live documents, whose suggestions the API reads and makes. */
+const documents = (c) => { roomHub(c.store); return documentSuggestions(c.store); };
 
 class Ctx {
   constructor(store, req, res, url, csp = RENDER_CSP) {
@@ -894,6 +910,13 @@ function countSearches(store, settled) {
   }
 }
 
+/** One person's page outcomes. Only an admin's include what people searched for, as in the usage stats. */
+function outcomesFor(c, user) {
+  const searches = !!user.is_admin;
+  if (searches) countSearches(c.store, (log) => log.settled());
+  return pageOutcomes(c.store, user.id, { days: c.usageDays(OUTCOME_DAYS), searches });
+}
+
 const handlers = {
   // --- reads, open to everyone subject to visibility ---
   gallery(c) {
@@ -989,6 +1012,18 @@ const handlers = {
     c.html(statsPage(c.store.stats(viewer, { popular }), { explorer: c.explorer() }));
   },
   statsData(c) { c.json(200, c.store.stats(c.viewerId(), { popular: c.popularWeeks() })); },
+  outcomesData(c) { c.json(200, outcomesFor(c, c.user()), PRIVATE_JSON); },
+  outcomes(c) {
+    const u = c.user();
+    c.html(outcomesSection(outcomesFor(c, u), { admin: !!u.is_admin, sso: !!sso() }), { 'Cache-Control': 'private, no-store' });
+  },
+  teamOutcomesData(c, { team }) { c.json(200, teamOutcomes(c.store, c.user(), team, { days: c.usageDays(OUTCOME_DAYS) }), PRIVATE_JSON); },
+  teamOutcomes(c) {
+    const u = c.user(), days = c.usageDays(OUTCOME_DAYS), teams = reportTeams(c.store, u);
+    const name = c.query.get('team') || teams[0]?.name;
+    const report = name ? teamOutcomes(c.store, u, name, { days, teams }) : null;
+    c.html(teamSection(report, teams, { admin: !!u.is_admin, sso: !!sso() }), { 'Cache-Control': 'private, no-store' });
+  },
   random(c) {
     const filter = (k) => c.query.get(k) || undefined;
     const folder = filter('folder');
@@ -1152,7 +1187,7 @@ const handlers = {
   // Always the shell: the script loads the page with the viewer's saved token, so
   // private pages work and missing ones show "not found" in place.
   runPage(c, { slug }) { c.html(runPage(validatePath(slug), { explorer: c.explorer() })); },
-  review(c, { slug }) { c.html(c.query.get('edit') ? editPage(slug) : reviewPage(slug)); },
+  review(c, { slug }) { c.html(c.query.get('doc') ? documentPage(slug) : c.query.get('edit') ? editPage(slug) : reviewPage(slug)); },
   async preview(c, { slug }) {
     c.user();
     const source = (await c.body()).toString('utf8');
@@ -1808,6 +1843,12 @@ const handlers = {
   delete(c, { slug }) {
     const purge = ['1', 'true'].includes(c.query.get('purge'));
     c.json(200, c.store.apply(c.user().id, slug, purge ? 'purge' : 'trash'));
+  },
+  suggestions(c, { slug }) { c.json(200, documents(c).list(slug, c.user().id), PRIVATE_JSON); },
+  async suggest(c, { slug }) { const u = c.user(); c.json(201, documents(c).suggest(slug, u.id, (await c.jsonBody()).edits)); },
+  async decideSuggestions(c, { slug }) {
+    const u = c.user(), { ids, decision } = await c.jsonBody();
+    c.json(200, documents(c).decide(slug, u.id, ids, decision));
   },
   async addComment(c, { slug }) {
     const u = c.user();

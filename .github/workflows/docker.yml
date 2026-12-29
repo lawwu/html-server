@@ -1,4 +1,4 @@
-# The Docker image (Debian 13 and Node 24: see Dockerfile), published to
+# The Docker image (Debian 13 and Node 26: see Dockerfile), published to
 # ghcr.io/lawwu/html-server for every release. Each release tag (vX.Y.Z) builds it for amd64
 # and arm64, each on its own kind of runner, checks both with scripts/docker-smoke.sh, then
 # publishes one multi-arch image from the same build cache. Pull requests that change the
@@ -44,5 +44,5 @@ jobs:
       tag: ${{ inputs.tag || '' }}
       manifest: package.json
       title: "HTML Server"
-      description: "Host, version, search and link HTML pages and Markdown notes. Debian 13, Node 24; SQLite or PostgreSQL."
+      description: "Host, version, search and link HTML pages and Markdown notes. Debian 13, Node 26; SQLite or PostgreSQL."
       license: "MIT"

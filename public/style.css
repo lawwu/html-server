@@ -604,6 +604,13 @@ html:has(.move-dialog[open]) { overflow: hidden; }
 .link-dialog .link-list li { padding: .45rem 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
 .link-dialog .link-list li.done code { text-decoration: line-through; }
 .link-dialog .link-list button { font-size: 13px; padding: .1rem .5rem; }
+/* What a page has saved (public/saved-data.js), with the same rows. */
+.saved-dialog section .meta { margin: 0 0 .5rem; }
+.saved-dialog .link-list li { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
+.saved-dialog .link-list li > div { min-width: 0; color: var(--fg); }
+.saved-dialog .link-list li button { flex: none; }
+.saved-dialog .link-list small { display: block; color: var(--mute); }
+.saved-dialog .danger { margin-right: auto; color: var(--danger); }
 /* The page a limited link shows instead of its page: its password, or that it ran out. */
 .link-password { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
 .link-password input { padding: .5rem .6rem; }

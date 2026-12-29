@@ -1,6 +1,7 @@
-# npm test on Node 24, the oldest Node the package supports (package.json engines), on
-# every pull request and push to main. One job: the job name "Node 24" is the check the
-# ruleset "main: CI before merging" requires, so renaming it means updating the ruleset.
+# npm test on Node 26, which the Docker image runs, and on Node 24, the oldest Node the
+# package supports (package.json engines), on every pull request and push to main. The job
+# name "Node 24" is the check the ruleset "main: CI before merging" requires, so renaming or
+# dropping it means updating the ruleset. PostgreSQL and the browser are checked on Node 26.
 # Time zones aren't a CI axis: the tests that count local days (stats, usage, visits) run
 # themselves in UTC, Los Angeles and Auckland, so a runner in UTC still checks them.
 # Nothing here writes to the repository: the token can only read it, and checkout doesn't
@@ -14,25 +15,29 @@ permissions:
   contents: read
 jobs:
   test:
-    name: Node 24
+    name: Node ${{ matrix.node }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['24', '26']
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - uses: lawwu/actions/npm-ci@npm-ci/v1.0.0
         with:
-          node-version: '24'
+          node-version: ${{ matrix.node }}
           cache: 'true'
       - run: npm test
 
   # Repeat every suite that uses the PostgreSQL fixture, including the time-zone runs.
   # Exclude only known database-independent files and the Durable Object cases that
-  # already run on Node 24. New test files run on both jobs by default.
+  # already run in the job above. New test files run on both jobs by default.
   # REQUIRE_POSTGRES makes a missing URL or driver a failure, and the last step checks that
   # only the SQLite-only tests were skipped: a green run here has to have run against PostgreSQL.
   postgres:
-    name: PostgreSQL 16, Node 24
+    name: PostgreSQL 16, Node 26
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -56,7 +61,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libpq-dev build-essential python3
       - uses: lawwu/actions/npm-ci@npm-ci/v1.0.0
         with:
-          node-version: '24'
+          node-version: '26'
           cache: 'true'
       - name: The PostgreSQL driver loads
         run: npm ls pg-native libpq && node -e "require('pg-native'); console.log('pg-native loaded')"
@@ -89,7 +94,7 @@ jobs:
           persist-credentials: false
       - uses: lawwu/actions/npm-ci@npm-ci/v1.0.0
         with:
-          node-version: '24'
+          node-version: '26'
           cache: 'true'
       - run: npx playwright install --with-deps chromium
       - run: npm run test:browser

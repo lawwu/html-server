@@ -36,7 +36,7 @@ const NOTE_RE = /\.(md|markdown)$/i;
 const frame = (kind, bytes) => { const out = new Uint8Array(bytes.length + 1); out[0] = kind; out.set(bytes, 1); return Buffer.from(out); };
 
 /** Is this page one whose room edits it live? A Markdown note that sync doesn't own. */
-export const isLiveNote = (a) => !!a && NOTE_RE.test(a.slug) && !a.source && a.state === ACTIVE;
+export const isLiveNote = (a) => !!a && a.kind !== 'document' && NOTE_RE.test(a.slug) && !a.source && a.state === ACTIVE;
 
 /** Teach a room hub (src/rooms.js) to edit Markdown notes live. Timers are the hub's to override in tests. */
 export function attachLiveNotes(hub, { draftMs = DRAFT_SAVE_MS, autosaveMs = AUTOSAVE_MS } = {}) {

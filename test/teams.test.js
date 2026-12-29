@@ -631,3 +631,57 @@ test('sync respects team readers and rejects moves into another team’s folder'
   }
   assert.equal(store.find('plans.md').path, 'plans.md');
 });
+
+test('team stats count the pages members can read, for members and admins only, and name no reader', async () => {
+  const [a, b, c] = [alice, bob, carol].map((t) => store.userForToken(t).id);
+  await req('POST', '/api/teams', { token: alice, body: JSON.stringify({ name: 'docs', members: ['bob'] }) });
+  for (const [slug, query] of [['guide.html', '?team=docs'], ['inside.html', '?team=docs&visibility=team'], ['secret.html', '?team=docs&visibility=private'], ['other.html', '']]) {
+    assert.equal((await put(slug, `<title>${slug}</title><p>x</p>`, alice, query))[0], 201);
+  }
+  await put('guide.html', '<title>guide.html</title><p>y</p>', bob);
+  store.run('UPDATE artifacts SET created_at = created_at - 10 * 86400');
+  store.setTrackPeople('on');
+  const view = (slug, ip, viewer) => store.countView(store.find(slug), 1, [ip, 'Mozilla/5.0'], 'url', viewer);
+  view('guide.html', '10.0.0.1', b);
+  view('guide.html', '10.0.0.2', c);
+  view('guide.html', '10.0.0.3', a); // its owner
+  view('secret.html', '10.0.0.4', null);
+  const asked = store.addComment(b, 'guide.html', 'Which <b>one</b>?', 1);
+  store.addComment(b, 'inside.html', 'Mine', 1);
+  const theirs = store.addComment(c, 'guide.html', 'Thanks', 1);
+  store.addComment(a, 'guide.html', 'Welcome', 1, theirs.id);
+
+  const [status, o] = await req('GET', '/api/stats/teams/docs', { token: bob });
+  assert.equal(status, 200);
+  assert.deepEqual(o.totals, { pages: 2, pages_shared: 2, pages_opened: 1, visits: 2, visits_previous: 0, comments: 3, open_threads: 3,
+    unanswered: 2, versions: 3, members: 2, members_publishing: 2 });
+  assert.deepEqual(o.pages.map((p) => [p.slug, p.owner, p.visits]), [['guide.html', 'alice', 2], ['inside.html', 'alice', 0]]);
+  const urls = Object.fromEntries(o.attention.map((g) => [g.kind, g.items.map((i) => i.url)]));
+  assert.ok(urls.unanswered.includes(`/review/guide.html?v=1#comment-${asked.id}`));
+  assert.deepEqual(urls.unopened, ['/review/inside.html']); // sharing is its owner's
+  assert.doesNotMatch(JSON.stringify(o), /secret|viewer|readers|own_visits|carol/);
+
+  // Everyone allowed sees the same, and to anyone else the team doesn't exist.
+  assert.deepEqual((await req('GET', '/api/stats/teams/docs', { token: alice }))[1], o);
+  assert.deepEqual((await req('GET', '/api/stats/teams/docs', { token: admin }))[1], o);
+  for (const path of ['/api/stats/teams/docs', '/stats/teams?team=docs']) {
+    assert.equal((await req('GET', path, { token: carol }))[0], 404);
+    assert.equal((await req('GET', path))[0], 401);
+  }
+  assert.equal((await req('GET', '/api/stats/teams/docs?days=0', { token: bob }))[0], 400);
+
+  const [, html] = await req('GET', '/stats/teams', { token: bob }); // the first team
+  assert.match(html, /href="\/review\/inside.html"/); // its own address doesn't open with a token
+  assert.match(html, /Which &lt;b&gt;one/);
+  assert.match((await req('GET', '/stats/teams', { token: carol }))[1], /You aren’t in a team yet/);
+
+  // An admin picks from every team, those they aren't in included; a member only from their own.
+  await req('POST', '/api/teams', { token: carol, body: JSON.stringify({ name: 'art' }) });
+  const picks = async (token, query = '') => [...(await req('GET', `/stats/teams${query}`, { token }))[1].matchAll(/<option value="([^"]+)"( selected)?>([^<]+)/g)].map((m) => [m[1], !!m[2], m[3]]);
+  assert.deepEqual(await picks(admin, '?team=docs'), [['art', false, 'art (not a member)'], ['docs', true, 'docs (not a member)']]);
+  assert.deepEqual(await picks(bob), []); // one team, nothing to pick
+  assert.equal((await req('GET', '/api/stats/teams/art', { token: admin }))[0], 200);
+
+  await req('DELETE', '/api/teams/docs/members/bob', { token: bob });
+  assert.equal((await req('GET', '/api/stats/teams/docs', { token: bob }))[0], 404);
+});

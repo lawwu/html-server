@@ -469,7 +469,8 @@ function galleryCards(items, link, tokenFrames, eager) {
     // A card opens an HTML page on its own, as a link from outside the site would; a note has only the site's view.
     const instruction = isInstruction(i.kind);
     const privatePage = i.visibility === 'private', local = (privatePage || i.visibility === 'team') && tokenFrames;
-    const open = local ? `/review/${S}${instruction ? '/runs' : ''}` : isStaticSite() || isNote(i.slug) ? i.url : `${i.url}?${i.example ? 'raw' : 'bar'}=1`;
+    const label = { skill: 'Skill', prompt: 'Prompt', document: 'Document' }[i.kind];
+    const open = local ? `/review/${S}${instruction ? '/runs' : i.kind === 'document' ? '?doc=1' : ''}` : isStaticSite() || isNote(i.slug) ? i.url : `${i.url}?${i.example ? 'raw' : 'bar'}=1`;
     // A purged name may be published again as v1, so distinguish the page as well as its version.
     const preview = `${i.url}?preview=1${i.example ? '' : `&v=${i.latest_version}&created=${i.created_at}`}`;
     const frame = `<iframe ${local ? 'data-private-src' : 'src'}="${esc(preview)}" loading="lazy"
@@ -488,7 +489,7 @@ function galleryCards(items, link, tokenFrames, eager) {
     return `<article class="card${i.pinned ? ' pinned' : ''}" data-slug="${esc(i.slug)}"${instruction ? ` data-kind="${i.kind}"` : ''}${privatePage ? ` data-role="${esc(i.role)}"` : ''}>
   ${i.example || (privatePage && !i.can_edit) ? '' : `<label class="pick"><input type="checkbox" value="${esc(i.slug)}" aria-label="Select ${esc(i.title)}"></label>`}
   <a class="thumb" href="${esc(open)}" tabindex="-1" aria-hidden="true">${defer ? `<template>${frame}</template><noscript>${frame}</noscript>` : frame}</a>
-  <div class="head"><h2>${i.pinned ? PIN : ''}${instruction ? `<span class="page-kind">${i.kind === 'skill' ? 'Skill' : 'Prompt'}</span> ` : ''}<a href="${esc(open)}">${title}</a></h2>
+  <div class="head"><h2>${i.pinned ? PIN : ''}${label ? `<span class="page-kind">${label}</span> ` : ''}<a href="${esc(open)}">${title}</a></h2>
   ${tags.length || type ? `<span class="tags">${type}${tags.slice(0, 3).map(chip).join('')}${tags.length > 3 ? `<span class="more">+${tags.length - 3}</span>` : ''}</span>` : ''}</div>
   ${snippet ? `<p class="desc">${snippet}</p>` : ''}
   <div class="meta"><span class="filename" title="${esc(i.slug)}">${esc(i.slug)}</span>${meta}</div>
@@ -593,6 +594,17 @@ function folderIndex({ index, log }) {
 
 const analyzeButton = `<button type="button" id="analyze" class="select-btn" title="Explore CSV, JSON or Parquet locally">${ICONS.analyze}Analyze data</button>`;
 
+/** What the New button offers: each kind has its start in public/new-page.js. */
+const NEW_PAGES = [
+  { kind: 'document', label: 'Document', about: 'Write together, with comments and suggested edits' },
+];
+/** `kind`: just that one, where the library shows only its pages. */
+function newButton(folder = '', kind = '') {
+  if (isStaticSite()) return '';
+  const kinds = NEW_PAGES.filter((n) => !kind || n.kind === kind);
+  return `<button type="button" id="new-page" class="select-btn" aria-haspopup="dialog" data-folder="${esc(folder)}" data-kinds="${esc(JSON.stringify(kinds))}">${glyph('<path d="M12 5v14M5 12h14"/>')}<span>${kinds.length === 1 ? `New ${kinds[0].label.toLowerCase()}` : 'New'}</span></button>`;
+}
+
 function uploadButton(folder = '', first = false) {
   return `<button type="button" id="upload" class="select-btn"${first ? ' data-first-upload aria-label="Upload your first page"' : ''}
     data-max-bytes="${MAX_BODY_BYTES}" data-max-files="${MAX_BUNDLE_FILES}" data-reserved="${esc([...RESERVED_SLUGS].join(' '))}"${folder ? ` data-folder="${esc(folder)}"` : ''}>${ICONS.upload}Upload</button>`;
@@ -649,7 +661,7 @@ export function landingPage(recent = [], popular = []) {
       <div class="hero__text">
         <h1 id="first-page">${first ? 'Publish your first page' : 'Publish your next page'}</h1>
         <p class="hero__lead">Drop an HTML file, Markdown note or Jupyter notebook here. Upload it again to save a new version at the same link.</p>
-        <div class="btn-row">${uploadButton('', first)}${analyzeButton}<a href="/gallery">Browse gallery ${ICONS.arrow}</a></div>
+        <div class="btn-row">${uploadButton('', first)}${newButton()}${analyzeButton}<a href="/gallery">Browse gallery ${ICONS.arrow}</a></div>
         ${first && !isStaticSite() ? '<div class="btn-row"><a href="/?kind=prompt">Prompts</a><a href="/?kind=skill">Skills</a></div>' : ''}
         <p class="publish-hint" data-publish-signin>Sign in from your menu or enter a token when you upload.</p>
         <button type="button" class="command copy-source" title="Copy command" aria-label="Copy command" data-copy-source="page-source"><samp aria-hidden="true">$</samp><code>${command}</code>${COPY_ICON}<span aria-live="polite"></span></button>
@@ -661,7 +673,7 @@ export function landingPage(recent = [], popular = []) {
     </div></div>
   </section>
   <div class="wrap landing-previews">${landingPreviews(recent, popular)}</div>
-</main>${footer()}`, { frame: false, ownFooter: true, bodyAttrs: 'class="start"', styles: ['library.css'], scripts: ['start.js', 'copy.js'],
+</main>${footer()}`, { frame: false, ownFooter: true, bodyAttrs: 'class="start"', styles: ['library.css'], scripts: ['start.js', 'copy.js', 'new-page.js'],
     head: `<meta name="page-type" content="software"><meta name="site-kind" content="software">
 <meta name="description" content="${description}">
 <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
@@ -716,13 +728,13 @@ export function galleryPage(items, { q = '', kind = '', category = '', categorie
   const toggle = (v, label, icon) => `<a class="vt${v === view ? ' on' : ''}" data-view="${v}" href="${esc(link({ view: v, page: page > 1 ? page : '' }))}"
     aria-label="${label}" aria-current="${v === view}" title="${label}">${icon}</a>`;
   const isGallery = section === 'gallery';
-  const heading = folder ? esc(folder.split('/').at(-1)) : isGallery ? 'Gallery' : kind === 'skill' ? 'Skills' : kind === 'prompt' ? 'Prompts' : 'Artifacts';
+  const heading = folder ? esc(folder.split('/').at(-1)) : isGallery ? 'Gallery' : kind === 'skill' ? 'Skills' : kind === 'prompt' ? 'Prompts' : kind === 'document' ? 'Documents' : 'Artifacts';
   const intro = isGallery
     ? `<p class="intro">Single-file HTML examples, many made with the <a href="${SKILLS_REPO}" target="_blank" rel="noopener">effective-html</a> skills. <a href="/about">Why HTML?</a></p>`
     : '';
   const count = countLabel(items, { q, total, found, section, page, pages });
   const actions = isGallery || isStaticSite() ? '' : `<div class="library-actions">
-    ${isInstruction(kind) ? `<button type="button" id="new-instruction" class="select-btn" aria-haspopup="dialog">New ${kind}</button>` : ''}
+    ${isInstruction(kind) ? `<button type="button" id="new-instruction" class="select-btn" aria-haspopup="dialog">New ${kind}</button>` : newButton(folder, NEW_PAGES.some((n) => n.kind === kind) ? kind : '')}
     <button type="button" id="select" class="select-btn" aria-pressed="false">${ICONS.select}<span>Select</span></button>${analyzeButton}${uploadButton(folder)}</div>`;
   // The pages you pinned for yourself (public/recent.js fills it): the plain home page only.
   const recent = !scope && !isStaticSite() && section === 'pages' && base === '/' && !q && !kind && !category && !conceptType && !team && page === 1;
@@ -730,7 +742,7 @@ export function galleryPage(items, { q = '', kind = '', category = '', categorie
   const filterLabel = folder ? 'Filter this folder' : section === 'gallery' ? 'Filter examples' : 'Filter this view';
   const filters = [team && `Team ${team}`, category && `Tag ${categoryLabel(category)}`, conceptType && `Type ${conceptType}`].filter(Boolean).join(' · ');
   const tabs = isStaticSite() || base !== '/' ? '' : `<nav class="scopes" aria-label="Artifact views">${[
-    ['', 'Public artifacts', '/'], ['prompt', 'Prompts', '/?kind=prompt'], ['skill', 'Skills', '/?kind=skill'],
+    ['', 'Public artifacts', '/'], ['document', 'Documents', '/?kind=document'], ['prompt', 'Prompts', '/?kind=prompt'], ['skill', 'Skills', '/?kind=skill'],
     ['shared', 'Shared with me', '/?scope=shared'], ['review', 'Needs my review', '/?scope=review'],
   ].map(([value, label, href]) => `<a href="${href}"${value === (scope || kind) ? ' aria-current="page"' : ''}>${label}</a>`).join('')}</nav>`;
   const controls = isStaticSite() ? '' : `${tabs}
@@ -770,10 +782,14 @@ ${section === 'pages' ? `<div id="bulk" class="bulk" hidden role="region" aria-l
   <form id="bulk-signin" class="bulk-msg" hidden><label for="bulk-token">Sign in to change artifacts<span class="sr-only"> with your token</span></label>
     <input id="bulk-token" type="password" autocomplete="off" placeholder="Paste your token" required> <button>Save</button></form>
   <p id="bulk-msg" class="bulk-msg" role="status"></p>
-</div>` : ''}</main>`, { styles: isInstruction(kind) ? ['library.css', 'runs.css'] : ['library.css'], scripts: isStaticSite() ? [] : ['gallery.js', 'heart.js', ...(recent ? ['recent.js'] : [])] });
+</div>` : ''}</main>`, { styles: isInstruction(kind) ? ['library.css', 'runs.css'] : ['library.css'], scripts: isStaticSite() ? [] : ['gallery.js', 'heart.js', 'new-page.js', ...(recent ? ['recent.js'] : [])] });
 }
 
-/** /stats: headline numbers, then views and uploads over time, top pages, tags, recent changes; for admins, API usage. */
+/**
+ * /stats, in four tabs (public/stats.js shows one at a time; without scripts they follow each
+ * other): what happened to the reader's own pages and their teams' (page-outcomes.js, loaded with their sign-in);
+ * views and uploads over time, top pages, tags and recent changes; and API usage, for admins.
+ */
 export function statsPage(s, { explorer } = {}) {
   const t = s.totals;
   const kb = (n) => (n < 1024 * 1024 ? `${Math.round(n / 1024)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
@@ -791,8 +807,24 @@ export function statsPage(s, { explorer } = {}) {
     : '<p class="empty">Nothing yet.</p>';
   const minor = [[t.tags, 'tags'], [t.comments, 'comments'], [t.authors, t.authors === 1 ? 'author' : 'authors'], [kb(t.bytes), 'of pages']];
   return shell('Stats · HTML Server', `${siteNav('stats', { explorer })}<main id="main-content" class="wrap stats">
-<header class="stats-head"><h1>Stats</h1>
-<p class="lede">Across the ${plural(t.pages, 'page')} you can see${t.featured ? `, ${t.featured} featured` : ''}. Views leave out previews, bots and command-line tools.</p></header>
+<header class="stats-head"><h1>Stats</h1></header>
+<nav class="scopes stats-tabs" aria-label="Statistics"><a href="#your-pages">Your pages</a><a href="#your-teams">Your teams</a><a href="#site">Whole site</a><a href="#usage">Usage &amp; retention <span class="badge">Admins</span></a></nav>
+
+<section id="your-pages" data-tab aria-labelledby="your-pages-title">
+<h2 class="section-label" id="your-pages-title">Your pages</h2>
+<div id="outcomes-body"><p class="meta" data-msg role="status">Sign in to see whether people open your pages, come back and comment.</p>
+<p data-signin hidden><button type="button">Sign in</button></p></div>
+</section>
+
+<section id="your-teams" data-tab aria-labelledby="your-teams-title">
+<h2 class="section-label" id="your-teams-title">Your teams</h2>
+<div id="teams-body"><p class="meta" data-msg role="status">Sign in to see what happened to your teams’ pages.</p>
+<p data-signin hidden><button type="button">Sign in</button></p></div>
+</section>
+
+<section id="site" data-tab aria-labelledby="site-title">
+<h2 class="section-label" id="site-title">Whole site</h2>
+<p class="lede">Across the ${plural(t.pages, 'page')} you can see${t.featured ? `, ${t.featured} featured` : ''}. Views leave out previews, bots and command-line tools.</p>
 <section class="hero" aria-label="Headline numbers">
 ${heroTile(t.views_recent, 'Views, last 30 days', { delta: change(t.views_recent, t.views_previous),
     spark: sparkline(s.views_by_day.map((d) => d.views), { label: 'Views per day, last 30 days' }) })}
@@ -802,7 +834,7 @@ ${heroTile(t.visitor_days_recent, 'Visitor-days, 30 days', { sub: `${fmtNum(t.vi
 </section>
 <ul class="minor" aria-label="More counts">${minor.map(([v, l]) => `<li><b>${typeof v === 'number' ? fmtNum(v) : esc(v)}</b> ${esc(l)}</li>`).join('')}</ul>
 
-<h2 class="section-label">Activity</h2>
+<h3 class="section-label">Activity</h3>
 <div class="charts two-one">
 ${columnChart(s.views_by_day.map((d) => ({ label: d.day, short: md(d.day), value: d.views, tip: `${md(d.day)}: ${d.views} view${d.views === 1 ? '' : 's'}` })),
     { title: 'Views per day', unit: 'views', headline: `${fmtNum(viewsTotal)} in 30 days`, caption: 'Views per day, last 30 days' })}
@@ -811,22 +843,23 @@ ${columnChart(s.uploads_by_week.map((w) => ({ label: `Week of ${w.week}`, short:
     { title: 'Uploads per week', unit: 'versions', headline: `${fmtNum(uploadsTotal)} in 12 weeks`, caption: 'Versions uploaded per week, last 12 weeks', width: 300, height: 196 })}
 </div>
 
-<h2 class="section-label">Pages</h2>
+<h3 class="section-label">Pages</h3>
 <div class="charts three">
 ${popularList(s.popular)}
 ${barList(s.most_edited.map((p) => ({ label: p.title, value: p.versions, href: p.url })), { title: 'Most edited', unit: 'versions', empty: 'No page has a second version yet.' })}
 ${barList(s.tags.slice(0, 10).map((x) => ({ label: categoryLabel(x.tag), value: x.count, href: `/?category=${encodeURIComponent(x.tag)}` })), { title: 'Pages per tag', unit: 'pages', empty: 'No tags yet.' })}
 </div>
 <figure class="chart recent"><figcaption><span>Recent uploads</span></figcaption>${recent}</figure>
+</section>
 
-<section id="usage" class="usage-slot" aria-labelledby="usage-title">
+<section id="usage" class="usage-slot" data-tab aria-labelledby="usage-title">
 <h2 class="section-label" id="usage-title">Usage &amp; retention <span class="badge">Admins</span></h2>
 <div id="usage-body"><p class="meta">Admins can see how many signed-in users return and how they use the API through MCP tools, the CLI, browsers and scripts.</p>
 <form id="usage-signin" class="usage-signin" hidden><label>Admin token <input id="usage-token" type="password" autocomplete="off" placeholder="ak_…"></label>
 <button>Show usage</button> <span id="usage-msg" class="meta"></span></form></div>
 </section>
 
-<p class="meta foot-note">Data as JSON: <a href="/api/stats">/api/stats</a> · API usage, for admins: <a href="/api/stats/usage">/api/stats/usage</a>.</p>
+<p class="meta foot-note">Data as JSON: <a href="/api/stats">/api/stats</a> · Your pages, with your token: <a href="/api/stats/pages">/api/stats/pages</a> · A team’s pages, for its members: <code>/api/stats/teams/NAME</code> · API usage, for admins: <a href="/api/stats/usage">/api/stats/usage</a>.</p>
 <div id="tip" class="tip" role="tooltip" hidden></div>
 </main>`, { scripts: ['stats.js'], styles: ['stats.css'] });
 }
@@ -1134,7 +1167,7 @@ const previewData = (previews) => `<script id="page-previews" type="application/
  * sized to the window so its own scrolling, sticky headers and full-height layouts work.
  * Below it, its local graph and backlinks. ?raw=1 is the page alone.
  */
-export function htmlFramePage({ page, n, view, bundled, freshness, pinned = false, query, canEmbed = false, data = false, room = false, backlinks, explorer, graph, previews = {}, remix = '' }) {
+export function htmlFramePage({ page, n, view, bundled, freshness, pinned = false, query, canEmbed = false, data = false, room = false, saves = false, backlinks, explorer, graph, previews = {}, remix = '' }) {
   const S = encodePath(page.slug), compare = compareHref(page, n);
   const old = n !== page.latest_version;
   const day = new Date(page.updated_at * 1000).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
@@ -1146,12 +1179,12 @@ export function htmlFramePage({ page, n, view, bundled, freshness, pinned = fals
   · <a href="/history/${S}">history</a>${compare ? ` · <a ${compare}>compare visually</a>` : ''} · <a href="/review/${S}?v=${n}">comments</a>
   · <a href="/pages/${S}?v=${n}&amp;raw=1">full page ↗</a></p>
 <p class="content-meta" id="made-with" data-output="${esc(page.slug)}" data-version="${n}" hidden></p>
-<p class="page-actions">${pageActions(page, n, view, bundled)} <button type="button" class="copy-source" data-src="/api/artifacts/${S}/versions/${n}">${COPY_ICON}<span>Copy HTML</span></button> ${heartButton(page.slug, page.title, page.hearts)} ${remixButton(remix)} ${canEmbed ? embedControl(page.slug, n, page.title, pinned) : ''} ${page.visibility !== 'private' || page.role === 'owner' ? `<a href="/review/${S}?move=1">Move…</a>` : ''}</p>
+<p class="page-actions">${pageActions(page, n, view, bundled)} <button type="button" class="copy-source" data-src="/api/artifacts/${S}/versions/${n}">${COPY_ICON}<span>Copy HTML</span></button> ${heartButton(page.slug, page.title, page.hearts)} ${remixButton(remix)} ${canEmbed ? embedControl(page.slug, n, page.title, pinned) : ''} ${saves ? `<button type="button" ${savedData(page)}>Saved data</button>` : ''} ${page.visibility !== 'private' || page.role === 'owner' ? `<a href="/review/${S}?move=1">Move…</a>` : ''}</p>
 </div>${page.tags.length ? `<ul class="note-tags">${page.tags.map((t) => `<li><a class="tag-link" href="/?category=${encodeURIComponent(t)}">${esc(t)}</a></li>`).join('')}</ul>` : ''}</header>
 ${freshnessStrip(freshness, page.slug, n, { historical: old })}
 ${pageIframe(page, n, query, '1', data, room, view)}
 <div class="frame-foot">${graph ? localGraph(graph, page.slug) : ''}${backlinksSection(backlinks)}</div>
-</main>${previewData(previews)}${inlined().popover}${inlined().copy}${FRAME_SCRIPT}`, { scripts: ['heart.js', 'page-view.js', 'run-origins.js', 'remix.js', ...(data ? ['data-bridge.js'] : [])] });
+</main>${previewData(previews)}${inlined().popover}${inlined().copy}${FRAME_SCRIPT}`, { scripts: ['heart.js', 'page-view.js', 'run-origins.js', 'remix.js', ...(data ? ['data-bridge.js'] : []), ...(saves ? ['saved-data.js'] : [])] });
 }
 
 // The wrapper and its discussion are already bound to n. Pin the inner request
@@ -1174,7 +1207,11 @@ function pageIframe(page, n, query, mode, data, room, view) {
 })()</script>`;
 }
 
+/** Opens what the page has saved, personal and shared (public/saved-data.js). */
+const savedData = (page) => `aria-haspopup="dialog" data-saved-data="${esc(page.slug)}" data-title="${esc(page.title)}"`;
+
 const BAR_ICONS = {
+  data: '<svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="6" rx="7" ry="2.8"/><path d="M5 6v12c0 1.5 3.1 2.8 7 2.8s7-1.3 7-2.8V6M5 12c0 1.5 3.1 2.8 7 2.8s7-1.3 7-2.8"/></svg>',
   info: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5M12 7.6v.2"/></svg>',
   home: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11 12 4l8 7v8a1 1 0 0 1-1 1h-4v-6h-6v6H5a1 1 0 0 1-1-1z"/></svg>',
   comment: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-7l-5 4v-4H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z"/></svg>',
@@ -1188,7 +1225,7 @@ const BAR_ICONS = {
  * are public/page-bar.js; what the viewer may not do stays hidden until the API says they
  * may. ?raw=1 is the page with nothing of the site's; ?frame=1 puts it in the site's frame.
  */
-export function barPage({ page, n, view, bundled, freshness, query = new URLSearchParams(), data = false, room = false, remix = '', made = null }) {
+export function barPage({ page, n, view, bundled, freshness, query = new URLSearchParams(), data = false, room = false, saves = false, remix = '', made = null }) {
   const S = encodePath(page.slug);
   const old = n !== page.latest_version;
   const v = `v=${n}&amp;`, compare = compareHref(page, n);
@@ -1210,6 +1247,7 @@ ${item(`href="/api/artifacts/${S}/versions/${n}?download=1" download`, 'Download
 ${item(`href="/pages/${S}?${v}frame=1"`, 'Open in site')}
 ${item(`href="/pages/${S}?${v}raw=1"`, 'Page alone')}
 <li role="separator"></li>
+${saves ? item(savedData(page), 'Saved data…') : ''}
 ${item(`href="/history/${S}"`, 'History')}
 ${compare ? item(compare, 'Compare visually') : ''}
 ${item(`href="/history/${S}#made"`, 'How it was made')}
@@ -1228,6 +1266,7 @@ ${old ? `<a class="page-bar-old" href="/pages/${S}?bar=1">v${n} of ${page.latest
 ${remixButton(remix, '', false)}
 ${heartButton(page.slug, page.title, page.hearts)}
 ${made ? `<button type="button" id="page-about-btn" aria-expanded="false" aria-controls="page-about">${BAR_ICONS.info}<span>Prompt</span></button>` : ''}
+${saves ? `<button type="button" id="page-data-btn" ${savedData(page)}>${BAR_ICONS.data}<span>Saved data</span></button>` : ''}
 <button type="button" id="page-comments-btn" aria-expanded="false" aria-controls="page-comments">${BAR_ICONS.comment}<span>Comments</span></button>
 <button type="button" id="page-share-btn" data-act="share" aria-haspopup="dialog">${BAR_ICONS.link}<span>Share</span></button>
 ${notificationMenu()}${userMenu({ theme: false })}
@@ -1252,7 +1291,7 @@ ${madeFacts(made)}
 <p><button>Post</button></p></form>
 <p id="err" class="err" role="status"></p>
 <div id="list"></div></aside></main>
-${BAR_SCRIPT}<script src="/_static/search.js" type="module"></script>${inlined().copy}<script src="/_static/session.js" type="module"></script><script src="/_static/notifications.js" type="module"></script><script src="/_static/page-bar.js" type="module"></script><script src="/_static/page-view.js" type="module"></script><script src="/_static/remix.js" type="module"></script><script src="/_static/heart.js" type="module"></script>${data ? '<script src="/_static/data-bridge.js" type="module"></script>' : ''}</body></html>`;
+${BAR_SCRIPT}<script src="/_static/search.js" type="module"></script>${inlined().copy}<script src="/_static/session.js" type="module"></script><script src="/_static/notifications.js" type="module"></script><script src="/_static/page-bar.js" type="module"></script><script src="/_static/page-view.js" type="module"></script><script src="/_static/remix.js" type="module"></script><script src="/_static/heart.js" type="module"></script>${data ? '<script src="/_static/data-bridge.js" type="module"></script>' : ''}${saves ? '<script src="/_static/saved-data.js" type="module"></script>' : ''}</body></html>`;
 }
 
 // The bar's half of public/in-frame.js: a link the page follows opens in the tab, on the
@@ -1490,6 +1529,82 @@ export function editPage(slug) {
   { scripts: ['edit.js'], bodyAttrs: `data-slug="${esc(slug)}" class="edit-body"`, frame: false });
 }
 
+const DOC_ICONS = {
+  undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>', redo: '<path d="m15 14 5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/>',
+  strong: '<path d="M7 5h6a3.5 3.5 0 0 1 0 7H7zM7 12h7a3.5 3.5 0 0 1 0 7H7z"/>', em: '<path d="M10 5h7M7 19h7M14 5l-4 14"/>',
+  strike: '<path d="M4 12h16M16.5 7.5C16 5.8 14.3 5 12 5c-2.7 0-4.5 1.3-4.5 3.2 0 1.5 1 2.4 2.5 3M7 16c.6 2 2.5 3 5 3 2.8 0 4.7-1.3 4.7-3.4 0-.6-.1-1.1-.4-1.6"/>',
+  code: '<path d="m8 7-5 5 5 5M16 7l5 5-5 5"/>', highlight: '<path d="m9 11-4 4v4h4l4-4M9 11l7-7 4 4-7 7M9 11l4 4"/>',
+  link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
+  bullets: '<path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/>', numbers: '<path d="M10 6h10M10 12h10M10 18h10M4 4.5h1.2V9M4 15h2.2L4 19h2.4"/>',
+  checklist: '<path d="m3.5 6.5 1.5 1.5 3-3M3.5 16.5l1.5 1.5 3-3M12 7h8M12 17h8"/>', quote: '<path d="M5 5v14M10 8h9M10 12h9M10 16h6"/>',
+  image: '<rect x="4" y="5" width="16" height="14" rx="1.5"/><path d="m4 16 4.5-4.5 4 4 2.5-2.5 5 4.5M15 9.5h.01"/>', table: '<rect x="4" y="5" width="16" height="14" rx="1.5"/><path d="M4 10h16M4 14.5h16M12 5v14"/>',
+  rule: '<path d="M4 12h16"/>', comment: '<path d="M5 5h14a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-7l-5 4v-4H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM12 8v6M9 11h6"/>',
+  editing: '<path d="m4 20 1-4L16.5 4.5l3 3L8 19zM14 7l3 3"/>', suggesting: '<path d="M5 5h14a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-7l-5 4v-4H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM8.5 9.5h7M8.5 12.5h4"/>',
+  viewing: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/>',
+};
+const DOC_MODES = [['editing', 'Editing', 'Change the document directly'], ['suggesting', 'Suggesting', 'Your edits wait as suggestions'], ['viewing', 'Viewing', 'Read it without suggestions']];
+
+/**
+ * A document in its editor (public/document.js): the text on a sheet, with comments and
+ * suggestions beside it, and a menu for how your typing is taken: Editing, Suggesting or
+ * Viewing. A trusted site page: it draws the text through the editor's own schema, never
+ * HTML of the document's. The page says nothing of the document unless given its title:
+ * at /review/<name>?doc=1 the script asks for the rest as whoever is signed in.
+ */
+export function documentPage(slug, { title = '', description = '' } = {}) {
+  const S = encodePath(slug);
+  const icon = (name) => glyph(DOC_ICONS[name]);
+  const tool = (name, label, key = '') => `<button type="button" data-run="${name}" aria-label="${label}" title="${label}"${key ? ` data-key="${key}"` : ''}>${icon(name)}</button>`;
+  const item = (attrs, label) => `<li role="none"><${attrs.startsWith('href') ? 'a' : 'button type="button"'} role="menuitem" ${attrs}>${label}</${attrs.startsWith('href') ? 'a' : 'button'}></li>`;
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${esc(title || 'Document')}</title>${description ? `<meta name="description" content="${esc(description)}">` : ''}${ICON_LINK}${FONT_PRELOAD}${PREFS_HEAD}${['style.css', 'page-bar.css', 'document.css'].map((s) => `<link rel="stylesheet" href="/_static/${s}">`).join('')}</head>
+<body class="bar-page doc-page" data-slug="${esc(slug)}">
+<header class="page-bar"><a class="skip-link" href="#main-content">Skip to the document</a>
+<a class="page-bar-home" href="/" title="All artifacts" aria-label="All artifacts">${BAR_ICONS.home}</a>
+<div class="page-bar-menu"><button type="button" id="page-menu-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="page-menu"><span class="page-bar-title">${esc(title || 'Document')}</span>${ICONS.chevron}</button>
+<ul id="page-menu" role="menu" hidden><li role="none" class="meta" id="doc-facts"></li>
+${item('data-act="copy"', 'Copy link')}
+${item('data-act="save" hidden', 'Save a version…')}
+${item(`href="/history/${S}"`, 'Version history')}
+${item(`href="/review/${S}"`, 'Compare and review')}
+${item('data-act="download"', 'Download Markdown')}
+${item(`href="/pages/${S}?raw=1"`, 'Published version')}
+${item('data-act="print"', 'Print…')}
+<li role="separator" data-owner hidden></li>
+${item('data-act="move" hidden', 'Rename or move…')}
+${item('data-act="trash" class="danger" hidden', 'Move to trash')}</ul></div>
+<span id="doc-status" role="status"></span>
+<span id="who" class="who-list" aria-label="Also here" hidden></span>
+<button type="button" id="page-share-btn" data-act="share" aria-haspopup="dialog">${BAR_ICONS.link}<span>Share</span></button>
+${notificationMenu()}${userMenu({ theme: true })}
+</header>
+<div class="doc-tools" id="doc-tools" role="region" aria-label="Tools" hidden>
+<div class="doc-format" role="toolbar" aria-label="Formatting">
+${tool('undo', 'Undo', 'Mod-z')}${tool('redo', 'Redo', 'Mod-Shift-z')}
+<select id="doc-block" aria-label="Text style"><option value="paragraph">Normal text</option><option value="h1">Title</option><option value="h2">Heading</option><option value="h3">Subheading</option><option value="h4">Small heading</option><option value="codeblock">Code</option></select>
+${tool('strong', 'Bold', 'Mod-b')}${tool('em', 'Italic', 'Mod-i')}${tool('strike', 'Strikethrough', 'Mod-Shift-x')}${tool('highlight', 'Highlight', 'Mod-Shift-h')}${tool('code', 'Inline code', 'Mod-e')}${tool('link', 'Link', 'Mod-k')}
+<span class="doc-gap"></span>${tool('bullets', 'Bulleted list', 'Mod-Shift-8')}${tool('numbers', 'Numbered list', 'Mod-Shift-7')}${tool('checklist', 'Checklist', 'Mod-Shift-9')}${tool('quote', 'Quote')}${tool('table', 'Table')}${tool('image', 'Image')}${tool('rule', 'Divider')}
+<select id="doc-table" aria-label="Change the table" hidden><option value="">Table…</option><option value="rowAfter">Add a row</option><option value="columnAfter">Add a column</option><option value="deleteRow">Delete this row</option><option value="deleteColumn">Delete this column</option><option value="deleteTable">Delete the table</option></select>
+<span class="doc-gap"></span>${tool('comment', 'Comment', 'Mod-Alt-m')}</div>
+<button type="button" id="doc-notes" aria-controls="doc-margin" aria-expanded="false" hidden>${icon('comment')}<span></span></button>
+<div class="doc-menu" id="doc-pending" hidden><button type="button" aria-haspopup="menu" aria-expanded="false"><span></span>${ICONS.chevron}</button>
+<ul role="menu" hidden>${item('data-all="accept"', 'Accept all')}${item('data-all="reject"', 'Reject all')}</ul></div>
+<div class="doc-menu" id="doc-mode" hidden><button type="button" aria-haspopup="menu" aria-expanded="false" aria-label="Mode">${icon('editing')}<span>Editing</span>${ICONS.chevron}</button>
+<ul role="menu" hidden>${DOC_MODES.map(([mode, name, what]) => `<li role="none"><button type="button" role="menuitemradio" aria-checked="false" data-mode="${mode}">${icon(mode)}<span><strong>${name}</strong><small>${what}</small></span></button></li>`).join('')}</ul></div>
+</div>
+<p id="problem" class="edit-problem" role="alert" hidden></p>
+<details id="signin" class="edit-signin" hidden><summary>Sign in to open this document</summary>
+<p class="meta">Paste your token (ask the admin for one). It is saved in this browser only.</p>
+<input id="tok" type="password" autocomplete="off" aria-label="Token"> <button type="button" id="save-token">Save</button></details>
+<div class="doc-body"><nav id="doc-outline" aria-label="Outline" hidden></nav>
+<main id="main-content"><div id="doc-sheet"></div><noscript><p>The editor needs JavaScript. <a href="/pages/${S}?raw=1">Read this document</a> without it.</p></noscript></main>
+<aside id="doc-margin" aria-label="Comments and suggestions"></aside></div>
+<button type="button" id="doc-add" hidden aria-label="Comment on the selected words" title="Comment">${icon('comment')}</button>
+<div class="page-bar-status" role="status"></div>
+<script src="/_static/search.js" type="module"></script><script src="/_static/session.js" type="module"></script><script src="/_static/notifications.js" type="module"></script><script src="/_static/document.js" type="module"></script></body></html>`;
+}
+
 // Minified styles and scripts can put an entire app on one line. Fold long
 // unchanged runs but keep the original text available without running scripts.
 const lowSurrogate = (s, i) => s.charCodeAt(i) >= 0xdc00 && s.charCodeAt(i) <= 0xdfff;
@@ -1664,7 +1779,7 @@ replace it with <code>POST /api/me/token</code>, or ask an admin to (<code>html-
 ${user.email ? `<dt>Email</dt><dd>${esc(user.email)}</dd>` : ''}
 <dt>Role</dt><dd>${user.is_admin ? 'admin' : 'user'}</dd>
 <dt>Signed in</dt><dd>${user.oidc_sub != null ? `through single sign-on, last ${esc(when(user.last_sso_at))}` : 'with an API token'}</dd></dl>
-${trackPeople ? '<p class="meta">This server records which pages you view while signed in, and how you use the API (the command line, MCP tools and scripts, by day). Admins see both on the Stats page. Views are kept indefinitely; API details for 90 days, then daily totals.</p>' : ''}
+${trackPeople ? '<p class="meta">This server records which pages you view while signed in, and how you use the API (the command line, MCP tools and scripts, by day). Admins see both on the Stats page. Page owners see how many signed-in people read their pages and came back, not who. Views are kept indefinitely; API details for 90 days, then daily totals.</p>' : ''}
 ${trackSearches ? '<p class="meta">This server counts what is searched for here and whether it found anything, by day. Not who searched: admins see the searches on the Stats page, without names, for 90 days.</p>' : ''}
 <h2>The command line</h2>
 <p>Install <code>html-server</code>${cli ? ' from this server' : ''} (it needs Node.js 24 or newer). It's the version this server runs.</p>
@@ -1679,8 +1794,8 @@ which stops working.${idle}</p>
 <p class="claim-token"><input id="claim-token" readonly aria-label="Your new token" spellcheck="false"> <button type="button" data-copy="claim-token">Copy</button></p>
 <p>Then run <code>html-server login</code>, give it <code>${esc(server)}</code>, and paste the token.</p></div>
 <h2>Teams</h2>
-${teams.length ? `<div class="scroll"><table class="users" aria-label="Teams"><thead><tr><th>Team</th><th>Your role</th><th>Members</th><th>Pages</th></tr></thead><tbody>${
-    teams.map((t) => `<tr><td><a href="/?team=${encodeURIComponent(t.name)}">${esc(t.name)}</a></td><td>${esc(t.role ?? 'not a member')}</td><td>${t.members}</td><td>${t.pages}</td></tr>`).join('')}</tbody></table></div>`
+${teams.length ? `<div class="scroll"><table class="users" aria-label="Teams"><thead><tr><th>Team</th><th>Your role</th><th>Members</th><th>Pages</th><th>Stats</th></tr></thead><tbody>${
+    teams.map((t) => `<tr><td><a href="/?team=${encodeURIComponent(t.name)}">${esc(t.name)}</a></td><td>${esc(t.role ?? 'not a member')}</td><td>${t.members}</td><td>${t.pages}</td><td><a href="/stats?team=${encodeURIComponent(t.name)}#your-teams" aria-label="Stats for ${esc(t.name)}">Stats</a></td></tr>`).join('')}</tbody></table></div>`
     : '<p>You aren\'t in a team.</p>'}
 <p class="meta">A page given to a team can be edited by its members, and read only by them and admins if it's set so.
 ${teamHelp} Maintainers manage their team with <code>html-server team</code> or <code>/api/teams</code>.</p>
@@ -1816,6 +1931,7 @@ const TOOL_SECTIONS = [
   ['Manage assets', ['list_assets', 'upload_asset', 'delete_asset']],
   ['Record and manage runs', ['add_run', 'list_runs', 'get_run', 'set_run_visibility', 'delete_run']],
   ['Review comments', ['mark_reviewed', 'get_open_feedback', 'list_comments', 'list_open_comments', 'add_comment', 'resolve_comment', 'reopen_comment']],
+  ['Suggest edits to documents', ['suggest_edits', 'get_suggestions']],
   ['Maintain living artifacts', ['set_maintenance', 'list_stale_pages', 'get_maintenance', 'propose_update']],
   ['Work with page types', ['list_page_types', 'get_page_type', 'publish_page_type', 'create_from_type', 'get_page_content', 'update_page_content']],
   ['Read and write page data', ['get_page_data', 'set_page_data', 'delete_page_data']],
@@ -1838,8 +1954,9 @@ const ENDPOINT_SECTIONS = [
   ['Skill versions and access', ['enableSkill', 'disableSkill', 'promoteSkill', 'unpromoteSkill', 'skills', 'skill', 'skillSource', 'recordSkillRun']],
   ['Prompts, skills and runs', ['runPage', 'runs', 'addRun', 'run', 'runFile', 'shareRun', 'deleteRun']],
   ['Reviews and comments', ['review', 'reviewChanges', 'markReviewed', 'comments', 'openComments', 'openFeedback', 'addComment', 'resolveComment', 'deleteComment']],
+  ['Suggested edits', ['suggestions', 'suggest', 'decideSuggestions']],
   ['Living artifacts', ['stalePages', 'getMaintenance', 'setMaintenance', 'removeMaintenance', 'proposeUpdate', 'proposalPreview', 'decideUpdate', 'makeMaintenanceToken', 'revokeMaintenanceToken']],
-  ['Stats and usage', ['stats', 'statsData', 'views', 'usageData', 'personData']],
+  ['Stats and usage', ['stats', 'statsData', 'outcomesData', 'teamOutcomesData', 'views', 'usageData', 'personData']],
   ['Webhooks', ['webhooks', 'addWebhook', 'testWebhook', 'deleteWebhook']],
   ['Teams and access', ['listTeams', 'createTeam', 'team', 'setTeamMember', 'removeTeamMember', 'deleteTeam', 'pageTeam', 'folderTeam', 'adoptFolder']],
   ['Users and tokens', ['account', 'me', 'rotateOwnToken', 'listUsers', 'createUser', 'resetToken', 'deleteUser']],

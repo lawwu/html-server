@@ -55,6 +55,9 @@ TEST_WRANGLER="$(command -v wrangler)" node --test test/collaborators.test.js
 the browser workflow, network requests, sandbox and report contents. After updating the
 Parquet dependencies, run `node scripts/build-parquet.js` to rebuild `public/parquet-reader.js`.
 The reader and its notices ship with the site, so serving reports needs no build step or CDN.
+After changing `src/document-*.js` or updating ProseMirror, run
+`node scripts/build-document-editor.js` to rebuild `public/document-editor.js` in the same
+way. `test/live-documents.test.js` fails while it is out of date.
 
 For the [SQL workspace](sql-workspace.md), `node --test test/sql-workspace.check.js`
 uses a real browser and a temporary server to import files, run queries and publish two

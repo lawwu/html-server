@@ -53,7 +53,7 @@ export function noteHeader(slug, text, kind, nb = notebookOf(slug, text)) {
   const tags = noteTags(nb ? { tags: data.tags ?? data.keywords ?? [] } : data).map(normalizeTag).filter(Boolean);
   const category = normalizeTag(data.category);
   if (category && !tags.includes(category)) tags.push(category);
-  kind ??= isInstruction(data.kind) ? data.kind : slug.match(/(?:^|[/.])(skill|prompt)\.(md|markdown)$/i)?.[1].toLowerCase() ?? 'markdown';
+  kind ??= isInstruction(data.kind) || data.kind === 'document' ? data.kind : slug.match(/(?:^|[/.])(skill|prompt)\.(md|markdown)$/i)?.[1].toLowerCase() ?? 'markdown';
   const title = nb ? (data.title ? String(data.title) : noteTitle({}, body, slug.replace(/\.ipynb$/i, '.md')))
     : noteTitle(isInstruction(kind) && !data.title && data.name ? { title: data.name } : data, body, slug);
   return {
@@ -339,7 +339,7 @@ CREATE TABLE IF NOT EXISTS version_made (
 -- Durable Object loses nothing typed; a version is still made only by saving.
 CREATE TABLE IF NOT EXISTS live_drafts (
     artifact_id INTEGER PRIMARY KEY REFERENCES artifacts(id) ON DELETE CASCADE,
-    state BLOB NOT NULL,            -- Y.encodeStateAsUpdate
+    state BLOB NOT NULL,            -- Y.encodeStateAsUpdate; a document's is JSON (src/live-pages.js)
     gen TEXT NOT NULL,              -- which document this is: a browser holding another starts over
     base_version INTEGER NOT NULL,
     unsaved INTEGER NOT NULL DEFAULT 0,
@@ -2368,7 +2368,7 @@ export class Store {
   saveLiveVersion(userId, slug, doc, { id, gen, state, base, note }) {
     return this.#commitVersion(userId, slug, { base, note }, () => {
       const page = this.#currentPage(slug);
-      if (!page || page.id !== id || page.state !== ACTIVE || page.source || !isMarkdown(page.slug)
+      if (!page || page.id !== id || page.state !== ACTIVE || page.source
           || !this.one('SELECT 1 AS ok FROM live_drafts WHERE artifact_id = ? AND gen = ?', id, gen)) {
         throw new ApiError(409, 'this note or its draft has been replaced');
       }
@@ -2414,6 +2414,9 @@ export class Store {
   // operation above can supply a draft, proposal or version to inherit from.
   #commitVersion(userId, slug, options, prepare, inTransaction = false) {
     let audienceChanged, navigation;
+    // Unsaved edits to a live document go first (src/live-pages.js), in a transaction of their own.
+    // Inside someone else's the page is always new, so it has none.
+    if (!inTransaction) this.beforeVersion?.(slug);
     const write = () => {
       this.#uploadAddress(slug, options);
       const { uploadCheck, bundle, made } = options;
@@ -2440,11 +2443,11 @@ export class Store {
       const text = content.text ?? doc.toString('utf8');
       const sameSource = sync.source && a?.source === sync.source && a.path === sync.path;
       const authoredPath = basePath || (sameSource ? previous.basePath : slug.includes('/') ? slug : sync.path ?? a?.path ?? slug);
-      if (kind != null && (!isMarkdown(slug) || !(isInstruction(kind) || kind === 'markdown'))) {
-        throw new ApiError(400, 'use kind=prompt, skill or markdown with a .md or .markdown page');
+      if (kind != null && (!isMarkdown(slug) || !(isInstruction(kind) || kind === 'document' || kind === 'markdown'))) {
+        throw new ApiError(400, 'use kind=document, prompt, skill or markdown with a .md or .markdown page');
       }
       if (kind && a && a.kind !== kind && !(access.owner && a.kind === 'markdown')) {
-        throw new ApiError(409, 'only the owner can turn a note into a prompt or skill, and that choice is permanent');
+        throw new ApiError(409, 'only the owner can turn a note into a document, prompt or skill, and that choice is permanent');
       }
       const meta = pageMeta(slug, text, { path: authoredPath, root: publishedRoot(authoredPath, sync.path ?? a?.path), kind: kind ?? a?.kind });
       if (isInstruction(meta.kind) && (!text.trim() || text.includes('\0') || !Buffer.from(text).equals(doc))) {
@@ -3199,12 +3202,13 @@ export class Store {
   }
 
   /** Same ranking for Stats and the landing page. A visitor's hash changes daily,
-   * so each person contributes one visit per day to any one page. */
+   * so each person contributes one visit per day to any one page. Views recorded as the
+   * owner's own don't make a page popular. */
   popularPages(viewerId, { weeks = POPULAR_WEEKS, limit = 6 } = {}) {
     const since = weeks == null ? 0 : dayStart(7 * weeks - 1).getTime() / 1000;
     const [where, args] = this.access(viewerId).pageFilter();
     const rows = this.all(`SELECT a.slug, a.title, COUNT(DISTINCT x.visitor) AS visits, COUNT(*) AS views FROM views x`
-      + ` JOIN artifacts a ON a.id = x.artifact_id WHERE ${where} AND x.at >= ?`
+      + ` JOIN artifacts a ON a.id = x.artifact_id WHERE ${where} AND x.at >= ? AND (x.viewer_id IS NULL OR x.viewer_id <> a.owner_id)`
       + ` GROUP BY a.id ORDER BY visits DESC, views DESC, a.title, a.id LIMIT ?`, ...args, since, limit);
     return rows.map((r) => ({ ...r, url: pageUrl(r.slug) }));
   }
@@ -4447,7 +4451,7 @@ export class Store {
    * Who may do what with a page's data. Reading it takes being able to read the page. The
    * owner may always write. Anyone else may only on a page that says it keeps data
    * (<meta name="html-server-data">, in its latest version): their own values ('mine') whoever
-   * they are, and 'each' and 'shared' when signed in, or anyone when the page says
+   * they are, invited viewers and commenters too, and 'each' and 'shared' when signed in, or anyone when the page says
    * shared-write=anyone; shared-write=owner keeps 'shared' to the owner.
    * `anon`: the id a browser that isn't signed in keeps for itself.
    */
@@ -4459,7 +4463,7 @@ export class Store {
     const reader = scope === 'shared' ? '' : viewerId != null ? `u${viewerId}` : anon != null ? `a${anon}` : null;
     const access = this.access(viewerId).page(a), owner = access.owner;
     if (write && !owner) {
-      if (!access.writeData) throw new ApiError(403, 'you need editor access to change page data');
+      if (!access.writeData && scope !== 'mine') throw new ApiError(403, 'you need editor access to change data that others see here');
       const html = this.readVersion(a).source.toString('utf8');
       if (!keepsData(html)) throw new ApiError(403, `'${a.slug}' doesn't keep data from its readers; its owner can write to it`);
       const mode = metaContent(html, 'html-server-data').match(/\bshared-write\s*=\s*(anyone|signed-in|owner)\b/)?.[1] ?? 'signed-in';
@@ -4767,8 +4771,12 @@ export class Store {
       this.emit({ type: 'comment.added', page: a.id, version: n, by: userId, comment });
       return comment;
     });
+    this.#commentsChanged(a.id);
     return commentForViewer(this.one(`${COMMENT_SELECT} WHERE c.id = ?`, id), userId, access);
   }
+
+  /** Tell whoever has the page open live (src/live-pages.js) to read its comments again. */
+  #commentsChanged(id) { for (const fn of this.commentListeners ?? []) fn(id); }
 
   /** A comment ID is never a capability. Recheck access even for its author. */
   commentForChange(userId, id) {
@@ -4780,23 +4788,25 @@ export class Store {
     if (!access.changeComment(c.author_id)) {
       throw new ApiError(403, "only the comment's author with comment access or the page's owner can do that");
     }
-    return { access, parent: c.parent_id };
+    return { access, parent: c.parent_id, page: c.id };
   }
 
   resolveComment(userId, id, resolved) {
-    const { access, parent } = this.commentForChange(userId, id);
+    const { access, parent, page } = this.commentForChange(userId, id);
     if (parent) throw new ApiError(400, 'resolve the top-level comment; replies go with it');
     this.tx(() => {
       const was = this.one('SELECT id, artifact_id, n, author_id, resolved_at FROM comments WHERE id = ?', id);
       this.run('UPDATE comments SET resolved_at = ? WHERE id = ?', resolved ? now() : null, id);
       if (!!was.resolved_at !== !!resolved) this.notifications.resolved(was, userId, resolved);
     });
+    this.#commentsChanged(page);
     return commentForViewer(this.one(`${COMMENT_SELECT} WHERE c.id = ?`, id), userId, access);
   }
 
   deleteComment(userId, id) {
-    const { access } = this.commentForChange(userId, id);
+    const { access, page } = this.commentForChange(userId, id);
     this.run('DELETE FROM comments WHERE id = ?', id); // replies cascade
+    this.#commentsChanged(page);
     // Removing the last comment can put this page back in the review queue.
     return { deleted: id, ...(access.reviewer && { needs_review: access.needsReview }) };
   }

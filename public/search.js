@@ -128,10 +128,10 @@ function show(results, message, selectFirst = true) {
       docs.className = 'page-kind';
       docs.textContent = 'Docs';
       h.append(docs, ' ');
-    } else if (r.kind === 'prompt' || r.kind === 'skill') {
+    } else if (r.kind === 'prompt' || r.kind === 'skill' || r.kind === 'document') {
       const kind = document.createElement('span');
       kind.className = 'page-kind';
-      kind.textContent = r.kind === 'skill' ? 'Skill' : 'Prompt';
+      kind.textContent = r.kind[0].toUpperCase() + r.kind.slice(1);
       h.append(kind, ' ');
     }
     h.append(marked(r.title_highlight || r.title));
@@ -206,6 +206,7 @@ async function run(q) {
       if (page.visibility === 'private' || page.visibility === 'team') {
         page.url = '/review/' + page.slug.split('/').map(encodeURIComponent).join('/');
         if (page.kind === 'skill' || page.kind === 'prompt') page.url += '/runs';
+        else if (page.kind === 'document') page.url += '?doc=1';
       }
     }
     show(found(data), said(data));

@@ -365,7 +365,7 @@ const day = (t) => new Date(t * 1000).toLocaleDateString('en-CA');
 const oneLine = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
 
 function accessLabel(a) {
-  return (isInstruction(a.kind) ? ` [${a.kind}]` : '')
+  return (isInstruction(a.kind) || a.kind === 'document' ? ` [${a.kind}]` : '')
     + (a.role && a.role !== 'owner' ? ` [${a.role}]${a.needs_review ? ' [needs review]' : ''}` : '');
 }
 

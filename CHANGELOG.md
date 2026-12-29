@@ -8,6 +8,50 @@ couldn't be migrated would be a major version.
 
 ## Unreleased
 
+- **Documents.** A new kind of page people write together in the browser, much as in Google
+  Docs. Everyone's changes show as they type, comments sit beside the text, and a menu
+  switches between **Editing**, **Suggesting** and **Viewing**. In Suggesting your changes
+  wait for an editor to accept or reject. Commenters can suggest, and readers never see
+  suggestions. Start one with **New document** on Artifacts, or publish Markdown with
+  `--kind document`. Its versions are plain Markdown. Agents propose changes with the
+  `suggest_edits` and `get_suggestions` tools, or `/api/artifacts/<name>/suggestions`. See
+  the [guide](guide/documents.md).
+- [Enable a skill in Claude Code](guide/prompts-and-skills.md#skills-over-mcp) at the version you reviewed.
+  Owners can promote or roll back the default for readers. The MCP server includes
+  `publish-analysis` and `address-feedback`. Agents can record private runs that
+  link the exact skill and output versions when publishing.
+- **Saved data shows what is personal and what is shared.** An HTML page that keeps data has a
+  **Saved data** button in the page bar. It lists what the page saved that only you see, what
+  everyone sees under your name, and what everyone shares, and you can delete your own.
+- **Invited viewers and commenters can save personal data.** On a private page that keeps data,
+  they can now keep `mine` values, such as ticked steps. What others see still takes an editor.
+- **Upgrading.** Nothing in the database changes. Notes stay notes unless their owner turns
+  them into documents.
+
+## 0.42.0 (2026-12-28)
+
+- **Stats for teams.** `/stats` has a new **Your teams** tab, which shows how a team's pages
+  are doing: pages opened, visits, versions published, comments, and what needs attention.
+  Members and admins see the same numbers, and nothing says who opened a page. The Account
+  page links to each team's stats. The API has the report at `GET /api/stats/teams/<team>`.
+- **Upgrading.** Nothing in the database changes.
+
+## 0.41.0 (2026-12-28)
+
+- **The Docker image runs Node 26**, the current long-term support release (it was Node 24).
+  Pull the new image to get it; there's nothing to change in your data or settings. Installed
+  with npm, HTML Server still needs Node 24 or newer, and CI tests both.
+- **Stats opens on what happened to your pages.** `/stats` now has three tabs. **Your pages**
+  shows how many of the pages you shared were opened, visits from others, signed-in readers
+  who came back on another day, and comments, for each page and in total. **Needs attention**
+  lists comments waiting for your reply, pages nobody else has opened, popular pages without
+  an update in 90 days and, for admins with `track-searches` on, searches that still find
+  nothing. Each links to where you fix it. **Whole site** has the charts from before, and
+  **Usage & retention** is its own tab for admins. The API has the report at
+  `GET /api/stats/pages`.
+- **Your own visits no longer make your pages popular** where the server knows they are yours:
+  with `track-people` on, for visits made while signed in through SSO.
+- `/review/<name>?share=1` opens the page's Share dialog.
 - **The guide is in the server.** Every page of the guide opens at `/docs/guide/<name>`, for
   the version you run, and the docs have a sidebar of their own pages in place of the
   explorer. Add `.md` to an address for its Markdown.
@@ -18,15 +62,13 @@ couldn't be migrated would be a major version.
   from. Admins search every account. Everyone else sees only members of their teams, owners
   of pages they can read and people they have invited before. Any other username still
   works when typed in full. The API has it at `GET /api/artifacts/<name>/invitees?q=`.
-- [Enable a skill in Claude Code](guide/prompts-and-skills.md#skills-over-mcp) at the version you reviewed.
-  Owners can promote or roll back the default for readers. The MCP server includes
-  `publish-analysis` and `address-feedback`. Agents can record private runs that
-  link the exact skill and output versions when publishing.
 - **Clearer questions in Share.** Changing who can open a page, or resetting its share
   link, asks in the site's own dialog, which shows the change and what follows from it,
   instead of the browser's pop-up.
 - **Usage & retention opens on 90 days.** The admin section of `/stats` showed 30 days until
   you picked another period. `GET /api/stats/usage` still defaults to 30.
+- Updated hyparquet to 1.35.3.
+- **Upgrading.** Nothing in the database changes.
 
 ## 0.40.0 (2026-12-28)
 

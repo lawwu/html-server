@@ -219,7 +219,34 @@ neighbourhood). The separate Graph page was removed in 0.28.0.
 
 ## Usage and activity
 
-**Stats** (`/stats`): views over the last 30 days (with a trend line and the change from the
+**Stats** (`/stats`) has four tabs: **Your pages**, **Your teams**, **Whole site** and, for
+admins, **Usage & retention**. Signed in, you start on your own pages. Otherwise you start on the site.
+
+**Your pages** shows what happened to the pages you own over the last 90 days, or the period
+you pick (as JSON at `/api/stats/pages`):
+
+- **Shared pages opened** counts pages that others can open and did. Private pages with no
+  invitations are left out until someone opens their share link. So are prompts and skills
+  nobody has opened in a browser, because agents read them without a page view.
+- **Visits** counts each visitor once a day per page.
+- **Came back** counts signed-in readers who opened the page on more than one day. Anonymous
+  visitors can't be recognized from one day to the next. You see how many, never who.
+- **Latest version** shows whether anyone has opened the version you published last.
+
+**Needs attention** lists what to do next, each with a link to where you do it:
+
+- Comments where someone else has the last word in an open thread.
+- Shared pages at least 3 days old that nobody else has opened.
+- Pages with 5 or more visits in the period and no new version or freshness check in 90 days.
+- For admins, with `track-searches` on: searches that found nothing and still don't.
+
+Your own visits are left out only when the server knows they are yours. That takes
+`track-people` on and sign-in through SSO. With token sign-in, a browser opens pages
+anonymously, so your visits count like anyone else's.
+
+**Your teams** has the same report for a [team's pages](teams.md#team-stats).
+
+**Whole site**: views over the last 30 days (with a trend line and the change from the
 30 days before), pages, versions and visitor-days; views per day and uploads per week; the
 popular and most edited pages, pages per tag, and recent uploads, all counted over the pages
 you can see. Hover any bar for its value, or open "Show as table". **Popular** ranks pages by
@@ -227,7 +254,7 @@ visits over the last 2 weeks, or the period picked beside it (1 week to a year, 
 `?weeks=` takes any number up to 520). A visit counts each visitor once a day per page, so
 reloading a page while you edit it doesn't make it popular; hover a page for its views too.
 
-**API and MCP usage**, for admins, at the bottom of `/stats` (and as JSON at
+**API and MCP usage**, for admins, in the **Usage & retention** tab of `/stats` (and as JSON at
 `/api/stats/usage`): API calls over the last 90 days by kind of client (MCP tools, the
 CLI, browsers, other HTTP such as curl and scripts), per day, the most used MCP tools and
 CLI commands, the busiest routes and the error rate. The page uses the admin token your
