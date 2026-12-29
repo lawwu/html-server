@@ -16,6 +16,11 @@ couldn't be migrated would be a major version.
   `--kind document`. Its versions are plain Markdown. Agents propose changes with the
   `suggest_edits` and `get_suggestions` tools, or `/api/artifacts/<name>/suggestions`. See
   the [guide](guide/documents.md).
+- **Saved data shows what is personal and what is shared.** An HTML page that keeps data has a
+  **Saved data** button in the page bar. It lists what the page saved that only you see, what
+  everyone sees under your name, and what everyone shares, and you can delete your own.
+- **Invited viewers and commenters can save personal data.** On a private page that keeps data,
+  they can now keep `mine` values, such as ticked steps. What others see still takes an editor.
 - **Upgrading.** Nothing in the database changes. Notes stay notes unless their owner turns
   them into documents.
 

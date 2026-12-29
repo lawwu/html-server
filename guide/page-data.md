@@ -40,6 +40,22 @@ the old revision, even after clearing a whole scope.
 `{ key, value, ifRev }` or `{ key, delete: true }`.
 `htmlServer.viewer()` gives `{ name }` for a signed-in reader, else null.
 
+## What readers see
+
+A page that keeps data has a **Saved data** button in the page bar (on a phone, in the menu
+under the page's name) and in the site's frame. It shows each reader what the page has saved,
+by who can see it:
+
+| In Saved data | Scope | Who sees it |
+|---|---|---|
+| **Personal** | `mine` | Only that reader |
+| **Yours, seen by everyone** | `each` | Everyone who can open the page, with the reader's name |
+| **Shared** | `shared` | Everyone who can open the page: one copy for all |
+
+Readers can delete their own entries there, one at a time or all at once. Shared values are
+only listed. Personal data is kept from other readers, not from the page: its code runs as the
+reader, so whoever can edit the page could change it to read what they saved.
+
 ## Starting a shared layout once
 
 `data.sharedSnapshot()` returns `{ items, initialized }`. The flag stays true after
@@ -51,8 +67,8 @@ to use `setMany` in batches of up to 100.
 
 ## Who may write
 
-On [private pages](collaborators.md), named viewers and commenters have read-only
-access to page data. Editors follow the page's write policy. A share link alone
+On [private pages](collaborators.md), named viewers and commenters can save data of their own
+(`mine`) on a page with the tag, and only read `each` and `shared`. Editors follow the page's write policy. A share link alone
 never grants account data access.
 
 Anyone with account access to the page, and visitors to public pages, can read its data. `mine` is open to every
