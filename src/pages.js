@@ -1498,6 +1498,82 @@ export function editPage(slug) {
   { scripts: ['edit.js'], bodyAttrs: `data-slug="${esc(slug)}" class="edit-body"`, frame: false });
 }
 
+const DOC_ICONS = {
+  undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>', redo: '<path d="m15 14 5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/>',
+  strong: '<path d="M7 5h6a3.5 3.5 0 0 1 0 7H7zM7 12h7a3.5 3.5 0 0 1 0 7H7z"/>', em: '<path d="M10 5h7M7 19h7M14 5l-4 14"/>',
+  strike: '<path d="M4 12h16M16.5 7.5C16 5.8 14.3 5 12 5c-2.7 0-4.5 1.3-4.5 3.2 0 1.5 1 2.4 2.5 3M7 16c.6 2 2.5 3 5 3 2.8 0 4.7-1.3 4.7-3.4 0-.6-.1-1.1-.4-1.6"/>',
+  code: '<path d="m8 7-5 5 5 5M16 7l5 5-5 5"/>', highlight: '<path d="m9 11-4 4v4h4l4-4M9 11l7-7 4 4-7 7M9 11l4 4"/>',
+  link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
+  bullets: '<path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/>', numbers: '<path d="M10 6h10M10 12h10M10 18h10M4 4.5h1.2V9M4 15h2.2L4 19h2.4"/>',
+  checklist: '<path d="m3.5 6.5 1.5 1.5 3-3M3.5 16.5l1.5 1.5 3-3M12 7h8M12 17h8"/>', quote: '<path d="M5 5v14M10 8h9M10 12h9M10 16h6"/>',
+  image: '<rect x="4" y="5" width="16" height="14" rx="1.5"/><path d="m4 16 4.5-4.5 4 4 2.5-2.5 5 4.5M15 9.5h.01"/>', table: '<rect x="4" y="5" width="16" height="14" rx="1.5"/><path d="M4 10h16M4 14.5h16M12 5v14"/>',
+  rule: '<path d="M4 12h16"/>', comment: '<path d="M5 5h14a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-7l-5 4v-4H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM12 8v6M9 11h6"/>',
+  editing: '<path d="m4 20 1-4L16.5 4.5l3 3L8 19zM14 7l3 3"/>', suggesting: '<path d="M5 5h14a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-7l-5 4v-4H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM8.5 9.5h7M8.5 12.5h4"/>',
+  viewing: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/>',
+};
+const DOC_MODES = [['editing', 'Editing', 'Change the document directly'], ['suggesting', 'Suggesting', 'Your edits wait as suggestions'], ['viewing', 'Viewing', 'Read it without suggestions']];
+
+/**
+ * A document in its editor (public/document.js): the text on a sheet, with comments and
+ * suggestions beside it, and a menu for how your typing is taken: Editing, Suggesting or
+ * Viewing. A trusted site page: it draws the text through the editor's own schema, never
+ * HTML of the document's. The page says nothing of the document unless given its title:
+ * at /review/<name>?doc=1 the script asks for the rest as whoever is signed in.
+ */
+export function documentPage(slug, { title = '', description = '' } = {}) {
+  const S = encodePath(slug);
+  const icon = (name) => glyph(DOC_ICONS[name]);
+  const tool = (name, label, key = '') => `<button type="button" data-run="${name}" aria-label="${label}" title="${label}"${key ? ` data-key="${key}"` : ''}>${icon(name)}</button>`;
+  const item = (attrs, label) => `<li role="none"><${attrs.startsWith('href') ? 'a' : 'button type="button"'} role="menuitem" ${attrs}>${label}</${attrs.startsWith('href') ? 'a' : 'button'}></li>`;
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${esc(title || 'Document')}</title>${description ? `<meta name="description" content="${esc(description)}">` : ''}${ICON_LINK}${FONT_PRELOAD}${PREFS_HEAD}${['style.css', 'page-bar.css', 'document.css'].map((s) => `<link rel="stylesheet" href="/_static/${s}">`).join('')}</head>
+<body class="bar-page doc-page" data-slug="${esc(slug)}">
+<header class="page-bar"><a class="skip-link" href="#main-content">Skip to the document</a>
+<a class="page-bar-home" href="/" title="All artifacts" aria-label="All artifacts">${BAR_ICONS.home}</a>
+<div class="page-bar-menu"><button type="button" id="page-menu-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="page-menu"><span class="page-bar-title">${esc(title || 'Document')}</span>${ICONS.chevron}</button>
+<ul id="page-menu" role="menu" hidden><li role="none" class="meta" id="doc-facts"></li>
+${item('data-act="copy"', 'Copy link')}
+${item('data-act="save" hidden', 'Save a version…')}
+${item(`href="/history/${S}"`, 'Version history')}
+${item(`href="/review/${S}"`, 'Compare and review')}
+${item('data-act="download"', 'Download Markdown')}
+${item(`href="/pages/${S}?raw=1"`, 'Published version')}
+${item('data-act="print"', 'Print…')}
+<li role="separator" data-owner hidden></li>
+${item('data-act="move" hidden', 'Rename or move…')}
+${item('data-act="trash" class="danger" hidden', 'Move to trash')}</ul></div>
+<span id="doc-status" role="status"></span>
+<span id="who" class="who-list" aria-label="Also here" hidden></span>
+<button type="button" id="page-share-btn" data-act="share" aria-haspopup="dialog">${BAR_ICONS.link}<span>Share</span></button>
+${notificationMenu()}${userMenu({ theme: true })}
+</header>
+<div class="doc-tools" id="doc-tools" hidden>
+<div class="doc-format" role="toolbar" aria-label="Formatting">
+${tool('undo', 'Undo', 'Mod-z')}${tool('redo', 'Redo', 'Mod-Shift-z')}
+<select id="doc-block" aria-label="Text style"><option value="paragraph">Normal text</option><option value="h1">Title</option><option value="h2">Heading</option><option value="h3">Subheading</option><option value="h4">Small heading</option><option value="codeblock">Code</option></select>
+${tool('strong', 'Bold', 'Mod-b')}${tool('em', 'Italic', 'Mod-i')}${tool('strike', 'Strikethrough', 'Mod-Shift-x')}${tool('highlight', 'Highlight', 'Mod-Shift-h')}${tool('code', 'Inline code', 'Mod-e')}${tool('link', 'Link', 'Mod-k')}
+<span class="doc-gap"></span>${tool('bullets', 'Bulleted list', 'Mod-Shift-8')}${tool('numbers', 'Numbered list', 'Mod-Shift-7')}${tool('checklist', 'Checklist', 'Mod-Shift-9')}${tool('quote', 'Quote')}${tool('table', 'Table')}${tool('image', 'Image')}${tool('rule', 'Divider')}
+<select id="doc-table" aria-label="Change the table" hidden><option value="">Table…</option><option value="rowAfter">Add a row</option><option value="columnAfter">Add a column</option><option value="deleteRow">Delete this row</option><option value="deleteColumn">Delete this column</option><option value="deleteTable">Delete the table</option></select>
+<span class="doc-gap"></span>${tool('comment', 'Comment', 'Mod-Alt-m')}</div>
+<button type="button" id="doc-notes" aria-controls="doc-margin" aria-expanded="false" hidden>${icon('comment')}<span></span></button>
+<div class="doc-menu" id="doc-pending" hidden><button type="button" aria-haspopup="menu" aria-expanded="false"><span></span>${ICONS.chevron}</button>
+<ul role="menu" hidden>${item('data-all="accept"', 'Accept all')}${item('data-all="reject"', 'Reject all')}</ul></div>
+<div class="doc-menu" id="doc-mode" hidden><button type="button" aria-haspopup="menu" aria-expanded="false" aria-label="Mode">${icon('editing')}<span>Editing</span>${ICONS.chevron}</button>
+<ul role="menu" hidden>${DOC_MODES.map(([mode, name, what]) => `<li role="none"><button type="button" role="menuitemradio" aria-checked="false" data-mode="${mode}">${icon(mode)}<span><strong>${name}</strong><small>${what}</small></span></button></li>`).join('')}</ul></div>
+</div>
+<p id="problem" class="edit-problem" role="alert" hidden></p>
+<details id="signin" class="edit-signin" hidden><summary>Sign in to open this document</summary>
+<p class="meta">Paste your token (ask the admin for one). It is saved in this browser only.</p>
+<input id="tok" type="password" autocomplete="off" aria-label="Token"> <button type="button" id="save-token">Save</button></details>
+<div class="doc-body"><nav id="doc-outline" aria-label="Outline" hidden></nav>
+<main id="main-content"><div id="doc-sheet"></div><noscript><p>The editor needs JavaScript. <a href="/pages/${S}?raw=1">Read this document</a> without it.</p></noscript></main>
+<aside id="doc-margin" aria-label="Comments and suggestions"></aside></div>
+<button type="button" id="doc-add" hidden aria-label="Comment on the selected words" title="Comment">${icon('comment')}</button>
+<div class="page-bar-status" role="status"></div>
+<script src="/_static/search.js" type="module"></script><script src="/_static/session.js" type="module"></script><script src="/_static/notifications.js" type="module"></script><script src="/_static/document.js" type="module"></script></body></html>`;
+}
+
 // Minified styles and scripts can put an entire app on one line. Fold long
 // unchanged runs but keep the original text available without running scripts.
 const lowSurrogate = (s, i) => s.charCodeAt(i) >= 0xdc00 && s.charCodeAt(i) <= 0xdfff;

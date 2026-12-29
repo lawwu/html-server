@@ -19,7 +19,7 @@ import { ACTIVE, TRASHED } from './lifecycle.js';
 import { cliPackage } from './package.js';
 import { SESSION_COOKIE, clearLoginCookie, clearSessionCookie, finishLogin, logoutUrl, sessionCookie, startLogin } from './sso.js';
 import { logSignInFailure } from './sso-log.js';
-import { USAGE_DAYS, VIEWS, aboutMarkdown, accountPage, apiMarkdown, mcpMarkdown, movedDocs, claimPage, claimProblemPage, claimedPage, sharedLinkPage, countLabel, docsMarkdown, editPage, galleryMenus, galleryPage, landingPage, markdownPage, pagerNav, personSection, popularList, recentPage, resultsBody, reviewPage, runPage, statsPage, trashPage, usageSection } from './pages.js';
+import { USAGE_DAYS, VIEWS, aboutMarkdown, accountPage, apiMarkdown, mcpMarkdown, movedDocs, claimPage, claimProblemPage, claimedPage, sharedLinkPage, countLabel, docsMarkdown, documentPage, editPage, galleryMenus, galleryPage, landingPage, markdownPage, pagerNav, personSection, popularList, recentPage, resultsBody, reviewPage, runPage, statsPage, trashPage, usageSection } from './pages.js';
 import { OUTCOMES_API, OUTCOME_DAYS, TEAM_OUTCOMES_API, outcomesSection, pageOutcomes, reportTeams, teamOutcomes, teamSection } from './page-outcomes.js';
 import { exampleCategories, exampleHtml, findExamples } from './examples.js';
 import { DocsSearch, guidePage, guideSections, renderGuide } from './guide.js';
@@ -32,6 +32,7 @@ import { unifiedComparison } from './comparison.js';
 import { ApiError } from './text.js';
 import { RateLimiter, clientAddress } from './rate-limit.js';
 import { attachRooms, roomHub } from './rooms.js';
+import { documentSuggestions } from './live-documents.js';
 import { SearchLog } from './search-log.js';
 import { vendorFile } from './vendor.js';
 import { Webhooks, webhook, webhookInfo } from './webhooks.js';
@@ -167,7 +168,7 @@ export const ROUTES = [
   ['POST', '/v/(?<share>[\\w-]+)', 'openShare', 'anyone with the link', null],
   ['GET', `/review/${SLUG}/runs`, 'runPage', 'anyone*', 'View a prompt or skill and its runs. Use `?v=n` to open a specific version'],
   ['GET', `/review/${SLUG}`, 'review', 'anyone*',
-    'Review a page with its comments, version picker, changes and restore. `?of=visual&from=1&to=3` compares two rendered versions. Choose `mode=side|toggle|slider` and `viewport=desktop|tablet|mobile`. `?edit=1`: edit a Markdown note beside its preview and save it as a new version'],
+    'Review a page with its comments, version picker, changes and restore. `?of=visual&from=1&to=3` compares two rendered versions. Choose `mode=side|toggle|slider` and `viewport=desktop|tablet|mobile`. `?edit=1`: edit a Markdown note beside its preview and save it as a new version. `?doc=1`: open a document in its editor'],
   ['GET', `/history/${SLUG}`, 'history', 'anyone*',
     'Every version of a page with its date, author and note; view any version, or compare any two'],
   ['GET', `/review/${SLUG}/changes`, 'reviewChanges', 'anyone*',
@@ -294,6 +295,13 @@ export const ROUTES = [
   ['POST', `/api/artifacts/${SLUG}/comments`, 'addComment', 'token with comment access',
     'Comment: body `{"body": "..."}`, optionally `"version": n` (default latest) or `"parent": id` to reply.'
     + ' `"quote": "text from the page"` says which words the comment is about (or `"anchor": {"quote", "prefix", "suffix"}`, with the text on either side when the words appear more than once); the page shows it there. `claim` names a report claim on that version'],
+  ['GET', `/api/artifacts/${SLUG}/suggestions`, 'suggestions', 'token with comment access',
+    'The suggestions waiting on a document: `{name, version, suggestions}`. Each has its `id`, `author`, `created_at`, the text `added` and `removed`, `format` changes and the paragraph around it as `context`'],
+  ['POST', `/api/artifacts/${SLUG}/suggestions`, 'suggest', 'token with comment access',
+    'Suggest edits to a document without changing it: body `{"edits": [{"find": "words in one paragraph", "replace": "Markdown, or empty to delete them"}]}`, up to 50, all or none.'
+    + ' `find` must appear once. People with the document open see each beside the text, to accept or reject'],
+  ['POST', `/api/artifacts/${SLUG}/suggestions/decide`, 'decideSuggestions', 'whoever may edit it',
+    'Accept or reject suggestions: body `{"ids": ["..."], "decision": "accept"}` or `"reject"`, or `"ids": "all"`. Anyone may reject their own'],
   ['GET', '/api/comments', 'openComments', 'token',
     'The comments waiting on you: open (unresolved) comments on your own pages, newest first, each with its replies, the version it was made on and'
     + ' whether the page has moved on since (`stale`). `?page=` for one page you may edit or one shared with you by name. `?since=` (seconds, or a date) for those made after'],
@@ -460,6 +468,9 @@ function sendStatic(c, rel, type, policy) {
   if (matches) return c.send(304, type, '', headers);
   c.send(200, type, file.body, headers, file);
 }
+
+/** The server's live documents, whose suggestions the API reads and makes. */
+const documents = (c) => { roomHub(c.store); return documentSuggestions(c.store); };
 
 class Ctx {
   constructor(store, req, res, url, csp = RENDER_CSP) {
@@ -1164,7 +1175,7 @@ const handlers = {
   // Always the shell: the script loads the page with the viewer's saved token, so
   // private pages work and missing ones show "not found" in place.
   runPage(c, { slug }) { c.html(runPage(validatePath(slug), { explorer: c.explorer() })); },
-  review(c, { slug }) { c.html(c.query.get('edit') ? editPage(slug) : reviewPage(slug)); },
+  review(c, { slug }) { c.html(c.query.get('doc') ? documentPage(slug) : c.query.get('edit') ? editPage(slug) : reviewPage(slug)); },
   async preview(c, { slug }) {
     c.user();
     const source = (await c.body()).toString('utf8');
@@ -1796,6 +1807,12 @@ const handlers = {
   delete(c, { slug }) {
     const purge = ['1', 'true'].includes(c.query.get('purge'));
     c.json(200, c.store.apply(c.user().id, slug, purge ? 'purge' : 'trash'));
+  },
+  suggestions(c, { slug }) { c.json(200, documents(c).list(slug, c.user().id), PRIVATE_JSON); },
+  async suggest(c, { slug }) { const u = c.user(); c.json(201, documents(c).suggest(slug, u.id, (await c.jsonBody()).edits)); },
+  async decideSuggestions(c, { slug }) {
+    const u = c.user(), { ids, decision } = await c.jsonBody();
+    c.json(200, documents(c).decide(slug, u.id, ids, decision));
   },
   async addComment(c, { slug }) {
     const u = c.user();
