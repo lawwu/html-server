@@ -37,7 +37,9 @@ beforeEach(async () => {
   await page.goto(base);
   requests = [];
   // WebKit also reports reading a local File as a blob: URL request.
-  page.context().on('request', (r) => { if (!r.url().startsWith('blob:' + base + '/')) requests.push(r); });
+  // The home page's lazy previews may ask for their pages only now; they are no part of the explorer.
+  const preview = (r) => r.method() === 'GET' && r.url().startsWith(base + '/') && new URL(r.url()).search.startsWith('?preview=1');
+  page.context().on('request', (r) => { if (!r.url().startsWith('blob:' + base + '/') && !preview(r)) requests.push(r); });
 });
 afterEach(async () => { await page.context().close(); assert.deepEqual(errors, []); });
 
