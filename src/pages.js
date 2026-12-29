@@ -596,6 +596,7 @@ const analyzeButton = `<button type="button" id="analyze" class="select-btn" tit
 /** What the New button offers: each kind has its start in public/new-page.js. */
 const NEW_PAGES = [
   { kind: 'document', label: 'Document', about: 'Write together, with comments and suggested edits' },
+  { kind: 'slides', label: 'Slides', about: 'A deck to edit here, present and download as PowerPoint' },
 ];
 /** `kind`: just that one, where the library shows only its pages. */
 function newButton(folder = '', kind = '') {
@@ -1199,6 +1200,8 @@ function pageIframe(page, n, query, mode, data, room, view) {
 const savedData = (page) => `aria-haspopup="dialog" data-saved-data="${esc(page.slug)}" data-title="${esc(page.title)}"`;
 
 const BAR_ICONS = {
+  edit: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4"/></svg>',
+  present: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H4zM12 16v4M8 20h8M10.5 8v5l4-2.5z"/></svg>',
   data: '<svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="6" rx="7" ry="2.8"/><path d="M5 6v12c0 1.5 3.1 2.8 7 2.8s7-1.3 7-2.8V6M5 12c0 1.5 3.1 2.8 7 2.8s7-1.3 7-2.8"/></svg>',
   info: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5M12 7.6v.2"/></svg>',
   home: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11 12 4l8 7v8a1 1 0 0 1-1 1h-4v-6h-6v6H5a1 1 0 0 1-1-1z"/></svg>',
@@ -1213,7 +1216,7 @@ const BAR_ICONS = {
  * are public/page-bar.js; what the viewer may not do stays hidden until the API says they
  * may. ?raw=1 is the page with nothing of the site's; ?frame=1 puts it in the site's frame.
  */
-export function barPage({ page, n, view, bundled, freshness, query = new URLSearchParams(), data = false, room = false, saves = false, remix = '', made = null }) {
+export function barPage({ page, n, view, bundled, freshness, query = new URLSearchParams(), data = false, room = false, saves = false, remix = '', made = null, deck = false }) {
   const S = encodePath(page.slug);
   const old = n !== page.latest_version;
   const v = `v=${n}&amp;`, compare = compareHref(page, n);
@@ -1232,6 +1235,7 @@ ${pageActions(page, n, view, bundled, true)}
 ${item('data-act="reviewed" hidden', 'Mark reviewed')}
 ${item('data-act="links" hidden', 'Limited links…')}
 ${item(`href="/api/artifacts/${S}/versions/${n}?download=1" download`, 'Download')}
+${deck ? item(`data-act="pptx"`, 'Download PowerPoint') : ''}
 ${item(`href="/pages/${S}?${v}frame=1"`, 'Open in site')}
 ${item(`href="/pages/${S}?${v}raw=1"`, 'Page alone')}
 <li role="separator"></li>
@@ -1254,6 +1258,7 @@ ${old ? `<a class="page-bar-old" href="/pages/${S}?bar=1">v${n} of ${page.latest
 ${remixButton(remix, '', false)}
 ${heartButton(page.slug, page.title, page.hearts)}
 ${made ? `<button type="button" id="page-about-btn" aria-expanded="false" aria-controls="page-about">${BAR_ICONS.info}<span>Prompt</span></button>` : ''}
+${deck ? `<button type="button" id="page-edit-btn" data-act="edit" hidden>${BAR_ICONS.edit}<span>Edit</span></button><button type="button" id="page-present-btn" data-act="present">${BAR_ICONS.present}<span>Present</span></button>` : ''}
 ${saves ? `<button type="button" id="page-data-btn" ${savedData(page)}>${BAR_ICONS.data}<span>Saved data</span></button>` : ''}
 <button type="button" id="page-comments-btn" aria-expanded="false" aria-controls="page-comments">${BAR_ICONS.comment}<span>Comments</span></button>
 <button type="button" id="page-share-btn" data-act="share" aria-haspopup="dialog">${BAR_ICONS.link}<span>Share</span></button>
@@ -1514,6 +1519,36 @@ export function editPage(slug) {
 <div class="edit"><div class="edit-source"><textarea id="source" spellcheck="true" aria-label="Markdown source" disabled></textarea><div id="carets" aria-hidden="true"></div></div>
 <div class="edit-preview"><iframe id="preview" title="Preview" sandbox=""></iframe></div></div></main>`,
   { scripts: ['edit.js'], bodyAttrs: `data-slug="${esc(slug)}" class="edit-body"`, frame: false });
+}
+
+/**
+ * The slide editor (/review/<name>?edit=deck): type on the slides of a page made from the
+ * slides type, saved as a new version of its content (public/deck-edit.js). The page itself
+ * says nothing of the deck: the script asks for it as the viewer.
+ */
+export function deckEditPage(slug) {
+  const layouts = [['bullets', 'Title and bullets'], ['text', 'Title and text'], ['columns', 'Two columns'], ['table', 'Table'], ['stat', 'Big number'], ['quote', 'Quote'], ['section', 'Section title']];
+  return shell('Edit', `${topBar(null, { sidebar: false })}<main id="main-content" class="deck-main"><div class="bar"><h1>Edit <span id="title"></span></h1>
+<span id="status" class="meta" role="status"></span>
+<input id="note" placeholder="What changed (optional)" aria-label="What changed" maxlength="200">
+<button id="save" disabled>Save as new version</button> <a id="cancel" href="/pages/${encodePath(slug)}">Close</a></div>
+<p id="problem" class="edit-problem" role="alert" hidden></p>
+<details id="signin" class="edit-signin" hidden><summary>Sign in to edit</summary>
+<p class="meta">Paste your token (ask the admin for one). It is saved in this browser only.</p>
+<input id="tok" type="password" autocomplete="off" aria-label="Token"> <button type="button" id="save-token">Save</button></details>
+<div class="deck"><section class="deck-side" aria-label="Slides">
+<div class="deck-side-tools"><button type="button" id="deck-new" popovertarget="deck-layouts">Add slide</button>
+<button type="button" id="deck-duplicate" disabled>Duplicate</button><button type="button" id="deck-up" aria-label="Move slide up" disabled>↑</button><button type="button" id="deck-down" aria-label="Move slide down" disabled>↓</button><button type="button" id="deck-delete" class="danger" aria-label="Delete slide" disabled>Delete</button></div>
+<div id="deck-layouts" popover aria-label="Slide layouts">${layouts.map(([key, label]) => `<button type="button" data-layout="${key}">${label}</button>`).join('')}</div>
+<ol id="deck-thumbs"></ol></section>
+<section class="deck-work" aria-label="Slide"><div id="deck-tools" hidden><div><button type="button" id="deck-undo" disabled>Undo</button><button type="button" id="deck-redo" disabled>Redo</button></div>
+<div role="group" aria-label="Add to this slide"><span class="meta">Add</span><div id="deck-add-parts"></div></div><div id="deck-part" role="group" aria-label="Selected part"></div></div>
+<div id="deck-stage"></div>
+<p id="deck-overflow" role="status" hidden>This slide holds more than fits. Shorten it or split it in two.</p>
+<div id="deck-alt" hidden><label for="deck-alt-text">Describe the image for people who can't see it</label><input id="deck-alt-text" maxlength="400"></div>
+<div id="deck-notes-box" hidden><label for="deck-notes">Speaker notes</label> · <span id="deck-count" class="meta"></span><textarea id="deck-notes" maxlength="4000"></textarea></div>
+<input type="file" id="deck-file" accept="image/png,image/jpeg,image/gif,image/webp" aria-label="Image" hidden></section></div></main>`,
+  { scripts: ['deck-edit.js'], styles: ['deck-edit.css'], bodyAttrs: `data-slug="${esc(slug)}" class="deck-body"`, frame: false });
 }
 
 const DOC_ICONS = {
