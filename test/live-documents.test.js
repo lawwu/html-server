@@ -212,6 +212,30 @@ test('a version published elsewhere joins the open document: unsaved edits are k
   await until(() => c.doc.eq(a.doc), 'the same for both');
 });
 
+test('a dry run, or a publish that is refused, leaves unsaved edits as they are', async () => {
+  const a = await open(ann);
+  a.change(type('Alpha', ' typed'));
+  await until(() => a.got('state').some((m) => m.unsaved), 'the edit');
+  const patch = (body) => req('PATCH', '/api/artifacts/plan.md', { token: bob, body: { base_version: 1, edits: [{ old_str: 'Second', new_str: '2nd' }], ...body } });
+  const [s, preview] = await patch({ dry_run: true });
+  assert.equal(s, 200, JSON.stringify(preview));
+  assert.equal(preview.dry_run, true);
+  for (const [what, args, status] of [
+    ['a reader', { token: dee }, 403], ['a commenter', { token: cat }, 403], ['a stranger', { token: store.createUser('eve') }, 409], ['nobody', {}, 401],
+    ['an old base', { token: bob, base: 7 }, 409], ['a kind it cannot be', { token: bob, kind: 'skill' }, 409],
+  ]) {
+    const { token, ...query } = args;
+    const [got, r] = await req('PUT', `/api/artifacts/plan.md?${new URLSearchParams(query)}`, { token, body: '# Other\n' });
+    assert.equal(got, status, `${what}: ${JSON.stringify(r)}`);
+    assert.equal(store.find('plan.md').latest_version, 1, what);
+  }
+  assert.ok(store.liveDraft(store.find('plan.md').id).unsaved);
+  // The real patch hears of them, once they are a version.
+  assert.equal((await patch())[0], 409);
+  assert.equal(store.find('plan.md').latest_version, 2);
+  assert.match(source(), /Alpha typed beta/);
+});
+
 test('losing access closes the document; a changed role changes what it takes', async () => {
   const b = await open(bob), c = await open(cat);
   store.setCollaborator(id(ann), 'plan.md', 'bob', 'commenter');

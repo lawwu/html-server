@@ -927,6 +927,14 @@ export class Store {
     this.maintenance = new Maintenance(this);
     this.notifications = new Notifications(this);
     this.statements = new Map();
+    // What the live rooms (src/rooms.js, src/live-pages.js) hear of: access or pages changed,
+    // a page's data changed, its comments changed.
+    this.changeListeners = [];
+    this.pageDataListeners = [];
+    this.commentListeners = [];
+    // Pages being edited live, whose edits are not all in a version yet. `unsaved(page)` says
+    // whether this one has any, and `flush(page)` makes them its next version.
+    this.liveEdits = null;
     this.db.exec(SCHEMA);
     this.tx(() => {
       for (const [table, added] of Object.entries(ADDED_COLUMNS)) {
@@ -1327,12 +1335,12 @@ export class Store {
     if (blocks) this.memo.set('gzip-blocks', blocks);
     // Access changes have to reach open rooms before another edit or page
     // data broadcast. Other changes (e.g. tag updates) can be coalesced.
-    for (const fn of this.changeListeners ?? []) fn(access);
+    for (const fn of this.changeListeners) fn(access);
   }
 
   /** Tell live rooms (src/rooms.js) that a page's data changed: { artifactId, scope, items, cleared }. */
   #dataChanged(event) {
-    for (const fn of this.pageDataListeners ?? []) fn(event);
+    for (const fn of this.pageDataListeners) fn(event);
   }
 
   /**
@@ -2397,11 +2405,30 @@ export class Store {
     });
   }
 
+  /**
+   * Publish a version. Unsaved live edits to the page go first, as a version of their own, so
+   * whoever publishes from a base hears that the page changed. Only a publish that may happen
+   * saves them: one that is refused, or only previews, leaves them where they are.
+   */
+  #commitVersion(userId, slug, options, prepare) {
+    let live = null;
+    const beforeWriting = (page) => {
+      if (!page || !this.liveEdits?.unsaved(page)) return;
+      live = page;
+      throw new Error('unsaved live edits go first'); // undoes this attempt
+    };
+    try { return this.#appendVersion(userId, slug, options, prepare, beforeWriting); } catch (e) {
+      if (!live) throw e;
+    }
+    this.liveEdits.flush(live);
+    return this.#appendVersion(userId, slug, options, prepare); // checked again, against that version
+  }
+
   // Resolve the exact inputs under the same transaction as the write. Only the
   // operation above can supply a draft, proposal or version to inherit from.
-  #commitVersion(userId, slug, options, prepare) {
+  // `beforeWriting` runs once the publish is allowed and valid, and may stop it.
+  #appendVersion(userId, slug, options, prepare, beforeWriting) {
     let audienceChanged, navigation;
-    this.beforeVersion?.(slug); // unsaved edits to a live document go first (src/live-pages.js)
     const result = this.tx(() => {
       this.#uploadAddress(slug, options);
       const { uploadCheck, bundle, made } = options;
@@ -2439,6 +2466,7 @@ export class Store {
         throw new ApiError(400, 'a prompt or skill needs nonempty UTF-8 text');
       }
       const grants = this.#versionGrants(a, access, meta.assets, !!proposal);
+      beforeWriting?.(a);
       const namesBefore = a ? this.namesOf(a.id) : [];
       const t = now();
       const { id, n, title: nextTitle } = this.#advancePage(a, userId, slug, destination, meta, title, t);
@@ -4753,7 +4781,7 @@ export class Store {
   }
 
   /** Tell whoever has the page open live (src/live-pages.js) to read its comments again. */
-  #commentsChanged(id) { for (const fn of this.commentListeners ?? []) fn(id); }
+  #commentsChanged(id) { for (const fn of this.commentListeners) fn(id); }
 
   /** A comment ID is never a capability. Recheck access even for its author. */
   commentForChange(userId, id) {

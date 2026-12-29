@@ -35,6 +35,8 @@
   optional note until purge.
 - **Publishing.** Each operation prepares its inputs in the same transaction that
   appends the version and updates the page, search index, links, tags and grants.
+  Unsaved live edits to the page become a version of their own first, and only once the
+  publish is known to be allowed and real: a dry run or a refusal leaves them alone.
   An ordinary edit keeps the current files. A restore takes the selected version's files.
   The store returns the path, version number and audience. HTTP callers can ask for
   current metadata or the full history.

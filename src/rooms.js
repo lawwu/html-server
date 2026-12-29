@@ -54,9 +54,7 @@ export class RoomHub {
     this.rooms = new Map(); // artifact id -> { id, conns: Set, note? }
     this.nextId = 1;
     this.handlers = new Map(); // what live notes add (src/live-notes.js): join, binary, json, changed, leave
-    store.pageDataListeners ??= [];
     store.pageDataListeners.push((event) => this.#dataChanged(event));
-    store.changeListeners ??= [];
     store.changeListeners.push((access) => {
       if (access == null) this.#scheduleRecheck();
       else this.recheck(access);

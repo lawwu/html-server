@@ -161,17 +161,19 @@ export function attachLivePages(hub, kinds, { idleMs = SAVE_IDLE_MS, leftMs = SA
     for (const c of conns(d)) hub.send(c, { t: 'saved', version: d.base, by: by == null ? null : nameFor(by, c.viewerId), note });
     announce(d);
   }
-  // A version is about to be published some other way. What is written here goes first, as a
-  // version of its own: whoever publishes with a base hears that the document changed.
-  store.beforeVersion = (slug) => {
-    const a = store.find(slug, { exact: true });
-    if (!kindOf(a)) return;
-    let d = docs.get(a.id);
-    if (d?.saving) return;
-    if (!d) { if (!store.liveDraft(a.id)?.unsaved) return; d = open(a); }
-    if (!d.unsaved) return;
-    try { save(d, d.by, 'autosaved'); } catch (e) { console.error('live page not saved before a new version:', e.message); }
-    release(d);
+  // A version is about to be published some other way, and the Store asks for what is
+  // written here first (Store.#commitVersion).
+  store.liveEdits = {
+    unsaved(a) {
+      if (!kindOf(a)) return false;
+      const d = docs.get(a.id);
+      return d ? d.unsaved && !d.saving : !!store.liveDraft(a.id)?.unsaved;
+    },
+    flush(a) {
+      const d = open(a);
+      try { save(d, d.by, 'autosaved'); } catch (e) { console.error('live page not saved before a new version:', e.message); }
+      release(d);
+    },
   };
 
   // --- what browsers send ---------------------------------------------------------------
@@ -264,7 +266,7 @@ export function attachLivePages(hub, kinds, { idleMs = SAVE_IDLE_MS, leftMs = SA
     try { if (d.unsaved) saveSoon(d, leftMs); } catch { /* the draft has it */ }
     return release(d);
   });
-  (store.commentListeners ??= []).push((id) => {
+  store.commentListeners.push((id) => {
     if (engines.get(store) !== engine || !hub.connections(id).length || !kindOf(store.artifactById(id))) return;
     for (const c of hub.connections(id)) hub.send(c, { t: 'comments' });
   });
