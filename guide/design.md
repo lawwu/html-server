@@ -186,6 +186,10 @@ ones change:
 | `src/search-log.js` | Which searches are counted for the search stats: typing in the search box as the search it ends on |
 | `src/rooms.js` | Rooms, the live channel of a page: tickets, presence, page data changes as they land; on Node through `ws`, on Cloudflare through `cloudflare/rooms.js` |
 | `src/live-notes.js` | Markdown notes edited by several people at once: the Yjs document in a note's room, its draft, saving it as a version |
+| `src/live-pages.js`, `public/live-page.js` | Pages whose content several people change at once, whatever it is: revisions, keeping up after a drop, the draft, making versions. A kind of page says how its content is read, changed and written |
+| `src/live-documents.js` | Documents as such a kind: what each role may change, and suggestions made and decided through the API |
+| `src/document-schema.js`, `src/document-suggest.js`, `src/document-markdown.js`, `src/document-merge.js` | A document's text as a ProseMirror tree: its shape, suggestions, to and from Markdown, and bringing in a version published elsewhere |
+| `src/document-editor.js`, `public/document.js` | The document editor, built into `public/document-editor.js`, and the page around it: toolbar, modes, comments and suggestions beside the text |
 | `src/vendor.js` | Serves browser libraries from `node_modules` (`/_static/vendor/`): Yjs, its imports rewritten, for the note editor (`public/edit.js`); Excalidraw's UMD build, its fonts and chunks, and React 18, for the whiteboard type. Sent with `Access-Control-Allow-Origin: *`, since sandboxed pages load them from an opaque origin |
 | `src/client.js` | How the CLI and MCP reach a server: saved login, one request helper |
 | `src/sync.js`, `src/sync-remote.js` | Folder reconciliation and its HTTP adapter; structured results/events keep output and exit status in the CLI |

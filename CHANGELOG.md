@@ -8,6 +8,14 @@ couldn't be migrated would be a major version.
 
 ## Unreleased
 
+- **Documents.** A new kind of page people write together in the browser, much as in Google
+  Docs. Everyone's changes show as they type, comments sit beside the text, and a menu
+  switches between **Editing**, **Suggesting** and **Viewing**. In Suggesting your changes
+  wait for an editor to accept or reject. Commenters can suggest, and readers never see
+  suggestions. Start one with **New → Document** on Artifacts, or publish Markdown with
+  `--kind document`. Its versions are plain Markdown. Agents propose changes with the
+  `suggest_edits` and `get_suggestions` tools, or `/api/artifacts/<name>/suggestions`. See
+  the [guide](guide/documents.md).
 - **Edit slides in the browser.** A page of the `slides` type has an **Edit** button for
   whoever may edit it. Type on the slide itself, and add, reorder, duplicate and delete slides
   beside it. Bullets, columns, tables, quotes, big numbers, code, images and speaker notes can
@@ -18,6 +26,8 @@ couldn't be migrated would be a major version.
 - **Download a deck as PowerPoint** from the page's menu, or with
   `GET /api/artifacts/<name>/content?format=pptx`. Text, bullets, tables and notes stay
   editable there.
+- **Upgrading.** Nothing in the database changes. Notes stay notes unless their owner turns
+  them into documents.
 
 ## 0.42.0 (2026-12-28)
 

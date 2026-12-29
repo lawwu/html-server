@@ -1,7 +1,7 @@
 // Regenerate with node scripts/build-document-editor.js after changing src/document-*.js or
 // updating ProseMirror. Like the Parquet reader, the browser's copy ships in public/, so
 // installs, Docker and Workers need neither a build step nor a third-party CDN.
-// test/documents.test.js fails when it is out of date.
+// test/live-documents.test.js fails when it is out of date.
 import { build } from 'esbuild';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';

@@ -468,7 +468,7 @@ function draw() {
     foot.textContent = showResolved ? 'Hide resolved comments' : `Show ${done} resolved comment${done === 1 ? '' : 's'}`;
     margin.append(foot);
   }
-  document.body.classList.toggle('has-notes', !!shown.length);
+  document.body.classList.toggle('has-notes', !!shown.length || !!done);
   $('doc-notes').hidden = !shown.length && !done;
   $('doc-notes').querySelector('span').textContent = String(shown.length);
   $('doc-notes').setAttribute('aria-label', `Comments and suggestions: ${shown.length}`);

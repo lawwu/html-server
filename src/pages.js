@@ -1595,7 +1595,7 @@ ${item('data-act="trash" class="danger" hidden', 'Move to trash')}</ul></div>
 <button type="button" id="page-share-btn" data-act="share" aria-haspopup="dialog">${BAR_ICONS.link}<span>Share</span></button>
 ${notificationMenu()}${userMenu({ theme: true })}
 </header>
-<div class="doc-tools" id="doc-tools" hidden>
+<div class="doc-tools" id="doc-tools" role="region" aria-label="Tools" hidden>
 <div class="doc-format" role="toolbar" aria-label="Formatting">
 ${tool('undo', 'Undo', 'Mod-z')}${tool('redo', 'Redo', 'Mod-Shift-z')}
 <select id="doc-block" aria-label="Text style"><option value="paragraph">Normal text</option><option value="h1">Title</option><option value="h2">Heading</option><option value="h3">Subheading</option><option value="h4">Small heading</option><option value="codeblock">Code</option></select>
