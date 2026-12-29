@@ -3,10 +3,12 @@
 import { singleAction } from './async-state.js';
 import { browserSignIn, readingPath } from './signin.js';
 
-/** kind → (title) => { ext, body, query, tail }: what is sent to PUT /api/artifacts/<name><tail>. */
+/** kind → (title) => { ext, body, query, at, edit }: what is sent to PUT /api/artifacts/<name><at>, and
+ * the review query that opens its editor, where that isn't the page itself. */
 const START = {
-  sheet: (title) => ({ ext: '.html', tail: '/content', query: {}, body: JSON.stringify({ type: 'sheet', content: { title, sheets: [{ name: 'Sheet1' }] } }) }),
+  sheet: (title) => ({ ext: '.html', at: '/content', query: {}, body: JSON.stringify({ type: 'sheet', content: { title, sheets: [{ name: 'Sheet1' }] } }) }),
   document: (title) => ({ ext: '.md', query: { kind: 'document' }, body: `# ${title.replace(/([\\`*_[\]<>#~|])/g, '\\$1')}\n` }),
+  slides: (title) => ({ ext: '.html', query: {}, at: '/content', edit: 'edit=deck', body: JSON.stringify({ type: 'slides', content: { title, slides: [{ title: '' }] } }) }),
 };
 
 /** A page's name from its title: "Q3 plan: draft" → "q3-plan-draft". */
@@ -47,18 +49,18 @@ export function openNew({ kinds, folder = '' }) {
     if (!title) return;
     writing.run(async () => {
       error.textContent = '';
-      const { ext, body, query, tail = '' } = START[kind](title);
+      const { ext, body, query, at = '', edit } = START[kind](title);
       const name = (folder ? `${folder}/` : '') + nameFrom(title);
       for (let n = 1; ; n++) {
         const path = `${name}${n > 1 ? `-${n}` : ''}${ext}`;
         let r, data;
         try {
-          r = await auth.request(`/api/artifacts/${encodeURIComponent(path)}${tail}?${new URLSearchParams({ ...query, base: 0, visibility, summary: 1 })}`, { method: 'PUT', body, ...(signin.hidden ? {} : { token }) });
+          r = await auth.request(`/api/artifacts/${encodeURIComponent(path)}${at}?${new URLSearchParams({ ...query, base: 0, visibility, summary: 1 })}`, { method: 'PUT', body, ...(signin.hidden ? {} : { token }) });
           data = await r.json().catch(() => null);
         } catch (err) { error.textContent = `Not created: ${err.message}`; return; }
         if (r.ok) {
           if (!signin.hidden) auth.save(token);
-          location.assign(readingPath(data, auth.session));
+          location.assign(edit ? `/review/${data.slug.split('/').map(encodeURIComponent).join('/')}?${edit}` : readingPath(data, auth.session));
           return;
         }
         // The name is taken: this is a new page, so it gets the next one.

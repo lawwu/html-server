@@ -2812,3 +2812,91 @@ test('the bell counts what is unread, lists the history, and follows a comment t
   await page.evaluate(async () => (await import('/_static/signin.js')).browserSignIn().save(''));
   assert.equal(await bell.isVisible(), false);
 });
+
+test('slides: a new deck is written, saved, presented and downloaded in the browser', async (t) => {
+  const site = await isolatedSite(t);
+  await page.goto(site.base + '/docs');
+  await page.evaluate((x) => localStorage.setItem('artifact_token', x), site.token);
+  await page.goto(site.base + '/?view=list');
+  await page.locator('#new-page').click();
+  await page.locator('.new-dialog [value="slides"]').check();
+  await page.getByLabel('Title', { exact: true }).fill('Team plan');
+  await page.getByRole('button', { name: 'Create', exact: true }).click();
+  await page.waitForURL(site.base + '/review/team-plan.html?edit=deck');
+  const stage = page.locator('#deck-stage'), status = page.locator('#status'), thumbs = page.locator('.deck-thumb');
+  const part = (path) => stage.locator(`[data-path="${path}"]`);
+  const content = () => page.evaluate(() => fetch('/api/artifacts/team-plan.html/content', { headers: { Authorization: `Bearer ${localStorage.getItem('artifact_token')}` } }).then((r) => r.json()));
+  await part('title').getByText('Team plan').waitFor();
+  assert.equal(await page.locator('#save').isDisabled(), true);
+
+  await thumbs.nth(1).click();
+  await part('title').click();
+  await page.keyboard.type('Goals');
+  await page.getByRole('button', { name: 'Add bullets' }).click();
+  await page.keyboard.type('One');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('Two <b>');
+  await page.locator('#deck-notes').fill('Say hello');
+  await page.locator('#deck-new').click();
+  await page.locator('[data-layout="table"]').click();
+  await page.keyboard.type('Costs');
+  await part('table.columns.0').click();
+  for (const text of ['Item', 'USD', 'GPU', '12,500']) { await page.keyboard.type(text); await page.keyboard.press('Tab'); }
+  await page.locator('#deck-up').click();
+  await page.locator('#save').click();
+  await status.getByText('Saved v2').waitFor();
+  assert.deepEqual((await content()).content, { title: 'Team plan', slides: [
+    { title: 'Costs', table: { columns: ['Item', 'USD'], rows: [['GPU', 12500], ['', '']] } }, { title: 'Goals', bullets: ['One', 'Two <b>'], notes: 'Say hello' }] });
+
+  // Undo and redo take back whole steps; deleting is one.
+  await thumbs.nth(1).click();
+  await thumbs.nth(1).press('Delete');
+  assert.equal(await thumbs.count(), 2);
+  await page.keyboard.press('Control+z');
+  assert.equal(await thumbs.count(), 3);
+  await page.keyboard.press('Control+Shift+z');
+  assert.equal(await thumbs.count(), 2);
+  await page.keyboard.press('Control+z');
+  assert.equal(await page.locator('#save').isDisabled(), true); // as it was saved
+
+  // An unsaved draft outlives a reload; a version saved meanwhile is never overwritten unasked.
+  await part('title').click();
+  await page.keyboard.press('End');
+  await page.keyboard.type(' in Q3');
+  await page.waitForFunction(() => Object.values(sessionStorage).some((v) => v.includes('Costs in Q3')));
+  page.once('dialog', (d) => d.accept());
+  await page.reload();
+  await status.getByText('Unsaved changes from before were put back').waitFor();
+  const { renderTyped } = await import('../src/types.js');
+  site.store.putTypedVersion(site.owner, 'team-plan.html', { doc: renderTyped('slides', { title: 'Theirs', slides: [{ title: 'x' }] }) }, {});
+  await page.locator('#save').click();
+  await page.getByText('Someone saved v3 while you were editing v2').waitFor();
+  assert.equal((await content()).content.title, 'Theirs');
+  await page.getByRole('button', { name: 'Save mine as the newest' }).click();
+  await status.getByText('Saved v4').waitFor();
+  assert.equal((await content()).content.slides[0].title, 'Costs in Q3');
+
+  for (const [width, scheme] of [[1280, 'light'], [375, 'dark']]) {
+    await page.setViewportSize({ width, height: 900 }); await page.emulateMedia({ colorScheme: scheme });
+    const found = await new AxeBuilder({ page }).analyze();
+    assert.deepEqual(found.violations.map((v) => [v.id, v.nodes[0].html.slice(0, 120)]), [], `${width} ${scheme}`);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `${width} fits`);
+  }
+  await page.setViewportSize({ width: 1280, height: 900 });
+
+  // The bar edits, presents and downloads it.
+  await page.goto(site.base + (await page.locator('#cancel').getAttribute('href')));
+  if (!(await page.locator('.page-bar').count())) { site.store.setVisibility(site.owner, 'team-plan.html', 'public'); await page.goto(site.base + '/pages/team-plan.html?bar=1'); }
+  await page.locator('#page-edit-btn').waitFor();
+  const deck = page.frameLocator('.page-frame');
+  await page.locator('#page-present-btn').click();
+  await deck.locator('body.presenting').waitFor();
+  assert.equal(await deck.locator('#bar').isVisible(), false);
+  await page.keyboard.press('3');
+  assert.equal(await deck.locator('.slide.on h2').textContent(), 'Goals');
+  await page.evaluate(() => document.exitFullscreen());
+  await deck.locator('body:not(.presenting)').waitFor();
+  await page.locator('#page-menu-btn').click();
+  const [file] = await Promise.all([page.waitForEvent('download'), page.locator('[data-act="pptx"]').click()]);
+  assert.equal(file.suggestedFilename(), 'team-plan.pptx');
+});

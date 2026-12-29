@@ -1,7 +1,7 @@
 {
   "title": "Slides",
-  "description": "A slide deck: one slide at a time with arrow keys, speaker notes, and a page per slide when printed or saved as PDF.",
-  "version": 1,
+  "description": "A slide deck: one slide at a time with arrow keys, speaker notes, full-screen presenting, and a page per slide when printed or saved as PDF.",
+  "version": 2,
   "schema": {
     "type": "object",
     "required": ["title", "slides"],

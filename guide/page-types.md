@@ -12,7 +12,8 @@ and you can [make your own](#make-your-own-type):
   swipe) to move, **N** for speaker notes, `#3` in the address for slide 3, and one slide
   per page when printed or saved as PDF. A slide draws what it's given: `kicker`, `title`,
   `subtitle`, `text`, `bullets`, `columns`, `stat` (one big number), `quote` with `source`,
-  `code`, `table`, `image`, and `notes` for the speaker.
+  `code`, `table`, `image`, and `notes` for the speaker. It can be edited in the browser,
+  presented full screen and downloaded as PowerPoint. See [Slides](slides.md).
 - **`dashboard`**: headline `tiles` (a value, its change, and whether that's good), bar and
   line `charts` (up to four series, each with a table of its values underneath), sortable
   `tables`, `notes`, and the `sources` behind the numbers.

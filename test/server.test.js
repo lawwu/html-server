@@ -1822,10 +1822,30 @@ test('page data: the page gets its script only when it asks, and its frame the b
   }
 });
 
+test('slides download as PowerPoint for whoever can read them', async () => {
+  const send = (name, type, content, query = '') => req('PUT', `/api/artifacts/${name}/content${query}`, { token: admin, body: JSON.stringify({ type, content }) });
+  await send('pp/plan.html', 'slides', { title: 'Plan', slides: [{ title: 'One' }] }, '?visibility=private');
+  await send('pp/numbers.html', 'dashboard', { title: 'Numbers' });
+  const at = (name, query) => `/api/artifacts/${encodeURIComponent(name)}/content${query}`;
+  const [status, body, headers] = await req('GET', at('pp/plan.html', '?format=pptx'), { token: admin });
+  assert.deepEqual([status, headers.get('content-type'), body.slice(0, 2)], [200, 'application/vnd.openxmlformats-officedocument.presentationml.presentation', 'PK']);
+  assert.match(headers.get('content-disposition'), /^attachment; filename="plan\.pptx"/);
+  assert.equal((await req('GET', at('pp/plan.html', '?format=pptx')))[0], 404); // private
+  assert.match((await req('GET', at('pp/numbers.html', '?format=pptx'), { token: admin }))[1].error, /only a slides page/);
+  assert.equal((await req('GET', at('pp/plan.html', '?format=doc'), { token: admin }))[0], 400);
+  // The bar offers a deck, and only a deck, its editor.
+  await send('pp/public.html', 'slides', { title: 'Public', slides: [{}] });
+  const bar = async (path) => (await fetch(base + path, { headers: { 'user-agent': BROWSER, 'sec-fetch-dest': 'document', 'sec-fetch-site': 'none' } })).text();
+  assert.match(await bar('/pages/pp/public.html'), /id="page-edit-btn" data-act="edit" hidden/);
+  assert.doesNotMatch(await bar('/pages/pp/numbers.html'), /page-edit-btn|data-act="pptx"/);
+  // The editor's own page says nothing of a deck, so it is the same for one that is private or missing.
+  assert.equal((await req('GET', '/review/pp/plan.html?edit=deck'))[1].replaceAll('pp/plan', 'x'), (await req('GET', '/review/pp/none.html?edit=deck'))[1].replaceAll('pp/none', 'x'));
+});
+
 test('page types: a page made from content alone, changed by sending new content, and read back', async () => {
   const [, list] = await req('GET', '/api/types');
   assert.deepEqual(list.map((t) => t.name), BUILTIN_TYPE_NAMES);
-  for (const t of list) assert.deepEqual([typeof t.description, t.version, t.schema.type, typeof t.example.title, t.template], ['string', ['trace', 'whiteboard'].includes(t.name) ? 2 : 1, 'object', 'string', undefined]);
+  for (const t of list) assert.deepEqual([typeof t.description, t.version, t.schema.type, typeof t.example.title, t.template], ['string', ['slides', 'trace', 'whiteboard'].includes(t.name) ? 2 : 1, 'object', 'string', undefined]);
   const deck = { title: 'Q3 <review>', subtitle: 'What shipped and what slipped', slides: [{ title: 'Latency fell by a third', bullets: ['p95 down </script><script>window.pwned=1</script>'], notes: 'Pause here' }] };
   const send = (name, body, token = admin, query = '') => req('PUT', `/api/artifacts/${name}/content${query}`, { token, body: JSON.stringify(body) });
   assert.equal((await send('deck.html', { type: 'slides', content: deck }, null))[0], 401);
@@ -1834,10 +1854,10 @@ test('page types: a page made from content alone, changed by sending new content
   // The page is an ordinary HTML page: its title and description are the content's, escaped, and the content can't end its script.
   const [, html] = await req('GET', '/api/artifacts/deck.html/versions/1', { token: admin });
   assert.match(html, /<title>Q3 &lt;review&gt;<\/title>/);
-  assert.match(html, /<meta name="html-server-type" content="slides@1">/);
+  assert.match(html, /<meta name="html-server-type" content="slides@2">/);
   assert.doesNotMatch(html, /<script>window\.pwned|\{\{/);
   assert.equal(html.match(/<\/script>/g).length, 2);
-  assert.deepEqual((await req('GET', '/api/artifacts/deck.html/content', { token: admin }))[1], { name: 'deck.html', version: 1, latest_version: 1, type: 'slides', type_version: 1, content: deck });
+  assert.deepEqual((await req('GET', '/api/artifacts/deck.html/content', { token: admin }))[1], { name: 'deck.html', version: 1, latest_version: 1, type: 'slides', type_version: 2, content: deck });
   assert.equal((await req('GET', '/api/artifacts/deck.html/content'))[0], 404); // private
   assert.equal((await req('GET', '/api/search?q=latency', { token: admin }))[1].results[0]?.slug, 'deck.html'); // found by its content
 

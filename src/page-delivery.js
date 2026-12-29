@@ -17,6 +17,7 @@ import { encodePath, isPagePath, pageUrl, parentPath } from './paths.js';
 import { isNote, isNotebook, parseNotebook, renderNotebook } from './notebook.js';
 import { asksViewer, keepsData, keepsRoom, noteHeader } from './store.js';
 import { ApiError, decodeEntities, escapeHtml, extractText, metaContent } from './text.js';
+import { typedContent } from './types.js';
 
 export class PageDelivery {
   #store; #origin; #query; #document; #fromSite; #viewerId; #visit; #theme; #sidebar; #sso; #search; #password; #via = null;
@@ -422,7 +423,7 @@ export class PageDelivery {
     const viewer = this.#viewer();
     const { n, source, bundled } = this.#store.readVersion(a, this.#int('v'));
     const made = this.#store.madeFor(a, n, viewer);
-    const bar = barPage({ page: this.#store.access(viewer).summary(a), n, freshness: this.#store.maintenance.status(a, n), query: this.#query, bundled, ...live(source), made, remix: this.#remix(a, made, n) });
+    const bar = barPage({ page: this.#store.access(viewer).summary(a), n, freshness: this.#store.maintenance.status(a, n), query: this.#query, bundled, ...live(source), made, remix: this.#remix(a, made, n), deck: typedContent(source)?.type === 'slides' });
     return this.#opened({ kind: 'site', body: this.#richLink(bar, a, n, source) }, a);
   }
 

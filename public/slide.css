@@ -1,0 +1,28 @@
+/* How a slide looks: put into every deck (types/slides.html) and used by the slide editor
+   (public/deck-edit.js, in a shadow root), so what you edit is what the deck shows. */
+:root, :host { --bg: #f4f2ef; --slide: #ffffff; --fg: #1d1d1f; --text: #3d3d42; --mute: #6b6b73; --line: #dedcd8; --accent: #284b63; --soft: rgba(40, 75, 99, .08);
+  --head: "Schibsted Grotesk", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color-scheme: light; }
+@media (prefers-color-scheme: dark) { :root, :host { --bg: #111113; --slide: #1c1c1f; --fg: #f0f0f2; --text: #d0d0d6; --mute: #9a9aa3; --line: #34343a; --accent: #9dbdd3; --soft: rgba(157, 189, 211, .1); color-scheme: dark; } }
+* { box-sizing: border-box; }
+/* Every slide is drawn at 1280 by 720 and scaled to the window, so a deck looks the same everywhere. */
+.slide { position: absolute; left: 50%; top: 50%; width: 1280px; height: 720px; margin: -360px 0 0 -640px; transform: scale(var(--scale, 1));
+  background: var(--slide); color: var(--text); font: 16px/1.4 var(--head); text-align: left; border: 1px solid var(--line); border-radius: 10px; padding: 64px 80px; display: none; flex-direction: column; justify-content: center; gap: 22px; overflow: hidden; }
+.slide.on { display: flex; }
+.kicker { font-size: 20px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); margin: 0; }
+h1, h2 { color: var(--fg); margin: 0; line-height: 1.1; letter-spacing: -.01em; text-wrap: balance; }
+h1 { font-size: 76px; } h2 { font-size: 50px; }
+.sub { font-size: 30px; color: var(--mute); margin: 0; text-wrap: balance; }
+.byline { font-size: 22px; color: var(--mute); margin: 18px 0 0; }
+p.text { font-size: 30px; margin: 0; max-width: 34em; }
+p.text, blockquote, .cols p { white-space: pre-wrap; }
+ul { margin: 0; padding-left: 1.1em; font-size: 30px; display: grid; gap: 14px; } li::marker { color: var(--accent); }
+.cols { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 44px; }
+.cols h3 { font-size: 30px; color: var(--fg); margin: 0 0 12px; } .cols p, .cols ul { font-size: 25px; margin: 0; }
+.stat { font-size: 150px; font-weight: 700; line-height: 1; color: var(--accent); margin: 0; letter-spacing: -.03em; }
+blockquote { margin: 0; font-size: 46px; line-height: 1.25; color: var(--fg); text-wrap: balance; } .source { font-size: 24px; color: var(--mute); margin: 0; }
+pre { margin: 0; padding: 26px 30px; background: var(--soft); border-radius: 10px; font: 23px/1.5 var(--mono); color: var(--fg); overflow: hidden; white-space: pre-wrap; }
+table { border-collapse: collapse; font-size: 26px; width: 100%; } th, td { text-align: left; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+th { color: var(--mute); font-weight: 600; font-size: 21px; } td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+figure { margin: 0; min-height: 0; flex: 1; display: flex; flex-direction: column; gap: 10px; align-items: center; }
+figure img { max-width: 100%; min-height: 0; flex: 1; object-fit: contain; border-radius: 8px; } figcaption { font-size: 20px; color: var(--mute); }
+.slide .n { position: absolute; right: 30px; bottom: 22px; font-size: 16px; color: var(--mute); font-variant-numeric: tabular-nums; }

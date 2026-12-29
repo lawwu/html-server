@@ -190,7 +190,7 @@ test('a new document from the library', async () => {
   assert.equal(await page.title(), 'Q3: plan & *notes*');
   assert.equal(store.find('q3-plan-notes.md').visibility, 'private');
   await page.goto(`${base}/`);
-  await page.locator('#new-page').click(); await page.getByRole('radio', { name: 'Document' }).check();
+  await page.getByRole('button', { name: 'New', exact: true }).click();
   await page.getByRole('textbox', { name: 'Title' }).fill('Q3 plan notes'); await page.keyboard.press('Enter');
   await page.waitForURL(/q3-plan-notes-2\.md/);
 });

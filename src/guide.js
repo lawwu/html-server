@@ -10,7 +10,7 @@ import { Vocabulary, bracketHits, decodeEntities, excerpts, foldWord, highlightT
 // The order to read them in. A page missing here still shows, under "More".
 const SECTIONS = [
   ['Start here', ['install', 'publishing', 'pages', 'site', 'managing-pages']],
-  ['Make and maintain pages', ['documents', 'sheets', 'versions', 'page-types', 'sql-workspace', 'whiteboard', 'page-data', 'prompts-and-skills', 'traces', 'living-artifacts', 'mcp-maintenance', 'sync', 'okf']],
+  ['Make and maintain pages', ['documents', 'sheets', 'versions', 'page-types', 'sql-workspace', 'whiteboard', 'slides', 'page-data', 'prompts-and-skills', 'traces', 'living-artifacts', 'mcp-maintenance', 'sync', 'okf']],
   ['People and access', ['collaborators', 'notifications', 'users', 'teams', 'sso']],
   ['Run a server', ['docker', 'cloudflare', 'postgresql', 'operations']],
   ['Reference', ['api', 'design', 'development']],
