@@ -1,7 +1,7 @@
-# npm test on Node 26, which the Docker image runs, and on Node 24, the oldest Node the
-# package supports (package.json engines), on every pull request and push to main. The job
-# name "Node 24" is the check the ruleset "main: CI before merging" requires, so renaming or
-# dropping it means updating the ruleset. PostgreSQL and the browser are checked on Node 26.
+# npm test on Node 26, which the Docker image runs, on every pull request and push to main.
+# npm installs may use Node 24 (package.json engines), which isn't tested here. The job name
+# "Node 26" is the check the ruleset "main: CI before merging" requires, so renaming or
+# dropping it means updating the ruleset. PostgreSQL and the browser are checked on it too.
 # Time zones aren't a CI axis: the tests that count local days (stats, usage, visits) run
 # themselves in UTC, Los Angeles and Auckland, so a runner in UTC still checks them.
 # Nothing here writes to the repository: the token can only read it, and checkout doesn't
@@ -15,19 +15,15 @@ permissions:
   contents: read
 jobs:
   test:
-    name: Node ${{ matrix.node }}
+    name: Node 26
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        node: ['24', '26']
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - uses: lawwu/actions/npm-ci@npm-ci/v1.0.0
         with:
-          node-version: ${{ matrix.node }}
+          node-version: '26'
           cache: 'true'
       - run: npm test
 

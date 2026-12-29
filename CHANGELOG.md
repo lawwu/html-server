@@ -12,10 +12,20 @@ couldn't be migrated would be a major version.
   Docs. Everyone's changes show as they type, comments sit beside the text, and a menu
   switches between **Editing**, **Suggesting** and **Viewing**. In Suggesting your changes
   wait for an editor to accept or reject. Commenters can suggest, and readers never see
-  suggestions. Start one with **New document** on Artifacts, or publish Markdown with
+  suggestions. Start one with **New → Document** on Artifacts, or publish Markdown with
   `--kind document`. Its versions are plain Markdown. Agents propose changes with the
   `suggest_edits` and `get_suggestions` tools, or `/api/artifacts/<name>/suggestions`. See
   the [guide](guide/documents.md).
+- **Edit slides in the browser.** A page of the `slides` type has an **Edit** button for
+  whoever may edit it. Type on the slide itself, and add, reorder, duplicate and delete slides
+  beside it. Bullets, columns, tables, quotes, big numbers, code, images and speaker notes can
+  all be added there. Saving makes a new version, and if someone else saved first you choose
+  whose to keep. **New → Slides** in the library starts an empty deck.
+- **Present full screen.** **Present** shows a deck's slides alone; ← →, space and 1 to 9 move
+  between them and Esc ends it.
+- **Download a deck as PowerPoint** from the page's menu, or with
+  `GET /api/artifacts/<name>/content?format=pptx`. Text, bullets, tables and notes stay
+  editable there.
 - [Enable a skill in Claude Code](guide/prompts-and-skills.md#skills-over-mcp) at the version you reviewed.
   Owners can promote or roll back the default for readers. The MCP server includes
   `publish-analysis` and `address-feedback`. Agents can record private runs that

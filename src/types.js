@@ -13,6 +13,11 @@ const TYPE_FILE_RE = /^([a-z][a-z0-9-]*)\.json$/;
 export const MAX_CONTENT_BYTES = 1024 * 1024;
 let cache = null;
 
+// A template may share code with the site: {{include slide.css}} puts in public/slide.css, and
+// a module goes in as plain script. The page made from it still holds everything it needs.
+const withIncludes = (template) => template.replace(/^\{\{include ([a-z-]+\.(?:css|js))\}\}$/gm,
+  (_, file) => fileText(`public/${file}`).trimEnd().replace(file.endsWith('.js') ? /^export /gm : /$^/, ''));
+
 /** [{ name, title, description, version, schema, example }], by name; read once. */
 export function types() {
   if (cache) return cache;
@@ -20,7 +25,7 @@ export function types() {
   try { files = listFiles('types').filter((f) => TYPE_FILE_RE.test(f)); } catch { /* no types folder */ }
   cache = files.sort().map((f) => {
     const name = f.match(TYPE_FILE_RE)[1];
-    return { name, ...JSON.parse(fileText(`types/${f}`)), template: fileText(`types/${name}.html`) };
+    return { name, ...JSON.parse(fileText(`types/${f}`)), template: withIncludes(fileText(`types/${name}.html`)) };
   });
   return cache;
 }
