@@ -198,6 +198,7 @@ ones change:
 | `src/vendor.js` | Serves browser libraries from `node_modules` (`/_static/vendor/`): Yjs, its imports rewritten, for the note editor (`public/edit.js`); Excalidraw's UMD build, its fonts and chunks, and React 18, for the whiteboard type. Sent with `Access-Control-Allow-Origin: *`, since sandboxed pages load them from an opaque origin |
 | `src/client.js` | How the CLI and MCP reach a server: saved login, one request helper |
 | `src/sync.js`, `src/sync-remote.js` | Folder reconciliation and its HTTP adapter; structured results/events keep output and exit status in the CLI |
+| `public/page-address.js` | Where a page opens for one reader, at a version, to read or edit, and what each kind is called. The server and the browser share it |
 | `public/signin.js`, `public/session.js`, `public/recent.js` | Shared browser sign-in, the menu at the top right, and the recent pages lists |
 | `src/text.js` | HTML to text, fuzzy matching (the same similarity measure as Python's difflib), search queries, line diffs |
 | `src/lifecycle.js` | The active → trashed → purged state machine |

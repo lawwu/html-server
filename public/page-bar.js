@@ -3,6 +3,7 @@
 // token, the menu's actions, the comments) is in its reach.
 import { showOrigins } from './run-origins.js';
 import { openMove } from './move.js';
+import { editingAddress } from './page-address.js';
 import { browserSignIn, linkToSend } from './signin.js';
 import { latestRequest, singleAction } from './async-state.js';
 import { commentForms, commentList } from './comments.js';
@@ -132,7 +133,7 @@ async function office(format, app) {
   say(`${app} file downloaded`);
 }
 const ACTIONS = {
-  edit: () => { location.href = `/review/${SLUG.split('/').map(encodeURIComponent).join('/')}?edit=deck`; },
+  edit: () => { location.href = editingAddress(SLUG, 'slides'); },
   present: async () => {
     await frame().requestFullscreen();
     frame().focus();

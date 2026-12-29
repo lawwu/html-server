@@ -14,6 +14,7 @@ import { SKILLS, SKILLS_REPO, findExamples } from './examples.js';
 import { guideSections } from './guide.js';
 import { encodePath, pageUrl, visualPath } from './paths.js';
 import { usage } from './usage.js';
+import { KINDS, NAMED_KINDS, kindLabel, openingAddress } from '../public/page-address.js';
 import { galleryHref, galleryParams } from '../public/gallery-links.js';
 import { freshnessStrip } from '../public/freshness.js';
 
@@ -135,7 +136,7 @@ const inlineScript = (f) => {
   // Only inline these trusted, dependency-free helpers in the sandbox.
   for (const [file, names] of [
     ['modal', 'trapModal'], ['repulsion', 'repel'], ['graph-paths', 'edgePath, graphBounds'], ['async-state', 'latestRequest'],
-    ['graph-simulation', 'simulate, layoutData, applyPositions'],
+    ['graph-simulation', 'simulate, layoutData, applyPositions'], ['page-address', 'kindLabel, openingAddress'],
   ]) {
     const statement = `import { ${names} } from './${file}.js';`;
     if (code.includes(statement)) {
@@ -468,8 +469,8 @@ function galleryCards(items, link, tokenFrames, eager) {
     // A card opens an HTML page on its own, as a link from outside the site would; a note has only the site's view.
     const instruction = isInstruction(i.kind);
     const privatePage = i.visibility === 'private', local = (privatePage || i.visibility === 'team') && tokenFrames;
-    const label = { skill: 'Skill', prompt: 'Prompt', document: 'Document' }[i.kind];
-    const open = local ? `/review/${S}${instruction ? '/runs' : i.kind === 'document' ? '?doc=1' : i.kind === 'sheet' ? '?sheet=1' : ''}` : isStaticSite() || isNote(i.slug) ? i.url : `${i.url}?${i.example ? 'raw' : 'bar'}=1`;
+    const label = kindLabel(i.kind);
+    const open = local ? openingAddress(i, { share: false }) : isStaticSite() || isNote(i.slug) ? i.url : `${i.url}?${i.example ? 'raw' : 'bar'}=1`;
     // A purged name may be published again as v1, so distinguish the page as well as its version.
     const preview = `${i.url}?preview=1${i.example ? '' : `&v=${i.latest_version}&created=${i.created_at}`}`;
     const frame = `<iframe ${local ? 'data-private-src' : 'src'}="${esc(preview)}" loading="lazy"
@@ -595,10 +596,10 @@ const analyzeButton = `<button type="button" id="analyze" class="select-btn" tit
 
 /** What the New button offers: each kind has its start in public/new-page.js. */
 const NEW_PAGES = [
-  { kind: 'document', label: 'Document', about: 'Write together, with comments and suggested edits' },
-  { kind: 'sheet', label: 'Sheet', about: 'A spreadsheet with formulas, edited together' },
-  { kind: 'slides', label: 'Slides', about: 'A deck to edit here, present and download as PowerPoint' },
-];
+  { kind: 'document', about: 'Write together, with comments and suggested edits' },
+  { kind: 'sheet', about: 'A spreadsheet with formulas, edited together' },
+  { kind: 'slides', about: 'A deck to edit here, present and download as PowerPoint' },
+].map((n) => ({ ...n, label: kindLabel(n.kind) }));
 /** `kind`: just that one, where the library shows only its pages. */
 function newButton(folder = '', kind = '') {
   if (isStaticSite()) return '';
@@ -719,7 +720,7 @@ export function galleryPage(items, { q = '', kind = '', category = '', categorie
   const toggle = (v, label, icon) => `<a class="vt${v === view ? ' on' : ''}" data-view="${v}" href="${esc(link({ view: v, page: page > 1 ? page : '' }))}"
     aria-label="${label}" aria-current="${v === view}" title="${label}">${icon}</a>`;
   const isGallery = section === 'gallery';
-  const heading = folder ? esc(folder.split('/').at(-1)) : isGallery ? 'Gallery' : kind === 'skill' ? 'Skills' : kind === 'prompt' ? 'Prompts' : kind === 'document' ? 'Documents' : kind === 'sheet' ? 'Sheets' : 'Artifacts';
+  const heading = folder ? esc(folder.split('/').at(-1)) : isGallery ? 'Gallery' : KINDS[kind]?.plural ?? 'Artifacts';
   const intro = isGallery
     ? `<p class="intro">Single-file HTML examples, many made with the <a href="${SKILLS_REPO}" target="_blank" rel="noopener">effective-html</a> skills. <a href="/about">Why HTML?</a></p>`
     : '';
@@ -733,7 +734,7 @@ export function galleryPage(items, { q = '', kind = '', category = '', categorie
   const filterLabel = folder ? 'Filter this folder' : section === 'gallery' ? 'Filter examples' : 'Filter this view';
   const filters = [team && `Team ${team}`, category && `Tag ${categoryLabel(category)}`, conceptType && `Type ${conceptType}`].filter(Boolean).join(' · ');
   const tabs = isStaticSite() || base !== '/' ? '' : `<nav class="scopes" aria-label="Artifact views">${[
-    ['', 'Public artifacts', '/'], ['document', 'Documents', '/?kind=document'], ['sheet', 'Sheets', '/?kind=sheet'], ['prompt', 'Prompts', '/?kind=prompt'], ['skill', 'Skills', '/?kind=skill'],
+    ['', 'Public artifacts', '/'], ...NAMED_KINDS.map((k) => [k, KINDS[k].plural, `/?kind=${k}`]),
     ['shared', 'Shared with me', '/?scope=shared'], ['review', 'Needs my review', '/?scope=review'],
   ].map(([value, label, href]) => `<a href="${href}"${value === (scope || kind) ? ' aria-current="page"' : ''}>${label}</a>`).join('')}</nav>`;
   const controls = isStaticSite() ? '' : `${tabs}

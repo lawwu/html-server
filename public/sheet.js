@@ -12,6 +12,7 @@ import { sheetCharts } from './sheet-charts.js';
 import {
   CellError, MAX_COLS, MAX_ROWS, calculate, cellName, colName, compare, display, editText, formulaFormat, functionNames, isFormula, moveFormula, parseCell, parseInput, quoteSheet, rangeName, refsIn,
 } from './sheet-formulas.js';
+import { editingAddress } from './page-address.js';
 import { browserSignIn, linkToSend } from './signin.js';
 
 const auth = browserSignIn();
@@ -963,7 +964,7 @@ const ACTIONS = {
     save(new Blob(['\uFEFF', writeDelimited(Array.from({ length: n }, (_, r) => Array.from({ length: m }, (_, c) => plain(r, c))))], { type: 'text/csv' }), fileName('csv', ` - ${s.name}`));
   },
   find: openFind,
-  move: () => openMove([meta.slug], (out) => { location.href = `/review/${path(out[0].slug)}?sheet=1`; }),
+  move: () => openMove([meta.slug], (out) => { location.href = editingAddress(out[0].slug, 'sheet'); }),
   async trash() {
     if (!await ask({ title: `Move “${document.title}” to the trash?`, points: ['You can restore it from there.'], action: 'Move to trash' })) return;
     const page = await json(api(), { method: 'DELETE' });

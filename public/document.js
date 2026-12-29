@@ -8,6 +8,7 @@ import { ask } from './ask.js';
 import { livePage } from './live-page.js';
 import { when } from './comments.js';
 import { openMove } from './move.js';
+import { editingAddress } from './page-address.js';
 import { browserSignIn, linkToSend } from './signin.js';
 
 const auth = browserSignIn();
@@ -533,7 +534,7 @@ const ACTIONS = {
     return describe().then(go).then((blob) => { const url = URL.createObjectURL(blob); el('a', { href: url, download: (meta.slug.split('/').at(-1)) }).click(); setTimeout(() => URL.revokeObjectURL(url), 10000); });
   },
   print: () => print(),
-  move: () => openMove([meta.slug], (out) => { location.href = `/review/${path(out[0].slug)}?doc=1`; }),
+  move: () => openMove([meta.slug], (out) => { location.href = editingAddress(out[0].slug, 'document'); }),
   async trash() {
     if (!await ask({ title: `Move “${document.title}” to the trash?`, points: ['You can restore it from there.'], action: 'Move to trash' })) return;
     const page = await json(api(), { method: 'DELETE' });

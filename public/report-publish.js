@@ -1,7 +1,8 @@
 // The sole write path for datasets. It lives in trusted site UI, outside the
 // exported report. An original File is never a request body.
 import { singleAction } from './async-state.js';
-import { browserSignIn, readingPath } from './signin.js';
+import { openingAddress } from './page-address.js';
+import { browserSignIn } from './signin.js';
 import { reportFile, findingClaim } from './report-file.js';
 import { icon } from './report-view.js';
 
@@ -177,7 +178,7 @@ export function openPublication(root, { run, finding, count, filename, folder, m
         const link = document.createElement('a');
         link.textContent = 'Open report';
         link.className = 'button primary';
-        link.href = readingPath(data, auth.session);
+        link.href = openingAddress(data, { session: auth.session });
         link.target = '_blank';
         link.rel = 'noopener noreferrer';
         popup.innerHTML = '<h2>Report published</h2><p></p><div class="actions"><button>Done</button></div>';

@@ -39,6 +39,7 @@ import { vendorFile } from './vendor.js';
 import { Webhooks, webhook, webhookInfo } from './webhooks.js';
 import { wantsMarkdown, llmsTxt } from './markdown-form.js';
 import { PPTX_TYPE, deckPptx } from './pptx.js';
+import { NAMED_KINDS, editorAsked } from '../public/page-address.js';
 import { fromContent } from '../public/sheet-book.js';
 import { XLSX_TYPE, writeXlsx } from '../public/sheet-xlsx.js';
 import { buildTypePage, renderTemplate, typeDefinition, typeInfo, typeNamed, typedContent, types } from './types.js';
@@ -47,6 +48,9 @@ const FILE = '(?<slug>[\\p{L}\\p{N}][\\p{L}\\p{N}\\p{M}_.-]*)'; // a page or ass
 const SLUG = '(?<slug>[\\p{L}\\p{N}][\\p{L}\\p{N}\\p{M}_./-]*)'; // a page or asset name (see SLUG_RE)
 const RUN = '(?<rid>[a-f0-9]{24})';
 const CID = '(?<cid>\\d+)';
+
+/** "`?kind=document`, `?kind=sheet` or …", for the routes that take one. */
+const kindFilters = (sign) => NAMED_KINDS.map((kind) => `\`${sign}kind=${kind}\``).join(', ').replace(/, (?=[^,]*$)/, ' or ');
 
 // [method, path regex, handler, who may call it, what it does]. The /api docs page
 // renders from this table, so documenting a route means filling in its row; rows
@@ -195,7 +199,7 @@ export const ROUTES = [
     'Make or replace your maintenance key. It can discover, read and propose updates for all your active maintained pages, including private ones'],
   ['DELETE', '/api/maintenance/token', 'revokeMaintenanceToken', 'owner', 'Revoke your maintenance key'],
   ['GET', '/api/artifacts/?', 'list', 'anyone*',
-    'List readable pages, featured first, then recently updated. Filter by `?kind=document`, `?kind=prompt` or `?kind=skill`. Run counts cover visible runs on the latest version. Sign in for `?scope=shared` or `?scope=review`. `?sort=updated|created|views|title`, `?q=` search, `?category=`, `?concept_type=` (the `type` in a note\'s frontmatter), `?owner=`, `?team=`, `?limit=` (up to 500) and `?offset=` for the next ones, `?state=trashed` (your own trash, token required).'
+    'List readable pages, featured first, then recently updated. Filter by ' + kindFilters('?') + '. Run counts cover visible runs on the latest version. Sign in for `?scope=shared` or `?scope=review`. `?sort=updated|created|views|title`, `?q=` search, `?category=`, `?concept_type=` (the `type` in a note\'s frontmatter), `?owner=`, `?team=`, `?limit=` (up to 500) and `?offset=` for the next ones, `?state=trashed` (your own trash, token required).'
     + ' For sync, `?inventory=1&source=DIR` lists your files from that source with their address, source path, state, OKF role and latest SHA-256'],
   ['GET', '/api/recent', 'recent', 'anyone*',
     'History and your pages includes `viewed`, the pages you opened last (signed in, your own history, which this browser\'s `recent` cookie is saved into; otherwise that cookie), `added`, the newest pages you may read, whoever made them,'
@@ -208,7 +212,7 @@ export const ROUTES = [
     'Mark your notifications read: `{"ids": [12, 15]}` (up to 100), or `{"through": 15}` for every one up to that id. `"read": false` marks them unread again. Answers `{unread}`'],
   ['DELETE', '/api/recent', 'clearRecent', 'anyone*', 'Forget what you viewed: this browser\'s list and, signed in, your history'],
   ['GET', '/api/search', 'search', 'anyone*',
-    'Search readable pages. Narrow by `&kind=document`, `&kind=prompt` or `&kind=skill`. Filter with `&scope=shared` or `&scope=review`. `?q=` (required; typo-tolerant, titles rank first, then pages with the words whole and close together; words like "how" and "the" aren\'t insisted on beside others; `"quoted words"` match as a phrase and `-word` leaves pages out), `&tag=`, `&concept_type=` (the `type` in a note\'s frontmatter), `&folder=`, `&owner=`, `&team=`,'
+    'Search readable pages. Narrow by ' + kindFilters('&') + '. Filter with `&scope=shared` or `&scope=review`. `?q=` (required; typo-tolerant, titles rank first, then pages with the words whole and close together; words like "how" and "the" aren\'t insisted on beside others; `"quoted words"` match as a phrase and `-word` leaves pages out), `&tag=`, `&concept_type=` (the `type` in a note\'s frontmatter), `&folder=`, `&owner=`, `&team=`,'
     + ' `&limit=` (default 20, up to 200) and `&offset=` for the next ones, `&sort=` (default `relevance`; or updated, created, views, hearts, title, after the pages whose title has the words),'
     + ' `&docs=N` (also up to 20 sections of the docs, under `docs`), `&match=all|any` (unasked: every word, or any of them when no page has them all), `&excerpts=N` (up to 5 longer passages a page). Answers `total` (every match, not only this page of them),'
     + ' `match`, and `expanded` (words matched through a typo, another form, or written together or apart); results carry'
@@ -1188,8 +1192,8 @@ const handlers = {
   // private pages work and missing ones show "not found" in place.
   runPage(c, { slug }) { c.html(runPage(validatePath(slug), { explorer: c.explorer() })); },
   review(c, { slug }) {
-    const edit = c.query.get('edit');
-    c.html(c.query.get('doc') ? documentPage(slug) : c.query.get('sheet') ? sheetPage(slug) : edit === 'deck' ? deckEditPage(slug) : edit ? editPage(slug) : reviewPage(slug));
+    const editors = { document: documentPage, sheet: sheetPage, slides: deckEditPage, note: editPage };
+    c.html((editors[editorAsked(c.query)] ?? reviewPage)(slug));
   },
   async preview(c, { slug }) {
     c.user();

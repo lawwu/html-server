@@ -1,5 +1,6 @@
 // Only the signed-in owner receives their trash. A previous tab or request
 // cannot restore a newer deletion at the same address.
+import { openingAddress } from './page-address.js';
 import { browserSignIn } from './signin.js';
 import { latestRequest, singleAction } from './async-state.js';
 
@@ -34,8 +35,7 @@ function matches(item) {
 function showRestored(item) {
   notice.replaceChildren(element('span', 'Restored “' + item.title + '”.'));
   const link = element('a', 'Open page');
-  link.href = item.visibility !== 'public' && !auth.session
-    ? '/review/' + item.slug.split('/').map(encodeURIComponent).join('/') : item.url;
+  link.href = openingAddress(item, { session: auth.session, share: false });
   notice.append(link);
   link.focus();
 }
