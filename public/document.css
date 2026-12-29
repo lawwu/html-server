@@ -83,7 +83,8 @@
 .doc-text .cmt { background: light-dark(#fff0b8, #4d4215); border-bottom: 2px solid light-dark(#e0b400, #b8952a); }
 .doc-text .cmt.active { background: light-dark(#ffe17a, #6b5a14); }
 .peer-caret { position: relative; border-left: 2px solid var(--who); margin: 0 -1px; pointer-events: none; }
-.peer-caret span { position: absolute; left: -2px; bottom: 100%; padding: 1px 5px; border-radius: 3px 3px 3px 0; background: var(--who); color: #fff; font: 600 11px/1.4 var(--body-font); white-space: nowrap; letter-spacing: 0; text-decoration: none; }
+.peer-caret span { position: absolute; left: -2px; bottom: 100%; padding: 1px 5px; border-radius: 3px 3px 3px 0; background: var(--who); color: #fff; font: 600 11px/1.4 var(--body-font); white-space: nowrap; letter-spacing: 0; text-decoration: none; animation: caret-name 3.5s forwards; }
+@keyframes caret-name { 85% { opacity: 1; } to { opacity: 0; } }
 
 /* Comments and suggestions beside their words. */
 #doc-margin { display: none; }
@@ -127,3 +128,9 @@
   .doc-body, .has-notes .doc-body { display: block; overflow: visible; padding: 0; } #doc-sheet { border: 0; box-shadow: none; } .doc-text { padding: 0; }
 }
 html:has(> .doc-page) { scrollbar-gutter: auto; }
+/* The document's bar holds little enough for one row at every width. */
+@media (max-width: 1060px) {
+  .doc-page .page-bar { flex-wrap: nowrap; gap: .25rem; } .doc-page .page-bar::before { display: none; }
+  .doc-page .page-bar-menu { flex: 0 1 auto; } .doc-page .who-list { margin-right: .35rem; }
+}
+@media (max-width: 570px) { .doc-page #doc-status:not(.off) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } .doc-page .who-list .who:nth-child(n+3) { display: none; } .doc-page .who-list { margin-left: auto; } }

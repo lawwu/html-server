@@ -94,9 +94,10 @@ export function createEditor({ mount, label, changed, send, image, hint, ask }) 
       if (mode === 'viewing') return;
       if (suggesting()) tr = asSuggestion(tr, this.state);
     }
-    this.updateState(this.state.apply(tr));
+    const next = this.state.apply(tr);
+    if (tr.docChanged) ranges = rangesOf(next.doc, comments); // before it is drawn
+    this.updateState(next);
     if (tr.docChanged) {
-      ranges = rangesOf(this.state.doc, comments);
       if (!reader.dom.hidden) refreshReader();
       if (sendableSteps(this.state)) send();
     }
@@ -230,7 +231,8 @@ export function createEditor({ mount, label, changed, send, image, hint, ask }) 
   rules.props.handleTextInput = function handleTextInput(...args) { return suggesting() ? false : typing.apply(this, args); };
 
   // --- what is drawn over the text ------------------------------------------------------
-  const carets = new Map(); // room id -> { from, to, name, color }
+  const carets = new Map(); // room id -> { from, to, name, color, moved }: its name shows each time it moves
+  let moves = 0;
   function drawn(state) {
     const out = [];
     for (const [id, r] of ranges) if (r.to > r.from) out.push(Decoration.inline(r.from, r.to, { class: `cmt${active === `c${id}` ? ' active' : ''}`, 'data-comment': String(id) }));
@@ -245,7 +247,7 @@ export function createEditor({ mount, label, changed, send, image, hint, ask }) 
         el.className = 'peer-caret'; el.style.setProperty('--who', c.color);
         el.append(Object.assign(document.createElement('span'), { textContent: c.name }));
         return el;
-      }, { key: `${id}:${c.name}`, side: 10, ignoreSelection: true }));
+      }, { key: `${id}:${c.moved}`, side: 10, ignoreSelection: true }));
     }
     const { doc } = state;
     if (doc.childCount === 1 && doc.firstChild.type === N.paragraph && !doc.firstChild.content.size) out.push(Decoration.node(0, doc.firstChild.nodeSize, { class: 'empty', 'data-hint': 'Start writing. Type # and a space for a heading.' }));
@@ -328,8 +330,9 @@ export function createEditor({ mount, label, changed, send, image, hint, ask }) 
     /** Start from the server's document. */
     reset(msg) {
       ({ user, can } = msg);
-      view.updateState(fresh(Node.fromJSON(schema, msg.doc), msg.rev));
-      ranges = rangesOf(view.state.doc, comments);
+      const doc = Node.fromJSON(schema, msg.doc);
+      ranges = rangesOf(doc, comments);
+      view.updateState(fresh(doc, msg.rev));
       if (!reader.dom.hidden) refreshReader();
       changed({ doc: true, selection: true });
     },
@@ -412,8 +415,14 @@ export function createEditor({ mount, label, changed, send, image, hint, ask }) 
       view.dispatch(tr);
     },
 
-    caret() { const { anchor, head } = view.state.selection; return mode === 'viewing' || !view.hasFocus() ? null : { a: anchor, h: head, v: getVersion(view.state) }; },
-    setCaret(id, c) { if (c) carets.set(id, c); else carets.delete(id); redraw(); },
+    /** Where the caret is, in the document as the others have it: before what is still to be sent. */
+    caret() {
+      if (mode === 'viewing' || !view.hasFocus()) return null;
+      const steps = sendableSteps(view.state)?.steps ?? [], back = (pos) => steps.reduceRight((p, s) => s.getMap().invert().map(p), pos);
+      const { anchor, head } = view.state.selection;
+      return { a: back(anchor), h: back(head) };
+    },
+    setCaret(id, c) { if (c) carets.set(id, { ...c, moved: ++moves }); else carets.delete(id); redraw(); },
     clearCarets() { carets.clear(); redraw(); },
     /** How far down the page a place in the text is, in pixels of the window. */
     top(pos) { const v = shown(); try { return v.coordsAtPos(Math.min(pos, v.state.doc.content.size)).top; } catch { return 0; } },

@@ -40,6 +40,9 @@ export const documentKind = {
     const tr = new Transform(doc);
     for (const s of steps) tr.step(Step.fromJSON(schema, s));
     tr.doc.check();
+    // A suggestion that can't be rejected or accepted would leave the document unable to be read or saved.
+    plain(tr.doc).check();
+    if (/"(?:fmt|blk)"/.test(JSON.stringify(steps))) settle(new Transform(tr.doc), (m) => (m.type === M.cmt ? null : 'accept')).doc.check();
     if (tr.doc.content.size > MAX_DOC_BYTES) throw new ApiError(413, 'This document is too long to edit here.');
     if (!can.edit) {
       if (!onlySuggests(doc, tr.doc, user)) throw new ApiError(403, 'You can suggest changes to this document, not make them.');

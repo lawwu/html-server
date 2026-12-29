@@ -51,8 +51,10 @@ export function attachLivePages(hub, kinds, { idleMs = SAVE_IDLE_MS, leftMs = SA
   engines.get(store)?.stop();
   const docs = new Map(); // artifact id -> its live page
   const kindOf = (a) => (a && kinds.find((k) => k.owns(a))) || null;
-  const conns = (d) => hub.connections(d.id).filter((c) => c.live);
   const accessOf = (viewer, a) => { const x = store.access(viewer).page(a); return { edit: x.publish, suggest: x.comment || x.publish, read: x.read }; };
+
+  /** Everyone with a page open. On Cloudflare a connection may have come back from hibernation, without its role. */
+  const conns = (d) => hub.connections(d.id).map((c) => { c.live ??= accessOf(c.viewerId, store.artifactById(d.id)); return c; });
 
   // --- one page -------------------------------------------------------------------------
   function open(a) {
@@ -101,8 +103,10 @@ export function attachLivePages(hub, kinds, { idleMs = SAVE_IDLE_MS, leftMs = SA
     d.value = value;
     d.rev += steps.length;
     d.log = [...d.log, ...steps.map((step) => ({ step, client }))].slice(-LOG_KEPT);
-    if (edits && !same(d, before.value, value)) { d.unsaved = true; d.by = by; }
-    try { persist(d); } catch (e) { Object.assign(d, before); throw e; }
+    try {
+      if (edits && !same(d, before.value, value)) { d.unsaved = true; d.by = by; }
+      persist(d);
+    } catch (e) { Object.assign(d, before); throw e; }
     if (quiet) return;
     for (const c of conns(d)) {
       if (c.live.suggest) hub.send(c, { t: 'steps', gen: d.gen, rev: before.rev, steps, clients: steps.map(() => client), people: by == null ? {} : { [by]: nameFor(by, c.viewerId) } });
@@ -260,7 +264,10 @@ export function attachLivePages(hub, kinds, { idleMs = SAVE_IDLE_MS, leftMs = SA
     try { if (d.unsaved) saveSoon(d, leftMs); } catch { /* the draft has it */ }
     return release(d);
   });
-  (store.commentListeners ??= []).push((id) => { for (const c of hub.connections(id)) if (c.live) hub.send(c, { t: 'comments' }); });
+  (store.commentListeners ??= []).push((id) => {
+    if (engines.get(store) !== engine || !hub.connections(id).length || !kindOf(store.artifactById(id))) return;
+    for (const c of hub.connections(id)) hub.send(c, { t: 'comments' });
+  });
 
   const engine = {
     open, save, docs, commit, published, release, nameFor, accessOf,
