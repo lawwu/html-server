@@ -46,9 +46,9 @@ const engines = new WeakMap();
 /** The live pages of a store's server (roomHub attaches them). */
 export const livePages = (store) => engines.get(store);
 
+/** The engine that edits these kinds of page live in a hub's rooms (src/rooms.js). */
 export function attachLivePages(hub, kinds, { idleMs = SAVE_IDLE_MS, leftMs = SAVE_LEFT_MS, readMs = READ_MS } = {}) {
   const { store } = hub;
-  engines.get(store)?.stop();
   const docs = new Map(); // artifact id -> its live page
   const kindOf = (a) => (a && kinds.find((k) => k.owns(a))) || null;
   const accessOf = (viewer, a) => { const x = store.access(viewer).page(a); return { edit: x.publish, suggest: x.comment || x.publish, read: x.read }; };
@@ -161,17 +161,19 @@ export function attachLivePages(hub, kinds, { idleMs = SAVE_IDLE_MS, leftMs = SA
     for (const c of conns(d)) hub.send(c, { t: 'saved', version: d.base, by: by == null ? null : nameFor(by, c.viewerId), note });
     announce(d);
   }
-  // A version is about to be published some other way. What is written here goes first, as a
-  // version of its own: whoever publishes with a base hears that the document changed.
-  store.beforeVersion = (slug) => {
-    const a = store.find(slug, { exact: true });
-    if (!kindOf(a)) return;
-    let d = docs.get(a.id);
-    if (d?.saving) return;
-    if (!d) { if (!store.liveDraft(a.id)?.unsaved) return; d = open(a); }
-    if (!d.unsaved) return;
-    try { save(d, d.by, 'autosaved'); } catch (e) { console.error('live page not saved before a new version:', e.message); }
-    release(d);
+  // A version is about to be published some other way, and the Store asks for what is
+  // written here first (Store.#commitVersion).
+  store.liveEdits = {
+    unsaved(a) {
+      if (!kindOf(a)) return false;
+      const d = docs.get(a.id);
+      return d ? d.unsaved && !d.saving : !!store.liveDraft(a.id)?.unsaved;
+    },
+    flush(a) {
+      const d = open(a);
+      try { save(d, d.by, 'autosaved'); } catch (e) { console.error('live page not saved before a new version:', e.message); }
+      release(d);
+    },
   };
 
   // --- what browsers send ---------------------------------------------------------------
@@ -200,40 +202,32 @@ export function attachLivePages(hub, kinds, { idleMs = SAVE_IDLE_MS, leftMs = SA
     }
   }
 
-  const liveOf = (room) => {
-    const a = store.artifactById(room.id);
-    return !room.note && kindOf(a) ? open(a) : null;
-  };
-  const wrap = (name, mine) => {
-    const other = hub.handlers.get(name);
-    hub.handlers.set(name, (h, target, ...rest) => {
-      const room = target.room ?? target;
-      const d = liveOf(room);
-      return d ? mine(d, target, ...rest) : other?.(h, target, ...rest);
-    });
-  };
   // Joining says only which content this is: the browser answers with what it has (sync), so
   // one coming back after a drop gets what it missed and keeps what it hadn't sent yet.
-  wrap('join', (d, c) => {
+  function join(c) {
+    const d = open(store.artifactById(c.room.id));
     c.live = accessOf(c.viewerId, store.artifactById(d.id));
     hub.send(c, { t: 'hello', gen: d.gen, rev: d.rev });
-  });
-  wrap('binary', (d, c, bytes) => {
+  }
+  function binary(c, bytes) {
+    const d = open(store.artifactById(c.room.id));
     c.live ??= accessOf(c.viewerId, store.artifactById(d.id)); // back from hibernation
     let msg;
     try { if (bytes[0] === STEPS) msg = JSON.parse(bytes.subarray(1).toString('utf8')); } catch { /* refused below */ }
     if (!msg || typeof msg !== 'object') return hub.refuse(c, 'not a change to this page');
     return receive(d, c, msg);
-  });
-  wrap('json', (d, c, msg) => {
+  }
+  function json(c, msg) {
+    const d = open(store.artifactById(c.room.id));
     c.live ??= accessOf(c.viewerId, store.artifactById(d.id));
     if (msg?.t === 'sync') { if (c.live.suggest) missed(d, c, msg); else sendAll(d, c); return true; }
     if (msg?.t !== 'save') return false;
     if (!accessOf(c.viewerId, store.artifactById(d.id)).edit) hub.send(c, { t: 'error', error: 'Only editors save versions.' });
     else try { save(d, c.viewerId, typeof msg.note === 'string' ? msg.note.slice(0, 200) : ''); } catch (e) { hub.send(c, { t: 'error', error: e.message }); }
     return true;
-  });
-  wrap('changed', (d, room, full) => {
+  }
+  function changed(room, full) {
+    const d = open(full);
     d.slug = full.slug;
     for (const c of room.conns) {
       const now = accessOf(c.viewerId, full);
@@ -242,7 +236,7 @@ export function attachLivePages(hub, kinds, { idleMs = SAVE_IDLE_MS, leftMs = SA
       c.live ??= now;
     }
     published(d, full);
-  });
+  }
   function published(d, a) {
     if (a.latest_version <= d.base) return;
     const version = d.kind.open(store.readVersion(a).source, a);
@@ -255,21 +249,19 @@ export function attachLivePages(hub, kinds, { idleMs = SAVE_IDLE_MS, leftMs = SA
     persist(d);
     announce(d);
   }
-  const leave = hub.handlers.get('leave');
-  hub.handlers.set('leave', (h, c) => {
+  function leave(c) {
     const d = docs.get(c.room.id);
-    if (!d) return leave?.(h, c);
-    if (c.room.conns.size) return undefined;
+    if (!d || c.room.conns.size) return;
     // A socket can close after the database has: that mustn't throw out of the socket's event.
     try { if (d.unsaved) saveSoon(d, leftMs); } catch { /* the draft has it */ }
-    return release(d);
-  });
-  (store.commentListeners ??= []).push((id) => {
-    if (engines.get(store) !== engine || !hub.connections(id).length || !kindOf(store.artifactById(id))) return;
+    release(d);
+  }
+  store.commentListeners.push((id) => {
+    if (!hub.connections(id).length || !kindOf(store.artifactById(id))) return;
     for (const c of hub.connections(id)) hub.send(c, { t: 'comments' });
   });
 
-  const engine = {
+  engines.set(store, {
     open, save, docs, commit, published, release, nameFor, accessOf,
     stop() { for (const d of docs.values()) { clearTimeout(d.idleTimer); clearTimeout(d.readTimer); } docs.clear(); },
     /** A page's live content, for something other than a browser (the API, an agent): use it, then release(d). */
@@ -280,7 +272,6 @@ export function attachLivePages(hub, kinds, { idleMs = SAVE_IDLE_MS, leftMs = SA
       published(d, a);
       return { a, d, can: accessOf(viewer, a) };
     },
-  };
-  engines.set(store, engine);
-  return engine;
+  });
+  return { owns: (a) => !!kindOf(a), join, binary, json, changed, leave };
 }

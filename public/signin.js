@@ -71,18 +71,6 @@ export function createSignIn({ session = '', storage, fetch: send, leave = () =>
   return auth;
 }
 
-/** A top-level navigation cannot carry a saved API token. Use a page's authorized
- * share link only when opening a restricted page without an SSO session. */
-export function readingPath(page, session) {
-  if (page.visibility === 'public' || session) return page.url;
-  if (page.kind === 'prompt' || page.kind === 'skill') return '/review/' + page.slug.split('/').map(encodeURIComponent).join('/') + '/runs';
-  if (page.kind === 'document') return '/review/' + page.slug.split('/').map(encodeURIComponent).join('/') + '?doc=1';
-  if (page.kind === 'sheet') return '/review/' + page.slug.split('/').map(encodeURIComponent).join('/') + '?sheet=1';
-  if (page.share_url) return page.share_url;
-  // A named reader uses a trusted shell that can attach the saved token.
-  return '/review/' + page.slug.split('/').map(encodeURIComponent).join('/');
-}
-
 /** The address to send someone. A private or team page's own opens only for its readers,
  * signed in, so those given its share link send that. `n`: stay on this version. */
 export function linkToSend(page, n) {

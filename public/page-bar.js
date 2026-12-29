@@ -3,6 +3,8 @@
 // token, the menu's actions, the comments) is in its reach.
 import { showOrigins } from './run-origins.js';
 import { openMove } from './move.js';
+import { rememberTrashed } from './last-trash.js';
+import { editingAddress } from './page-address.js';
 import { browserSignIn, linkToSend } from './signin.js';
 import { latestRequest, singleAction } from './async-state.js';
 import { commentForms, commentList } from './comments.js';
@@ -131,14 +133,14 @@ async function office(format, app) {
   setTimeout(() => URL.revokeObjectURL(a.href), 60000);
   say(`${app} file downloaded`);
 }
+const app = document.querySelector('[data-app]')?.dataset; // the file a built-in type can be downloaded as
 const ACTIONS = {
-  edit: () => { location.href = `/review/${SLUG.split('/').map(encodeURIComponent).join('/')}?edit=deck`; },
+  ...(app && { [app.act]: () => office(app.act, app.app) }),
+  edit: () => { location.href = editingAddress(SLUG, 'slides'); },
   present: async () => {
     await frame().requestFullscreen();
     frame().focus();
   },
-  pptx: () => office('pptx', 'PowerPoint'),
-  xlsx: () => office('xlsx', 'Excel'),
   copy: () => copyLink(),
   share: async () => (await import('./share.js')).openShare({
     slug: meta?.slug || SLUG, title: document.querySelector('.page-bar-title').textContent, version: N, api, copy: copyLink, changed: describe,
@@ -173,8 +175,7 @@ const ACTIONS = {
     if (!confirm(`Move “${meta.title}” to the trash? You can restore it from there.`)) return null;
     return writing.run(async () => {
       const page = await api(`/api/artifacts/${S}`, { method: 'DELETE' });
-      // Match this exact deletion in the owner's list. Never put a private name or link in the URL.
-      try { sessionStorage.setItem('last-trash', JSON.stringify([page.slug, page.updated_at])); } catch { /* Restore is still available */ }
+      rememberTrashed(page);
       location.replace('/account/trash');
     });
   },

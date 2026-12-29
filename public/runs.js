@@ -18,8 +18,8 @@ function element(tag, text, className) {
 }
 const link = (text, href, className) => Object.assign(element('a', text, className), { href });
 const action = (label, onclick, className) => Object.assign(element('button', label, className), { type: 'button', onclick });
-const address = (v, section = 'runs', extra = {}) => pageAddress(page) + '?' + new URLSearchParams({
-  v, ...(section === 'runs' ? {} : { tab: section }), ...extra,
+const address = (v, section = 'runs', extra = {}) => pageAddress(page, v, {
+  ...(section === 'runs' ? {} : { tab: section }), ...extra,
 });
 const review = (v) => `/review/${pathOf(page.slug)}?v=${v}`;
 

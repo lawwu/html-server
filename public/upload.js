@@ -2,12 +2,12 @@
 // requests as `html-server put` (PUT /api/artifacts/<name>) and, for images and PDFs, as
 // `curl -T diagram.png …/api/assets/`, signed in with the token this site's other forms
 // save. This module runs only in trusted site UI, never inside uploaded content.
-import { browserSignIn, readingPath } from './signin.js';
+import { encodePath, openingAddress } from './page-address.js';
+import { browserSignIn } from './signin.js';
 import { latestRequest, singleAction } from './async-state.js';
 import { DATA_ACCEPT, DATA_FILE } from './dataset.js';
 const PAGE_RE = /\.(html?|md|markdown|ipynb)$/i; // config.js PAGE_EXT_RE
 const ASSET_RE = /\.(png|jpe?g|gif|webp|avif|svg|pdf)$/i; // config.js ASSET_TYPES
-const encodePath = (p) => p.split('/').map(encodeURIComponent).join('/');
 
 /** A file name the server takes (config.js SLUG_RE): spaces become dashes, other characters go. */
 export function cleanName(name) {
@@ -382,12 +382,11 @@ export function openUpload({ files = [], analyze = false, folder = '', pageKind,
     const link = Object.assign(document.createElement('a'), { textContent: 'open', target: '_blank', rel: 'noopener' });
     row.out.className = 'upload-out ok';
     if (row.kind !== 'asset') {
-      const version = `?v=${data.latest_version}`;
-      link.href = readingPath(data, auth.session) + version;
+      link.href = openingAddress(data, { session: auth.session, version: data.latest_version });
       link.textContent = 'Open';
       link.setAttribute('aria-label', `Open ${data.slug}`);
       const review = Object.assign(document.createElement('a'), { textContent: 'Review', target: '_blank', rel: 'noopener',
-        href: `/review/${encodePath(data.slug)}${version}` });
+        href: `/review/${encodePath(data.slug)}?v=${data.latest_version}` });
       row.out.replaceChildren(`${data.slug} · v${data.latest_version} · ${audience(data)} · `, link, ' · ', review);
     } else {
       link.href = data.url;

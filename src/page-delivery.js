@@ -10,12 +10,12 @@ import { isSheet } from './live-sheets.js';
 import { barPage, diffPage, documentPage, exampleFramePage, historyPage, htmlFramePage, isStaticSite, notePage, remixPrompt, runPage, sheetPage } from './pages.js';
 import { exampleHtml, examples } from './examples.js';
 import { evidenceScript } from './evidence.js';
-import { viewDeclaration } from './page-markup.js';
+import { pageDeclarations } from './page-markup.js';
 import { ASSET_RE, assetName, pageHref, parseFrontmatter, publishedRoot, renderMarkdown, safeDecode } from './markdown.js';
 import { bundleInfo, concept, frontmatter } from './okf.js';
 import { encodePath, isPagePath, pageUrl, parentPath } from './paths.js';
 import { isNote, isNotebook, parseNotebook, renderNotebook } from './notebook.js';
-import { asksViewer, keepsData, keepsRoom, noteHeader } from './store.js';
+import { noteHeader } from './store.js';
 import { ApiError, decodeEntities, escapeHtml, extractText, metaContent } from './text.js';
 import { typedContent } from './types.js';
 
@@ -70,7 +70,7 @@ export class PageDelivery {
     // The trusted shell learns which bridge to attach from the authorized
     // response, never from a message or markup supplied by a frame.
     const srcdoc = this.#query.has('srcdoc') && !isNote(a.slug);
-    const bridge = srcdoc && this.#query.get('embed') === '1' && !this.#preview() ? live(r.version.source) : null;
+    const bridge = srcdoc && this.#query.get('embed') === '1' && !this.#preview() ? pageDeclarations(r.version.source.toString('utf8')) : null;
     let body = this.#decorate(r, { current: `/pages/${path}`, history: `/history/${path}` }, slug, bridge);
     if (srcdoc) {
       // An about:srcdoc frame loses location.search. Keep gallery thumbnails
@@ -405,7 +405,7 @@ export class PageDelivery {
     const backlinks = this.#store.backlinks(a, viewer);
     const frame = htmlFramePage({
       freshness: this.#store.maintenance.status(a, n),
-      page: this.#store.access(viewer).summary(a), n, backlinks, query: this.#query, bundled, pinned: this.#query.has('v'), canEmbed: a.visibility === 'public' && !this.#sso, ...live(source),
+      page: this.#store.access(viewer).summary(a), n, backlinks, query: this.#query, bundled, pinned: this.#query.has('v'), canEmbed: a.visibility === 'public' && !this.#sso, ...pageDeclarations(source.toString('utf8')),
       explorer: this.#store.explorer(viewer), graph: this.#store.graph(viewer, { views: false }),
       previews: this.#previews(backlinks.map((b) => b.slug), viewer),
       remix: this.#remix(a, this.#store.madeFor(a, n, viewer), n),
@@ -423,7 +423,7 @@ export class PageDelivery {
     const viewer = this.#viewer();
     const { n, source, bundled } = this.#store.readVersion(a, this.#int('v'));
     const made = this.#store.madeFor(a, n, viewer);
-    const bar = barPage({ page: this.#store.access(viewer).summary(a), n, freshness: this.#store.maintenance.status(a, n), query: this.#query, bundled, ...live(source), made, remix: this.#remix(a, made, n), office: { slides: 'pptx', sheet: 'xlsx' }[typedContent(source)?.type] });
+    const bar = barPage({ page: this.#store.access(viewer).summary(a), n, freshness: this.#store.maintenance.status(a, n), query: this.#query, bundled, ...pageDeclarations(source.toString('utf8')), made, remix: this.#remix(a, made, n), type: typedContent(source)?.type });
     return this.#opened({ kind: 'site', body: this.#richLink(bar, a, n, source) }, a);
   }
 
@@ -460,7 +460,7 @@ export class PageDelivery {
     // scripts count on it). Only under the page bar or in the site's frame is there anyone
     // to ask: the trusted page around it (data-bridge.js).
     if (page && !note) {
-      const { data, room, viewerOnly } = bridge ?? live(body);
+      const { data, room, viewerOnly } = bridge ?? pageDeclarations(body.toString('utf8'));
       if (data || room) body = withPageData(body, !this.#preview() && ['1', 'bar'].includes(this.#query.get('embed')), room, viewerOnly);
     }
     if (comparing) {
@@ -617,16 +617,6 @@ function withAssetLinks(html, { assetKey, fileOnly }, attributesOnly = false) {
 function withPageData(doc, bridge, room = false, viewerOnly = false) {
   const code = PAGE_DATA_SCRIPT.replace(/<\/script/gi, '<\\/script');
   return Buffer.from(inHead(doc.toString('utf8'), `<script data-html-server-data="${bridge ? 1 : 0}"${room ? ` data-html-server-room="${bridge ? 1 : 0}"` : ''}${viewerOnly ? ' data-html-server-only="viewer"' : ''}>${code}</script>`));
-}
-
-/**
- * What a page asks of the site around it: page data (`data`), its live room (`room`), or only
- * who is reading it (`viewerOnly`: <meta name="html-server-viewer">). The bridge serves all three.
- * `saves`: it keeps what readers do, so the site around it offers them Saved data.
- */
-function live(source) {
-  const html = source.toString('utf8'), room = keepsRoom(html), saves = keepsData(html), kept = saves || room;
-  return { view: viewDeclaration(html), data: kept || asksViewer(html), room, saves, viewerOnly: !kept && asksViewer(html) };
 }
 
 /** Keep links to a place on the page (#section) on the page: public/in-page-links.js. */

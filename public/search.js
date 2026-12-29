@@ -5,6 +5,7 @@
 // matches titles from the explorer already on the page, and Enter searches everything.
 import { browserSignIn } from './signin.js';
 import { trapModal } from './modal.js';
+import { kindLabel, openingAddress } from './page-address.js';
 import { latestRequest } from './async-state.js';
 const auth = browserSignIn();
 let releaseFocus;
@@ -128,10 +129,10 @@ function show(results, message, selectFirst = true) {
       docs.className = 'page-kind';
       docs.textContent = 'Docs';
       h.append(docs, ' ');
-    } else if (r.kind === 'prompt' || r.kind === 'skill' || r.kind === 'document' || r.kind === 'sheet') {
+    } else if (kindLabel(r.kind)) {
       const kind = document.createElement('span');
       kind.className = 'page-kind';
-      kind.textContent = r.kind[0].toUpperCase() + r.kind.slice(1);
+      kind.textContent = kindLabel(r.kind);
       h.append(kind, ' ');
     }
     h.append(marked(r.title_highlight || r.title));
@@ -203,12 +204,7 @@ async function run(q) {
       if (cache.size > 200) cache.delete(cache.keys().next().value);
     }
     if (auth?.token) for (const page of data.results) {
-      if (page.visibility === 'private' || page.visibility === 'team') {
-        page.url = '/review/' + page.slug.split('/').map(encodeURIComponent).join('/');
-        if (page.kind === 'skill' || page.kind === 'prompt') page.url += '/runs';
-        else if (page.kind === 'document') page.url += '?doc=1';
-        else if (page.kind === 'sheet') page.url += '?sheet=1';
-      }
+      if (page.visibility === 'private' || page.visibility === 'team') page.url = openingAddress(page, { share: false });
     }
     show(found(data), said(data));
   } catch (e) {

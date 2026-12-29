@@ -9,7 +9,8 @@ import { visualComparison } from './compare.js';
 import { sortableTables } from './tables.js';
 import { privateFrame } from './private-frame.js';
 import { openMove } from './move.js';
-import { browserSignIn, linkToSend, readingPath } from './signin.js';
+import { editingAddress, encodePath, openingAddress, opensInEditor } from './page-address.js';
+import { browserSignIn, linkToSend } from './signin.js';
 import { latestRequest, singleAction } from './async-state.js';
 import { commentForms, commentList, esc, openFeedback, when } from './comments.js';
 import { freshnessStrip } from './freshness.js';
@@ -17,7 +18,7 @@ import { openMaintenance, proposalPanel, proposalTabs } from './maintenance.js';
 const auth = browserSignIn();
 const SLUG = document.body.dataset.slug;
 const S = encodeURIComponent(SLUG); // for the API
-const P = SLUG.split('/').map(encodeURIComponent).join('/'); // for links: research/report.html
+const P = encodePath(SLUG); // for links: research/report.html
 const $ = (id) => document.getElementById(id);
 const commentHint = $('body').placeholder;
 const kb = (n) => (n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} KB`);
@@ -194,7 +195,8 @@ function setView(next, versions, anchor = '') {
 
 function showPage(anchor) {
   setView('page', null, anchor);
-  setFrame({ url: `${meta.visibility === 'private' ? meta.url : readingPath(meta, auth.session)}?v=${cur}&embed=1` });
+  // A private page's frame is fetched with the token (setFrame), so it can use the page's own address.
+  setFrame({ url: openingAddress(meta, { session: auth.session || meta.visibility === 'private', version: cur, query: { embed: 1 } }) });
 }
 
 function showVisual({ from, to }) {
@@ -375,12 +377,12 @@ async function load(n, { diff = false, visual = false, claims = false, from, mes
     }
     return;
   }
-  if (request.current && direct === 'named' && (next.kind === 'document' || next.kind === 'sheet') && !next.synced && !initial.has('v')) {
-    location.replace(`/review/${next.slug.split('/').map(encodeURIComponent).join('/')}?${next.kind === 'sheet' ? 'sheet' : 'doc'}=1${location.hash}`);
+  if (request.current && direct === 'named' && opensInEditor(next.kind) && !next.synced && !initial.has('v')) {
+    location.replace(editingAddress(next.slug, next.kind) + location.hash);
     return;
   }
   if (request.current && direct === 'named' && ['skill', 'prompt'].includes(next.kind)) {
-    const path = next.slug.split('/').map(encodeURIComponent).join('/');
+    const path = encodePath(next.slug);
     location.replace(`/review/${path}/runs${location.search}${location.hash}`);
     return;
   }
@@ -444,14 +446,13 @@ function showVersionDetails() {
   $('role').textContent = meta.role || '';
   $('share-page').hidden = false;
   $('edit-note').hidden = !meta.can_edit || !(meta.kind === 'sheet' || /\.(md|markdown)$/i.test(meta.slug)) || meta.synced || cur !== meta.latest_version;
-  $('edit-note').href = `/review/${P}?${meta.kind === 'document' ? 'doc' : meta.kind === 'sheet' ? 'sheet' : 'edit'}=1`;
+  $('edit-note').href = editingAddress(meta.slug, meta.kind);
   $('move-page').hidden = !meta.can_move;
   $('share-links').hidden = !meta.can_move;
   $('share-links').onclick = async () => (await import('./share-links.js')).openShareLinks({ slug: meta.slug, title: meta.title, version: cur, api });
-  $('move-page').onclick = () => openMove([meta.slug], (out) => { location.href = `/review/${out[0].slug.split('/').map(encodeURIComponent).join('/')}`; });
+  $('move-page').onclick = () => openMove([meta.slug], (out) => { location.href = `/review/${encodePath(out[0].slug)}`; });
   $('restore').hidden = cur === meta.latest_version || !meta.can_edit;
-  $('open').href = `${readingPath(meta, auth.session)}?v=${cur}`;
-  if (meta.visibility === 'private' && !meta.share_url && auth.token) $('open').href += '&open=1';
+  $('open').href = openingAddress(meta, { session: auth.session, version: cur, alone: !!auth.token });
 }
 
 async function loadComments(anchor) {

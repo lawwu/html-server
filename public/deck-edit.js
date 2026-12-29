@@ -6,7 +6,8 @@
 import { drawSlide, deckSlides, okImage } from './slide-draw.js';
 import { cleanDeck, getPath, setPath, typedCell } from './deck-model.js';
 import { noteDrafts } from './note-drafts.js';
-import { browserSignIn, readingPath } from './signin.js';
+import { openingAddress } from './page-address.js';
+import { browserSignIn } from './signin.js';
 import { latestRequest, singleAction } from './async-state.js';
 
 const auth = browserSignIn(), SLUG = document.body.dataset.slug;
@@ -411,7 +412,7 @@ async function load() {
     if (meta.draft_key) drafts = noteDrafts(meta.draft_key, SLUG);
     document.title = `Edit: ${meta.title}`;
     $('title').textContent = meta.title;
-    $('cancel').href = readingPath(meta, auth.session);
+    $('cancel').href = openingAddress(meta, { session: auth.session });
     say(`v${base}`);
     if (!editable) problem(auth.signedIn ? 'You can read this deck but not change it.' : 'Sign in to change this deck.');
     const saved = editable && drafts?.tab();

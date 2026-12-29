@@ -1,14 +1,15 @@
 // The New dialog: a page started here rather than uploaded. Each kind of page says how one
 // begins; the server's NEW_PAGES (src/pages.js) lists the ones on offer. Trusted site UI only.
 import { singleAction } from './async-state.js';
-import { browserSignIn, readingPath } from './signin.js';
+import { editingAddress, openingAddress } from './page-address.js';
+import { browserSignIn } from './signin.js';
 
 /** kind → (title) => { ext, body, query, at, edit }: what is sent to PUT /api/artifacts/<name><at>, and
- * the review query that opens its editor, where that isn't the page itself. */
+ * whether to go on to its editor, where that isn't the page itself. */
 const START = {
   sheet: (title) => ({ ext: '.html', at: '/content', query: {}, body: JSON.stringify({ type: 'sheet', content: { title, sheets: [{ name: 'Sheet1' }] } }) }),
   document: (title) => ({ ext: '.md', query: { kind: 'document' }, body: `# ${title.replace(/([\\`*_[\]<>#~|])/g, '\\$1')}\n` }),
-  slides: (title) => ({ ext: '.html', query: {}, at: '/content', edit: 'edit=deck', body: JSON.stringify({ type: 'slides', content: { title, slides: [{ title: '' }] } }) }),
+  slides: (title) => ({ ext: '.html', query: {}, at: '/content', edit: true, body: JSON.stringify({ type: 'slides', content: { title, slides: [{ title: '' }] } }) }),
 };
 
 /** A page's name from its title: "Q3 plan: draft" → "q3-plan-draft". */
@@ -60,7 +61,7 @@ export function openNew({ kinds, folder = '' }) {
         } catch (err) { error.textContent = `Not created: ${err.message}`; return; }
         if (r.ok) {
           if (!signin.hidden) auth.save(token);
-          location.assign(edit ? `/review/${data.slug.split('/').map(encodeURIComponent).join('/')}?${edit}` : readingPath(data, auth.session));
+          location.assign(edit ? editingAddress(data.slug, kind) : openingAddress(data, { session: auth.session }));
           return;
         }
         // The name is taken: this is a new page, so it gets the next one.

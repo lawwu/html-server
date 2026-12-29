@@ -13,7 +13,8 @@
 import * as Y from '/_static/vendor/yjs/dist/yjs.mjs';
 import { SYNC1, SYNC2, UPDATE, editFrame } from './note-protocol.js';
 import { noteDrafts } from './note-drafts.js';
-import { browserSignIn, readingPath } from './signin.js';
+import { editingAddress, openingAddress } from './page-address.js';
+import { browserSignIn } from './signin.js';
 import { latestRequest, singleAction } from './async-state.js';
 
 const auth = browserSignIn();
@@ -361,7 +362,7 @@ const classic = {
       drafts.classic(null);
       if (recovery?.text === text) drafts.remove(recovery);
       this.original = text;
-      location.href = readingPath(next, auth.session);
+      location.href = openingAddress(next, { session: auth.session });
     } catch (e) {
       if (meta !== page) return;
       src.readOnly = false;
@@ -441,11 +442,11 @@ async function load() {
     const next = await json(await auth.request(`${api(SLUG)}?summary=1`, { signal: request.signal }));
     if (!request.current) return;
     meta = next;
-    if (meta.kind === 'document' && !meta.synced) { location.replace(`/review/${SLUG.split('/').map(encodeURIComponent).join('/')}?doc=1`); return; }
+    if (meta.kind === 'document' && !meta.synced) { location.replace(editingAddress(SLUG, 'document')); return; }
     if (meta.draft_key) drafts = noteDrafts(meta.draft_key, SLUG);
     document.title = `Edit: ${meta.title}`;
     $('title').textContent = meta.title;
-    $('cancel').href = readingPath(meta, auth.session);
+    $('cancel').href = openingAddress(meta, { session: auth.session });
     const stop = !/\.(md|markdown)$/i.test(meta.slug) ? 'Only Markdown notes are edited here. Upload a new version of this page instead.'
       : meta.synced ? 'This note is kept in step with a folder by sync: edit the file there, or the next sync replaces what you save here.'
         : '';

@@ -1,51 +1,19 @@
-// The page around a document's editor (/pages/<name> in a tab, or /review/<name>?doc=1):
-// its connection, menus, and the comments and suggestions beside the text. The text itself
-// is public/document-editor.js, built from src/document-editor.js. The server decides what
-// each person may do (src/live-documents.js), and public/live-page.js keeps in step with it; hiding a button here protects nothing.
+// A document in its editor (/pages/<name> in a tab, or /review/<name>?doc=1): its modes and
+// tools, and the comments and suggestions beside the text. The text itself is
+// public/document-editor.js, built from src/document-editor.js, and the page around it
+// public/live-editor.js. The server decides what each person may do (src/live-documents.js).
 import { singleAction } from './async-state.js';
 import { createEditor, keyName, safeUrl } from './document-editor.js';
 import { ask } from './ask.js';
-import { livePage } from './live-page.js';
 import { when } from './comments.js';
-import { openMove } from './move.js';
-import { browserSignIn, linkToSend } from './signin.js';
+import { $, avatar, colorOf, el, form, liveEditor, saveFile } from './live-editor.js';
 
-const auth = browserSignIn();
-const SLUG = document.body.dataset.slug;
-const $ = (id) => document.getElementById(id);
+const page = liveEditor('document');
+const { auth, api, json, say } = page;
 const named = !!document.title && document.title !== 'Document';
-const api = (tail = '') => `/api/artifacts/${encodeURIComponent(meta?.slug ?? SLUG)}${tail}`;
-const el = (tag, props = {}, ...children) => {
-  const { data, ...rest } = props, node = Object.assign(document.createElement(tag), rest);
-  Object.assign(node.dataset, data);
-  node.append(...children.filter((c) => c != null && c !== false));
-  return node;
-};
-
-let meta = null, can = { edit: false, suggest: false }, user = null, version = { base: null, unsaved: false }, epoch = 0;
-let opened = false, chosen = null; // the mode someone picked, kept while they may use it
-
-async function json(path, opts = {}) {
-  const r = await auth.request(path, { ...opts, headers: typeof opts.body === 'string' ? { 'Content-Type': 'application/json' } : {} });
-  const data = r.headers.get('Content-Type')?.includes('json') ? await r.json() : null;
-  if (!r.ok) throw Object.assign(new Error(data?.error || r.statusText), { status: r.status });
-  return data;
-}
-
-let sayTimer;
-function say(text) {
-  const p = document.querySelector('.page-bar-status');
-  p.textContent = text;
-  clearTimeout(sayTimer);
-  sayTimer = setTimeout(() => { p.textContent = ''; }, 5000);
-}
-function problem(text = '', ...more) { $('problem').hidden = !text; $('problem').replaceChildren(text, ...more); }
+let chosen = null; // the mode someone picked, kept while they may use it
 
 // --- people ------------------------------------------------------------------------------
-const COLORS = ['#c2185b', '#0e7490', '#7c3aed', '#b45309', '#15803d', '#be123c', '#1d4ed8', '#a21caf'];
-const colorOf = (name) => COLORS[[...String(name)].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7) % COLORS.length];
-const initials = (name) => String(name || 'G').replace(/@.*/, '').slice(0, 2).toUpperCase();
-const avatar = (name) => { const s = el('span', { className: 'who', textContent: initials(name), ariaHidden: 'true' }); s.style.background = colorOf(name); return s; };
 let people = {}; // user id -> name
 const palette = document.head.appendChild(el('style'));
 /** Each person's suggestions in their colour: a mark's id starts with whose it is. */
@@ -54,12 +22,6 @@ function meet(more) {
   people = { ...people, ...more };
   if (Object.keys(people).length === before) return;
   palette.textContent = Object.entries(people).filter(([id]) => /^\d+$/.test(id)).map(([id, name]) => `[data-s^="${id}."]{--who:${colorOf(name)}}`).join('\n');
-}
-function who(peers) {
-  const names = [...new Set([...peers.values()].map((p) => p.name))];
-  $('who').hidden = !names.length;
-  $('who').replaceChildren(...names.slice(0, 5).map((name) => { const a = avatar(name); a.title = name; a.ariaHidden = null; a.setAttribute('role', 'img'); a.setAttribute('aria-label', name); return a; }),
-    ...(names.length > 5 ? [el('span', { className: 'who more', textContent: `+${names.length - 5}` })] : []));
 }
 
 // --- the editor --------------------------------------------------------------------------
@@ -79,7 +41,7 @@ function picture(src) {
 }
 const editor = createEditor({
   mount: $('doc-sheet'), label: 'Document', image: picture, hint: say, ask: { link: linkDialog, comment: startComment },
-  send: () => live.changed(),
+  send: page.changed,
   changed({ doc, selection }) { if (doc) drawSoon(); if (selection) { toolsSoon(); caretSoon(); } },
 });
 
@@ -88,61 +50,38 @@ const drawSoon = () => { frame ||= requestAnimationFrame(() => { frame = 0; draw
 const toolsSoon = () => { toolFrame ||= requestAnimationFrame(() => { toolFrame = 0; drawTools(); }); };
 
 // --- the connection ----------------------------------------------------------------------
-/** The server's document replaces this one: show what was typed and isn't in it. */
-function recover(why) {
-  const text = editor.pendingText().trim();
-  if (!text) { if (why) say(why); return; }
-  const kept = el('textarea', { value: text, readOnly: true, rows: Math.min(6, text.split('\n').length + 1), ariaLabel: 'What you typed' });
-  const copy = el('button', { type: 'button', textContent: 'Copy', onclick: async () => { try { await navigator.clipboard.writeText(text); say('Copied'); } catch { kept.select(); } } });
-  problem(`${why || 'This document changed while you were away.'} What you typed was not kept:`, kept, copy, ' ', el('button', { type: 'button', textContent: 'Dismiss', onclick: () => problem() }));
-}
-
-const live = livePage({ auth, editor, on: {
-  peers(peers) { who(peers); lastCaret = ''; caretSoon(); },
+const content = {
+  pending: () => editor.pending(),
+  settled: () => (page.can.suggest ? 'Saved' : ''),
+  size: () => `${editor.words().toLocaleString()} words`,
+  saveKey: keyName('Mod-s'), apart: 'Suggestions wait outside it.',
+  saveNote: 'Versions are also made as you go. Name one to find it later. Suggestions still waiting are not part of it.',
+  allowed, people: meet, comments: () => loadComments(),
+  lost: (why) => page.keep(why, editor.pendingText().trim()),
+  peers() { lastCaret = ''; caretSoon(); },
   presence(id, peer, at) {
     const ok = peer && Number.isSafeInteger(at?.a) && Number.isSafeInteger(at?.h) && at.a >= 0 && at.h >= 0;
     editor.setCaret(id, ok ? { from: at.a, to: at.h, name: peer.name, color: colorOf(peer.name) } : null);
   },
-  allowed, status, people: meet, error: say, lost: recover,
-  state(m) { version = { base: m.base, unsaved: m.unsaved }; status(); },
-  saved(m) {
-    version = { base: m.version, unsaved: false };
-    if (m.note !== 'autosaved') say(`Saved as v${m.version}${m.by ? ` by ${m.by}` : ''}`);
-    for (const again of waitingPictures.splice(0)) again();
-    status();
+  saved() { for (const again of waitingPictures.splice(0)) again(); },
+  forget() {
+    comments = []; draft = null; active = null; people = {};
+    editor.setComments([]); editor.setMode('viewing'); editor.read({ type: 'doc', content: [{ type: 'paragraph' }] });
   },
-  comments: () => loadComments(),
-  closed: () => load(),
-} });
+};
 
-function allowed(m) {
-  can = m.can; user = m.user ?? null; version = { base: m.base, unsaved: m.unsaved };
+function allowed(first) {
+  const { can } = page;
   const modes = can.edit ? ['editing', 'suggesting', 'viewing'] : can.suggest ? ['suggesting', 'viewing'] : ['viewing'];
   $('doc-tools').hidden = !can.suggest;
   $('doc-mode').hidden = !can.suggest;
   for (const b of $('doc-mode').querySelectorAll('[data-mode]')) b.parentElement.hidden = !modes.includes(b.dataset.mode);
   setMode(modes.includes(chosen) ? chosen : modes[0]);
-  if (!opened) {
-    opened = true;
+  if (first) {
     if (can.edit && !location.hash) editor.focus();
     loadComments();
   }
-  document.querySelector('[data-act="save"]').hidden = !can.edit;
-  status(); draw(); drawTools();
-}
-
-const path = (slug) => slug.split('/').map(encodeURIComponent).join('/');
-
-function status() {
-  const { synced } = live;
-  if (!opened && live.failures > 3 && $('problem').hidden) problem('This document can’t be opened for editing: the connection to the server keeps failing. ', el('a', { href: `/pages/${path(SLUG)}?raw=1`, textContent: 'Read the published version' }));
-  const pending = editor.pending(), p = $('doc-status');
-  const text = !opened ? '' : !synced ? (pending ? 'Offline · Keep this tab open' : 'Offline') : pending ? 'Saving…' : can.suggest ? 'Saved' : '';
-  if (p.textContent !== text) p.textContent = text;
-  p.classList.toggle('off', opened && !synced);
-  p.title = !can.edit || version.base == null ? '' : version.unsaved
-    ? `Kept as you type. v${version.base} is the latest version: the next is made a minute after the last edit, or when you press ${keyName('Mod-s')}.` : `v${version.base} has every edit. Suggestions wait outside it.`;
-  $('doc-facts').textContent = [version.base && `v${version.base}`, meta && (meta.visibility === 'team' ? meta.team : meta.visibility), `${editor.words().toLocaleString()} words`].filter(Boolean).join(' · ');
+  draw(); drawTools();
 }
 
 // --- where this person is, for the others --------------------------------------------------
@@ -150,10 +89,10 @@ let caretTimer = null, lastCaret = '';
 function caretSoon() {
   caretTimer ||= setTimeout(() => {
     caretTimer = null;
-    const at = live.synced && can.suggest ? editor.caret() : null, text = JSON.stringify(at);
-    if (text === lastCaret || !live.peers.size) return;
+    const at = page.synced && page.can.suggest ? editor.caret() : null, text = JSON.stringify(at);
+    if (text === lastCaret || !page.peers.size) return;
     lastCaret = text;
-    live.presence(at);
+    page.presence(at);
   }, 120);
 }
 
@@ -174,11 +113,11 @@ function drawTools() {
   for (const b of document.querySelectorAll('.doc-format [data-run]')) {
     const name = b.dataset.run;
     if (name in s) b.setAttribute('aria-pressed', String(s[name]));
-    b.disabled = name === 'comment' ? !can.suggest : viewing || (name === 'undo' && !s.canUndo) || (name === 'redo' && !s.canRedo);
+    b.disabled = name === 'comment' ? !page.can.suggest : viewing || (name === 'undo' && !s.canUndo) || (name === 'redo' && !s.canRedo);
   }
   $('doc-block').value = s.block; $('doc-block').disabled = viewing;
   $('doc-table').hidden = !s.table || viewing;
-  const top = can.suggest && !draft ? editor.selectionTop() : null, body = document.querySelector('.doc-body');
+  const top = page.can.suggest && !draft ? editor.selectionTop() : null, body = document.querySelector('.doc-body');
   $('doc-add').hidden = top == null;
   if (top != null) {
     const sheet = $('doc-sheet').getBoundingClientRect(), box = body.getBoundingClientRect();
@@ -202,25 +141,6 @@ $('doc-tools').addEventListener('click', (e) => {
 $('doc-block').onchange = (e) => editor.run(e.target.value);
 $('doc-table').onchange = (e) => { const name = e.target.value; e.target.value = ''; if (name) editor.run(name); };
 
-/** A button and the menu under it: opens, closes, and takes the arrow keys. */
-function menuOf(button, list) {
-  const items = () => [...list.querySelectorAll('[role^="menuitem"]')].filter((i) => !i.hidden && !i.parentElement.hidden);
-  const open = (on) => {
-    list.hidden = !on; button.setAttribute('aria-expanded', String(on));
-    if (on) (list.querySelector('[aria-checked="true"]') ?? items()[0])?.focus();
-  };
-  button.onclick = () => open(list.hidden);
-  document.addEventListener('click', (e) => { if (!list.hidden && !button.parentElement.contains(e.target)) open(false); });
-  list.addEventListener('click', (e) => { if (e.target.closest('[role^="menuitem"]')) open(false); });
-  list.addEventListener('keydown', (e) => {
-    const all = items(), at = all.indexOf(document.activeElement);
-    const to = { ArrowDown: (at + 1) % all.length, ArrowUp: (at - 1 + all.length) % all.length, Home: 0, End: all.length - 1 }[e.key];
-    if (e.key === 'Escape') { open(false); button.focus(); }
-    else if (to != null) { e.preventDefault(); all[to]?.focus(); }
-  });
-}
-menuOf($('page-menu-btn'), $('page-menu'));
-for (const menu of document.querySelectorAll('.doc-menu')) menuOf(menu.querySelector('button'), menu.querySelector('ul'));
 $('doc-mode').querySelector('ul').addEventListener('click', (e) => {
   const mode = e.target.closest('[data-mode]')?.dataset.mode;
   if (mode) { chosen = mode; setMode(mode); if (mode !== 'viewing') editor.focus(); }
@@ -233,22 +153,6 @@ $('doc-pending').querySelector('ul').addEventListener('click', async (e) => {
 });
 
 // --- dialogs -------------------------------------------------------------------------------
-/** A small form. Resolves to its fields, or null; `remove` adds a second way out. */
-function form({ title, action, fields, remove, note }) {
-  return new Promise((resolve) => {
-    const inputs = fields.map((f) => el('input', { name: f.name, type: f.type ?? 'text', value: f.type === 'file' ? '' : f.value ?? '', placeholder: f.placeholder ?? '', accept: f.accept ?? '', autocomplete: 'off' }));
-    const dialog = el('dialog', { className: 'move-dialog doc-dialog' }, el('form', { method: 'dialog' },
-      el('div', { className: 'dialog-fields' }, el('h2', { id: 'doc-dialog-title', textContent: title }), ...fields.map((f, i) => el('label', {}, f.label, inputs[i])), note && el('p', { className: 'meta', textContent: note })),
-      el('div', { className: 'move-buttons' }, remove && el('button', { value: 'remove', textContent: remove, formNoValidate: true }), el('button', { type: 'button', textContent: 'Cancel', onclick: () => dialog.close('') }),
-        el('button', { type: 'submit', value: 'ok', className: 'primary', textContent: action }))));
-    dialog.setAttribute('aria-labelledby', 'doc-dialog-title');
-    // Enter in a field means the action, not Remove, which comes first.
-    dialog.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('input')) { e.preventDefault(); dialog.close('ok'); } });
-    dialog.addEventListener('close', () => { dialog.remove(); resolve(dialog.returnValue ? { by: dialog.returnValue, ...Object.fromEntries(inputs.map((i) => [i.name, i.type === 'file' ? i.files[0] : i.value.trim()])) } : null); });
-    document.body.append(dialog);
-    dialog.showModal(); inputs[0].focus(); inputs[0].select?.();
-  });
-}
 async function linkDialog() {
   if (editor.mode === 'viewing') return;
   const now = editor.link();
@@ -272,7 +176,7 @@ async function addImage(file, alt = '') {
   try { const saved = await json(`/api/assets/${encodeURIComponent(name)}`, { method: 'PUT', body: file }); editor.insertImage(saved.url, alt || base); say(''); } catch (e) { say(`Not uploaded: ${e.message}`); }
 }
 async function imageDialog() {
-  const owner = !!meta?.can_move;
+  const owner = !!page.meta?.can_move;
   const got = await form({ title: 'Add an image', action: 'Add', note: owner ? '' : 'Only the document’s owner can upload images to it.', fields: [
     ...(owner ? [{ name: 'file', label: 'From this device', type: 'file', accept: 'image/png,image/jpeg,image/gif,image/webp,image/avif' }] : []),
     { name: 'src', label: owner ? 'Or a web address' : 'Web address', placeholder: 'https://…' }, { name: 'alt', label: 'Describe it, for people who can’t see it' }] });
@@ -287,7 +191,7 @@ for (const [type, data] of [['paste', 'clipboardData'], ['drop', 'dataTransfer']
     if (!file || (type === 'paste' && e[data].getData('text/html'))) return;
     e.preventDefault(); e.stopPropagation();
     if (editor.mode === 'viewing') return;
-    if (meta?.can_move) addImage(file); else say('Only the document’s owner can upload images to it');
+    if (page.meta?.can_move) addImage(file); else say('Only the document’s owner can upload images to it');
   }, true);
 }
 
@@ -295,7 +199,7 @@ for (const [type, data] of [['paste', 'clipboardData'], ['drop', 'dataTransfer']
 let outlined = '';
 function drawOutline() {
   const all = editor.headings().filter((h) => h.level <= 3), key = JSON.stringify(all);
-  const title = editor.title() || (named ? meta?.title : '') || 'Untitled document';
+  const title = editor.title() || (named ? page.meta?.title : '') || 'Untitled document';
   if (document.title !== title) { document.title = title; document.querySelector('.page-bar-title').textContent = title; }
   if (key === outlined) return;
   outlined = key;
@@ -315,22 +219,22 @@ let loadingComments = false, again = false;
 async function loadComments() {
   if (loadingComments) { again = true; return; }
   loadingComments = true;
-  const mine = epoch;
+  const mine = page.visit;
   try {
     const all = await json(api('/comments'));
-    if (mine !== epoch) return;
+    if (mine !== page.visit) return;
     comments = all.filter((c) => c.parent == null).map((c) => ({ ...c, replies: all.filter((r) => r.parent === c.id) }));
     editor.setComments(comments.filter((c) => !c.resolved_at));
     const linked = Number(/^#comment-(\d+)$/.exec(location.hash)?.[1]);
     if (linked && comments.some((c) => c.id === linked)) { if (comments.find((c) => c.id === linked).resolved_at) showResolved = true; history.replaceState(null, '', location.pathname + location.search); activate(`c${linked}`, true); }
     draw();
-  } catch (e) { if (mine === epoch) say(`Comments could not be read: ${e.message}`); }
+  } catch (e) { if (mine === page.visit) say(`Comments could not be read: ${e.message}`); }
   finally { loadingComments = false; if (again) { again = false; loadComments(); } }
 }
 const change = (fn) => writing.run(async () => { try { await fn(); await loadComments(); return true; } catch (e) { say(e.message); return false; } });
 
 function startComment() {
-  if (!can.suggest) return;
+  if (!page.can.suggest) return;
   if (draft) { margin.querySelector('.draft textarea')?.focus(); return; }
   const anchor = editor.draftComment();
   if (!anchor) { say('Select the words to comment on first'); return; }
@@ -403,7 +307,7 @@ function commentCard(c, open) {
   const acts = el('div', { className: 'acts' });
   if (c.can_change) acts.append(act(c.resolved_at ? 'Reopen' : 'Resolve', () => change(() => json(`/api/comments/${c.id}/resolve${c.resolved_at ? '?undo=1' : ''}`, { method: 'POST' }))),
     act('Delete', async () => { if (await ask({ title: 'Delete this comment?', points: [c.replies.length ? 'Its replies go with it.' : 'It can’t be brought back.'], action: 'Delete' })) change(() => json(`/api/comments/${c.id}`, { method: 'DELETE' })); }));
-  if (can.suggest && !c.resolved_at) {
+  if (page.can.suggest && !c.resolved_at) {
     node.append(el('div', { className: 'reply' }, ...writer({
       value: typing.get(key) ?? '', placeholder: 'Reply', action: 'Reply', changed: (t) => typing.set(key, t), cancel: () => { typing.delete(key); activate(null); },
       submit: (body) => change(async () => { await json(api('/comments'), { method: 'POST', body: JSON.stringify({ body, parent: c.id }) }); typing.delete(key); }),
@@ -413,10 +317,10 @@ function commentCard(c, open) {
   return node;
 }
 function suggestionCard(s) {
-  const name = people[s.by] ?? 'Someone', mine = s.by === user;
+  const name = people[s.by] ?? 'Someone', mine = s.by === page.user;
   const node = el('article', { className: 'card suggestion', data: { s: `${s.by}.` } }, head(name, s.at / 1000), el('div', { className: 'what' }, ...summary(s)));
   node.setAttribute('aria-label', `Suggestion by ${name}`);
-  if (can.edit) node.append(el('div', { className: 'acts' }, act('Accept', () => editor.decide([s.id], 'accept'), 'primary'), act('Reject', () => editor.decide([s.id], 'reject'))));
+  if (page.can.edit) node.append(el('div', { className: 'acts' }, act('Accept', () => editor.decide([s.id], 'accept'), 'primary'), act('Reject', () => editor.decide([s.id], 'reject'))));
   else if (mine) node.append(el('div', { className: 'acts' }, act('Withdraw', () => editor.decide([s.id], 'reject'))));
   return node;
 }
@@ -428,18 +332,18 @@ function items() {
     value: draft.text, placeholder: 'Comment', action: 'Comment', changed: (t) => { draft.text = t; }, cancel: () => { endComment(); editor.focus(); },
     submit: (body) => change(async () => { const { quote, prefix, suffix } = draft; const made = await json(api('/comments'), { method: 'POST', body: JSON.stringify({ body, anchor: { quote, prefix, suffix } }) }); endComment(made.id); }),
   })) });
-  for (const s of editor.suggestions()) out.push({ key: `s${s.id}`, pos: s.from, sig: JSON.stringify([s.added, s.removed, s.format, s.words, s.block, s.join, people[s.by], can.edit]), make: () => suggestionCard(s) });
+  for (const s of editor.suggestions()) out.push({ key: `s${s.id}`, pos: s.from, sig: JSON.stringify([s.added, s.removed, s.format, s.words, s.block, s.join, people[s.by], page.can.edit]), make: () => suggestionCard(s) });
   for (const c of comments) {
     if (c.resolved_at && !showResolved) continue;
     const key = `c${c.id}`, pos = c.resolved_at ? null : at.get(c.id)?.from ?? null;
-    out.push({ key, pos, sig: JSON.stringify([c, active === key, pos == null, can.suggest]), make: () => commentCard(c, active === key) });
+    out.push({ key, pos, sig: JSON.stringify([c, active === key, pos == null, page.can.suggest]), make: () => commentCard(c, active === key) });
   }
   return out.sort((a, b) => (a.pos ?? Infinity) - (b.pos ?? Infinity) || 0);
 }
 
 let shown = [];
 function draw() {
-  drawOutline(); status();
+  drawOutline(); page.status();
   shown = items();
   if (active && active !== 'draft' && !shown.some((i) => i.key === active)) { active = null; editor.setActive(null); }
   const keep = new Set(shown.map((i) => i.key));
@@ -459,7 +363,7 @@ function draw() {
     before = card.node;
   }
   const waiting = shown.filter((i) => i.key[0] === 's').length, open = comments.filter((c) => !c.resolved_at).length, done = comments.length - open;
-  $('doc-pending').hidden = !waiting || !can.edit;
+  $('doc-pending').hidden = !waiting || !page.can.edit;
   $('doc-pending').querySelector('button span').textContent = `${waiting} suggestion${waiting === 1 ? '' : 's'}`;
   let foot = margin.querySelector('.resolved-toggle');
   if (!done) foot?.remove();
@@ -520,70 +424,17 @@ $('doc-sheet').addEventListener('click', (e) => {
 $('doc-notes').onclick = () => { const on = margin.classList.toggle('open'); $('doc-notes').setAttribute('aria-expanded', String(on)); };
 
 // --- the document's menu -------------------------------------------------------------------
-async function copyLink(page = meta) {
-  const url = linkToSend(page ?? { visibility: 'public', url: `/pages/${path(SLUG)}` });
-  try { await navigator.clipboard.writeText(url); say('Link copied'); return true; } catch { prompt('Copy this link', url); return false; }
-}
-const ACTIONS = {
-  copy: () => copyLink(),
-  share: async () => (await import('./share.js')).openShare({ slug: meta?.slug ?? SLUG, title: document.title, version: version.base ?? meta?.latest_version, api: json, copy: copyLink, changed: describe }),
-  save: async () => { const got = await form({ title: 'Save a version', action: 'Save', note: 'Versions are also made as you go. Name one to find it later. Suggestions still waiting are not part of it.', fields: [{ name: 'note', label: 'What changed (optional)' }] }); if (got) saveNow(got.note); },
-  download() {
-    const go = async () => { const r = await auth.request(api(`/versions/${meta.latest_version}`)); if (!r.ok) throw new Error(r.statusText); return r.blob(); };
-    return describe().then(go).then((blob) => { const url = URL.createObjectURL(blob); el('a', { href: url, download: (meta.slug.split('/').at(-1)) }).click(); setTimeout(() => URL.revokeObjectURL(url), 10000); });
+const actions = {
+  async download() {
+    await page.describe();
+    const r = await auth.request(api(`/versions/${page.meta.latest_version}`));
+    if (!r.ok) throw new Error(r.statusText);
+    saveFile(await r.blob(), page.meta.slug.split('/').at(-1));
   },
   print: () => print(),
-  move: () => openMove([meta.slug], (out) => { location.href = `/review/${path(out[0].slug)}?doc=1`; }),
-  async trash() {
-    if (!await ask({ title: `Move “${document.title}” to the trash?`, points: ['You can restore it from there.'], action: 'Move to trash' })) return;
-    const page = await json(api(), { method: 'DELETE' });
-    try { sessionStorage.setItem('last-trash', JSON.stringify([page.slug, page.updated_at])); } catch { /* Restore is still available */ }
-    location.replace('/account/trash');
-  },
 };
-function saveNow(note = '') {
-  if (!can.edit) return;
-  if (!version.unsaved && !editor.pending()) { say(`v${version.base} already has every edit`); return; }
-  if (live.synced) live.save(note); else say('Offline: save again when the connection is back');
-}
-document.addEventListener('click', async (e) => {
-  const run = ACTIONS[e.target.closest('[data-act]')?.dataset.act];
-  if (run) try { await run(); } catch (err) { say(err.message); }
-});
 addEventListener('keydown', (e) => {
-  if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 's') { e.preventDefault(); saveNow(); }
+  if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 's') { e.preventDefault(); page.save(); }
   else if (e.key === 'Escape' && margin.classList.contains('open') && narrow.matches && !document.querySelector('dialog[open]')) $('doc-notes').click();
 });
-addEventListener('beforeunload', (e) => { if (editor.pending()) { e.preventDefault(); e.returnValue = true; } });
-
-async function describe() {
-  meta = await json(`/api/artifacts/${encodeURIComponent(SLUG)}?summary=1`);
-  for (const name of ['move', 'trash']) document.querySelector(`[data-act="${name}"]`).hidden = !meta.can_move;
-  document.querySelector('[data-owner]').hidden = !meta.can_move;
-  status();
-}
-
-/** Open it as whoever is signed in now, forgetting what anyone before could see. */
-async function load() {
-  const mine = ++epoch;
-  problem(); live.close();
-  meta = null; opened = false; can = { edit: false, suggest: false }; comments = []; draft = null; active = null; people = {};
-  editor.setComments([]); editor.setMode('viewing'); editor.read({ type: 'doc', content: [{ type: 'paragraph' }] });
-  $('doc-tools').hidden = true; $('signin').hidden = true;
-  try {
-    await describe();
-    if (mine !== epoch) return;
-    if (meta.kind !== 'document' || meta.synced || meta.state !== 'active') { location.replace(meta.kind === 'document' ? `/review/${path(meta.slug)}` : meta.url); return; }
-    live.open(SLUG);
-  } catch (e) {
-    if (mine !== epoch) return;
-    if (e.status === 404 || e.status === 401 || e.status === 403) {
-      document.title = 'Document'; document.querySelector('.page-bar-title').textContent = 'Document';
-      problem(auth.signedIn ? 'There is no such document, or this account can’t open it.' : 'There is no such document, or you need to sign in to open it.');
-      $('signin').hidden = auth.signedIn || 'sso' in document.body.dataset; $('signin').open = true;
-    } else { problem(`This document could not be opened: ${e.message}. `, act('Try again', load)); }
-  }
-}
-$('save-token').onclick = () => { auth.save($('tok').value); $('tok').value = ''; };
-auth.subscribe(load);
-load();
+page.start({ editor, content, actions });

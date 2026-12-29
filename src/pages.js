@@ -14,6 +14,8 @@ import { SKILLS, SKILLS_REPO, findExamples } from './examples.js';
 import { guideSections } from './guide.js';
 import { encodePath, pageUrl, visualPath } from './paths.js';
 import { usage } from './usage.js';
+import { builtIn } from './built-in-types.js';
+import { KINDS, NAMED_KINDS, kindLabel, openingAddress } from '../public/page-address.js';
 import { galleryHref, galleryParams } from '../public/gallery-links.js';
 import { freshnessStrip } from '../public/freshness.js';
 
@@ -135,7 +137,7 @@ const inlineScript = (f) => {
   // Only inline these trusted, dependency-free helpers in the sandbox.
   for (const [file, names] of [
     ['modal', 'trapModal'], ['repulsion', 'repel'], ['graph-paths', 'edgePath, graphBounds'], ['async-state', 'latestRequest'],
-    ['graph-simulation', 'simulate, layoutData, applyPositions'],
+    ['graph-simulation', 'simulate, layoutData, applyPositions'], ['page-address', 'kindLabel, openingAddress'],
   ]) {
     const statement = `import { ${names} } from './${file}.js';`;
     if (code.includes(statement)) {
@@ -468,8 +470,8 @@ function galleryCards(items, link, tokenFrames, eager) {
     // A card opens an HTML page on its own, as a link from outside the site would; a note has only the site's view.
     const instruction = isInstruction(i.kind);
     const privatePage = i.visibility === 'private', local = (privatePage || i.visibility === 'team') && tokenFrames;
-    const label = { skill: 'Skill', prompt: 'Prompt', document: 'Document' }[i.kind];
-    const open = local ? `/review/${S}${instruction ? '/runs' : i.kind === 'document' ? '?doc=1' : i.kind === 'sheet' ? '?sheet=1' : ''}` : isStaticSite() || isNote(i.slug) ? i.url : `${i.url}?${i.example ? 'raw' : 'bar'}=1`;
+    const label = kindLabel(i.kind);
+    const open = local ? openingAddress(i, { share: false }) : isStaticSite() || isNote(i.slug) ? i.url : `${i.url}?${i.example ? 'raw' : 'bar'}=1`;
     // A purged name may be published again as v1, so distinguish the page as well as its version.
     const preview = `${i.url}?preview=1${i.example ? '' : `&v=${i.latest_version}&created=${i.created_at}`}`;
     const frame = `<iframe ${local ? 'data-private-src' : 'src'}="${esc(preview)}" loading="lazy"
@@ -595,10 +597,10 @@ const analyzeButton = `<button type="button" id="analyze" class="select-btn" tit
 
 /** What the New button offers: each kind has its start in public/new-page.js. */
 const NEW_PAGES = [
-  { kind: 'document', label: 'Document', about: 'Write together, with comments and suggested edits' },
-  { kind: 'sheet', label: 'Sheet', about: 'A spreadsheet with formulas, edited together' },
-  { kind: 'slides', label: 'Slides', about: 'A deck to edit here, present and download as PowerPoint' },
-];
+  { kind: 'document', about: 'Write together, with comments and suggested edits' },
+  { kind: 'sheet', about: 'A spreadsheet with formulas, edited together' },
+  { kind: 'slides', about: 'A deck to edit here, present and download as PowerPoint' },
+].map((n) => ({ ...n, label: kindLabel(n.kind) }));
 /** `kind`: just that one, where the library shows only its pages. */
 function newButton(folder = '', kind = '') {
   if (isStaticSite()) return '';
@@ -719,7 +721,7 @@ export function galleryPage(items, { q = '', kind = '', category = '', categorie
   const toggle = (v, label, icon) => `<a class="vt${v === view ? ' on' : ''}" data-view="${v}" href="${esc(link({ view: v, page: page > 1 ? page : '' }))}"
     aria-label="${label}" aria-current="${v === view}" title="${label}">${icon}</a>`;
   const isGallery = section === 'gallery';
-  const heading = folder ? esc(folder.split('/').at(-1)) : isGallery ? 'Gallery' : kind === 'skill' ? 'Skills' : kind === 'prompt' ? 'Prompts' : kind === 'document' ? 'Documents' : kind === 'sheet' ? 'Sheets' : 'Artifacts';
+  const heading = folder ? esc(folder.split('/').at(-1)) : isGallery ? 'Gallery' : KINDS[kind]?.plural ?? 'Artifacts';
   const intro = isGallery
     ? `<p class="intro">Single-file HTML examples, many made with the <a href="${SKILLS_REPO}" target="_blank" rel="noopener">effective-html</a> skills. <a href="/about">Why HTML?</a></p>`
     : '';
@@ -733,7 +735,7 @@ export function galleryPage(items, { q = '', kind = '', category = '', categorie
   const filterLabel = folder ? 'Filter this folder' : section === 'gallery' ? 'Filter examples' : 'Filter this view';
   const filters = [team && `Team ${team}`, category && `Tag ${categoryLabel(category)}`, conceptType && `Type ${conceptType}`].filter(Boolean).join(' · ');
   const tabs = isStaticSite() || base !== '/' ? '' : `<nav class="scopes" aria-label="Artifact views">${[
-    ['', 'Public artifacts', '/'], ['document', 'Documents', '/?kind=document'], ['sheet', 'Sheets', '/?kind=sheet'], ['prompt', 'Prompts', '/?kind=prompt'], ['skill', 'Skills', '/?kind=skill'],
+    ['', 'Public artifacts', '/'], ...NAMED_KINDS.map((k) => [k, KINDS[k].plural, `/?kind=${k}`]),
     ['shared', 'Shared with me', '/?scope=shared'], ['review', 'Needs my review', '/?scope=review'],
   ].map(([value, label, href]) => `<a href="${href}"${value === (scope || kind) ? ' aria-current="page"' : ''}>${label}</a>`).join('')}</nav>`;
   const controls = isStaticSite() ? '' : `${tabs}
@@ -1217,8 +1219,8 @@ const BAR_ICONS = {
  * are public/page-bar.js; what the viewer may not do stays hidden until the API says they
  * may. ?raw=1 is the page with nothing of the site's; ?frame=1 puts it in the site's frame.
  */
-export function barPage({ page, n, view, bundled, freshness, query = new URLSearchParams(), data = false, room = false, saves = false, remix = '', made = null, office = '' }) {
-  const deck = office === 'pptx';
+export function barPage({ page, n, view, bundled, freshness, query = new URLSearchParams(), data = false, room = false, saves = false, remix = '', made = null, type = '' }) {
+  const deck = type === 'slides', { file } = builtIn(type);
   const S = encodePath(page.slug);
   const old = n !== page.latest_version;
   const v = `v=${n}&amp;`, compare = compareHref(page, n);
@@ -1237,7 +1239,7 @@ ${pageActions(page, n, view, bundled, true)}
 ${item('data-act="reviewed" hidden', 'Mark reviewed')}
 ${item('data-act="links" hidden', 'Limited links…')}
 ${item(`href="/api/artifacts/${S}/versions/${n}?download=1" download`, 'Download')}
-${office ? item(`data-act="${office}"`, office === 'pptx' ? 'Download PowerPoint' : 'Download Excel file') : ''}
+${file ? item(`data-act="${file.format}" data-app="${file.app}"`, file.label) : ''}
 ${item(`href="/pages/${S}?${v}frame=1"`, 'Open in site')}
 ${item(`href="/pages/${S}?${v}raw=1"`, 'Page alone')}
 <li role="separator"></li>
@@ -1568,6 +1570,49 @@ const DOC_ICONS = {
 };
 const DOC_MODES = [['editing', 'Editing', 'Change the document directly'], ['suggesting', 'Suggesting', 'Your edits wait as suggestions'], ['viewing', 'Viewing', 'Read it without suggestions']];
 
+const menuItem = (attrs, label) => `<li role="none">${attrs.startsWith('href') ? `<a role="menuitem" ${attrs}>${label}</a>` : `<button type="button" role="menuitem" ${attrs}>${label}</button>`}</li>`;
+
+/**
+ * The page around a live page's editor, which public/live-editor.js runs: the bar with its
+ * menu, status and who else is here, the sign-in and the script. A kind supplies its
+ * `styles`, where the `skip` link goes, its `items` in the menu ([attributes, label], in
+ * the places they appear; `data-edits` hides one from anyone who can't edit), and its
+ * `tools` and `body`, above and below any problem. The page says nothing of the content
+ * unless given its title: the script asks for the rest as whoever is signed in.
+ */
+function liveEditorPage(kind, slug, { title, description }, { styles = [], classes = '', skip, items, tools = '', body }) {
+  const S = encodePath(slug), label = kindLabel(kind), name = esc(title || label);
+  const own = (list = []) => list.map((i) => `${menuItem(...i)}\n`).join('');
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${name}</title>${description ? `<meta name="description" content="${esc(description)}">` : ''}${ICON_LINK}${FONT_PRELOAD}${PREFS_HEAD}${['style.css', 'page-bar.css', 'document.css', ...styles].map((s) => `<link rel="stylesheet" href="/_static/${s}">`).join('')}</head>
+<body class="bar-page doc-page${classes && ` ${classes}`}" data-slug="${esc(slug)}">
+<header class="page-bar"><a class="skip-link" href="#${skip[0]}">${skip[1]}</a>
+<a class="page-bar-home" href="/" title="All artifacts" aria-label="All artifacts">${BAR_ICONS.home}</a>
+<div class="page-bar-menu"><button type="button" id="page-menu-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="page-menu"><span class="page-bar-title">${name}</span>${ICONS.chevron}</button>
+<ul id="page-menu" role="menu" hidden><li role="none" class="meta" id="doc-facts"></li>
+${menuItem('data-act="copy"', 'Copy link')}
+${own(items.first)}${menuItem('data-act="save" data-edits hidden', 'Save a version…')}
+${menuItem(`href="/history/${S}"`, 'Version history')}
+${menuItem(`href="/review/${S}"`, 'Compare and review')}
+${own(items.middle)}${menuItem(`href="/pages/${S}?raw=1"`, 'Published version')}
+${own(items.last)}<li role="separator" data-owner hidden></li>
+${menuItem('data-act="move" hidden', 'Rename or move…')}
+${menuItem('data-act="trash" class="danger" hidden', 'Move to trash')}</ul></div>
+<span id="doc-status" role="status"></span>
+<span id="who" class="who-list" aria-label="Also here" hidden></span>
+<button type="button" id="page-share-btn" data-act="share" aria-haspopup="dialog">${BAR_ICONS.link}<span>Share</span></button>
+${notificationMenu()}${userMenu({ theme: true })}
+</header>
+${tools}<p id="problem" class="edit-problem" role="alert" hidden></p>
+<details id="signin" class="edit-signin" hidden><summary>Sign in to open this ${label.toLowerCase()}</summary>
+<p class="meta">Paste your token (ask the admin for one). It is saved in this browser only.</p>
+<input id="tok" type="password" autocomplete="off" aria-label="Token"> <button type="button" id="save-token">Save</button></details>
+${body}
+<div class="page-bar-status" role="status"></div>
+${['search', 'session', 'notifications', kind].map((s) => `<script src="/_static/${s}.js" type="module"></script>`).join('')}</body></html>`;
+}
+
 /**
  * A document in its editor (public/document.js): the text on a sheet, with comments and
  * suggestions beside it, and a menu for how your typing is taken: Editing, Suggesting or
@@ -1575,35 +1620,14 @@ const DOC_MODES = [['editing', 'Editing', 'Change the document directly'], ['sug
  * HTML of the document's. The page says nothing of the document unless given its title:
  * at /review/<name>?doc=1 the script asks for the rest as whoever is signed in.
  */
-export function documentPage(slug, { title = '', description = '' } = {}) {
+export function documentPage(slug, about = {}) {
   const S = encodePath(slug);
   const icon = (name) => glyph(DOC_ICONS[name]);
   const tool = (name, label, key = '') => `<button type="button" data-run="${name}" aria-label="${label}" title="${label}"${key ? ` data-key="${key}"` : ''}>${icon(name)}</button>`;
-  const item = (attrs, label) => `<li role="none"><${attrs.startsWith('href') ? 'a' : 'button type="button"'} role="menuitem" ${attrs}>${label}</${attrs.startsWith('href') ? 'a' : 'button'}></li>`;
-  return `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${esc(title || 'Document')}</title>${description ? `<meta name="description" content="${esc(description)}">` : ''}${ICON_LINK}${FONT_PRELOAD}${PREFS_HEAD}${['style.css', 'page-bar.css', 'document.css'].map((s) => `<link rel="stylesheet" href="/_static/${s}">`).join('')}</head>
-<body class="bar-page doc-page" data-slug="${esc(slug)}">
-<header class="page-bar"><a class="skip-link" href="#main-content">Skip to the document</a>
-<a class="page-bar-home" href="/" title="All artifacts" aria-label="All artifacts">${BAR_ICONS.home}</a>
-<div class="page-bar-menu"><button type="button" id="page-menu-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="page-menu"><span class="page-bar-title">${esc(title || 'Document')}</span>${ICONS.chevron}</button>
-<ul id="page-menu" role="menu" hidden><li role="none" class="meta" id="doc-facts"></li>
-${item('data-act="copy"', 'Copy link')}
-${item('data-act="save" hidden', 'Save a version…')}
-${item(`href="/history/${S}"`, 'Version history')}
-${item(`href="/review/${S}"`, 'Compare and review')}
-${item('data-act="download"', 'Download Markdown')}
-${item(`href="/pages/${S}?raw=1"`, 'Published version')}
-${item('data-act="print"', 'Print…')}
-<li role="separator" data-owner hidden></li>
-${item('data-act="move" hidden', 'Rename or move…')}
-${item('data-act="trash" class="danger" hidden', 'Move to trash')}</ul></div>
-<span id="doc-status" role="status"></span>
-<span id="who" class="who-list" aria-label="Also here" hidden></span>
-<button type="button" id="page-share-btn" data-act="share" aria-haspopup="dialog">${BAR_ICONS.link}<span>Share</span></button>
-${notificationMenu()}${userMenu({ theme: true })}
-</header>
-<div class="doc-tools" id="doc-tools" role="region" aria-label="Tools" hidden>
+  return liveEditorPage('document', slug, about, {
+    skip: ['main-content', 'Skip to the document'],
+    items: { middle: [['data-act="download"', 'Download Markdown']], last: [['data-act="print"', 'Print…']] },
+    tools: `<div class="doc-tools" id="doc-tools" role="region" aria-label="Tools" hidden>
 <div class="doc-format" role="toolbar" aria-label="Formatting">
 ${tool('undo', 'Undo', 'Mod-z')}${tool('redo', 'Redo', 'Mod-Shift-z')}
 <select id="doc-block" aria-label="Text style"><option value="paragraph">Normal text</option><option value="h1">Title</option><option value="h2">Heading</option><option value="h3">Subheading</option><option value="h4">Small heading</option><option value="codeblock">Code</option></select>
@@ -1613,20 +1637,16 @@ ${tool('strong', 'Bold', 'Mod-b')}${tool('em', 'Italic', 'Mod-i')}${tool('strike
 <span class="doc-gap"></span>${tool('comment', 'Comment', 'Mod-Alt-m')}</div>
 <button type="button" id="doc-notes" aria-controls="doc-margin" aria-expanded="false" hidden>${icon('comment')}<span></span></button>
 <div class="doc-menu" id="doc-pending" hidden><button type="button" aria-haspopup="menu" aria-expanded="false"><span></span>${ICONS.chevron}</button>
-<ul role="menu" hidden>${item('data-all="accept"', 'Accept all')}${item('data-all="reject"', 'Reject all')}</ul></div>
+<ul role="menu" hidden>${menuItem('data-all="accept"', 'Accept all')}${menuItem('data-all="reject"', 'Reject all')}</ul></div>
 <div class="doc-menu" id="doc-mode" hidden><button type="button" aria-haspopup="menu" aria-expanded="false" aria-label="Mode">${icon('editing')}<span>Editing</span>${ICONS.chevron}</button>
 <ul role="menu" hidden>${DOC_MODES.map(([mode, name, what]) => `<li role="none"><button type="button" role="menuitemradio" aria-checked="false" data-mode="${mode}">${icon(mode)}<span><strong>${name}</strong><small>${what}</small></span></button></li>`).join('')}</ul></div>
 </div>
-<p id="problem" class="edit-problem" role="alert" hidden></p>
-<details id="signin" class="edit-signin" hidden><summary>Sign in to open this document</summary>
-<p class="meta">Paste your token (ask the admin for one). It is saved in this browser only.</p>
-<input id="tok" type="password" autocomplete="off" aria-label="Token"> <button type="button" id="save-token">Save</button></details>
-<div class="doc-body"><nav id="doc-outline" aria-label="Outline" hidden></nav>
+`,
+    body: `<div class="doc-body"><nav id="doc-outline" aria-label="Outline" hidden></nav>
 <main id="main-content"><div id="doc-sheet"></div><noscript><p>The editor needs JavaScript. <a href="/pages/${S}?raw=1">Read this document</a> without it.</p></noscript></main>
 <aside id="doc-margin" aria-label="Comments and suggestions"></aside></div>
-<button type="button" id="doc-add" hidden aria-label="Comment on the selected words" title="Comment">${icon('comment')}</button>
-<div class="page-bar-status" role="status"></div>
-<script src="/_static/search.js" type="module"></script><script src="/_static/session.js" type="module"></script><script src="/_static/notifications.js" type="module"></script><script src="/_static/document.js" type="module"></script></body></html>`;
+<button type="button" id="doc-add" hidden aria-label="Comment on the selected words" title="Comment">${icon('comment')}</button>`,
+  });
 }
 
 const SHEET_COLORS = ['#1f2328', '#5c636b', '#b3261e', '#b45309', '#8a6d00', '#1a7f37', '#0b6b50', '#0e7490', '#1d4ed8', '#6d28d9', '#a21caf', '#ffffff',
@@ -1643,45 +1663,20 @@ const SHEET_ICONS = {
  * trusted site page, which only ever sets a cell's text as text. Like documentPage it says
  * nothing of the sheet unless given its title: the script asks as whoever is signed in.
  */
-export function sheetPage(slug, { title = '', description = '' } = {}) {
+export function sheetPage(slug, about = {}) {
   const S = encodePath(slug);
   const icon = (name) => glyph(SHEET_ICONS[name] ?? DOC_ICONS[{ bold: 'strong', italic: 'em' }[name] ?? name]);
   const tool = (name, label, text) => `<button type="button" data-run="${name}" aria-label="${label}" title="${label}"${text ? ` class="word" data-text="${text}"></button>` : `>${icon(name)}</button>`}`;
-  const item = (attrs, label, key = '') => `<li role="none"${/data-act="(?:save|title|import)"/.test(attrs) ? ' data-edits hidden' : ''}><${attrs.startsWith('href') ? 'a' : 'button type="button"'} role="menuitem" ${attrs}>${label}${key ? `<kbd>${key}</kbd>` : ''}</${attrs.startsWith('href') ? 'a' : 'button'}></li>`;
   const line = '<li role="separator"></li>';
   const colors = (id, label, none) => `<div class="doc-menu color-menu" id="${id}"><button type="button" aria-haspopup="menu" aria-expanded="false" aria-label="${label}" title="${label}">${icon(id === 'text-color' ? 'color' : 'fill')}</button>
 <ul role="menu" hidden><li role="none" class="none"><button type="button" role="menuitem" data-color="">${none}</button></li>${SHEET_COLORS.map((c) => `<li role="none"><button type="button" role="menuitem" data-color="${c}" aria-label="${c}" style="--c:${c}"></button></li>`).join('')}</ul></div>`;
-  return `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${esc(title || 'Sheet')}</title>${description ? `<meta name="description" content="${esc(description)}">` : ''}${ICON_LINK}${FONT_PRELOAD}${PREFS_HEAD}${['style.css', 'page-bar.css', 'document.css', 'sheet.css', 'sheet-chart.css'].map((s) => `<link rel="stylesheet" href="/_static/${s}">`).join('')}</head>
-<body class="bar-page doc-page sheet-page" data-slug="${esc(slug)}">
-<header class="page-bar"><a class="skip-link" href="#sheet-layer">Skip to the cells</a>
-<a class="page-bar-home" href="/" title="All artifacts" aria-label="All artifacts">${BAR_ICONS.home}</a>
-<div class="page-bar-menu"><button type="button" id="page-menu-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="page-menu"><span class="page-bar-title">${esc(title || 'Sheet')}</span>${ICONS.chevron}</button>
-<ul id="page-menu" role="menu" hidden><li role="none" class="meta" id="doc-facts"></li>
-${item('data-act="copy"', 'Copy link')}
-${item('data-act="title"', 'Change the title…')}
-${item('data-act="save"', 'Save a version…')}
-${item(`href="/history/${S}"`, 'Version history')}
-${item(`href="/review/${S}"`, 'Compare and review')}
-${item('data-act="find"', 'Find…')}
-${item('data-act="import"', 'Import Excel or CSV…')}
-${item('data-act="excel"', 'Download as Excel')}
-${item('data-act="export"', 'Download this tab as CSV')}
-${item(`href="/pages/${S}?raw=1"`, 'Published version')}
-<li role="separator" data-owner hidden></li>
-${item('data-act="move" hidden', 'Rename or move…')}
-${item('data-act="trash" class="danger" hidden', 'Move to trash')}</ul></div>
-<span id="doc-status" role="status"></span>
-<span id="who" class="who-list" aria-label="Also here" hidden></span>
-<button type="button" id="page-share-btn" data-act="share" aria-haspopup="dialog">${BAR_ICONS.link}<span>Share</span></button>
-${notificationMenu()}${userMenu({ theme: true })}
-</header>
-<p id="problem" class="edit-problem" role="alert" hidden></p>
-<details id="signin" class="edit-signin" hidden><summary>Sign in to open this sheet</summary>
-<p class="meta">Paste your token (ask the admin for one). It is saved in this browser only.</p>
-<input id="tok" type="password" autocomplete="off" aria-label="Token"> <button type="button" id="save-token">Save</button></details>
-<main id="sheet-main" hidden><h1 class="sr-only" id="sheet-title">${esc(title || 'Sheet')}</h1>
+  return liveEditorPage('sheet', slug, about, {
+    styles: ['sheet.css', 'sheet-chart.css'], classes: 'sheet-page', skip: ['sheet-layer', 'Skip to the cells'],
+    items: {
+      first: [['data-act="title" data-edits hidden', 'Change the title…']],
+      middle: [['data-act="find"', 'Find…'], ['data-act="import" data-edits hidden', 'Import Excel or CSV…'], ['data-act="excel"', 'Download as Excel'], ['data-act="export"', 'Download this tab as CSV']],
+    },
+    body: `<main id="sheet-main" hidden><h1 class="sr-only" id="sheet-title">${esc(about.title || 'Sheet')}</h1>
 <div class="doc-tools" id="doc-tools" hidden><div class="doc-format" role="toolbar" aria-label="Formatting">
 ${tool('undo', 'Undo')}${tool('redo', 'Redo')}<span class="doc-gap"></span>
 <select id="number-format" aria-label="Number format"><option value="">Automatic</option><option value="number">Number</option><option value="currency">Currency</option><option value="percent">Percent</option><option value="date">Date</option><option value="datetime">Date and time</option><option value="text">Plain text</option></select>
@@ -1689,11 +1684,11 @@ ${tool('fewer', 'Fewer decimal places', '.0')}${tool('more', 'More decimal place
 ${tool('bold', 'Bold')}${tool('italic', 'Italic')}${tool('strike', 'Strikethrough')}${colors('text-color', 'Text colour', 'Automatic')}${colors('fill-color', 'Fill colour', 'No fill')}<span class="doc-gap"></span>
 ${tool('left', 'Align left')}${tool('center', 'Align centre')}${tool('right', 'Align right')}<span class="doc-gap"></span>
 ${tool('chart', 'Chart the selected cells')}<div class="doc-menu" id="lines-menu"><button type="button" aria-haspopup="menu" aria-expanded="false">${icon('lines')}<span>Rows and columns</span>${ICONS.chevron}</button><ul role="menu" hidden>
-${item('data-run="rowAbove"', 'Insert row above')}${item('data-run="rowBelow"', 'Insert row below')}${item('data-run="colLeft"', 'Insert column left')}${item('data-run="colRight"', 'Insert column right')}${line}
-${item('data-run="deleteRows"', 'Delete selected rows')}${item('data-run="deleteCols"', 'Delete selected columns')}${line}
-${item('data-run="sortUp"', 'Sort by this column, A to Z')}${item('data-run="sortDown"', 'Sort by this column, Z to A')}${line}
-${item('data-run="freezeRows"', 'Freeze rows down to here')}${item('data-run="freezeCols"', 'Freeze columns up to here')}${item('data-run="unfreeze"', 'Unfreeze all')}${line}
-${item('data-run="fit"', 'Fit column width')}${item('data-run="clearFormats"', 'Clear formatting')}</ul></div>
+${menuItem('data-run="rowAbove"', 'Insert row above')}${menuItem('data-run="rowBelow"', 'Insert row below')}${menuItem('data-run="colLeft"', 'Insert column left')}${menuItem('data-run="colRight"', 'Insert column right')}${line}
+${menuItem('data-run="deleteRows"', 'Delete selected rows')}${menuItem('data-run="deleteCols"', 'Delete selected columns')}${line}
+${menuItem('data-run="sortUp"', 'Sort by this column, A to Z')}${menuItem('data-run="sortDown"', 'Sort by this column, Z to A')}${line}
+${menuItem('data-run="freezeRows"', 'Freeze rows down to here')}${menuItem('data-run="freezeCols"', 'Freeze columns up to here')}${menuItem('data-run="unfreeze"', 'Unfreeze all')}${line}
+${menuItem('data-run="fit"', 'Fit column width')}${menuItem('data-run="clearFormats"', 'Clear formatting')}</ul></div>
 </div></div>
 <div class="formula-bar"><input id="cell-name" aria-label="Go to a cell" autocomplete="off" spellcheck="false"><span class="fx" aria-hidden="true">fx</span><input id="formula-input" aria-label="Value or formula" autocomplete="off" spellcheck="false" autocapitalize="off"><span id="why" role="status" hidden></span></div>
 <div class="sheet-body"><div class="sheet-wrap"><div id="sheet-scroll" tabindex="-1"><div id="sheet-space"><div id="sheet-layer" role="grid" tabindex="0" aria-multiselectable="true"></div><div id="sheet-charts"></div></div></div>
@@ -1708,12 +1703,11 @@ ${item('data-run="fit"', 'Fit column width')}${item('data-run="clearFormats"', '
 <label class="tick"><input type="checkbox" name="stacked"> Stacked</label><label class="tick"><input type="checkbox" name="by_row"> Each row is a series</label>
 <button type="button" class="danger" data-chart-run="delete">Delete chart</button></form></aside></div><div id="chart-tip" hidden></div>
 <footer class="sheet-foot"><button type="button" id="add-tab" aria-label="Add a tab" title="Add a tab">${icon('plus')}</button><div id="tabs" role="tablist" aria-label="Tabs"></div>
-<div class="doc-menu" id="tab-menu"><button type="button" aria-haspopup="menu" aria-expanded="false" aria-label="This tab">${ICONS.chevron}</button><ul role="menu" hidden>${[['rename', 'Rename…'], ['duplicate', 'Duplicate'], ['left', 'Move left'], ['right', 'Move right'], ['delete', 'Delete']].map(([t, l]) => item(`data-tab="${t}"`, l)).join('')}</ul></div>
+<div class="doc-menu" id="tab-menu"><button type="button" aria-haspopup="menu" aria-expanded="false" aria-label="This tab">${ICONS.chevron}</button><ul role="menu" hidden>${[['rename', 'Rename…'], ['duplicate', 'Duplicate'], ['left', 'Move left'], ['right', 'Move right'], ['delete', 'Delete']].map(([t, l]) => menuItem(`data-tab="${t}"`, l)).join('')}</ul></div>
 <span id="summary"></span></footer></main>
 <noscript><p class="edit-problem">The editor needs JavaScript. <a href="/pages/${S}?raw=1">Read this sheet</a> without it.</p></noscript>
-<input type="file" id="csv-file" accept=".xlsx,.xlsm,.csv,.tsv,.txt,text/csv" aria-label="Excel or CSV file" hidden>
-<div class="page-bar-status" role="status"></div>
-<script src="/_static/search.js" type="module"></script><script src="/_static/session.js" type="module"></script><script src="/_static/notifications.js" type="module"></script><script src="/_static/sheet.js" type="module"></script></body></html>`;
+<input type="file" id="csv-file" accept=".xlsx,.xlsm,.csv,.tsv,.txt,text/csv" aria-label="Excel or CSV file" hidden>`,
+  });
 }
 
 // Minified styles and scripts can put an entire app on one line. Fold long
