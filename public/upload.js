@@ -312,7 +312,7 @@ export function openUpload({ files = [], analyze = false, folder = '', pageKind,
           row.type = document.createElement('select');
           row.type.className = 'upload-kind';
           row.type.setAttribute('aria-label', `Page type for ${file.name}`);
-          for (const [value, label] of [['', 'Automatic'], ['markdown', 'Note'], ['prompt', 'Prompt'], ['skill', 'Skill']]) {
+          for (const [value, label] of [['', 'Automatic'], ['markdown', 'Note'], ['document', 'Document'], ['prompt', 'Prompt'], ['skill', 'Skill']]) {
             row.type.add(new Option(label, value, false, pageKind === value));
           }
           what.replaceChildren(row.type);

@@ -191,7 +191,7 @@ export const ROUTES = [
     'Make or replace your maintenance key. It can discover, read and propose updates for all your active maintained pages, including private ones'],
   ['DELETE', '/api/maintenance/token', 'revokeMaintenanceToken', 'owner', 'Revoke your maintenance key'],
   ['GET', '/api/artifacts/?', 'list', 'anyone*',
-    'List readable pages, featured first, then recently updated. Filter by `?kind=prompt` or `?kind=skill`. Run counts cover visible runs on the latest version. Sign in for `?scope=shared` or `?scope=review`. `?sort=updated|created|views|title`, `?q=` search, `?category=`, `?concept_type=` (the `type` in a note\'s frontmatter), `?owner=`, `?team=`, `?limit=` (up to 500) and `?offset=` for the next ones, `?state=trashed` (your own trash, token required).'
+    'List readable pages, featured first, then recently updated. Filter by `?kind=document`, `?kind=prompt` or `?kind=skill`. Run counts cover visible runs on the latest version. Sign in for `?scope=shared` or `?scope=review`. `?sort=updated|created|views|title`, `?q=` search, `?category=`, `?concept_type=` (the `type` in a note\'s frontmatter), `?owner=`, `?team=`, `?limit=` (up to 500) and `?offset=` for the next ones, `?state=trashed` (your own trash, token required).'
     + ' For sync, `?inventory=1&source=DIR` lists your files from that source with their address, source path, state, OKF role and latest SHA-256'],
   ['GET', '/api/recent', 'recent', 'anyone*',
     'History and your pages includes `viewed`, the pages you opened last (signed in, your own history, which this browser\'s `recent` cookie is saved into; otherwise that cookie), `added`, the newest pages you may read, whoever made them,'
@@ -204,7 +204,7 @@ export const ROUTES = [
     'Mark your notifications read: `{"ids": [12, 15]}` (up to 100), or `{"through": 15}` for every one up to that id. `"read": false` marks them unread again. Answers `{unread}`'],
   ['DELETE', '/api/recent', 'clearRecent', 'anyone*', 'Forget what you viewed: this browser\'s list and, signed in, your history'],
   ['GET', '/api/search', 'search', 'anyone*',
-    'Search readable pages. Narrow by `&kind=prompt` or `&kind=skill`. Filter with `&scope=shared` or `&scope=review`. `?q=` (required; typo-tolerant, titles rank first, then pages with the words whole and close together; words like "how" and "the" aren\'t insisted on beside others; `"quoted words"` match as a phrase and `-word` leaves pages out), `&tag=`, `&concept_type=` (the `type` in a note\'s frontmatter), `&folder=`, `&owner=`, `&team=`,'
+    'Search readable pages. Narrow by `&kind=document`, `&kind=prompt` or `&kind=skill`. Filter with `&scope=shared` or `&scope=review`. `?q=` (required; typo-tolerant, titles rank first, then pages with the words whole and close together; words like "how" and "the" aren\'t insisted on beside others; `"quoted words"` match as a phrase and `-word` leaves pages out), `&tag=`, `&concept_type=` (the `type` in a note\'s frontmatter), `&folder=`, `&owner=`, `&team=`,'
     + ' `&limit=` (default 20, up to 200) and `&offset=` for the next ones, `&sort=` (default `relevance`; or updated, created, views, hearts, title, after the pages whose title has the words),'
     + ' `&docs=N` (also up to 20 sections of the docs, under `docs`), `&match=all|any` (unasked: every word, or any of them when no page has them all), `&excerpts=N` (up to 5 longer passages a page). Answers `total` (every match, not only this page of them),'
     + ' `match`, and `expanded` (words matched through a typo, another form, or written together or apart); results carry'
@@ -242,7 +242,7 @@ export const ROUTES = [
   ['PUT', `/api/artifacts/${SLUG}/made`, 'setMade', 'whoever may edit it',
     'Say how a version was made (the latest, or `?v=`), as JSON: `prompt`, `model`, `tool`, `skills` (names) and `trace` (a trace page\'s name), each optional; `{}` takes it away. Readers of the page see it (`made` on the page and on each of its versions). It is the publisher\'s word: nothing checks it'],
   ['PUT', `/api/artifacts/${SLUG}`, 'put', 'token',
-    'Upload a page or add a version to a page you may edit, including as an invited editor. Set `?kind=prompt`, `?kind=skill` or `X-Kind` for Markdown. SKILL.md and PROMPT.md are recognized automatically. `?note=` / `X-Note`,'
+    'Upload a page or add a version to a page you may edit, including as an invited editor. Set `?kind=document`, `?kind=prompt`, `?kind=skill` or `X-Kind` for Markdown. SKILL.md and PROMPT.md are recognized automatically. `?note=` / `X-Note`,'
     + ' `X-Title`, `X-Visibility: private` (or `team`), `?team=` / `X-Team` (a team you are in: its members may add versions; a new page in a team\'s folder is that team\'s unless you say otherwise, and only its members make one there); use `?new_visibility=team-or-private` or `private` in place of `visibility` to set access only on creation. The former uses team visibility when the new page has a team, otherwise private. `?base=n` requires an existing page at version n. Use `?base=0` to create only. The name is exact: a'
     + ' new name that another page already answers to (`report` while `report.html` exists) is refused, naming that page.'
     + ' `?rename_from=` your page whose name differs only in case renames it (what `sync` does when a file is renamed so).'

@@ -468,7 +468,8 @@ function galleryCards(items, link, tokenFrames, eager) {
     // A card opens an HTML page on its own, as a link from outside the site would; a note has only the site's view.
     const instruction = isInstruction(i.kind);
     const privatePage = i.visibility === 'private', local = (privatePage || i.visibility === 'team') && tokenFrames;
-    const open = local ? `/review/${S}${instruction ? '/runs' : ''}` : isStaticSite() || isNote(i.slug) ? i.url : `${i.url}?${i.example ? 'raw' : 'bar'}=1`;
+    const label = { skill: 'Skill', prompt: 'Prompt', document: 'Document' }[i.kind];
+    const open = local ? `/review/${S}${instruction ? '/runs' : i.kind === 'document' ? '?doc=1' : ''}` : isStaticSite() || isNote(i.slug) ? i.url : `${i.url}?${i.example ? 'raw' : 'bar'}=1`;
     // A purged name may be published again as v1, so distinguish the page as well as its version.
     const preview = `${i.url}?preview=1${i.example ? '' : `&v=${i.latest_version}&created=${i.created_at}`}`;
     const frame = `<iframe ${local ? 'data-private-src' : 'src'}="${esc(preview)}" loading="lazy"
@@ -487,7 +488,7 @@ function galleryCards(items, link, tokenFrames, eager) {
     return `<article class="card${i.pinned ? ' pinned' : ''}" data-slug="${esc(i.slug)}"${instruction ? ` data-kind="${i.kind}"` : ''}${privatePage ? ` data-role="${esc(i.role)}"` : ''}>
   ${i.example || (privatePage && !i.can_edit) ? '' : `<label class="pick"><input type="checkbox" value="${esc(i.slug)}" aria-label="Select ${esc(i.title)}"></label>`}
   <a class="thumb" href="${esc(open)}" tabindex="-1" aria-hidden="true">${defer ? `<template>${frame}</template><noscript>${frame}</noscript>` : frame}</a>
-  <div class="head"><h2>${i.pinned ? PIN : ''}${instruction ? `<span class="page-kind">${i.kind === 'skill' ? 'Skill' : 'Prompt'}</span> ` : ''}<a href="${esc(open)}">${title}</a></h2>
+  <div class="head"><h2>${i.pinned ? PIN : ''}${label ? `<span class="page-kind">${label}</span> ` : ''}<a href="${esc(open)}">${title}</a></h2>
   ${tags.length || type ? `<span class="tags">${type}${tags.slice(0, 3).map(chip).join('')}${tags.length > 3 ? `<span class="more">+${tags.length - 3}</span>` : ''}</span>` : ''}</div>
   ${snippet ? `<p class="desc">${snippet}</p>` : ''}
   <div class="meta"><span class="filename" title="${esc(i.slug)}">${esc(i.slug)}</span>${meta}</div>
@@ -592,6 +593,17 @@ function folderIndex({ index, log }) {
 
 const analyzeButton = `<button type="button" id="analyze" class="select-btn" title="Explore CSV, JSON or Parquet locally">${ICONS.analyze}Analyze data</button>`;
 
+/** What the New button offers: each kind has its start in public/new-page.js. */
+const NEW_PAGES = [
+  { kind: 'document', label: 'Document', about: 'Write together, with comments and suggested edits' },
+];
+/** `kind`: just that one, where the library shows only its pages. */
+function newButton(folder = '', kind = '') {
+  if (isStaticSite()) return '';
+  const kinds = NEW_PAGES.filter((n) => !kind || n.kind === kind);
+  return `<button type="button" id="new-page" class="select-btn" aria-haspopup="dialog" data-folder="${esc(folder)}" data-kinds="${esc(JSON.stringify(kinds))}">${glyph('<path d="M12 5v14M5 12h14"/>')}<span>${kinds.length === 1 ? `New ${kinds[0].label.toLowerCase()}` : 'New'}</span></button>`;
+}
+
 function uploadButton(folder = '', first = false) {
   return `<button type="button" id="upload" class="select-btn"${first ? ' data-first-upload aria-label="Upload your first page"' : ''}
     data-max-bytes="${MAX_BODY_BYTES}" data-max-files="${MAX_BUNDLE_FILES}" data-reserved="${esc([...RESERVED_SLUGS].join(' '))}"${folder ? ` data-folder="${esc(folder)}"` : ''}>${ICONS.upload}Upload</button>`;
@@ -648,7 +660,7 @@ export function landingPage(recent = [], popular = []) {
       <div class="hero__text">
         <h1 id="first-page">${first ? 'Publish your first page' : 'Publish your next page'}</h1>
         <p class="hero__lead">Drop an HTML file, Markdown note or Jupyter notebook here. Upload it again to save a new version at the same link.</p>
-        <div class="btn-row">${uploadButton('', first)}${analyzeButton}<a href="/gallery">Browse gallery ${ICONS.arrow}</a></div>
+        <div class="btn-row">${uploadButton('', first)}${newButton()}${analyzeButton}<a href="/gallery">Browse gallery ${ICONS.arrow}</a></div>
         ${first && !isStaticSite() ? '<div class="btn-row"><a href="/?kind=prompt">Prompts</a><a href="/?kind=skill">Skills</a></div>' : ''}
         <p class="publish-hint" data-publish-signin>Sign in from your menu or enter a token when you upload.</p>
         <button type="button" class="command copy-source" title="Copy command" aria-label="Copy command" data-copy-source="page-source"><samp aria-hidden="true">$</samp><code>${command}</code>${COPY_ICON}<span aria-live="polite"></span></button>
@@ -660,7 +672,7 @@ export function landingPage(recent = [], popular = []) {
     </div></div>
   </section>
   <div class="wrap landing-previews">${landingPreviews(recent, popular)}</div>
-</main>${footer()}`, { frame: false, ownFooter: true, bodyAttrs: 'class="start"', styles: ['library.css'], scripts: ['start.js', 'copy.js'],
+</main>${footer()}`, { frame: false, ownFooter: true, bodyAttrs: 'class="start"', styles: ['library.css'], scripts: ['start.js', 'copy.js', 'new-page.js'],
     head: `<meta name="page-type" content="software"><meta name="site-kind" content="software">
 <meta name="description" content="${description}">
 <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
@@ -705,13 +717,13 @@ export function galleryPage(items, { q = '', kind = '', category = '', categorie
   const toggle = (v, label, icon) => `<a class="vt${v === view ? ' on' : ''}" data-view="${v}" href="${esc(link({ view: v, page: page > 1 ? page : '' }))}"
     aria-label="${label}" aria-current="${v === view}" title="${label}">${icon}</a>`;
   const isGallery = section === 'gallery';
-  const heading = folder ? esc(folder.split('/').at(-1)) : isGallery ? 'Gallery' : kind === 'skill' ? 'Skills' : kind === 'prompt' ? 'Prompts' : 'Artifacts';
+  const heading = folder ? esc(folder.split('/').at(-1)) : isGallery ? 'Gallery' : kind === 'skill' ? 'Skills' : kind === 'prompt' ? 'Prompts' : kind === 'document' ? 'Documents' : 'Artifacts';
   const intro = isGallery
     ? `<p class="intro">Single-file HTML examples, many made with the <a href="${SKILLS_REPO}" target="_blank" rel="noopener">effective-html</a> skills. <a href="/about">Why HTML?</a></p>`
     : '';
   const count = countLabel(items, { q, total, found, section, page, pages });
   const actions = isGallery || isStaticSite() ? '' : `<div class="library-actions">
-    ${isInstruction(kind) ? `<button type="button" id="new-instruction" class="select-btn" aria-haspopup="dialog">New ${kind}</button>` : ''}
+    ${isInstruction(kind) ? `<button type="button" id="new-instruction" class="select-btn" aria-haspopup="dialog">New ${kind}</button>` : newButton(folder, NEW_PAGES.some((n) => n.kind === kind) ? kind : '')}
     <button type="button" id="select" class="select-btn" aria-pressed="false">${ICONS.select}<span>Select</span></button>${analyzeButton}${uploadButton(folder)}</div>`;
   // The pages you pinned for yourself (public/recent.js fills it): the plain home page only.
   const recent = !scope && !isStaticSite() && section === 'pages' && base === '/' && !q && !kind && !category && !conceptType && !team && page === 1;
@@ -719,7 +731,7 @@ export function galleryPage(items, { q = '', kind = '', category = '', categorie
   const filterLabel = folder ? 'Filter this folder' : section === 'gallery' ? 'Filter examples' : 'Filter this view';
   const filters = [team && `Team ${team}`, category && `Tag ${categoryLabel(category)}`, conceptType && `Type ${conceptType}`].filter(Boolean).join(' · ');
   const tabs = isStaticSite() || base !== '/' ? '' : `<nav class="scopes" aria-label="Artifact views">${[
-    ['', 'Public artifacts', '/'], ['prompt', 'Prompts', '/?kind=prompt'], ['skill', 'Skills', '/?kind=skill'],
+    ['', 'Public artifacts', '/'], ['document', 'Documents', '/?kind=document'], ['prompt', 'Prompts', '/?kind=prompt'], ['skill', 'Skills', '/?kind=skill'],
     ['shared', 'Shared with me', '/?scope=shared'], ['review', 'Needs my review', '/?scope=review'],
   ].map(([value, label, href]) => `<a href="${href}"${value === (scope || kind) ? ' aria-current="page"' : ''}>${label}</a>`).join('')}</nav>`;
   const controls = isStaticSite() ? '' : `${tabs}
@@ -758,7 +770,7 @@ ${section === 'pages' ? `<div id="bulk" class="bulk" hidden role="region" aria-l
   <form id="bulk-signin" class="bulk-msg" hidden><label for="bulk-token">Sign in to change artifacts<span class="sr-only"> with your token</span></label>
     <input id="bulk-token" type="password" autocomplete="off" placeholder="Paste your token" required> <button>Save</button></form>
   <p id="bulk-msg" class="bulk-msg" role="status"></p>
-</div>` : ''}</main>`, { styles: isInstruction(kind) ? ['library.css', 'runs.css'] : ['library.css'], scripts: isStaticSite() ? [] : ['gallery.js', 'heart.js', ...(recent ? ['recent.js'] : [])] });
+</div>` : ''}</main>`, { styles: isInstruction(kind) ? ['library.css', 'runs.css'] : ['library.css'], scripts: isStaticSite() ? [] : ['gallery.js', 'heart.js', 'new-page.js', ...(recent ? ['recent.js'] : [])] });
 }
 
 /**
@@ -1900,6 +1912,7 @@ const TOOL_SECTIONS = [
   ['Manage assets', ['list_assets', 'upload_asset', 'delete_asset']],
   ['Record and manage runs', ['add_run', 'list_runs', 'get_run', 'set_run_visibility', 'delete_run']],
   ['Review comments', ['mark_reviewed', 'get_open_feedback', 'list_comments', 'list_open_comments', 'add_comment', 'resolve_comment', 'reopen_comment']],
+  ['Suggest edits to documents', ['suggest_edits', 'get_suggestions']],
   ['Maintain living artifacts', ['set_maintenance', 'list_stale_pages', 'get_maintenance', 'propose_update']],
   ['Work with page types', ['list_page_types', 'get_page_type', 'publish_page_type', 'create_from_type', 'get_page_content', 'update_page_content']],
   ['Read and write page data', ['get_page_data', 'set_page_data', 'delete_page_data']],
@@ -1921,6 +1934,7 @@ const ENDPOINT_SECTIONS = [
   ['Assets', ['assets', 'putAsset', 'assetFile', 'deleteAsset']],
   ['Prompts, skills and runs', ['runPage', 'runs', 'addRun', 'run', 'runFile', 'shareRun', 'deleteRun']],
   ['Reviews and comments', ['review', 'reviewChanges', 'markReviewed', 'comments', 'openComments', 'openFeedback', 'addComment', 'resolveComment', 'deleteComment']],
+  ['Suggested edits', ['suggestions', 'suggest', 'decideSuggestions']],
   ['Living artifacts', ['stalePages', 'getMaintenance', 'setMaintenance', 'removeMaintenance', 'proposeUpdate', 'proposalPreview', 'decideUpdate', 'makeMaintenanceToken', 'revokeMaintenanceToken']],
   ['Stats and usage', ['stats', 'statsData', 'outcomesData', 'teamOutcomesData', 'views', 'usageData', 'personData']],
   ['Webhooks', ['webhooks', 'addWebhook', 'testWebhook', 'deleteWebhook']],

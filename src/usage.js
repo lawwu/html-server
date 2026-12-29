@@ -40,7 +40,7 @@ Sign this CLI in to a server (saved, so there's nothing to add to your shell pro
   logout
 
 Use a running server:
-  put FILE_OR_DIR [NOTE] [--private | [--team NAME] [--team-only]] [--name PATH] [--folder FOLDER] [--base N] [--kind prompt|skill|markdown]
+  put FILE_OR_DIR [NOTE] [--private | [--team NAME] [--team-only]] [--name PATH] [--folder FOLDER] [--base N] [--kind document|prompt|skill|markdown]
                                         Create prompts and skills from Markdown. SKILL.md and PROMPT.md are recognized automatically.
                                         upload an .html page, .md note or .ipynb notebook; it lives at /pages/<file name>.
                                         --team NAME gives the page to your team. --team-only limits reading to the team and admins.
