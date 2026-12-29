@@ -133,14 +133,14 @@ async function office(format, app) {
   setTimeout(() => URL.revokeObjectURL(a.href), 60000);
   say(`${app} file downloaded`);
 }
+const app = document.querySelector('[data-app]')?.dataset; // the file a built-in type can be downloaded as
 const ACTIONS = {
+  ...(app && { [app.act]: () => office(app.act, app.app) }),
   edit: () => { location.href = editingAddress(SLUG, 'slides'); },
   present: async () => {
     await frame().requestFullscreen();
     frame().focus();
   },
-  pptx: () => office('pptx', 'PowerPoint'),
-  xlsx: () => office('xlsx', 'Excel'),
   copy: () => copyLink(),
   share: async () => (await import('./share.js')).openShare({
     slug: meta?.slug || SLUG, title: document.querySelector('.page-bar-title').textContent, version: N, api, copy: copyLink, changed: describe,

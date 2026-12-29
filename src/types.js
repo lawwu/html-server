@@ -7,8 +7,7 @@
 import { Buffer } from 'node:buffer';
 import { fileText, listFiles } from './files.js';
 import { MAX_BODY_BYTES } from './config.js';
-import { fromContent } from '../public/sheet-book.js';
-import { sheetTables } from './sheet-table.js';
+import { builtIn } from './built-in-types.js';
 import { ApiError, escapeHtml } from './text.js';
 
 const TYPE_FILE_RE = /^([a-z][a-z0-9-]*)\.json$/;
@@ -98,10 +97,10 @@ export function renderTemplate(type, content, { title = content?.title, descript
   validateContent(content, type.schema);
   const json = scriptJson(content);
   if (Buffer.byteLength(json) > MAX_CONTENT_BYTES) throw new ApiError(413, 'content is larger than 1 MB');
+  const { body } = builtIn(type.name);
   const fill = { title: escapeHtml(String(title ?? '')), description: escapeHtml(String(description ?? '')),
     category: escapeHtml(String(content.category ?? type.category ?? '')), type: type.version == null ? '' : `${escapeHtml(type.name)}@${type.version}`, content: json,
-    // A sheet's page is drawn here, as a table of its values, for readers and search alike.
-    ...(type.name === 'sheet' && type.version != null ? { body: sheetTables(content) } : {}) };
+    ...(body && type.version != null ? { body: body(content) } : {}) };
   // One pass, by function, so nothing in the content is read as a placeholder or a replacement pattern.
   return Buffer.from(type.template.replace(/\{\{(title|description|category|type|content|body)\}\}/g, (slot, key) => fill[key] ?? slot));
 }
@@ -121,12 +120,12 @@ export function typedContent(html) {
   try { return { type: unescapeHtml(type[1]), type_version: Number(type[2]), content: JSON.parse(content[1]) }; } catch { return null; }
 }
 
-/** Whether this is a page of the built-in `sheet` type, with content that opens as one. */
-export function isSheetPage(html) {
-  if (!/<meta name="html-server-type" content="sheet@\d+">/.test(html)) return false;
-  const typed = typedContent(html);
-  if (typed?.type !== 'sheet') return false;
-  try { fromContent(typed.content); return true; } catch { return false; }
+/** The kind of page this HTML is: a built-in type's own (`sheet`), if its content opens as one, or 'html'. */
+export function htmlKind(html) {
+  const { kind, opens } = builtIn(html.match(TYPE_RE)?.[1] ?? '');
+  const typed = kind && typedContent(html);
+  if (!typed) return 'html';
+  try { opens(typed.content); return kind; } catch { return 'html'; }
 }
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);

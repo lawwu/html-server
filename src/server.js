@@ -38,10 +38,8 @@ import { SearchLog } from './search-log.js';
 import { vendorFile } from './vendor.js';
 import { Webhooks, webhook, webhookInfo } from './webhooks.js';
 import { wantsMarkdown, llmsTxt } from './markdown-form.js';
-import { PPTX_TYPE, deckPptx } from './pptx.js';
 import { NAMED_KINDS, editorAsked } from '../public/page-address.js';
-import { fromContent } from '../public/sheet-book.js';
-import { XLSX_TYPE, writeXlsx } from '../public/sheet-xlsx.js';
+import { builtIn, typeFiles } from './built-in-types.js';
 import { buildTypePage, renderTemplate, typeDefinition, typeInfo, typeNamed, typedContent, types } from './types.js';
 
 const FILE = '(?<slug>[\\p{L}\\p{N}][\\p{L}\\p{N}\\p{M}_.-]*)'; // a page or asset name (see SLUG_RE)
@@ -1778,21 +1776,18 @@ const handlers = {
         'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, no-store',
       });
     };
-    if (format === 'xlsx') {
-      if (typed.type !== 'sheet') throw new ApiError(400, `only a sheet can be an Excel file; '${a.slug}' is a ${typed.type} page`);
-      return download('xlsx', XLSX_TYPE, Buffer.from(await writeXlsx(fromContent(typed.content))));
-    }
-    if (format === 'pptx') {
-      if (typed.type !== 'slides') throw new ApiError(400, `only a slides page can be a PowerPoint file; '${a.slug}' is a ${typed.type} page`);
+    const file = typeFiles.find((f) => f.format === format);
+    if (file) {
+      if (builtIn(typed.type).file !== file) throw new ApiError(400, `${file.only}; '${a.slug}' is a ${typed.type} page`);
       const viewer = c.viewerId(), signedIn = !sso() || !!c.req.headers.authorization || !!c.sessionUser();
       // Only the images this reader could open themselves.
       const asset = (name) => {
         const image = c.store.asset(name);
         return image && c.store.canReadAsset(image, viewer, { publicPages: signedIn, sso: !!sso() }) ? Buffer.from(image.data) : null;
       };
-      return download('pptx', PPTX_TYPE, deckPptx(typed.content, { asset }));
+      return download(format, file.mime, Buffer.from(await file.make(typed.content, { asset })));
     }
-    if (format !== 'json') throw new ApiError(400, 'format must be json, pptx or xlsx');
+    if (format !== 'json') throw new ApiError(400, `format must be json, ${typeFiles.map((f) => f.format).sort().join(' or ')}`);
     const files = version.supportingPaths();
     c.json(200, { ...info, content: typed.content, ...(files.length ? { files } : {}) });
   },

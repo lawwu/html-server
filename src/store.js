@@ -18,7 +18,7 @@ import { checkPath, MAX_FILE_LIST, MAX_FILE_READ } from './bundle.js';
 import { ACTIVE, NONE, PURGED, TRASHED, transition } from './lifecycle.js';
 import { compareEntry, compareVersions } from './comparison.js';
 import { pageDeclarations } from './page-markup.js';
-import { isSheetPage, typeDefinition } from './types.js';
+import { htmlKind, typeDefinition } from './types.js';
 import { graphIndex } from './graph.js';
 import { candidateLists, linkNames } from './link-targets.js';
 import { Version } from './version.js';
@@ -82,7 +82,7 @@ export function pageMeta(slug, text, { path = slug, root = '', kind } = {}) {
   const html = extractText(text);
   const { category, tags } = htmlTags(text);
   return {
-    kind: isSheetPage(text) ? 'sheet' : 'html', title: html.title, description: metaContent(text, 'description'), category,
+    kind: htmlKind(text), title: html.title, description: metaContent(text, 'description'), category,
     tags, body: searchBody(slug, text, null, html),
     links: extractLinks(text, { basePath: path, isSlug: isPagePath }),
     assets: assetPaths(text),

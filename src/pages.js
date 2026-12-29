@@ -14,6 +14,7 @@ import { SKILLS, SKILLS_REPO, findExamples } from './examples.js';
 import { guideSections } from './guide.js';
 import { encodePath, pageUrl, visualPath } from './paths.js';
 import { usage } from './usage.js';
+import { builtIn } from './built-in-types.js';
 import { KINDS, NAMED_KINDS, kindLabel, openingAddress } from '../public/page-address.js';
 import { galleryHref, galleryParams } from '../public/gallery-links.js';
 import { freshnessStrip } from '../public/freshness.js';
@@ -1218,8 +1219,8 @@ const BAR_ICONS = {
  * are public/page-bar.js; what the viewer may not do stays hidden until the API says they
  * may. ?raw=1 is the page with nothing of the site's; ?frame=1 puts it in the site's frame.
  */
-export function barPage({ page, n, view, bundled, freshness, query = new URLSearchParams(), data = false, room = false, saves = false, remix = '', made = null, office = '' }) {
-  const deck = office === 'pptx';
+export function barPage({ page, n, view, bundled, freshness, query = new URLSearchParams(), data = false, room = false, saves = false, remix = '', made = null, type = '' }) {
+  const deck = type === 'slides', { file } = builtIn(type);
   const S = encodePath(page.slug);
   const old = n !== page.latest_version;
   const v = `v=${n}&amp;`, compare = compareHref(page, n);
@@ -1238,7 +1239,7 @@ ${pageActions(page, n, view, bundled, true)}
 ${item('data-act="reviewed" hidden', 'Mark reviewed')}
 ${item('data-act="links" hidden', 'Limited links…')}
 ${item(`href="/api/artifacts/${S}/versions/${n}?download=1" download`, 'Download')}
-${office ? item(`data-act="${office}"`, office === 'pptx' ? 'Download PowerPoint' : 'Download Excel file') : ''}
+${file ? item(`data-act="${file.format}" data-app="${file.app}"`, file.label) : ''}
 ${item(`href="/pages/${S}?${v}frame=1"`, 'Open in site')}
 ${item(`href="/pages/${S}?${v}raw=1"`, 'Page alone')}
 <li role="separator"></li>
