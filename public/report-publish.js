@@ -1,12 +1,11 @@
 // The sole write path for datasets. It lives in trusted site UI, outside the
 // exported report. An original File is never a request body.
 import { singleAction } from './async-state.js';
-import { openingAddress } from './page-address.js';
+import { encodePath, openingAddress } from './page-address.js';
 import { browserSignIn } from './signin.js';
 import { reportFile, findingClaim } from './report-file.js';
 import { icon } from './report-view.js';
 
-const encodePath = (name) => name.split('/').map(encodeURIComponent).join('/');
 const size = (bytes) => (bytes / 1024 / 1024).toFixed(1) + ' MiB';
 
 function download(body, name) {

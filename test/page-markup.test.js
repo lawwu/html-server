@@ -27,3 +27,20 @@ test('the first of each declaration wins, and an example is not one', () => {
     for (const html of [`<!-- ${m} -->`, `<script>const example = '${m}';</script>`, `<div title='${m}'></div>`, `<template>${m}</template>`, `<textarea>${m}</textarea>`, `<p>name="html-server-${name}"</p>`]) assert.deepEqual(said(html), NONE, html);
   }
 });
+
+test('tags are read as a browser reads them', () => {
+  // Minifiers drop the space after a quoted value: who may write must not change with it.
+  assert.equal(said('<meta name="html-server-data"content="shared-write=owner">').sharedWrite, 'owner');
+  assert.equal(said("<meta name='html-server-data'content='shared-write=anyone'>").sharedWrite, 'anyone');
+  for (const html of ['<meta content="x"name="html-server-data">', '<meta/name="html-server-data"/content="">', '<!-->' + meta('data'), '<!-- note --!>' + meta('data'),
+    '<p title=it\'s>' + meta('data') + "<p title=it's>", '<p "stray>' + meta('data'), '<a title= >' + meta('data')]) assert.ok(said(html).saves, html);
+  assert.deepEqual(said(`<p title="never closed>${meta('data').replaceAll('"', "'")}`), NONE);
+});
+
+test('a malformed page takes no longer than its length', () => {
+  for (const piece of ['<a "', "<a '", '<a ="', '<a =', '<a b="c" ', '<!--', '<a']) {
+    const start = performance.now();
+    pageDeclarations('html-server-data' + piece.repeat(50_000));
+    assert.ok(performance.now() - start < 1000, piece);
+  }
+});

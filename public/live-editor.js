@@ -37,8 +37,8 @@ export function form({ title, action, fields, remove, note }) {
       el('div', { className: 'move-buttons' }, remove && el('button', { value: 'remove', textContent: remove, formNoValidate: true }), el('button', { type: 'button', textContent: 'Cancel', onclick: () => dialog.close('') }),
         el('button', { type: 'submit', value: 'ok', className: 'primary', textContent: action }))));
     dialog.setAttribute('aria-labelledby', 'doc-dialog-title');
-    // Enter in a field means the action, not Remove, which comes first.
-    dialog.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('input')) { e.preventDefault(); dialog.close('ok'); } });
+    // Enter in a field means the action, not Remove, which comes first; while composing (Japanese, say) it only ends that.
+    dialog.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing && e.target.matches('input')) { e.preventDefault(); dialog.close('ok'); } });
     dialog.addEventListener('close', () => { dialog.remove(); resolve(dialog.returnValue ? { by: dialog.returnValue, ...Object.fromEntries(inputs.map((i) => [i.name, i.type === 'file' ? i.files[0] : i.value.trim()])) } : null); });
     document.body.append(dialog);
     dialog.showModal(); inputs[0].focus(); inputs[0].select?.();

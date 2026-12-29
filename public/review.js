@@ -9,7 +9,7 @@ import { visualComparison } from './compare.js';
 import { sortableTables } from './tables.js';
 import { privateFrame } from './private-frame.js';
 import { openMove } from './move.js';
-import { editingAddress, openingAddress, opensInEditor } from './page-address.js';
+import { editingAddress, encodePath, openingAddress, opensInEditor } from './page-address.js';
 import { browserSignIn, linkToSend } from './signin.js';
 import { latestRequest, singleAction } from './async-state.js';
 import { commentForms, commentList, esc, openFeedback, when } from './comments.js';
@@ -18,7 +18,7 @@ import { openMaintenance, proposalPanel, proposalTabs } from './maintenance.js';
 const auth = browserSignIn();
 const SLUG = document.body.dataset.slug;
 const S = encodeURIComponent(SLUG); // for the API
-const P = SLUG.split('/').map(encodeURIComponent).join('/'); // for links: research/report.html
+const P = encodePath(SLUG); // for links: research/report.html
 const $ = (id) => document.getElementById(id);
 const commentHint = $('body').placeholder;
 const kb = (n) => (n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} KB`);
@@ -382,7 +382,7 @@ async function load(n, { diff = false, visual = false, claims = false, from, mes
     return;
   }
   if (request.current && direct === 'named' && ['skill', 'prompt'].includes(next.kind)) {
-    const path = next.slug.split('/').map(encodeURIComponent).join('/');
+    const path = encodePath(next.slug);
     location.replace(`/review/${path}/runs${location.search}${location.hash}`);
     return;
   }
@@ -450,7 +450,7 @@ function showVersionDetails() {
   $('move-page').hidden = !meta.can_move;
   $('share-links').hidden = !meta.can_move;
   $('share-links').onclick = async () => (await import('./share-links.js')).openShareLinks({ slug: meta.slug, title: meta.title, version: cur, api });
-  $('move-page').onclick = () => openMove([meta.slug], (out) => { location.href = `/review/${out[0].slug.split('/').map(encodeURIComponent).join('/')}`; });
+  $('move-page').onclick = () => openMove([meta.slug], (out) => { location.href = `/review/${encodePath(out[0].slug)}`; });
   $('restore').hidden = cur === meta.latest_version || !meta.can_edit;
   $('open').href = openingAddress(meta, { session: auth.session, version: cur, alone: !!auth.token });
 }

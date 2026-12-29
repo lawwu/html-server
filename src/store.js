@@ -2460,6 +2460,7 @@ export class Store {
         throw new ApiError(400, 'a prompt or skill needs nonempty UTF-8 text');
       }
       const grants = this.#versionGrants(a, access, meta.assets, !!proposal);
+      if (made !== undefined) this.#checkedMade(made);
       beforeWriting?.(a);
       const namesBefore = a ? this.namesOf(a.id) : [];
       const t = now();
@@ -2829,7 +2830,7 @@ export class Store {
     return { slug: a.slug, version: v, made: this.madeFor(a, v, userId) };
   }
 
-  #writeMade(id, v, made) {
+  #checkedMade(made) {
     if (made == null || typeof made !== 'object' || Array.isArray(made)) throw new ApiError(400, 'send JSON: {"prompt": "...", "model": "...", "tool": "...", "skills": ["..."], "trace": "..."}');
     const unknown = Object.keys(made).filter((k) => !MADE_FIELDS.includes(k));
     if (unknown.length) throw new ApiError(400, `unknown field ${unknown.join(', ')}: give any of ${MADE_FIELDS.join(', ')}`);
@@ -2844,6 +2845,11 @@ export class Store {
       if (f[k].length > most) throw new ApiError(400, `${k} is at most ${most} characters`);
     }
     if (f.trace) validatePath(f.trace);
+    return f;
+  }
+
+  #writeMade(id, v, made) {
+    const f = this.#checkedMade(made);
     this.run('DELETE FROM version_made WHERE artifact_id = ? AND n = ?', id, v);
     if (MADE_FIELDS.some((k) => f[k])) this.run('INSERT INTO version_made (artifact_id, n, prompt, model, tool, skills, trace) VALUES (?, ?, ?, ?, ?, ?, ?)', id, v, f.prompt, f.model, f.tool, f.skills, f.trace);
   }

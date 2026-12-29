@@ -130,6 +130,11 @@ test('tabs are added, copied, moved and deleted, and CSV goes in and out', async
   await menu('Move left'); assert.deepEqual(await tabs(me), ['Copy of Items', 'Items', 'Rates']);
   await menu('Delete'); assert.deepEqual(await tabs(me), ['Items', 'Rates']);
   await me.locator('#add-tab').click(); assert.deepEqual(await tabs(me), ['Items', 'Rates', 'Sheet3']);
+  await menu('Rename'); await me.keyboard.type('Costs');
+  // Enter that ends composing, in Japanese say, leaves the form open; the next one takes it.
+  await me.evaluate(() => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true, cancelable: true })));
+  assert.equal(await me.locator('dialog[open]').count(), 1);
+  await me.keyboard.press('Enter'); await me.locator('#tabs').getByRole('tab', { name: 'Costs', selected: true }).waitFor();
   const act = async (name) => { await me.locator('#page-menu-btn').click(); await me.getByRole('menuitem', { name }).click(); };
   await me.locator('#csv-file').setInputFiles({ name: 'sales.csv', mimeType: 'text/csv', buffer: Buffer.from('Region,Amount,Day\r\n"North, east",1200,2027-03-01\r\nSouth,=1+1,\r\n00123,"say ""hi""",\r\n') });
   await me.locator('#tabs').getByRole('tab', { name: 'sales', selected: true }).waitFor();

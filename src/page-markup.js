@@ -6,17 +6,28 @@ import { decodeEntities } from './text.js';
 const rawText = new Set(['script', 'style', 'textarea', 'title', 'noscript', 'iframe', 'xmp', 'noembed', 'noframes']);
 
 function* attributes(source = '') {
-  for (const [, key, a, b, c] of source.matchAll(/\s+([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g)) {
+  // A browser needs no space between one attribute and the next: <meta name="a"content="b">.
+  for (const [, key, a, b, c] of source.matchAll(/[\s/]*([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>][^\s>]*)))?/g)) {
     yield [key.toLowerCase(), a ?? b ?? c ?? ''];
   }
 }
 
 export function* pageTags(html) {
-  const tags = /<!--[\s\S]*?(?:-->|$)|<([a-z][\w:-]*)(?=[\s/>])((?:[^>"']|"[^"]*"|'[^']*')*)>|<\/(body|html|template)\s*>/gi;
+  const tags = /<!--(?:-?>|[\s\S]*?(?:--!?>|$))|<([a-z][\w:-]*)(?=[\s/>])|<\/(body|html|template)\s*>/gi;
+  // To the tag's end. As in a browser, a quote opens a value only straight after "=".
+  const rest = /(?:[^>=]+|=\s*(?:"[^"]*"|'[^']*'|[^\s"'>][^\s>]*|(?=>)))*/y;
   let templates = 0, match;
   while ((match = tags.exec(html))) {
-    const [, start, attrs, end] = match;
+    const [, start, end] = match;
     if (!start && !end) continue;
+    let attrs = '';
+    if (start) {
+      rest.lastIndex = tags.lastIndex;
+      attrs = rest.exec(html)[0];
+      tags.lastIndex += attrs.length;
+      if (html[tags.lastIndex] !== '>') return; // it never ends, so it takes the rest of the page
+      tags.lastIndex++;
+    }
     const name = (start ?? end).toLowerCase();
     if (name === 'template') {
       templates = end ? Math.max(0, templates - 1) : templates + 1;

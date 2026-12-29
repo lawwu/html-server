@@ -228,6 +228,8 @@ test('a dry run, or a publish that is refused, leaves unsaved edits as they are'
     assert.equal(got, status, `${what}: ${JSON.stringify(r)}`);
     assert.equal(store.find('plan.md').latest_version, 1, what);
   }
+  assert.throws(() => store.putVersion(id(bob), 'plan.md', Buffer.from('# Other\n'), { made: { prompt: 5 } }), /prompt must be text/);
+  assert.equal(store.find('plan.md').latest_version, 1);
   assert.ok(store.liveDraft(store.find('plan.md').id).unsaved);
   // The real patch hears of them, once they are a version.
   assert.equal((await patch())[0], 409);
