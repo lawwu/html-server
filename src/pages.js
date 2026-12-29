@@ -470,7 +470,7 @@ function galleryCards(items, link, tokenFrames, eager) {
     const instruction = isInstruction(i.kind);
     const privatePage = i.visibility === 'private', local = (privatePage || i.visibility === 'team') && tokenFrames;
     const label = { skill: 'Skill', prompt: 'Prompt', document: 'Document' }[i.kind];
-    const open = local ? `/review/${S}${instruction ? '/runs' : i.kind === 'document' ? '?doc=1' : ''}` : isStaticSite() || isNote(i.slug) ? i.url : `${i.url}?${i.example ? 'raw' : 'bar'}=1`;
+    const open = local ? `/review/${S}${instruction ? '/runs' : i.kind === 'document' ? '?doc=1' : i.kind === 'sheet' ? '?sheet=1' : ''}` : isStaticSite() || isNote(i.slug) ? i.url : `${i.url}?${i.example ? 'raw' : 'bar'}=1`;
     // A purged name may be published again as v1, so distinguish the page as well as its version.
     const preview = `${i.url}?preview=1${i.example ? '' : `&v=${i.latest_version}&created=${i.created_at}`}`;
     const frame = `<iframe ${local ? 'data-private-src' : 'src'}="${esc(preview)}" loading="lazy"
@@ -597,6 +597,7 @@ const analyzeButton = `<button type="button" id="analyze" class="select-btn" tit
 /** What the New button offers: each kind has its start in public/new-page.js. */
 const NEW_PAGES = [
   { kind: 'document', label: 'Document', about: 'Write together, with comments and suggested edits' },
+  { kind: 'sheet', label: 'Sheet', about: 'A spreadsheet with formulas, edited together' },
   { kind: 'slides', label: 'Slides', about: 'A deck to edit here, present and download as PowerPoint' },
 ];
 /** `kind`: just that one, where the library shows only its pages. */
@@ -729,7 +730,7 @@ export function galleryPage(items, { q = '', kind = '', category = '', categorie
   const toggle = (v, label, icon) => `<a class="vt${v === view ? ' on' : ''}" data-view="${v}" href="${esc(link({ view: v, page: page > 1 ? page : '' }))}"
     aria-label="${label}" aria-current="${v === view}" title="${label}">${icon}</a>`;
   const isGallery = section === 'gallery';
-  const heading = folder ? esc(folder.split('/').at(-1)) : isGallery ? 'Gallery' : kind === 'skill' ? 'Skills' : kind === 'prompt' ? 'Prompts' : kind === 'document' ? 'Documents' : 'Artifacts';
+  const heading = folder ? esc(folder.split('/').at(-1)) : isGallery ? 'Gallery' : kind === 'skill' ? 'Skills' : kind === 'prompt' ? 'Prompts' : kind === 'document' ? 'Documents' : kind === 'sheet' ? 'Sheets' : 'Artifacts';
   const intro = isGallery
     ? `<p class="intro">Single-file HTML examples, many made with the <a href="${SKILLS_REPO}" target="_blank" rel="noopener">effective-html</a> skills. <a href="/about">Why HTML?</a></p>`
     : '';
@@ -743,7 +744,7 @@ export function galleryPage(items, { q = '', kind = '', category = '', categorie
   const filterLabel = folder ? 'Filter this folder' : section === 'gallery' ? 'Filter examples' : 'Filter this view';
   const filters = [team && `Team ${team}`, category && `Tag ${categoryLabel(category)}`, conceptType && `Type ${conceptType}`].filter(Boolean).join(' · ');
   const tabs = isStaticSite() || base !== '/' ? '' : `<nav class="scopes" aria-label="Artifact views">${[
-    ['', 'Public artifacts', '/'], ['document', 'Documents', '/?kind=document'], ['prompt', 'Prompts', '/?kind=prompt'], ['skill', 'Skills', '/?kind=skill'],
+    ['', 'Public artifacts', '/'], ['document', 'Documents', '/?kind=document'], ['sheet', 'Sheets', '/?kind=sheet'], ['prompt', 'Prompts', '/?kind=prompt'], ['skill', 'Skills', '/?kind=skill'],
     ['shared', 'Shared with me', '/?scope=shared'], ['review', 'Needs my review', '/?scope=review'],
   ].map(([value, label, href]) => `<a href="${href}"${value === (scope || kind) ? ' aria-current="page"' : ''}>${label}</a>`).join('')}</nav>`;
   const controls = isStaticSite() ? '' : `${tabs}
@@ -1228,7 +1229,8 @@ const BAR_ICONS = {
  * are public/page-bar.js; what the viewer may not do stays hidden until the API says they
  * may. ?raw=1 is the page with nothing of the site's; ?frame=1 puts it in the site's frame.
  */
-export function barPage({ page, n, view, bundled, freshness, query = new URLSearchParams(), data = false, room = false, saves = false, remix = '', made = null, deck = false }) {
+export function barPage({ page, n, view, bundled, freshness, query = new URLSearchParams(), data = false, room = false, saves = false, remix = '', made = null, office = '' }) {
+  const deck = office === 'pptx';
   const S = encodePath(page.slug);
   const old = n !== page.latest_version;
   const v = `v=${n}&amp;`, compare = compareHref(page, n);
@@ -1247,7 +1249,7 @@ ${pageActions(page, n, view, bundled, true)}
 ${item('data-act="reviewed" hidden', 'Mark reviewed')}
 ${item('data-act="links" hidden', 'Limited links…')}
 ${item(`href="/api/artifacts/${S}/versions/${n}?download=1" download`, 'Download')}
-${deck ? item(`data-act="pptx"`, 'Download PowerPoint') : ''}
+${office ? item(`data-act="${office}"`, office === 'pptx' ? 'Download PowerPoint' : 'Download Excel file') : ''}
 ${item(`href="/pages/${S}?${v}frame=1"`, 'Open in site')}
 ${item(`href="/pages/${S}?${v}raw=1"`, 'Page alone')}
 <li role="separator"></li>
@@ -1640,6 +1642,93 @@ ${tool('strong', 'Bold', 'Mod-b')}${tool('em', 'Italic', 'Mod-i')}${tool('strike
 <script src="/_static/search.js" type="module"></script><script src="/_static/session.js" type="module"></script><script src="/_static/notifications.js" type="module"></script><script src="/_static/document.js" type="module"></script></body></html>`;
 }
 
+const SHEET_COLORS = ['#1f2328', '#5c636b', '#b3261e', '#b45309', '#8a6d00', '#1a7f37', '#0b6b50', '#0e7490', '#1d4ed8', '#6d28d9', '#a21caf', '#ffffff',
+  '#eceef0', '#fbe3e1', '#fdebd3', '#fff3bf', '#dff3e2', '#e7f0ec', '#dcf1f5', '#e0e9fd', '#ece4fb', '#fae3f6'];
+const SHEET_ICONS = {
+  chart: '<path d="M4 4v16h16M8.500 16v-5M12.500 16V7M16.500 16v-7"/>',
+  left: '<path d="M4 6h16M4 11h10M4 16h16M4 21h10"/>', center: '<path d="M4 6h16M7 11h10M4 16h16M7 21h10"/>', right: '<path d="M4 6h16M10 11h10M4 16h16M10 21h10"/>',
+  color: '<path d="m6 16 6-12 6 12M8.2 12h7.6"/>', fill: '<path d="m5 11 7-7 7 7-7 6zM12 4 9.5 1.5M20 14c1 1.4 1.5 2.2 1.5 2.9a1.5 1.5 0 0 1-3 0c0-.7.5-1.5 1.5-2.9z"/>',
+  sort: '<path d="M7 5v14m0 0-3-3m3 3 3-3M14 7h6M14 12h4.500M14 17h3"/>', lines: '<rect x="4" y="4" width="16" height="16" rx="1.5"/><path d="M4 9.500h16M4 14.500h16M10 4v16"/>', plus: '<path d="M12 5v14M5 12h14"/>',
+};
+
+/**
+ * A sheet in its editor (public/sheet.js): the grid, its tabs, a formula bar and tools. A
+ * trusted site page, which only ever sets a cell's text as text. Like documentPage it says
+ * nothing of the sheet unless given its title: the script asks as whoever is signed in.
+ */
+export function sheetPage(slug, { title = '', description = '' } = {}) {
+  const S = encodePath(slug);
+  const icon = (name) => glyph(SHEET_ICONS[name] ?? DOC_ICONS[{ bold: 'strong', italic: 'em' }[name] ?? name]);
+  const tool = (name, label, text) => `<button type="button" data-run="${name}" aria-label="${label}" title="${label}"${text ? ` class="word" data-text="${text}"></button>` : `>${icon(name)}</button>`}`;
+  const item = (attrs, label, key = '') => `<li role="none"${/data-act="(?:save|title|import)"/.test(attrs) ? ' data-edits hidden' : ''}><${attrs.startsWith('href') ? 'a' : 'button type="button"'} role="menuitem" ${attrs}>${label}${key ? `<kbd>${key}</kbd>` : ''}</${attrs.startsWith('href') ? 'a' : 'button'}></li>`;
+  const line = '<li role="separator"></li>';
+  const colors = (id, label, none) => `<div class="doc-menu color-menu" id="${id}"><button type="button" aria-haspopup="menu" aria-expanded="false" aria-label="${label}" title="${label}">${icon(id === 'text-color' ? 'color' : 'fill')}</button>
+<ul role="menu" hidden><li role="none" class="none"><button type="button" role="menuitem" data-color="">${none}</button></li>${SHEET_COLORS.map((c) => `<li role="none"><button type="button" role="menuitem" data-color="${c}" aria-label="${c}" style="--c:${c}"></button></li>`).join('')}</ul></div>`;
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${esc(title || 'Sheet')}</title>${description ? `<meta name="description" content="${esc(description)}">` : ''}${ICON_LINK}${FONT_PRELOAD}${PREFS_HEAD}${['style.css', 'page-bar.css', 'document.css', 'sheet.css', 'sheet-chart.css'].map((s) => `<link rel="stylesheet" href="/_static/${s}">`).join('')}</head>
+<body class="bar-page doc-page sheet-page" data-slug="${esc(slug)}">
+<header class="page-bar"><a class="skip-link" href="#sheet-layer">Skip to the cells</a>
+<a class="page-bar-home" href="/" title="All artifacts" aria-label="All artifacts">${BAR_ICONS.home}</a>
+<div class="page-bar-menu"><button type="button" id="page-menu-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="page-menu"><span class="page-bar-title">${esc(title || 'Sheet')}</span>${ICONS.chevron}</button>
+<ul id="page-menu" role="menu" hidden><li role="none" class="meta" id="doc-facts"></li>
+${item('data-act="copy"', 'Copy link')}
+${item('data-act="title"', 'Change the title…')}
+${item('data-act="save"', 'Save a version…')}
+${item(`href="/history/${S}"`, 'Version history')}
+${item(`href="/review/${S}"`, 'Compare and review')}
+${item('data-act="find"', 'Find…')}
+${item('data-act="import"', 'Import Excel or CSV…')}
+${item('data-act="excel"', 'Download as Excel')}
+${item('data-act="export"', 'Download this tab as CSV')}
+${item(`href="/pages/${S}?raw=1"`, 'Published version')}
+<li role="separator" data-owner hidden></li>
+${item('data-act="move" hidden', 'Rename or move…')}
+${item('data-act="trash" class="danger" hidden', 'Move to trash')}</ul></div>
+<span id="doc-status" role="status"></span>
+<span id="who" class="who-list" aria-label="Also here" hidden></span>
+<button type="button" id="page-share-btn" data-act="share" aria-haspopup="dialog">${BAR_ICONS.link}<span>Share</span></button>
+${notificationMenu()}${userMenu({ theme: true })}
+</header>
+<p id="problem" class="edit-problem" role="alert" hidden></p>
+<details id="signin" class="edit-signin" hidden><summary>Sign in to open this sheet</summary>
+<p class="meta">Paste your token (ask the admin for one). It is saved in this browser only.</p>
+<input id="tok" type="password" autocomplete="off" aria-label="Token"> <button type="button" id="save-token">Save</button></details>
+<main id="sheet-main" hidden><h1 class="sr-only" id="sheet-title">${esc(title || 'Sheet')}</h1>
+<div class="doc-tools" id="doc-tools" hidden><div class="doc-format" role="toolbar" aria-label="Formatting">
+${tool('undo', 'Undo')}${tool('redo', 'Redo')}<span class="doc-gap"></span>
+<select id="number-format" aria-label="Number format"><option value="">Automatic</option><option value="number">Number</option><option value="currency">Currency</option><option value="percent">Percent</option><option value="date">Date</option><option value="datetime">Date and time</option><option value="text">Plain text</option></select>
+${tool('fewer', 'Fewer decimal places', '.0')}${tool('more', 'More decimal places', '.00')}<span class="doc-gap"></span>
+${tool('bold', 'Bold')}${tool('italic', 'Italic')}${tool('strike', 'Strikethrough')}${colors('text-color', 'Text colour', 'Automatic')}${colors('fill-color', 'Fill colour', 'No fill')}<span class="doc-gap"></span>
+${tool('left', 'Align left')}${tool('center', 'Align centre')}${tool('right', 'Align right')}<span class="doc-gap"></span>
+${tool('chart', 'Chart the selected cells')}<div class="doc-menu" id="lines-menu"><button type="button" aria-haspopup="menu" aria-expanded="false">${icon('lines')}<span>Rows and columns</span>${ICONS.chevron}</button><ul role="menu" hidden>
+${item('data-run="rowAbove"', 'Insert row above')}${item('data-run="rowBelow"', 'Insert row below')}${item('data-run="colLeft"', 'Insert column left')}${item('data-run="colRight"', 'Insert column right')}${line}
+${item('data-run="deleteRows"', 'Delete selected rows')}${item('data-run="deleteCols"', 'Delete selected columns')}${line}
+${item('data-run="sortUp"', 'Sort by this column, A to Z')}${item('data-run="sortDown"', 'Sort by this column, Z to A')}${line}
+${item('data-run="freezeRows"', 'Freeze rows down to here')}${item('data-run="freezeCols"', 'Freeze columns up to here')}${item('data-run="unfreeze"', 'Unfreeze all')}${line}
+${item('data-run="fit"', 'Fit column width')}${item('data-run="clearFormats"', 'Clear formatting')}</ul></div>
+</div></div>
+<div class="formula-bar"><input id="cell-name" aria-label="Go to a cell" autocomplete="off" spellcheck="false"><span class="fx" aria-hidden="true">fx</span><input id="formula-input" aria-label="Value or formula" autocomplete="off" spellcheck="false" autocapitalize="off"><span id="why" role="status" hidden></span></div>
+<div class="sheet-body"><div class="sheet-wrap"><div id="sheet-scroll" tabindex="-1"><div id="sheet-space"><div id="sheet-layer" role="grid" tabindex="0" aria-multiselectable="true"></div><div id="sheet-charts"></div></div></div>
+<textarea id="cell-input" aria-label="Cell" rows="1" autocomplete="off" spellcheck="false" autocapitalize="off" hidden></textarea><ul id="names" role="listbox" aria-label="Functions" hidden></ul>
+<div id="find" role="search" hidden><input id="find-text" type="search" aria-label="Find in every tab" placeholder="Find in every tab" autocomplete="off"><span id="find-count" role="status"></span><button type="button" data-find="-1" aria-label="Previous">↑</button><button type="button" data-find="1" aria-label="Next">↓</button><button type="button" data-find="close" aria-label="Close">✕</button></div></div>
+<aside id="chart-panel" aria-labelledby="chart-heading" hidden><form><div class="chart-head"><h2 id="chart-heading">Chart</h2><button type="button" data-chart-run="close" aria-label="Close">✕</button></div>
+<label>Type <select name="type"><option value="column">Column</option><option value="bar">Bar</option><option value="line">Line</option><option value="area">Area</option><option value="pie">Pie</option><option value="scatter">Scatter</option></select></label>
+<label>Title <input name="title" maxlength="200" autocomplete="off"></label>
+<label>Cells <input name="range" maxlength="500" autocomplete="off" spellcheck="false" aria-describedby="chart-hint chart-problem"></label>
+<p id="chart-hint" class="meta">Names in the first row, labels in the first column. Leave columns out with a comma: A1:A9,D1:D9.</p><p id="chart-problem" role="status"></p>
+<button type="button" data-chart-run="selection">Use the selected cells</button>
+<label class="tick"><input type="checkbox" name="stacked"> Stacked</label><label class="tick"><input type="checkbox" name="by_row"> Each row is a series</label>
+<button type="button" class="danger" data-chart-run="delete">Delete chart</button></form></aside></div><div id="chart-tip" hidden></div>
+<footer class="sheet-foot"><button type="button" id="add-tab" aria-label="Add a tab" title="Add a tab">${icon('plus')}</button><div id="tabs" role="tablist" aria-label="Tabs"></div>
+<div class="doc-menu" id="tab-menu"><button type="button" aria-haspopup="menu" aria-expanded="false" aria-label="This tab">${ICONS.chevron}</button><ul role="menu" hidden>${[['rename', 'Rename…'], ['duplicate', 'Duplicate'], ['left', 'Move left'], ['right', 'Move right'], ['delete', 'Delete']].map(([t, l]) => item(`data-tab="${t}"`, l)).join('')}</ul></div>
+<span id="summary"></span></footer></main>
+<noscript><p class="edit-problem">The editor needs JavaScript. <a href="/pages/${S}?raw=1">Read this sheet</a> without it.</p></noscript>
+<input type="file" id="csv-file" accept=".xlsx,.xlsm,.csv,.tsv,.txt,text/csv" aria-label="Excel or CSV file" hidden>
+<div class="page-bar-status" role="status"></div>
+<script src="/_static/search.js" type="module"></script><script src="/_static/session.js" type="module"></script><script src="/_static/notifications.js" type="module"></script><script src="/_static/sheet.js" type="module"></script></body></html>`;
+}
+
 // Minified styles and scripts can put an entire app on one line. Fold long
 // unchanged runs but keep the original text available without running scripts.
 const lowSurrogate = (s, i) => s.charCodeAt(i) >= 0xdc00 && s.charCodeAt(i) <= 0xdfff;
@@ -1967,6 +2056,7 @@ const TOOL_SECTIONS = [
   ['Record and manage runs', ['add_run', 'list_runs', 'get_run', 'set_run_visibility', 'delete_run']],
   ['Review comments', ['mark_reviewed', 'get_open_feedback', 'list_comments', 'list_open_comments', 'add_comment', 'resolve_comment', 'reopen_comment']],
   ['Suggest edits to documents', ['suggest_edits', 'get_suggestions']],
+  ['Read and change sheets', ['read_sheet', 'edit_sheet']],
   ['Maintain living artifacts', ['set_maintenance', 'list_stale_pages', 'get_maintenance', 'propose_update']],
   ['Work with page types', ['list_page_types', 'get_page_type', 'publish_page_type', 'create_from_type', 'get_page_content', 'update_page_content']],
   ['Read and write page data', ['get_page_data', 'set_page_data', 'delete_page_data']],
@@ -1990,6 +2080,7 @@ const ENDPOINT_SECTIONS = [
   ['Prompts, skills and runs', ['runPage', 'runs', 'addRun', 'run', 'runFile', 'shareRun', 'deleteRun']],
   ['Reviews and comments', ['review', 'reviewChanges', 'markReviewed', 'comments', 'openComments', 'openFeedback', 'addComment', 'resolveComment', 'deleteComment']],
   ['Suggested edits', ['suggestions', 'suggest', 'decideSuggestions']],
+  ['Sheets', ['cells', 'changeCells']],
   ['Living artifacts', ['stalePages', 'getMaintenance', 'setMaintenance', 'removeMaintenance', 'proposeUpdate', 'proposalPreview', 'decideUpdate', 'makeMaintenanceToken', 'revokeMaintenanceToken']],
   ['Stats and usage', ['stats', 'statsData', 'outcomesData', 'teamOutcomesData', 'views', 'usageData', 'personData']],
   ['Webhooks', ['webhooks', 'addWebhook', 'testWebhook', 'deleteWebhook']],
@@ -2150,7 +2241,7 @@ const apiRules = () => `- **Folders:** publish with \`--folder research\` or \`-
   what its readers do: \`mine\` (a reader's own), \`each\` (every reader's own, read by all: votes, sign-ups) and \`shared\`
   (one value for everyone). \`/api/artifacts/<name>/data\` reads and writes it from outside the page; it works under the page bar
   and in the site's frame, where the site's page asks the API for the sandboxed one.
-- **Page types** (\`GET /api/types\`: slides, dashboard, sql, trace, whiteboard) are ready-made pages that draw a JSON document, their content.
+- **Page types** (\`GET /api/types\`: slides, dashboard, sheet, sql, trace, whiteboard) are ready-made pages that draw a JSON document, their content.
   \`PUT /api/artifacts/<name>/content\` with \`{"type": "slides", "content": {...}}\` makes the page; the same without
   \`type\` gives it new content as its next version. Content a type doesn't draw is refused, naming the place.
   \`PUT /api/types/<name>\` with \`{"template": "...", "definition": {...}}\` publishes a type of your own as a type page;

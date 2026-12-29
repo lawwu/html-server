@@ -17,7 +17,7 @@ import { encodePath, isPagePath, pageUrl, parentPath, validatePath } from './pat
 import { checkPath, MAX_FILE_LIST, MAX_FILE_READ } from './bundle.js';
 import { ACTIVE, NONE, PURGED, TRASHED, transition } from './lifecycle.js';
 import { compareEntry, compareVersions } from './comparison.js';
-import { typeDefinition } from './types.js';
+import { isSheetPage, typeDefinition } from './types.js';
 import { graphIndex } from './graph.js';
 import { candidateLists, linkNames } from './link-targets.js';
 import { Version } from './version.js';
@@ -82,7 +82,7 @@ export function pageMeta(slug, text, { path = slug, root = '', kind } = {}) {
   const html = extractText(text);
   const { category, tags } = htmlTags(text);
   return {
-    kind: 'html', title: html.title, description: metaContent(text, 'description'), category,
+    kind: isSheetPage(text) ? 'sheet' : 'html', title: html.title, description: metaContent(text, 'description'), category,
     tags, body: searchBody(slug, text, null, html),
     links: extractLinks(text, { basePath: path, isSlug: isPagePath }),
     assets: assetPaths(text),
@@ -2552,7 +2552,7 @@ export class Store {
     // Compare the declared category, not the owner's manually assigned one.
     // No need to extract links, search text and scripts from a second large page.
     const oldText = original ?? previous?.source.toString('utf8');
-    const before = previous && (meta.kind === 'html' ? htmlTags(oldText) : noteHeader(a.slug, oldText, a.kind));
+    const before = previous && (meta.kind === 'html' || meta.kind === 'sheet' ? htmlTags(oldText) : noteHeader(a.slug, oldText, a.kind));
     const add = meta.tags.filter((t) => !before?.tags.includes(t));
     const remove = before?.tags.filter((t) => !meta.tags.includes(t)) ?? [];
     const listed = this.siteCategories().map((c) => c.name);

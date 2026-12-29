@@ -16,6 +16,14 @@ couldn't be migrated would be a major version.
   `--kind document`. Its versions are plain Markdown. Agents propose changes with the
   `suggest_edits` and `get_suggestions` tools, or `/api/artifacts/<name>/suggestions`. See
   the [guide](guide/documents.md).
+- **Sheets.** A new page type for spreadsheets, edited live by several people in the browser:
+  tabs, 146 functions with references across tabs, number formats, colours, sorting, frozen
+  rows, fill and find. Charts (column, bar, line, area, pie and scatter) follow their cells. Excel
+  files come in and go out with formulas, formats and charts, and CSV works too. Start one with
+  **New → Sheet** on Artifacts, or `html-server new sheet NAME FILE.xlsx`. Each version is a
+  plain page of values that opens without the editor. Agents read and change cells and charts with
+  `read_sheet` and `edit_sheet`, or `/api/artifacts/<name>/cells`. See the
+  [guide](guide/sheets.md).
 - **Edit slides in the browser.** A page of the `slides` type has an **Edit** button for
   whoever may edit it. Type on the slide itself, and add, reorder, duplicate and delete slides
   beside it. Bullets, columns, tables, quotes, big numbers, code, images and speaker notes can

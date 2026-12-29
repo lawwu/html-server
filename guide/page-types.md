@@ -1,11 +1,11 @@
 # Page types
 
-## Slides, dashboards, SQL workspaces, traces and whiteboards
+## Slides, dashboards, sheets, SQL workspaces, traces and whiteboards
 
 A page type is a ready-made page that draws a small JSON document, its **content**. You
 (or an agent) write only the content; the server writes the page from the type's template.
 A deck or a dashboard is then a few kilobytes of JSON instead of a whole HTML page, every
-one looks the same, and changing it sends only the new content. Five ship with HTML Server,
+one looks the same, and changing it sends only the new content. Six ship with HTML Server,
 and you can [make your own](#make-your-own-type):
 
 - **`slides`**: a deck shown one slide at a time, scaled to the window. ← → (or space, or a
@@ -17,6 +17,8 @@ and you can [make your own](#make-your-own-type):
 - **`dashboard`**: headline `tiles` (a value, its change, and whether that's good), bar and
   line `charts` (up to four series, each with a table of its values underneath), sortable
   `tables`, `notes`, and the `sources` behind the numbers.
+- **`sheet`**: a spreadsheet with tabs and formulas, edited live in the browser and cell by cell
+  by agents. See [Sheets](sheets.md).
 - **`sql`** runs DuckDB-WASM in the reader's tab. Publish a dataset with saved queries,
   or import local CSV, JSON and Parquet files to join, filter and chart.
   See [SQL workspaces](sql-workspace.md).
@@ -60,7 +62,7 @@ The page reads them by relative URL, as in `fetch('details/0.json')`. A version 
 The whole upload is at most 16 MB. A [trace](traces.md) keeps its long output this way.
 
 Each type's example is in the gallery, including `/gallery/type-slides.html`,
-`/gallery/type-dashboard.html`, `/gallery/type-sql.html`, `/gallery/type-trace.html`
+`/gallery/type-dashboard.html`, `/gallery/type-sheet.html`, `/gallery/type-sql.html`, `/gallery/type-trace.html`
 and `/gallery/type-whiteboard.html`.
 
 ## Make your own type

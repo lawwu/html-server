@@ -2,7 +2,7 @@
 // who else is there, their cursors (presence the page relays and never stores), changes to
 // the page's data as they're written (from a browser, the CLI, MCP or an agent), and, for a
 // Markdown note, its edits as they're typed (src/live-notes.js) or, for a document, its
-// edits and suggestions (src/live-documents.js).
+// edits and suggestions (src/live-documents.js), or a sheet's cells (src/live-sheets.js).
 //
 // The hub is runtime-neutral and holds rooms in memory, which is right because one process
 // serves a database (src/postgres.js) and Cloudflare sends every request to one Durable
@@ -18,6 +18,7 @@ import { ACTIVE } from './lifecycle.js';
 import { displayName } from './permissions.js';
 import { ApiError } from './text.js';
 import { documentKind } from './live-documents.js';
+import { sheetKind } from './live-sheets.js';
 import { attachLiveNotes } from './live-notes.js';
 import { attachLivePages } from './live-pages.js';
 
@@ -31,7 +32,7 @@ export const CLOSE = { lostAccess: 4403, full: 4429, tooBig: 4413, badMessage: 4
 const ROOM_PATH_RE = /^\/api\/artifacts\/(.+)\/room$/;
 
 /** The kinds of page edited live as something other than text (src/live-pages.js). */
-export const LIVE_KINDS = [documentKind];
+export const LIVE_KINDS = [documentKind, sheetKind];
 
 const hubs = new WeakMap();
 /** The one hub of this store's server. */

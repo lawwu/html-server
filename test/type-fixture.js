@@ -1,5 +1,5 @@
 // Keep the expected public catalog independent of the server's type registry.
-export const BUILTIN_TYPE_NAMES = ['dashboard', 'slides', 'sql', 'trace', 'whiteboard'];
+export const BUILTIN_TYPE_NAMES = ['dashboard', 'sheet', 'slides', 'sql', 'trace', 'whiteboard'];
 
 // A small user-defined page type for the tests: a weekly report, its template and definition.
 export const REPORT_TEMPLATE = `<!doctype html>

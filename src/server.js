@@ -19,7 +19,7 @@ import { ACTIVE, TRASHED } from './lifecycle.js';
 import { cliPackage } from './package.js';
 import { SESSION_COOKIE, clearLoginCookie, clearSessionCookie, finishLogin, logoutUrl, sessionCookie, startLogin } from './sso.js';
 import { logSignInFailure } from './sso-log.js';
-import { USAGE_DAYS, VIEWS, aboutMarkdown, accountPage, apiMarkdown, mcpMarkdown, movedDocs, claimPage, claimProblemPage, claimedPage, sharedLinkPage, countLabel, deckEditPage, docsMarkdown, documentPage, editPage, galleryMenus, galleryPage, landingPage, markdownPage, pagerNav, personSection, popularList, recentPage, resultsBody, reviewPage, runPage, statsPage, trashPage, usageSection } from './pages.js';
+import { USAGE_DAYS, VIEWS, aboutMarkdown, accountPage, apiMarkdown, mcpMarkdown, movedDocs, claimPage, claimProblemPage, claimedPage, sharedLinkPage, countLabel, deckEditPage, docsMarkdown, documentPage, editPage, galleryMenus, galleryPage, landingPage, markdownPage, pagerNav, personSection, popularList, recentPage, resultsBody, reviewPage, runPage, sheetPage, statsPage, trashPage, usageSection } from './pages.js';
 import { OUTCOMES_API, OUTCOME_DAYS, TEAM_OUTCOMES_API, outcomesSection, pageOutcomes, reportTeams, teamOutcomes, teamSection } from './page-outcomes.js';
 import { exampleCategories, exampleHtml, findExamples } from './examples.js';
 import { DocsSearch, guidePage, guideSections, renderGuide } from './guide.js';
@@ -33,11 +33,14 @@ import { ApiError } from './text.js';
 import { RateLimiter, clientAddress } from './rate-limit.js';
 import { attachRooms, roomHub } from './rooms.js';
 import { documentSuggestions } from './live-documents.js';
+import { sheetCells } from './live-sheets.js';
 import { SearchLog } from './search-log.js';
 import { vendorFile } from './vendor.js';
 import { Webhooks, webhook, webhookInfo } from './webhooks.js';
 import { wantsMarkdown, llmsTxt } from './markdown-form.js';
 import { PPTX_TYPE, deckPptx } from './pptx.js';
+import { fromContent } from '../public/sheet-book.js';
+import { XLSX_TYPE, writeXlsx } from '../public/sheet-xlsx.js';
 import { buildTypePage, renderTemplate, typeDefinition, typeInfo, typeNamed, typedContent, types } from './types.js';
 
 const FILE = '(?<slug>[\\p{L}\\p{N}][\\p{L}\\p{N}\\p{M}_.-]*)'; // a page or asset name (see SLUG_RE)
@@ -77,14 +80,14 @@ export const ROUTES = [
     + ' The room carries who is there and their presence (`{"t": "presence", "data": ...}`, relayed, never stored), page data as it is written (`{"t": "data", ...}`) and, for a Markdown note, its live edits'],
   ['DELETE', `/api/artifacts/${SLUG}/data`, 'deleteData', 'anyone*', 'Delete your value: `?scope=&key=`. With no key, the owner empties the scope, every reader\'s values included'],
   ['GET', '/api/types', 'types', 'anyone*',
-    'Page types: ready-made pages that draw a small JSON document, their content. The server\'s own (slides, dashboard, sql, trace, whiteboard; `builtin: true`) and the type pages you can read,'
+    'Page types: ready-made pages that draw a small JSON document, their content. The server\'s own (slides, dashboard, sheet, sql, trace, whiteboard; `builtin: true`) and the type pages you can read,'
     + ' named by their path, with their `owner`. Each with its `schema` and an `example`'],
   ['GET', `/api/types/${SLUG}`, 'type', 'anyone*', 'One page type, by a built-in\'s name or a type page\'s path. `?v=n` for an old version of a type page, `?template=1` to include its template'],
   ['PUT', `/api/types/${SLUG}`, 'putType', 'token',
     'Publish a page type of your own as a type page, or its next version: body `{"template": "<!doctype html>...", "definition": {"title", "description", "schema", "example"}}`.'
     + ' The template is one HTML page holding `<script type="application/json" id="page-content">{{content}}</script>` and `<meta name="html-server-type" content="{{type}}">`.'
     + ' The page shows the example, and whoever can read it can make pages from it. Accepts `?note=`, `?visibility=`, `?team=` and `?base=n` as a page upload does'],
-  ['GET', `/api/artifacts/${SLUG}/content`, 'content', 'anyone*', 'The content of a page made from a type, as JSON: `{type, version, content}`. `?format=pptx` downloads a slides page as a PowerPoint file. `?v=n` for an old version. `?summary=1` for the type and version without content or file paths'],
+  ['GET', `/api/artifacts/${SLUG}/content`, 'content', 'anyone*', 'The content of a page made from a type, as JSON: `{type, version, content}`. `?format=pptx` downloads a slides page as a PowerPoint file, `?format=xlsx` a sheet as an Excel file. `?v=n` for an old version. `?summary=1` for the type and version without content or file paths'],
   ['POST', `/api/artifacts/${SLUG}/content`, 'putContent', 'token', 'Create a typed page at a new name. Accepts the same content as `PUT /api/artifacts/<slug>/content` and returns 409 if the name is taken'],
   ['PUT', `/api/artifacts/${SLUG}/content`, 'putContent', 'token',
     'Make a page from a type, or give it new content as its next version: body `{"type": "slides", "content": {...}}` (`type` only for a new page; a type page\'s path for a type of your server\'s).'
@@ -170,7 +173,7 @@ export const ROUTES = [
   ['POST', '/v/(?<share>[\\w-]+)', 'openShare', 'anyone with the link', null],
   ['GET', `/review/${SLUG}/runs`, 'runPage', 'anyone*', 'View a prompt or skill and its runs. Use `?v=n` to open a specific version'],
   ['GET', `/review/${SLUG}`, 'review', 'anyone*',
-    'Review a page with its comments, version picker, changes and restore. `?of=visual&from=1&to=3` compares two rendered versions. Choose `mode=side|toggle|slider` and `viewport=desktop|tablet|mobile`. `?edit=deck`: edit a slides page. `?edit=1`: edit a Markdown note beside its preview and save it as a new version. `?doc=1`: open a document in its editor'],
+    'Review a page with its comments, version picker, changes and restore. `?of=visual&from=1&to=3` compares two rendered versions. Choose `mode=side|toggle|slider` and `viewport=desktop|tablet|mobile`. `?edit=deck`: edit a slides page. `?edit=1`: edit a Markdown note beside its preview and save it as a new version. `?doc=1`: open a document in its editor. `?sheet=1`: open a sheet in its editor'],
   ['GET', `/history/${SLUG}`, 'history', 'anyone*',
     'Every version of a page with its date, author and note; view any version, or compare any two'],
   ['GET', `/review/${SLUG}/changes`, 'reviewChanges', 'anyone*',
@@ -315,6 +318,12 @@ export const ROUTES = [
     + ' `find` must appear once. People with the document open see each beside the text, to accept or reject'],
   ['POST', `/api/artifacts/${SLUG}/suggestions/decide`, 'decideSuggestions', 'whoever may edit it',
     'Accept or reject suggestions: body `{"ids": ["..."], "decision": "accept"}` or `"reject"`, or `"ids": "all"`. Anyone may reject their own'],
+  ['GET', `/api/artifacts/${SLUG}/cells`, 'cells', 'anyone*',
+    'Part of a sheet as it is now, unsaved edits included: `{name, version, title, sheets, sheet, range, cells, formulas, shown, charts, errors}`. `?sheet=` names a tab (default: the first) and `?range=A1:D20` a part of it.'
+    + ' `cells` has values, `formulas` the formulas behind them, `shown` numbers as their format shows them. At most 5,000 cells; `next_range` asks for the rest'],
+  ['POST', `/api/artifacts/${SLUG}/cells`, 'changeCells', 'token',
+    'Change one tab of a sheet, all or none: body `{"sheet": "Budget", "cells": {"B2": 1200, "B3": "=B2*1.2", "B4": null}, "formats": {"A1:C1": {"bold": true}}}`. Also `insert` and `remove` (`{"rows": "3:5"}` or `{"columns": "B:C"}`, done first), `widths`, `frozen`, `charts` (`{"sales": {"type": "column", "range": "A1:B9"}}`), `rename`,'
+    + ' and `"new_sheet": true` to add the tab. People with it open see it at once; it becomes a version a minute after the last edit'],
   ['GET', '/api/comments', 'openComments', 'token',
     'The comments waiting on you: open (unresolved) comments on your own pages, newest first, each with its replies, the version it was made on and'
     + ' whether the page has moved on since (`stale`). `?page=` for one page you may edit or one shared with you by name. `?since=` (seconds, or a date) for those made after'],
@@ -482,6 +491,8 @@ function sendStatic(c, rel, type, policy) {
   c.send(200, type, file.body, headers, file);
 }
 
+/** The server's live sheets, whose cells the API reads and changes. */
+const sheets = (c) => { roomHub(c.store); return sheetCells(c.store); };
 /** The server's live documents, whose suggestions the API reads and makes. */
 const documents = (c) => { roomHub(c.store); return documentSuggestions(c.store); };
 
@@ -1190,7 +1201,7 @@ const handlers = {
   runPage(c, { slug }) { c.html(runPage(validatePath(slug), { explorer: c.explorer() })); },
   review(c, { slug }) {
     const edit = c.query.get('edit');
-    c.html(c.query.get('doc') ? documentPage(slug) : edit === 'deck' ? deckEditPage(slug) : edit ? editPage(slug) : reviewPage(slug));
+    c.html(c.query.get('doc') ? documentPage(slug) : c.query.get('sheet') ? sheetPage(slug) : edit === 'deck' ? deckEditPage(slug) : edit ? editPage(slug) : reviewPage(slug));
   },
   async preview(c, { slug }) {
     c.user();
@@ -1783,7 +1794,7 @@ const handlers = {
     });
     c.json(res.latest_version === 1 ? 201 : 200, { ...c.pageDetails(res.slug, u.id), type: res.slug, type_version: res.latest_version });
   },
-  content(c, { slug }) {
+  async content(c, { slug }) {
     const a = c.store.readable(slug, c.viewerId());
     const version = c.store.readVersion(a, c.int('v'));
     const { n, source } = version;
@@ -1792,6 +1803,17 @@ const handlers = {
     const info = { name: a.slug, version: n, latest_version: a.latest_version, type: typed.type, type_version: typed.type_version };
     if (c.query.get('summary') === '1') return c.json(200, info);
     const format = c.query.get('format') || 'json';
+    const download = (ext, mime, data) => {
+      const name = `${a.slug.split('/').at(-1).replace(/\.html?$/i, '')}.${ext}`;
+      return c.send(200, mime, data, {
+        'Content-Disposition': `attachment; filename="${name.replace(/[^\x20-\x7e]|["\\]/g, '_')}"; filename*=UTF-8''${encodeURIComponent(name)}`,
+        'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, no-store',
+      });
+    };
+    if (format === 'xlsx') {
+      if (typed.type !== 'sheet') throw new ApiError(400, `only a sheet can be an Excel file; '${a.slug}' is a ${typed.type} page`);
+      return download('xlsx', XLSX_TYPE, Buffer.from(await writeXlsx(fromContent(typed.content))));
+    }
     if (format === 'pptx') {
       if (typed.type !== 'slides') throw new ApiError(400, `only a slides page can be a PowerPoint file; '${a.slug}' is a ${typed.type} page`);
       const viewer = c.viewerId(), signedIn = !sso() || !!c.req.headers.authorization || !!c.sessionUser();
@@ -1800,13 +1822,9 @@ const handlers = {
         const image = c.store.asset(name);
         return image && c.store.canReadAsset(image, viewer, { publicPages: signedIn, sso: !!sso() }) ? Buffer.from(image.data) : null;
       };
-      const name = `${a.slug.split('/').at(-1).replace(/\.html?$/i, '')}.pptx`;
-      return c.send(200, PPTX_TYPE, deckPptx(typed.content, { asset }), {
-        'Content-Disposition': `attachment; filename="${name.replace(/[^\x20-\x7e]|["\\]/g, '_')}"; filename*=UTF-8''${encodeURIComponent(name)}`,
-        'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, no-store',
-      });
+      return download('pptx', PPTX_TYPE, deckPptx(typed.content, { asset }));
     }
-    if (format !== 'json') throw new ApiError(400, 'format must be json or pptx');
+    if (format !== 'json') throw new ApiError(400, 'format must be json, pptx or xlsx');
     const files = version.supportingPaths();
     c.json(200, { ...info, content: typed.content, ...(files.length ? { files } : {}) });
   },
@@ -1864,6 +1882,8 @@ const handlers = {
     const purge = ['1', 'true'].includes(c.query.get('purge'));
     c.json(200, c.store.apply(c.user().id, slug, purge ? 'purge' : 'trash'));
   },
+  cells(c, { slug }) { c.json(200, sheets(c).read(slug, c.viewerId(), { sheet: c.query.get('sheet') ?? undefined, range: c.query.get('range') ?? undefined }), PRIVATE_JSON); },
+  async changeCells(c, { slug }) { const u = c.user(); c.json(200, sheets(c).write(slug, u.id, await c.jsonBody())); },
   suggestions(c, { slug }) { c.json(200, documents(c).list(slug, c.user().id), PRIVATE_JSON); },
   async suggest(c, { slug }) { const u = c.user(); c.json(201, documents(c).suggest(slug, u.id, (await c.jsonBody()).edits)); },
   async decideSuggestions(c, { slug }) {

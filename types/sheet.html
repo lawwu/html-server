@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}}</title>
+<meta name="description" content="{{description}}">
+<meta name="category" content="{{category}}">
+<meta name="html-server-type" content="{{type}}">
+<meta name="html-server-frame" content="window">
+<meta name="toc" content="off">
+<style>
+:root { color-scheme: light dark; --bg: light-dark(#fff, #16181b); --fg: light-dark(#1f2328, #e6e8ea); --mute: light-dark(#5c636b, #a0a7ae); --line: light-dark(#dfe2e5, #33383d); --head: light-dark(#f4f5f6, #1f2226); --accent: light-dark(#0b6b50, #5cc7a4); --bad: light-dark(#b3261e, #ff8a80); }
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { display: flex; flex-direction: column; background: var(--bg); color: var(--fg); font: 14px/1.4 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+header { padding: 1rem 1.1rem .75rem; } h1 { margin: 0; font-size: 1.35rem; line-height: 1.25; letter-spacing: -.01em; } header p { margin: .25rem 0 0; color: var(--mute); max-width: 70ch; }
+#formula { display: none; padding: .4rem 1.1rem; border-top: 1px solid var(--line); font: 13px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace; overflow-x: auto; white-space: pre; }
+.js #formula { display: block; } #formula b { display: inline-block; min-width: 3.5rem; color: var(--mute); font-weight: 400; }
+main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+section { display: flex; flex-direction: column; min-height: 0; } .js section { flex: 1; } section[hidden] { display: none; }
+h2 { margin: 1rem 1.1rem .4rem; font-size: 1rem; } .js h2 { display: none; }
+.scroll { overflow: auto; border-top: 1px solid var(--line); min-height: 0; flex: 1; } .scroll:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+table { border-collapse: separate; border-spacing: 0; table-layout: fixed; font-variant-numeric: tabular-nums; }
+th, td { height: 25px; padding: 2px 7px; border: solid var(--line); border-width: 0 1px 1px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; font-weight: 400; }
+thead th, tbody th { background: var(--head); color: var(--mute); text-align: center; font-size: 12px; padding: 2px; }
+thead th { position: sticky; top: 0; z-index: 2; } tbody th { position: sticky; left: 0; z-index: 1; } thead th:first-child { left: 0; z-index: 3; }
+td[data-f] { cursor: default; } td.on { outline: 2px solid var(--accent); outline-offset: -2px; } td.bad { color: var(--bad); }
+nav { display: none; gap: 2px; padding: .35rem .75rem; border-top: 1px solid var(--line); background: var(--head); overflow-x: auto; flex: none; } .js nav { display: flex; }
+nav button { flex: none; min-height: 2rem; padding: .25rem .8rem; border: 0; border-radius: 6px; background: none; color: var(--mute); font: inherit; cursor: pointer; }
+nav button:hover { color: var(--fg); } nav button[aria-selected="true"] { background: var(--bg); color: var(--accent); font-weight: 600; box-shadow: 0 0 0 1px var(--line); } nav button:focus-visible { outline: 2px solid var(--accent); }
+.sr { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+.grid { position: relative; } .chart { position: absolute; z-index: 1; margin: 0; overflow: hidden; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; --paper: var(--bg); }
+#tip { position: fixed; z-index: 9; max-width: 18rem; padding: .35rem .55rem; border-radius: 6px; background: light-dark(#1f2328, #e6e8ea); color: light-dark(#fff, #16181b); font-size: 12px; white-space: pre-line; pointer-events: none; }
+{{include sheet-chart.css}}
+@media print { html, body { height: auto; } body, main, section, .js section { display: block; } section[hidden] { display: block; } nav, #formula, .js #formula, .js nav { display: none; } .js h2 { display: block; } .scroll { overflow: visible; } }
+</style>
+</head>
+<body>
+<header><h1>{{title}}</h1><p>{{description}}</p></header>
+<div id="formula" aria-live="polite"></div>
+<main>
+{{body}}
+</main>
+<nav role="tablist" aria-label="Tabs"></nav>
+<script type="application/json" id="page-content">{{content}}</script>
+<script>
+(() => {
+  'use strict';
+  document.documentElement.classList.add('js');
+  if (!document.querySelector('header p').textContent) document.querySelector('header p').remove();
+  const sections = [...document.querySelectorAll('section')], nav = document.querySelector('nav'), bar = document.getElementById('formula');
+  function show(i, focus) {
+    sections.forEach((s, j) => { s.hidden = i !== j; s.setAttribute('role', 'tabpanel'); });
+    [...nav.children].forEach((b, j) => { b.setAttribute('aria-selected', String(i === j)); b.tabIndex = i === j ? 0 : -1; if (focus && i === j) b.focus(); });
+    pick(null);
+  }
+  // The formula behind a cell, above the table: click it to see.
+  function pick(td) {
+    document.querySelector('td.on')?.classList.remove('on');
+    td?.classList.add('on');
+    bar.textContent = '';
+    const where = document.createElement('b');
+    let col = 0;
+    if (td) for (let c = td; (c = c.previousElementSibling);) col += c.colSpan;
+    where.textContent = td ? td.closest('table').querySelectorAll('thead th')[col].textContent + td.parentElement.firstElementChild.textContent : '';
+    bar.append(where, td ? td.dataset.f || td.textContent : 'Click a cell to see its formula');
+  }
+  for (const [i, s] of sections.entries()) {
+    const b = Object.assign(document.createElement('button'), { type: 'button', textContent: s.querySelector('h2').textContent, onclick: () => show(i) });
+    b.setAttribute('role', 'tab');
+    nav.append(b);
+    s.addEventListener('click', (e) => { const td = e.target.closest('td'); if (td && td.colSpan === 1) pick(td); });
+  }
+  nav.addEventListener('keydown', (e) => {
+    const at = [...nav.children].indexOf(document.activeElement), to = { ArrowRight: at + 1, ArrowLeft: at - 1 }[e.key];
+    if (to != null) { e.preventDefault(); show((to + sections.length) % sections.length, true); }
+  });
+  // The numbers behind a chart's mark, beside the pointer.
+  const tip = Object.assign(document.createElement('div'), { id: 'tip', hidden: true });
+  document.body.append(tip);
+  document.addEventListener('pointermove', (e) => {
+    const text = e.target.dataset?.tip;
+    tip.hidden = !text;
+    if (!text) return;
+    tip.textContent = text;
+    tip.style.left = `${Math.max(4, Math.min(e.clientX + 12, innerWidth - tip.offsetWidth - 4))}px`; tip.style.top = `${Math.max(4, e.clientY - tip.offsetHeight - 10)}px`;
+  });
+  show(0);
+})();
+</script>
+</body>
+</html>

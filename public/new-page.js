@@ -6,6 +6,7 @@ import { browserSignIn, readingPath } from './signin.js';
 /** kind → (title) => { ext, body, query, at, edit }: what is sent to PUT /api/artifacts/<name><at>, and
  * the review query that opens its editor, where that isn't the page itself. */
 const START = {
+  sheet: (title) => ({ ext: '.html', at: '/content', query: {}, body: JSON.stringify({ type: 'sheet', content: { title, sheets: [{ name: 'Sheet1' }] } }) }),
   document: (title) => ({ ext: '.md', query: { kind: 'document' }, body: `# ${title.replace(/([\\`*_[\]<>#~|])/g, '\\$1')}\n` }),
   slides: (title) => ({ ext: '.html', query: {}, at: '/content', edit: 'edit=deck', body: JSON.stringify({ type: 'slides', content: { title, slides: [{ title: '' }] } }) }),
 };

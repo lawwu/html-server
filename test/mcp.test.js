@@ -1402,3 +1402,13 @@ test('built-in workflows record private snapshots on success, reuse the source, 
   assert.equal(discussion[0].resolved, false);
   assert.equal((await modern('skills/list')).result.skills.length, 2);
 });
+
+test('an agent makes a sheet, reads its cells and changes them', async () => {
+  const made = data(await call('create_from_type', { type: 'sheet', name: 'mcp-costs.html', content: { title: 'Costs', sheets: [{ name: 'Items', rows: [['Pens', 2, 10], ['Total', null, '=B1*C1']] }] } }));
+  assert.equal(made.type, 'sheet');
+  const changed = data(await call('edit_sheet', { name: 'mcp-costs.html', cells: { B1: 3, D2: '=1/0' }, formats: { C2: { number: 'currency', decimals: 0 } } }));
+  assert.deepEqual([changed.results.D2, changed.errors[0].cell, new URL(changed.url).pathname], ['#DIV/0!', 'D2', '/review/mcp-costs.html']);
+  const read = data(await call('read_sheet', { name: 'mcp-costs.html', range: 'A2:C2' }));
+  assert.deepEqual([read.cells, read.formulas, read.shown], [{ A2: 'Total', C2: 30 }, { C2: '=B1*C1' }, { C2: '$30' }]);
+  assert.match((await call('edit_sheet', { name: 'mcp-costs.html', sheet: 'Nope', cells: { A1: 1 } })).content[0].text, /no tab named/);
+});
