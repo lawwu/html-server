@@ -641,7 +641,17 @@ for (const kind of process.env.TEST_WRANGLER ? ['workerd'] : [backend, 'durable'
       assert.equal((await plan(user)).status, 403);
       await change(user, 403);
       assert.equal((await get(user, path + '/data')).items[0].value, 2);
+      // Data of their own is theirs to keep and delete; what others see is not.
+      await request(user, 'PUT', path + '/data', { scope: 'mine', key: 'seen', value: user });
+      await request(user, 'PUT', path + '/data', { scope: 'each', key: 'vote', value: 1 }, 403);
+      assert.deepEqual((await get(user, path + '/data?scope=mine')).items.map((i) => i.value), [user]);
+      assert.deepEqual((await get('owner', path + '/data?scope=mine')).items, []);
+      await request(user, 'DELETE', path + '/data?scope=mine', undefined, 403); // only the owner empties a scope
+      assert.equal((await request(user, 'DELETE', path + '/data?scope=mine&key=seen')).deleted, 1);
     }
+    await request('owner', 'PUT', '/api/artifacts/plain.html?visibility=private', '<p>Keeps nothing</p>', 201);
+    await invite('viewer', 'viewer', 'plain.html');
+    await request('viewer', 'PUT', '/api/artifacts/plain.html/data', { scope: 'mine', key: 'seen', value: 1 }, 403);
     await request('editor', 'POST', path + '/my-pin');
     assert.equal((await get('editor', '/api/recent')).pinned[0].role, 'editor');
     await invite('editor', 'viewer', slug);
@@ -650,6 +660,7 @@ for (const kind of process.env.TEST_WRANGLER ? ['workerd'] : [backend, 'durable'
     await change('editor', 403);
     await revoke('editor', slug);
     await get('editor', path + '/data', 404);
+    await request('editor', 'PUT', path + '/data', { scope: 'mine', key: 'seen', value: 1 }, 404);
     await get('editor', path + '/comments', 404);
     await request('editor', 'POST', path + '/room-ticket', undefined, 404);
     await request('editor', 'PUT', path, html, 409, { 'X-Upload-Plan': check });

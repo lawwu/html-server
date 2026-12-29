@@ -67,8 +67,8 @@ to use `setMany` in batches of up to 100.
 
 ## Who may write
 
-On [private pages](collaborators.md), named viewers and commenters have read-only
-access to page data. Editors follow the page's write policy. A share link alone
+On [private pages](collaborators.md), named viewers and commenters can save data of their own
+(`mine`) on a page with the tag, and only read `each` and `shared`. Editors follow the page's write policy. A share link alone
 never grants account data access.
 
 Anyone with account access to the page, and visitors to public pages, can read its data. `mine` is open to every

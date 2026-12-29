@@ -67,7 +67,7 @@ export const ROUTES = [
     'Set a value: body `{"scope": "shared", "key": "agenda", "value": <any JSON>}`; `"if_rev": n` refuses (409) if it has changed since rev n (0: if it exists).'
     + ' Or several, all or none: `{"scope": "shared", "items": [{"key", "value", "if_rev"} or {"key", "delete": true}, …]}`, up to 100.'
     + ' To initialize untouched shared data once, send `initialize` with the displayed version number and `items` with up to 1,000 distinct keys and values. A concurrent change returns 409.'
-    + ' The owner always may. Named viewers and commenters have read-only access. Others only on a page with `<meta name="html-server-data">`: `mine` anyone, `each` and `shared` when signed in'
+    + ' The owner always may. On a private page, named viewers and commenters write only `mine`. Others only on a page with `<meta name="html-server-data">`: `mine` anyone, `each` and `shared` when signed in'
     + ' (`content="shared-write=anyone"` opens them to all, `shared-write=owner` keeps `shared` to the owner)'],
   ['POST', `/api/artifacts/${SLUG}/room-ticket`, 'roomTicket', 'anyone*',
     'A ticket to the page\'s live room, for whoever may read it: `{ticket, expires_at, url}`. Open a WebSocket to `url?ticket=` within 30 seconds; the ticket opens one connection.'
