@@ -321,6 +321,9 @@ export const ROUTES = [
   ['DELETE', `/api/comments/${CID}`, 'deleteComment', 'author with comment access or owner', 'Delete a comment and its replies'],
   ['GET', `/api/artifacts/${SLUG}/views`, 'views', 'owner',
     'Page views: total, visitors, per day for the last 30 days, per version, and by link (URL or share link)'],
+  ['GET', `/api/artifacts/${SLUG}/activity`, 'activity', 'anyone*',
+    'When a page was made, its total views and viewers, and `people`: who viewed it while signed in, how often and when last (recorded only with `html-server config track-people on`).'
+    + ' `people` is null, with the reason in `people_hidden`, for anyone not signed in and, on a private page, for anyone but its owner. `guests` are viewers without a name, counted once a day each'],
   ['GET', '/api/me', 'me', 'token', 'Who the token belongs to'],
   ['GET', '/api/users', 'listUsers', 'admin', 'List users'],
   ['POST', '/api/users', 'createUser', 'admin',
@@ -1881,6 +1884,7 @@ const handlers = {
   },
   deleteComment(c, { cid }) { c.json(200, c.store.deleteComment(c.user().id, Number(cid))); },
   views(c, { slug }) { c.json(200, c.store.views(c.user().id, slug)); },
+  activity(c, { slug }) { c.json(200, c.store.activity(c.viewerId(), slug), PRIVATE_JSON); },
 };
 
 /**

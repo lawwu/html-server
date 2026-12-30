@@ -43,7 +43,7 @@ function syncControls() {
   const busy = loading.pending || writing.pending;
   $('ver').disabled = writing.pending;
   $('save').disabled = $('tok').disabled = writing.pending;
-  for (const id of ['copy-view', 'remix', 'share-page', 'move-page', 'share-links', 'mark-reviewed', 'maintain', 'hist']) $(id).disabled = busy || !meta;
+  for (const id of ['copy-view', 'remix', 'share-page', 'move-page', 'share-links', 'activity', 'mark-reviewed', 'maintain', 'hist']) $(id).disabled = busy || !meta;
   $('mark-reviewed').hidden = !meta?.needs_review || cur !== meta.latest_version;
   for (const el of document.querySelectorAll('#proposal button, #update-banner button')) el.disabled = busy || !meta;
   $('restore').disabled = $('show-feedback').disabled = busy || !meta;
@@ -407,6 +407,7 @@ async function load(n, { diff = false, visual = false, claims = false, from, mes
   const openMoveOnLoad = meta.can_move && params.get('move');
   const openPlanOnLoad = meta.can_move && params.get('maintenance');
   const openShareOnLoad = meta.can_move && params.get('share');
+  const openActivityOnLoad = params.get('activity');
   request.finish();
   if (visual) showVisual({ from: from ?? Math.max(cur - 1, 1), to: n ?? cur });
   else if (claims) showDiff({ claims, from: from ?? Math.max(cur - 1, 1), to: n ?? cur });
@@ -416,6 +417,7 @@ async function load(n, { diff = false, visual = false, claims = false, from, mes
   if (openMoveOnLoad) $('move-page').click();
   else if (openPlanOnLoad) $('maintain').click();
   else if (openShareOnLoad) $('share-page').click();
+  else if (openActivityOnLoad) $('activity').click();
   if (standalone) document.body.classList.add('standalone');
   else {
     if ((direct === 'history' || initial.has('history')) && $('history').hidden) $('hist').click();
@@ -447,6 +449,8 @@ function showVersionDetails() {
   $('share-page').hidden = false;
   $('edit-note').hidden = !meta.can_edit || !(meta.kind === 'sheet' || /\.(md|markdown)$/i.test(meta.slug)) || meta.synced || cur !== meta.latest_version;
   $('edit-note').href = editingAddress(meta.slug, meta.kind);
+  $('activity').hidden = false;
+  Object.assign($('activity').dataset, { activity: meta.slug, title: meta.title });
   $('move-page').hidden = !meta.can_move;
   $('share-links').hidden = !meta.can_move;
   $('share-links').onclick = async () => (await import('./share-links.js')).openShareLinks({ slug: meta.slug, title: meta.title, version: cur, api });
@@ -639,7 +643,7 @@ function clearPage() {
   $('title').textContent = '';
   $('open').removeAttribute('href');
   $('ver').replaceChildren();
-  $('share-page').hidden = $('move-page').hidden = $('share-links').hidden = $('restore').hidden = $('compare-notice').hidden = true;
+  $('share-page').hidden = $('move-page').hidden = $('share-links').hidden = $('activity').hidden = $('restore').hidden = $('compare-notice').hidden = true;
   $('changes').hidden = false;
   $('changes').textContent = 'Show changes';
   $('jump').href = '#comments';

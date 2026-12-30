@@ -86,7 +86,7 @@ function openMenu(open) {
   if (open) menu.querySelector('[role="menuitem"]:not([hidden])')?.focus();
 }
 menu.addEventListener('click', e => {
-  if (e.target.closest('#remix, [data-saved-data]')) openMenu(false);
+  if (e.target.closest('#remix, [data-saved-data], [data-activity]')) openMenu(false);
 });
 menuBtn.onclick = () => openMenu(menu.hidden);
 document.addEventListener('click', (e) => { if (!menu.hidden && !e.target.closest('.page-bar-menu')) openMenu(false); });

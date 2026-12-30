@@ -7,7 +7,7 @@
 // still go through tx() so a failure leaves nothing half-done.
 import { createHash, createHmac, pbkdf2Sync, randomBytes, timingSafeEqual } from 'node:crypto';
 import {
-  API_CALL_RETENTION_DAYS, ASSET_TYPES, BOT_UA_RE, CLAIM_LINK_MINUTES, CLIENT_KINDS, GITHUB_LOGIN_RE, MAX_ASSET_BYTES, MAX_TAGS_PER_PAGE, SEARCH_MATCH, SEARCH_WEIGHTS, TAG_RE, DEFAULT_EDITING, DEFAULT_USERNAMES, DEFAULT_VISIBILITY, EDITING_MODES, MAX_COMMENT_CHARS,
+  ACTIVITY_PEOPLE, API_CALL_RETENTION_DAYS, ASSET_TYPES, BOT_UA_RE, CLAIM_LINK_MINUTES, CLIENT_KINDS, GITHUB_LOGIN_RE, MAX_ASSET_BYTES, MAX_TAGS_PER_PAGE, SEARCH_MATCH, SEARCH_WEIGHTS, TAG_RE, DEFAULT_EDITING, DEFAULT_USERNAMES, DEFAULT_VISIBILITY, EDITING_MODES, MAX_COMMENT_CHARS,
   DATA_SCOPES, LIST_LIMIT, MAX_DATA_BATCH, MAX_DATA_PAGE_BYTES, MAX_DATA_READER_KEYS, MAX_DATA_SHARED_KEYS, MAX_DATA_VALUE_BYTES,
   PAGE_EXT_RE, PAGE_KINDS, isInstruction, POPULAR_WEEKS, SEARCH_SORT, SLUG_HINT, SLUG_RE, SORTS, USERNAME_RULES,
   DEFAULT_TEAM_CREATION, TEAM_CREATION, TEAM_NAME, TEAM_ROLES, VIEW_REPORT_DAYS, VISIBILITIES,
@@ -4431,6 +4431,37 @@ export class Store {
       [`last_${days}_days`]: byDay.map((r) => ({ ...r })),
       by_version: Object.fromEntries(byVersion.map((r) => [String(r.n), r.c])),
       by_link: Object.fromEntries(byVia.map((r) => [r.via, r.c])),
+    };
+  }
+
+  /**
+   * A page's activity, for anyone who can read it: when it was made, its views and viewers,
+   * and the signed-in people among them, latest first. A guest is known only by a hash that
+   * changes daily, so one who comes back another day is another viewer. Names are for
+   * signed-in readers, and on a private page for its owner alone: its readers there are its
+   * invitations, which nobody else may list (see collaborators).
+   */
+  activity(viewerId, slug) {
+    const a = this.readable(slug, viewerId);
+    const hidden = viewerId == null ? 'signed-out' : a.visibility === 'private' && !this.access(viewerId).owns(a) ? 'private' : null;
+    const t = this.one('SELECT COUNT(*) AS views, COUNT(DISTINCT viewer_id) AS people,'
+      + ' COUNT(DISTINCT CASE WHEN viewer_id IS NULL THEN visitor END) AS guests, MAX(at) AS last FROM views WHERE artifact_id = ?', a.id);
+    const people = hidden ? null : this.all('SELECT u.id, u.name, COUNT(*) AS views, MAX(v.at) AS last FROM views v JOIN users u ON u.id = v.viewer_id'
+      + ' WHERE v.artifact_id = ? GROUP BY u.id, u.name ORDER BY last DESC, u.id LIMIT ?', a.id, ACTIVITY_PEOPLE);
+    return {
+      slug: a.slug,
+      owner: displayName(a.owner, viewerId),
+      created_at: a.created_at,
+      views: t.views,
+      viewers: t.people + t.guests,
+      guests: t.guests,
+      last_viewed_at: t.last,
+      track_people: this.trackPeople,
+      people: people && people.map((p) => ({
+        name: p.name, views: p.views, last_viewed_at: p.last,
+        ...(p.id === a.owner_id ? { owner: true } : {}), ...(p.id === viewerId ? { you: true } : {}),
+      })),
+      ...(hidden ? { people_hidden: hidden } : { more_people: Math.max(t.people - people.length, 0) }),
     };
   }
 

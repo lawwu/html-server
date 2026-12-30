@@ -611,6 +611,18 @@ html:has(.move-dialog[open]) { overflow: hidden; }
 .saved-dialog .link-list li button { flex: none; }
 .saved-dialog .link-list small { display: block; color: var(--mute); }
 .saved-dialog .danger { margin-right: auto; color: var(--danger); }
+/* Who has opened a page (public/activity.js), with the same rows. */
+.activity-dialog h2 { margin-bottom: .25rem; }
+.activity-dialog h2 + .meta { margin: 0; overflow-wrap: anywhere; }
+.activity-facts { display: flex; flex-wrap: wrap; gap: .6rem; margin: 1.1rem 0 0; }
+.activity-facts > div { flex: 1 1 9.5rem; padding: .7rem .85rem; background: var(--surface); border-radius: var(--r-md); }
+.activity-facts dt { color: var(--mute); font-size: .85rem; }
+.activity-facts dd { margin: 0; color: var(--fg); overflow-wrap: anywhere; }
+.activity-dialog small { display: block; color: var(--mute); }
+.activity-dialog .link-list li { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
+.activity-dialog .link-list li > div { min-width: 0; color: var(--fg); }
+.activity-tag { margin-left: .5rem; color: var(--mute); font-size: .85rem; }
+.activity-views { flex: none; font-variant-numeric: tabular-nums; }
 /* The page a limited link shows instead of its page: its password, or that it ran out. */
 .link-password { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
 .link-password input { padding: .5rem .6rem; }

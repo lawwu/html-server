@@ -102,7 +102,7 @@ test('the page bar: a guest reads, an admin owner features, comments, duplicates
   // The page has the window under the bar and scrolls itself; the tab doesn't.
   assert.equal(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight), true);
   await button.click();
-  assert.deepEqual(await items(), ['Copy link', 'Remix', 'Download', 'Open in site', 'Page alone', 'History', 'Compare visually', 'How it was made', 'Make it my own']); // a guest's
+  assert.deepEqual(await items(), ['Copy link', 'Remix', 'Download', 'Open in site', 'Page alone', 'History', 'Activity', 'Compare visually', 'How it was made', 'Make it my own']); // a guest's
   assert.match(await menu.locator('.meta').textContent(), /^Edited (just now|\d+ min ago) · v2$/);
   await page.keyboard.press('Escape');
   assert.equal(await menu.isHidden(), true);
@@ -122,7 +122,7 @@ test('the page bar: a guest reads, an admin owner features, comments, duplicates
   assert.equal(store.comments('barred.html', null, 2).length, 1);
   await button.click();
   await menu.getByRole('menuitem', { name: 'Feature' }).waitFor();
-  assert.deepEqual(await items(), ['Copy link', 'Remix', 'Limited links…', 'Download', 'Open in site', 'Page alone', 'History', 'Compare visually', 'How it was made', 'Make it my own', 'Pin for me', 'Feature', 'Maintenance…', 'Rename or move…', 'Duplicate…', 'Move to trash']);
+  assert.deepEqual(await items(), ['Copy link', 'Remix', 'Limited links…', 'Download', 'Open in site', 'Page alone', 'History', 'Activity', 'Compare visually', 'How it was made', 'Make it my own', 'Pin for me', 'Feature', 'Maintenance…', 'Rename or move…', 'Duplicate…', 'Move to trash']);
   if (process.env.BAR_SHOTS) await page.screenshot({ path: join(process.env.BAR_SHOTS, 'bar-owner.png') });
   await new AxeBuilder({ page }).include('header.page-bar').include('#page-comments').analyze().then((r) => assert.deepEqual(r.violations.map((v) => v.id), []));
   await menu.getByRole('menuitem', { name: 'Feature' }).click();

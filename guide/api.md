@@ -64,6 +64,7 @@ that says `did you mean 'trip-plan.html'?`, and uploading a new `trip-plan` whil
 | Pin or unpin for yourself | `POST /api/artifacts/<name>/my-pin` · `DELETE /api/artifacts/<name>/my-pin` |
 | Images and PDFs for notes | `curl -T diagram.png -H "$H" $A/api/assets/` · served at `/assets/diagram.png` to those who may see it · yours: `curl -H "$H" $A/api/assets` |
 | Comments | `curl $A/api/artifacts/trip-plan.html/comments` · waiting on your pages: `curl -H "$H" $A/api/comments` · add: `curl -X POST -H "$H" -d '{"body":"..."}' $A/api/artifacts/trip-plan.html/comments` |
+| Who viewed a page | `curl -H "$H" $A/api/artifacts/trip-plan.html/activity` |
 | Page views (owner) | `curl -H "$H" $A/api/artifacts/trip-plan.html/views` |
 | Graph, stats | `curl $A/api/graph` · `curl $A/api/stats` |
 | Trash, restore, purge | `curl -X DELETE -H "$H" $A/api/artifacts/trip-plan.html` · `POST …/restore` · `DELETE …?purge=1` (trashed only) |
