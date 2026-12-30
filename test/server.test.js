@@ -156,6 +156,49 @@ test('page views', async () => {
   assert.equal(store.one('SELECT COUNT(*) AS n FROM views').n, 0); // purge takes its views with it
 });
 
+test('activity: when a page was made, its viewers and views, and names only for those who may have them', async () => {
+  const pal = store.createUser('activity-pal'), other = store.createUser('activity-other');
+  await put('activity.html', '<title>Activity</title><p>x</p>');
+  const path = '/api/artifacts/activity.html/activity';
+  const see = async (token) => (await req('GET', path, { token }))[1];
+  const adminName = store.userForToken(admin).name;
+
+  let a = await see(admin);
+  assert.deepEqual([a.views, a.viewers, a.guests, a.last_viewed_at, a.people, a.more_people, a.track_people, a.owner], [0, 0, 0, null, [], 0, false, adminName]);
+  assert.equal(a.created_at, store.describe('activity.html', store.userForToken(admin).id).created_at);
+
+  await req('GET', '/activity.html', { token: pal }); // names aren't recorded yet
+  store.setTrackPeople('on');
+  await req('GET', '/activity.html', { token: pal });
+  await req('GET', '/activity.html', { token: pal, ua: 'Mozilla/5.0 phone' }); // the same person
+  await req('GET', '/activity.html', { token: admin });
+  await req('GET', '/activity.html', { ua: 'Mozilla/5.0 guest' });
+  store.run('UPDATE views SET at = at + 60 WHERE viewer_id = ?', store.userForToken(admin).id);
+
+  a = await see(pal);
+  assert.deepEqual([a.views, a.viewers, a.guests, a.track_people], [5, 4, 2, true]);
+  assert.deepEqual(a.people.map((p) => [p.name, p.views, !!p.owner, !!p.you]), [[adminName, 1, true, false], ['activity-pal', 2, false, true]]);
+  assert.equal(a.people[0].last_viewed_at, a.last_viewed_at);
+  assert.ok(!('people_hidden' in a));
+  // Not signed in: totals alone.
+  a = await see();
+  assert.deepEqual([a.views, a.viewers, a.people, a.people_hidden], [5, 4, null, 'signed-out']);
+
+  // Private: the names would say who else is invited.
+  store.setVisibility(store.userForToken(admin).id, 'activity.html', 'private');
+  assert.equal((await req('GET', path, { token: other }))[0], 404);
+  assert.equal((await req('GET', path))[0], 404);
+  store.setCollaborator(store.userForToken(admin).id, 'activity.html', 'activity-other', 'editor');
+  a = await see(other);
+  assert.deepEqual([a.views, a.viewers, a.people, a.people_hidden], [5, 4, null, 'private']);
+  assert.equal((await see(admin)).people.length, 2);
+
+  // A deleted user's views stay, without a name.
+  await req('DELETE', '/api/users/activity-pal', { token: admin });
+  a = await see(admin);
+  assert.deepEqual([a.views, a.people.map((p) => p.name)], [5, [adminName]]);
+});
+
 test('diff and restoring a version', async () => {
   await put('plan.html', '<h1>Plan</h1><p>Rental car</p><p>Beach day</p>');
   await put('plan.html', '<h1>Plan</h1><p>Uber XL</p><p>Beach day</p>');

@@ -386,3 +386,65 @@ test('SSO: a commenter can add a run without a token and losing access also cuts
   assert.equal(response.status(), 404);
   assert.doesNotMatch(await page.locator('body').innerText(), /Results improved|Read the notes/);
 });
+
+test('SSO: Activity in a page\'s menu names who opened it, and a private page tells only its owner', async (t) => {
+  store.setTrackPeople('on');
+  t.after(() => store.setTrackPeople('off'));
+  async function signIn(name) {
+    const context = await browser.newContext();
+    t.after(() => context.close());
+    const page = await context.newPage();
+    page.setDefaultTimeout(8000);
+    idp.st.next = { sub: name, email: name + '@example.com', email_verified: true };
+    await page.goto(base + '/account');
+    const session = (await context.cookies(base)).find((c) => c.name === 'html_server_session');
+    return { page, user: store.sessionUser(session.value) };
+  }
+  const { page: writer, user: owner } = await signIn('activity-owner');
+  const { page: reader, user: guest } = await signIn('activity-reader');
+  store.putVersion(owner.id, 'plan.html', Buffer.from('<title>Plan</title><h1>The plan</h1>'));
+  store.putVersion(owner.id, 'plan-note.md', Buffer.from('# Plan note'));
+  store.putVersion(owner.id, 'plan-doc.md', Buffer.from('# Plan document'), { kind: 'document' });
+  const dialog = (page) => page.getByRole('dialog', { name: 'Activity' });
+  const rows = (page) => dialog(page).locator('.link-list li');
+  const fromMenu = async (page) => {
+    await page.locator('#page-menu-btn').click();
+    await page.getByRole('menuitem', { name: 'Activity' }).click();
+  };
+
+  await reader.goto(base + '/pages/plan.html');
+  await reader.frameLocator('.page-frame').getByText('The plan').waitFor();
+  await writer.goto(base + '/pages/plan.html');
+  await writer.frameLocator('.page-frame').getByText('The plan').waitFor();
+  await fromMenu(writer);
+  await rows(writer).nth(1).waitFor();
+  assert.equal(await writer.locator('#page-menu').isVisible(), false);
+  assert.match(await dialog(writer).locator('.activity-facts').innerText(), /Total viewers\s+2\s+Total views\s+2[\s\S]+Created[\s\S]+by activity-owner/);
+  assert.match(await rows(writer).filter({ hasText: guest.name }).innerText(), /Last viewed [\s\S]+1 view$/);
+  assert.match(await rows(writer).filter({ hasText: owner.name }).innerText(), /owner, you/);
+  const { violations } = await new AxeBuilder({ page: writer }).include('.activity-dialog').analyze();
+  assert.deepEqual(violations.map((v) => v.id), []);
+  await writer.setViewportSize({ width: 375, height: 700 });
+  assert.equal(await dialog(writer).evaluate((d) => d.scrollWidth <= d.clientWidth), true);
+  await writer.keyboard.press('Escape');
+  await dialog(writer).waitFor({ state: 'detached' });
+
+  // The site's frame, a note (through Review) and a document have it too.
+  await reader.goto(base + '/pages/plan.html?frame=1');
+  await reader.getByRole('button', { name: 'Activity' }).click();
+  await rows(reader).first().waitFor();
+  await reader.goto(base + '/pages/plan-note.md');
+  await reader.getByRole('link', { name: 'activity', exact: true }).click();
+  await rows(reader).filter({ hasText: guest.name }).waitFor();
+  await reader.goto(base + '/pages/plan-doc.md');
+  await fromMenu(reader);
+  await rows(reader).filter({ hasText: guest.name }).waitFor();
+
+  store.setVisibility(owner.id, 'plan.html', 'private');
+  store.setCollaborator(owner.id, 'plan.html', guest.name, 'viewer');
+  await reader.goto(base + '/pages/plan.html');
+  await fromMenu(reader);
+  await dialog(reader).getByText('Only the owner of a private page can see who opened it.').waitFor();
+  assert.equal(await rows(reader).count(), 0);
+  assert.doesNotMatch(await dialog(reader).innerText(), new RegExp(guest.name));
+});

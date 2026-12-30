@@ -8,6 +8,13 @@ couldn't be migrated would be a major version.
 
 ## Unreleased
 
+- **Activity on every page.** **Activity** in a page's menu shows when it was created, its total
+  viewers and total views, and which signed-in people viewed it, how often and when last. Also
+  from Review, the site's frame and under a note's title, and at
+  `/api/artifacts/<name>/activity`. Names are recorded only with `track-people` on, and take in
+  what it recorded before this version. Any signed-in reader of a public or team page sees them;
+  on a private page only its owner does. See the [guide](guide/managing-pages.md#activity).
+
 ## 0.43.0 (2026-12-29)
 
 - **Documents.** A new kind of page people write together in the browser, much as in Google
