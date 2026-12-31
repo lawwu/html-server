@@ -223,7 +223,7 @@ the other files too.
 a menu: when it was last edited and which version is on show, **Copy link** (a private page's
 owner gets its share link), **Download**, **Open in site** (the frame), **Page alone**
 (`?raw=1`: the page with nothing of the site's, as a share link, an embed and curl get it) and
-**History**. Admins get **Feature** or **Stop featuring**. The page's owner gets
+**History**. **[Activity](managing-pages.md#activity)** shows who has viewed the page. Admins get **Feature** or **Stop featuring**. The page's owner gets
 **Rename or move…** and **Move to trash**. Anyone signed in can choose **Pin for me**
 to add a personal pin. **Duplicate…** makes a private copy starting at v1 for any
 signed-in reader (`html-server cp FROM TO`, or `duplicate_page` over MCP). **Comments**

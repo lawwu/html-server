@@ -18,10 +18,10 @@ html-server create-user alice --admin --save   # PostgreSQL starts with no users
   only when allowed: `npm install -g github:lawwu/html-server#latest --allow-scripts=libpq`.
   Without the driver, SQLite works as before and `DATABASE_URL` stops with an error that
   says what to install.
-- **The database:** PostgreSQL 13 or newer, built with ICU (most are), UTF-8, and a user
+- **The database:** PostgreSQL 15 or newer, built with ICU (most are), UTF-8, and a user
   that may create tables, a collation, functions and triggers in its schema. The server makes
   everything it needs on startup and upgrades it in place, as with SQLite. CI tests
-  PostgreSQL 16.
+  PostgreSQL 16 and 19.
 - **`DATABASE_URL`** must be a `postgres://` or `postgresql://` URI; set but empty, or
   given with `--db`, is an error rather than a quiet fallback to SQLite. It's passed to
   libpq as written (with `connect_timeout=10` added if it has none), so `sslmode` and other

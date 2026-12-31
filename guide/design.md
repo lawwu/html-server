@@ -77,7 +77,7 @@
   server secret, the day, the IP address and the browser, so one person counts once per
   day and no IP address or browser string is stored. With `config track-people on`, a view
   made while signed in also keeps the viewer's user (see People under [The site](site.md)
-  above); deleting the user leaves their views anonymous. Behind a reverse proxy the address is
+  above), which the page's [Activity](managing-pages.md#activity) shows; deleting the user leaves their views anonymous. Behind a reverse proxy the address is
   the first in `X-Forwarded-For`, since every request comes from the proxy itself (someone
   who sets it can only count as more visitors, as by changing their browser string).
 - **Searches are counted only when asked, and never by person.** The usage stats keep no
@@ -203,6 +203,7 @@ ones change:
 | `src/client.js` | How the CLI and MCP reach a server: saved login, one request helper |
 | `src/sync.js`, `src/sync-remote.js` | Folder reconciliation and its HTTP adapter; structured results/events keep output and exit status in the CLI |
 | `public/page-address.js` | Where a page opens for one reader, at a version, to read or edit, and what each kind is called. The server and the browser share it |
+| `public/activity.js` | The Activity dialog: when a page was made and who has viewed it, on every trusted page that shows one |
 | `public/signin.js`, `public/session.js`, `public/recent.js` | Shared browser sign-in, the menu at the top right, and the recent pages lists |
 | `src/text.js` | HTML to text, fuzzy matching (the same similarity measure as Python's difflib), search queries, line diffs |
 | `src/lifecycle.js` | The active → trashed → purged state machine |

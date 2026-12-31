@@ -8,9 +8,22 @@ couldn't be migrated would be a major version.
 
 ## Unreleased
 
-- **Page data is only for pages that declare it.** A page that merely shows
-  `<meta name="html-server-data">` in a comment, script or template, such as an example, no longer
-  counts as keeping data or having a live room.
+- **Activity on every page.** **Activity** in a page's menu shows when it was created, its total
+  viewers and total views, and which signed-in people viewed it, how often and when last. Also
+  from Review, the site's frame and under a note's title, and at
+  `/api/artifacts/<name>/activity`. Names are recorded only with `track-people` on, and take in
+  what it recorded before this version. Any signed-in reader of a public or team page sees them;
+  on a private page only its owner does. See the [guide](guide/managing-pages.md#activity).
+- [Enable a skill in Claude Code](guide/prompts-and-skills.md#skills-over-mcp) at the version you reviewed.
+  Owners can promote or roll back the default for readers. The MCP server includes
+  `publish-analysis` and `address-feedback`. Agents can record private runs that
+  link the exact skill and output versions when publishing.
+- **PostgreSQL 19 is tested, beside 16.** The [guide](guide/postgresql.md) now asks for PostgreSQL
+  15 or newer, as 13 and 14 no longer get security fixes. Nothing checks the version, so a server
+  on an older one still starts.
+
+## 0.43.0 (2026-12-29)
+
 - **Documents.** A new kind of page people write together in the browser, much as in Google
   Docs. Everyone's changes show as they type, comments sit beside the text, and a menu
   switches between **Editing**, **Suggesting** and **Viewing**. In Suggesting your changes
@@ -37,17 +50,17 @@ couldn't be migrated would be a major version.
 - **Download a deck as PowerPoint** from the page's menu, or with
   `GET /api/artifacts/<name>/content?format=pptx`. Text, bullets, tables and notes stay
   editable there.
-- [Enable a skill in Claude Code](guide/prompts-and-skills.md#skills-over-mcp) at the version you reviewed.
-  Owners can promote or roll back the default for readers. The MCP server includes
-  `publish-analysis` and `address-feedback`. Agents can record private runs that
-  link the exact skill and output versions when publishing.
 - **Saved data shows what is personal and what is shared.** An HTML page that keeps data has a
   **Saved data** button in the page bar. It lists what the page saved that only you see, what
   everyone sees under your name, and what everyone shares, and you can delete your own.
 - **Invited viewers and commenters can save personal data.** On a private page that keeps data,
   they can now keep `mine` values, such as ticked steps. What others see still takes an editor.
+- **Page data is only for pages that declare it.** A page that merely shows
+  `<meta name="html-server-data">` in a comment, script or template, such as an example, no longer
+  counts as keeping data or having a live room.
 - **Upgrading.** Nothing in the database changes. Notes stay notes unless their owner turns
-  them into documents.
+  them into documents. npm installs still accept Node 24, but CI now tests Node 26 only, so
+  Node 26 is the version to use.
 
 ## 0.42.0 (2026-12-28)
 

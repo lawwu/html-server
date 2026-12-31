@@ -1087,7 +1087,7 @@ export function notePage({ slug, title, tags = [], html, backlinks = [], okf = n
   const top = (s) => s.replace(/<a (?![^>]*target=)/g, '<a target="_top" '); // site links break out of any frame
   const old = version < latest;
   const versions = isStaticSite() || inFrame ? '' : `
-  · v${version}${old ? ` of ${latest}` : ''} · <a href="/history/${S}" target="_top">history</a> · <a href="/review/${S}?v=${version}" target="_top">comments</a>`;
+  · v${version}${old ? ` of ${latest}` : ''} · <a href="/history/${S}" target="_top">history</a> · <a href="/review/${S}?activity=1" target="_top">activity</a> · <a href="/review/${S}?v=${version}" target="_top">comments</a>`;
   const tag = (t) => (isStaticSite() ? `<span class="tag-link">${esc(t)}</span>` : `<a class="tag-link" href="/?category=${encodeURIComponent(t)}" target="_top">${esc(t)}</a>`);
   const actions = source != null ? `<p class="page-actions">${copyButton(copyLabel)} ${isStaticSite() ? '' : `<a class="heart" href="/history/${S}" target="_top" title="Give this page a heart, on its History">${HEART_ICON}<span class="sr-only">Hearts</span><span class="heart-count">${hearts || ''}</span></a>`} ${remixButton(remix)} ${canEmbed ? embedControl(slug, version, title, embedPinned) : ''} ${isStaticSite() || inFrame ? '' : `${editable ? `<a href="/review/${S}?edit=1" target="_top">Edit</a> ` : ''}${showMove ? `<a href="/review/${S}?move=1" target="_top">Move…</a>` : ''}`}</p>` : '';
   const head = `${inFrame ? '' : `<nav class="breadcrumbs" aria-label="Breadcrumbs">${crumbs(path, title, explorer)}</nav>`}
@@ -1183,12 +1183,12 @@ export function htmlFramePage({ page, n, view, bundled, freshness, pinned = fals
   · <a href="/history/${S}">history</a>${compare ? ` · <a ${compare}>compare visually</a>` : ''} · <a href="/review/${S}?v=${n}">comments</a>
   · <a href="/pages/${S}?v=${n}&amp;raw=1">full page ↗</a></p>
 <p class="content-meta" id="made-with" data-output="${esc(page.slug)}" data-version="${n}" hidden></p>
-<p class="page-actions">${pageActions(page, n, view, bundled)} <button type="button" class="copy-source" data-src="/api/artifacts/${S}/versions/${n}">${COPY_ICON}<span>Copy HTML</span></button> ${heartButton(page.slug, page.title, page.hearts)} ${remixButton(remix)} ${canEmbed ? embedControl(page.slug, n, page.title, pinned) : ''} ${saves ? `<button type="button" ${savedData(page)}>Saved data</button>` : ''} ${page.visibility !== 'private' || page.role === 'owner' ? `<a href="/review/${S}?move=1">Move…</a>` : ''}</p>
+<p class="page-actions">${pageActions(page, n, view, bundled)} <button type="button" class="copy-source" data-src="/api/artifacts/${S}/versions/${n}">${COPY_ICON}<span>Copy HTML</span></button> ${heartButton(page.slug, page.title, page.hearts)} ${remixButton(remix)} ${canEmbed ? embedControl(page.slug, n, page.title, pinned) : ''} ${saves ? `<button type="button" ${savedData(page)}>Saved data</button>` : ''} <button type="button" ${activity(page.slug, page.title)}>Activity</button> ${page.visibility !== 'private' || page.role === 'owner' ? `<a href="/review/${S}?move=1">Move…</a>` : ''}</p>
 </div>${page.tags.length ? `<ul class="note-tags">${page.tags.map((t) => `<li><a class="tag-link" href="/?category=${encodeURIComponent(t)}">${esc(t)}</a></li>`).join('')}</ul>` : ''}</header>
 ${freshnessStrip(freshness, page.slug, n, { historical: old })}
 ${pageIframe(page, n, query, '1', data, room, view)}
 <div class="frame-foot">${graph ? localGraph(graph, page.slug) : ''}${backlinksSection(backlinks)}</div>
-</main>${previewData(previews)}${inlined().popover}${inlined().copy}${FRAME_SCRIPT}`, { scripts: ['heart.js', 'page-view.js', 'run-origins.js', 'remix.js', ...(data ? ['data-bridge.js'] : []), ...(saves ? ['saved-data.js'] : [])] });
+</main>${previewData(previews)}${inlined().popover}${inlined().copy}${FRAME_SCRIPT}`, { scripts: ['heart.js', 'page-view.js', 'run-origins.js', 'remix.js', 'activity.js', ...(data ? ['data-bridge.js'] : []), ...(saves ? ['saved-data.js'] : [])] });
 }
 
 // The wrapper and its discussion are already bound to n. Pin the inner request
@@ -1213,6 +1213,9 @@ function pageIframe(page, n, query, mode, data, room, view) {
 
 /** Opens what the page has saved, personal and shared (public/saved-data.js). */
 const savedData = (page) => `aria-haspopup="dialog" data-saved-data="${esc(page.slug)}" data-title="${esc(page.title)}"`;
+
+/** Opens when the page was made and who has viewed it (public/activity.js). */
+const activity = (slug, title = '') => `aria-haspopup="dialog" data-activity="${esc(slug)}"${title ? ` data-title="${esc(title)}"` : ''}`;
 
 const BAR_ICONS = {
   edit: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4"/></svg>',
@@ -1257,6 +1260,7 @@ ${item(`href="/pages/${S}?${v}raw=1"`, 'Page alone')}
 <li role="separator"></li>
 ${saves ? item(savedData(page), 'Saved data…') : ''}
 ${item(`href="/history/${S}"`, 'History')}
+${item(activity(page.slug, page.title), 'Activity')}
 ${compare ? item(compare, 'Compare visually') : ''}
 ${item(`href="/history/${S}#made"`, 'How it was made')}
 ${remix ? `<li role="none">${remixButton(remix, 'role="menuitem" ')}</li>` : ''}
@@ -1300,7 +1304,7 @@ ${madeFacts(made)}
 <p><button>Post</button></p></form>
 <p id="err" class="err" role="status"></p>
 <div id="list"></div></aside></main>
-${BAR_SCRIPT}<script src="/_static/search.js" type="module"></script>${inlined().copy}<script src="/_static/session.js" type="module"></script><script src="/_static/notifications.js" type="module"></script><script src="/_static/page-bar.js" type="module"></script><script src="/_static/page-view.js" type="module"></script><script src="/_static/remix.js" type="module"></script><script src="/_static/heart.js" type="module"></script>${data ? '<script src="/_static/data-bridge.js" type="module"></script>' : ''}${saves ? '<script src="/_static/saved-data.js" type="module"></script>' : ''}</body></html>`;
+${BAR_SCRIPT}<script src="/_static/search.js" type="module"></script>${inlined().copy}<script src="/_static/session.js" type="module"></script><script src="/_static/notifications.js" type="module"></script><script src="/_static/page-bar.js" type="module"></script><script src="/_static/activity.js" type="module"></script><script src="/_static/page-view.js" type="module"></script><script src="/_static/remix.js" type="module"></script><script src="/_static/heart.js" type="module"></script>${data ? '<script src="/_static/data-bridge.js" type="module"></script>' : ''}${saves ? '<script src="/_static/saved-data.js" type="module"></script>' : ''}</body></html>`;
 }
 
 // The bar's half of public/in-frame.js: a link the page follows opens in the tab, on the
@@ -1489,7 +1493,7 @@ export function reviewPage(slug, direct = '') {
 <button id="claims" hidden>Claims</button>
 <button id="visual" hidden>Compare visually</button>
 <button id="changes">Show changes</button><button id="restore" hidden>Make this version current</button>
-<a id="open" target="_blank" rel="noopener">Open page</a> <a id="review-runs" hidden>Runs</a> <span id="made-with" hidden></span> <button id="hist" aria-expanded="false" aria-controls="history">History</button> <a id="jump" href="#comments">Comments</a></div>
+<a id="open" target="_blank" rel="noopener">Open page</a> <a id="review-runs" hidden>Runs</a> <span id="made-with" hidden></span> <button id="activity" aria-haspopup="dialog" hidden>Activity</button> <button id="hist" aria-expanded="false" aria-controls="history">History</button> <a id="jump" href="#comments">Comments</a></div>
 <div id="update-result" role="status"></div>
 <div id="update-banner"></div>
 <p id="compare-notice" role="alert" hidden></p>
@@ -1513,7 +1517,7 @@ export function reviewPage(slug, direct = '') {
 <button type="button" id="copy-feedback" hidden>Copy text</button> <button type="button" id="hide-feedback">Close</button>
 <p id="feedback-status" role="status"></p></section>
 <p id="no-claim-comments" class="meta" hidden>No comments on this claim yet.</p>
-<div id="list"></div></aside></div></main>`, { scripts: ['review.js'], styles: ['maintenance.css', 'compare.css'], bodyAttrs: `class="review-body" data-slug="${esc(slug)}" data-direct="${esc(direct)}"`, frame: false });
+<div id="list"></div></aside></div></main>`, { scripts: ['activity.js', 'review.js'], styles: ['maintenance.css', 'compare.css'], bodyAttrs: `class="review-body" data-slug="${esc(slug)}" data-direct="${esc(direct)}"`, frame: false });
 }
 
 /**
@@ -1607,6 +1611,7 @@ function liveEditorPage(kind, slug, { title, description }, { styles = [], class
 ${menuItem('data-act="copy"', 'Copy link')}
 ${own(items.first)}${menuItem('data-act="save" data-edits hidden', 'Save a version…')}
 ${menuItem(`href="/history/${S}"`, 'Version history')}
+${menuItem(activity(slug), 'Activity')}
 ${menuItem(`href="/review/${S}"`, 'Compare and review')}
 ${own(items.middle)}${menuItem(`href="/pages/${S}?raw=1"`, 'Published version')}
 ${own(items.last)}<li role="separator" data-owner hidden></li>
@@ -1623,7 +1628,7 @@ ${tools}<p id="problem" class="edit-problem" role="alert" hidden></p>
 <input id="tok" type="password" autocomplete="off" aria-label="Token"> <button type="button" id="save-token">Save</button></details>
 ${body}
 <div class="page-bar-status" role="status"></div>
-${['search', 'session', 'notifications', kind].map((s) => `<script src="/_static/${s}.js" type="module"></script>`).join('')}</body></html>`;
+${['search', 'session', 'notifications', 'activity', kind].map((s) => `<script src="/_static/${s}.js" type="module"></script>`).join('')}</body></html>`;
 }
 
 /**
@@ -1897,7 +1902,7 @@ replace it with <code>POST /api/me/token</code>, or ask an admin to (<code>html-
 ${user.email ? `<dt>Email</dt><dd>${esc(user.email)}</dd>` : ''}
 <dt>Role</dt><dd>${user.is_admin ? 'admin' : 'user'}</dd>
 <dt>Signed in</dt><dd>${user.oidc_sub != null ? `through single sign-on, last ${esc(when(user.last_sso_at))}` : 'with an API token'}</dd></dl>
-${trackPeople ? '<p class="meta">This server records which pages you view while signed in, and how you use the API (the command line, MCP tools and scripts, by day). Admins see both on the Stats page. Page owners see how many signed-in people read their pages and came back, not who. Views are kept indefinitely; API details for 90 days, then daily totals.</p>' : ''}
+${trackPeople ? '<p class="meta">This server records which pages you view while signed in, and how you use the API (the command line, MCP tools and scripts, by day). Admins see both on the Stats page. Anyone signed in who can open a page sees in its Activity who viewed it, how often and when last; on a private page only its owner does. Views are kept indefinitely; API details for 90 days, then daily totals.</p>' : ''}
 ${trackSearches ? '<p class="meta">This server counts what is searched for here and whether it found anything, by day. Not who searched: admins see the searches on the Stats page, without names, for 90 days.</p>' : ''}
 <h2>The command line</h2>
 <p>Install <code>html-server</code>${cli ? ' from this server' : ''} (it needs Node.js 24 or newer). It's the version this server runs.</p>
@@ -2076,7 +2081,7 @@ const ENDPOINT_SECTIONS = [
   ['Suggested edits', ['suggestions', 'suggest', 'decideSuggestions']],
   ['Sheets', ['cells', 'changeCells']],
   ['Living artifacts', ['stalePages', 'getMaintenance', 'setMaintenance', 'removeMaintenance', 'proposeUpdate', 'proposalPreview', 'decideUpdate', 'makeMaintenanceToken', 'revokeMaintenanceToken']],
-  ['Stats and usage', ['stats', 'statsData', 'outcomesData', 'teamOutcomesData', 'views', 'usageData', 'personData']],
+  ['Stats and usage', ['stats', 'statsData', 'outcomesData', 'teamOutcomesData', 'views', 'activity', 'usageData', 'personData']],
   ['Webhooks', ['webhooks', 'addWebhook', 'testWebhook', 'deleteWebhook']],
   ['Teams and access', ['listTeams', 'createTeam', 'team', 'setTeamMember', 'removeTeamMember', 'deleteTeam', 'pageTeam', 'folderTeam', 'adoptFolder']],
   ['Users and tokens', ['account', 'me', 'rotateOwnToken', 'listUsers', 'createUser', 'resetToken', 'deleteUser']],

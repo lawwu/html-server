@@ -300,6 +300,8 @@ export const SCRIPT_TEXT_CHARS = 20000;
 // clients are not counted.
 export const BOT_UA_RE = /bot|crawl|spider|slurp|preview|facebookexternalhit|curl|wget|python-urllib|node/i;
 export const VIEW_REPORT_DAYS = 30;
+/** People a page's Activity names, latest first; it says how many more there are. */
+export const ACTIVITY_PEOPLE = 200;
 // /stats's Popular list: the pages with the most visits over the last 2 weeks, or the period
 // picked from these (?weeks=, any number up to POPULAR_MAX_WEEKS, or all). A visit counts each
 // visitor once a day per page, so reloading a page while you edit it doesn't make it popular.

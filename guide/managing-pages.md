@@ -52,6 +52,24 @@ Choose **Share** in Review or the page bar to invite a viewer, commenter or edit
 The [permissions guide](collaborators.md) covers the browser, CLI, MCP and API, including
 how to remove a single user and how **Needs my review** works.
 
+## Activity
+
+**Activity** in a page's menu shows when the page was created, its total viewers and total
+views, and who viewed it: each person's name, how often they opened it and when last. It is
+also a button in Review and in the site's frame, and a link under a note's title.
+
+- **Names need `track-people` on.** An admin runs `html-server config track-people on`; views
+  from before that have no name. Names also need sign-in through SSO: with token sign-in a
+  browser opens most pages anonymously.
+- **Who sees names:** anyone signed in who can open the page. On a private page only the owner
+  sees them, because they would show who else is invited. Everyone else gets the totals.
+- **Total viewers** counts each signed-in person once. A viewer without a name can't be
+  recognized the next day, so they count again on each day they come back.
+- The owner's own views are included, and marked. Crawlers, previews and tools don't count.
+
+As JSON it is `GET /api/artifacts/<name>/activity`, which names the 200 latest viewers.
+`html-server views NAME` still gives a page's owner its views by day, version and link.
+
 ## Limited links
 
 A page's share link (`/v/<id>`) works until it is rotated. A **limited link** is a separate

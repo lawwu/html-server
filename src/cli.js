@@ -269,7 +269,7 @@ const serverCommands = {
       console.log(`email-domains: ${store.emailDomains.join(', ') || 'any'}${store.usernames === 'email' ? '' : ' (applies with email usernames)'}`);
       console.log(`editing:   ${store.editing}${store.editing === 'open' ? ' (any signed-in user can add versions to public pages)' : ' (only a page\'s owner adds versions)'}`);
       console.log(`teams:     ${store.teamCreation}${store.teamCreation === 'anyone' ? ' (any signed-in user can make a team)' : ' (only admins make teams)'}`);
-      console.log(`track-people: ${store.trackPeople ? 'on (admins see who viewed which pages while signed in, kept as long as the views)' : 'off'}`);
+      console.log(`track-people: ${store.trackPeople ? 'on (admins see who viewed which pages while signed in, and so do readers in a page\'s Activity; kept as long as the views)' : 'off'}`);
       console.log(`track-searches: ${store.trackSearches ? 'on (admins see what was searched for and what found nothing, by day, never who searched; kept 90 days)' : 'off'}`);
     });
   },

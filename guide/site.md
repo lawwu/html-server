@@ -230,7 +230,8 @@ you pick (as JSON at `/api/stats/pages`):
   nobody has opened in a browser, because agents read them without a page view.
 - **Visits** counts each visitor once a day per page.
 - **Came back** counts signed-in readers who opened the page on more than one day. Anonymous
-  visitors can't be recognized from one day to the next. You see how many, never who.
+  visitors can't be recognized from one day to the next. You see how many here; a page's
+  [Activity](managing-pages.md#activity) says who.
 - **Latest version** shows whether anyone has opened the version you published last.
 
 **Needs attention** lists what to do next, each with a link to where you do it:
@@ -324,7 +325,8 @@ html-server config track-people on
 
 From then on a view made while signed in also records who made it, kept as long as the view
 (for good), and each person's API calls are kept as daily totals once their details pass the
-90 days. Anonymous visitors stay anonymous. Each user's Account page says that it's on.
+90 days. Anonymous visitors stay anonymous. Each page's [Activity](managing-pages.md#activity) then
+names its signed-in viewers. Each user's Account page says that it's on.
 `config track-people off` stops recording; what was recorded stays.
 
 **Searches**, in the same section, once it's turned on: what was searched for most, and the

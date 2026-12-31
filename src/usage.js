@@ -21,7 +21,8 @@ Run the server (on this machine, straight to the database):
                                         usernames may be (any: anywhere); track-searches: count what is
                                         searched for and what found nothing, never who searched
                                         track-people records signed-in views and keeps daily API totals
-                                        by account for the admin usage and retention reports (default off)
+                                        by account, for each page's Activity and the admin usage and
+                                        retention reports (default off)
   import-sqlite PATH [--apply] [--replace-telemetry]
                                         move a SQLite database into the PostgreSQL DATABASE_URL names:
                                         a preview unless --apply; never into a database already in use
