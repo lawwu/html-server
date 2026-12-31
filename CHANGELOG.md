@@ -8,6 +8,9 @@ couldn't be migrated would be a major version.
 
 ## Unreleased
 
+- **Faster page views after a heart or an upload.** Giving a heart, or uploading or deleting an
+  image or PDF, no longer makes the next note opened rebuild the site's explorer and graph.
+
 ## 0.44.0 (2026-12-31)
 
 - **Links to a page's tabs.** The address bar follows the tab open in an HTML page, so copying it

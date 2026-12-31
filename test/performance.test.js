@@ -228,6 +228,41 @@ test('catalog snapshots evict old readers and invalidate a revoked grant in ever
   assert.deepEqual(store.graph(viewer).nodes, []);
 });
 
+test('hearts and assets keep the navigation snapshots, and still show at once', async t => {
+  const { store, tokens, get, request } = await fixture(t, 'node');
+  const owner = store.userForToken(tokens.owner).id;
+  const svg = label => `<svg xmlns="http://www.w3.org/2000/svg"><title>${label}</title></svg>`;
+  store.putVersion(owner, 'target.md', '# Target');
+  store.putVersion(owner, 'report.md', '# Report\n\n[[target]] ![[trend.svg]]');
+  const snapshots = () => [store.explorer(null), store.graph(null, { views: false }).edges];
+  const kept = snapshots();
+  const same = () => snapshots().forEach((s, i) => assert.equal(s, kept[i]));
+  const page = () => get(null, '/pages/report.md');
+  const hearts = async () => (await get(null, '/api/artifacts')).find(p => p.slug === 'report.md').hearts;
+  assert.equal(await hearts(), 0);
+
+  await request('viewer', 'POST', '/api/artifacts/report.md/heart');
+  same();
+  assert.equal(await hearts(), 1);
+  await request('viewer', 'DELETE', '/api/artifacts/report.md/heart');
+  same();
+  assert.equal(await hearts(), 0);
+
+  const empty = await page();
+  await request('owner', 'PUT', '/api/assets/trend.svg', svg('first'));
+  same();
+  const drawn = await page();
+  assert.notEqual(drawn, empty);
+  await request('owner', 'DELETE', '/api/assets/trend.svg');
+  same();
+  assert.equal(await page(), empty);
+
+  // What the snapshots do hold still replaces them.
+  store.setVisibility(owner, 'target.md', 'private');
+  assert.deepEqual(store.explorer(null).map(p => p.slug), ['report.md']);
+  assert.deepEqual(store.graph(null).edges, []);
+});
+
 test('a reused explorer highlights only the current path without reading every title again', () => {
   let reads = 0;
   const items = ['Guide/Part/one.md', 'Guide/Part/two.md', 'Old/index.md', 'Outside.md'].map((path, i) => {
