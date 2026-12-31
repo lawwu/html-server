@@ -8,8 +8,11 @@ couldn't be migrated would be a major version.
 
 ## Unreleased
 
+## 0.44.1 (2026-12-31)
+
 - **Faster page views after a heart or an upload.** Giving a heart, or uploading or deleting an
   image or PDF, no longer makes the next note opened rebuild the site's explorer and graph.
+- **Upgrading.** Nothing in the database or the settings changes.
 
 ## 0.44.0 (2026-12-31)
 
