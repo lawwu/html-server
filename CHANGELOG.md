@@ -18,9 +18,9 @@ couldn't be migrated would be a major version.
   Owners can promote or roll back the default for readers. The MCP server includes
   `publish-analysis` and `address-feedback`. Agents can record private runs that
   link the exact skill and output versions when publishing.
-- **PostgreSQL 19 is tested, beside 16.** The [guide](guide/postgresql.md) now asks for PostgreSQL
-  15 or newer, as 13 and 14 no longer get security fixes. Nothing checks the version, so a server
-  on an older one still starts.
+- **Tests run on PostgreSQL 18 and 19,** no longer 16. The [guide](guide/postgresql.md) now asks
+  for PostgreSQL 15 or newer, as 13 and 14 no longer get security fixes. Nothing checks the
+  version, so a server on an older one still starts.
 
 ## 0.43.0 (2026-12-29)
 
