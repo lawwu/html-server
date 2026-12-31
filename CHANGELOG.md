@@ -8,6 +8,13 @@ couldn't be migrated would be a major version.
 
 ## Unreleased
 
+- **Links to a page's tabs.** The address bar follows the tab open in an HTML page, so copying it
+  or choosing **Copy link** links to that tab, and Review links open it too. This works for pages
+  that keep the tab in `#name` or `?tab=name`, and for common kinds of tabs whose page never
+  touches the address. See the [guide](guide/pages.md#links-to-a-tab).
+- **Share links stay share links.** A page that changed its address with
+  `history.replaceState(null, '', '#tab')` turned its share link into the page's own address,
+  which a reader without access couldn't open again.
 - **Activity on every page.** **Activity** in a page's menu shows when it was created, its total
   viewers and total views, and which signed-in people viewed it, how often and when last. Also
   from Review, the site's frame and under a note's title, and at

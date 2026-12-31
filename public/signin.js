@@ -72,11 +72,14 @@ export function createSignIn({ session = '', storage, fetch: send, leave = () =>
 }
 
 /** The address to send someone. A private or team page's own opens only for its readers,
- * signed in, so those given its share link send that. `n`: stay on this version. */
-export function linkToSend(page, n) {
+ * signed in, so those given its share link send that. `n`: stay on this version.
+ * `query`, `hash`: the page's own, for its tab or section. */
+export function linkToSend(page, n, { query = '', hash = '' } = {}) {
   const path = page.visibility !== 'public' && page.share_url ? page.share_url : page.url;
   const url = new URL(path, location.origin);
+  for (const [key, value] of new URLSearchParams(query)) url.searchParams.append(key, value);
   if (n != null) url.searchParams.set('v', String(n));
+  url.hash = hash;
   return url.href;
 }
 

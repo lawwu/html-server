@@ -1,7 +1,7 @@
 // An iframe navigation cannot send a saved bearer token. Fetch the rendered
 // document from this site, then give only its HTML to an opaque frame. srcdoc
 // doesn't carry response headers, so reapply the server's sandbox explicitly.
-export async function privateFrame(frame, path, { auth, signal, slug }) {
+export async function privateFrame(frame, path, { auth, signal, slug, hash = '' }) {
   const url = new URL(path, location.origin);
   if (url.origin !== location.origin) throw new Error('Invalid preview address');
   url.searchParams.set('srcdoc', '1');
@@ -23,5 +23,8 @@ export async function privateFrame(frame, path, { auth, signal, slug }) {
   const tokens = csp.split(';')[0].split(/\s+/).filter((s) => s.startsWith('allow-') && s !== 'allow-same-origin');
   frame.setAttribute('sandbox', tokens.join(' '));
   frame.referrerPolicy = 'no-referrer';
-  frame.srcdoc = html;
+  // A srcdoc has no address to carry the #place: set it before the page's own scripts run
+  // (at the first script the server put in the page, public/in-page-history.js).
+  const place = JSON.stringify(hash).replaceAll('<', '\\u003c');
+  frame.srcdoc = hash ? html.replace('<script data-html-server-history>', (first) => `<script>location.hash=${place}</script>${first}`) : html;
 }
