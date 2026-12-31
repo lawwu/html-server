@@ -187,6 +187,25 @@ page on its own.
 A gallery preview runs the page's scripts and nothing more, whatever `--sandbox-allow`
 adds: a card can't open windows, show alerts or send the gallery's tab elsewhere.
 
+### Links to a tab
+
+The address bar follows the tab, slide or section open in an HTML page, so the address, or
+**Copy link**, brings a reader to the same one. Review links (`/review/report.html#costs`) and
+share links open it too. Nothing is needed in the page if it does any of these:
+
+- keeps its tab in the address as `#costs` or `#tab=costs`, with links, `location.hash` or `history`;
+- keeps it in the query as `?tab=costs`. Review shows the page without its query;
+- never touches the address, but has tabs the server can recognise: `role="tab"`, `data-tab`, a
+  class such as `tab`, `tab-btn` or `tablinks`, or radio buttons in a group named for tabs. Their
+  name in the address is the panel they open (`href`, `aria-controls`, `data-tab`, or the name in
+  `onclick="show('costs')"`), else their `id` or their text.
+
+For any other kind, set `location.hash` when a tab opens, and read it on startup and on
+`hashchange`. `#comments` and `#main-content` belong to the site, so give a tab another name.
+`?raw=1` is the page as written, with only the address it keeps itself.
+
+### Copy this view
+
 **Copy this view** in the page menu or frame copies a link to the version
 on screen, including the state declared by the author. The link grants no
 access. A recipient still needs permission to read a restricted page.
@@ -197,8 +216,8 @@ access. A recipient still needs permission to read a restricted page.
 
 Use `#threshold=0.70&cost=2` for this example. Read the fragment on startup
 and on `hashchange`, and update it as controls change. Set `content="anchor"`
-instead for a section such as `#rule-7`. Opted-in pages receive the filtered
-fragment and the server's version and embed parameters. Declare up to 16
+instead for a section such as `#rule-7`. Under the page bar and in the
+frame, opted-in pages receive the filtered fragment and the server's version and embed parameters. Declare up to 16
 comma-separated keys without spaces. Start each key with an ASCII letter and
 use up to 40 letters, digits, underscores or dashes in total. Examples inside
 comments, scripts and templates leave the page's own query and fragment intact.

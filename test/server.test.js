@@ -1854,7 +1854,7 @@ test('page data: the page gets its script only when it asks, and its frame the b
   const get = async (path, dest) => (await fetch(base + path, { headers: { 'user-agent': 'Mozilla/5.0', 'sec-fetch-dest': dest, 'sec-fetch-site': dest === 'document' ? 'none' : 'same-origin' } })).text();
   for (const [query, bridge] of [['?embed=bar', 1], ['?embed=1', 1], ['?raw=1', 0], ['?embed=external', 0], ['?embed=1&preview=1', 0]]) {
     const page = await get(`/pages/keeps.html${query}`, 'iframe');
-    assert.match(page, new RegExp(`<head>(<meta [^>]*>)?<script data-html-server-data="${bridge}">[^]*window\\.htmlServer = [^]*<title>`), query); // before the page's own scripts
+    assert.match(page, new RegExp(`<head>(?:<script data-html-server-history>[^]*?<\/script>)?(<meta [^>]*>)?<script data-html-server-data="${bridge}">[^]*window\\.htmlServer = [^]*<title>`), query); // before the page's own scripts
   }
   assert.match(await get('/pages/keeps.html?preview=1', 'iframe'), /<script data-html-server-data="0">/); // a card's preview runs the page's scripts too
   assert.doesNotMatch(await get('/pages/plain.html?embed=bar', 'iframe'), /data-html-server-data/);
@@ -2389,7 +2389,7 @@ test('responses: nosniff on text, Vary always, the site icon at favicon.ico, rob
 test('a framed page with no <head> keeps its doctype first (no quirks mode)', async () => {
   await put('bare.html', '<!doctype html><p>no head here</p>');
   const r = await fetch(`${base}/pages/bare.html?embed=1`, { headers: { 'user-agent': BROWSER } });
-  assert.match(await r.text(), /^<!doctype html><meta name="responsive-embedded-sizing" content="allow-origins=\*"><p>no head here/);
+  assert.match(await r.text(), /^<!doctype html>(?:<script data-html-server-history>[^]*?<\/script>)?<meta name="responsive-embedded-sizing" content="allow-origins=\*"><p>no head here/);
 });
 
 test('tagging checks the 20-tag limit before writing anything', async () => {
@@ -2919,7 +2919,7 @@ test('a page gets a <base> only away from where it was written, and its #section
   assert.equal(count(html, 'data-html-server-links'), 1);
   // A share link isn't where the page was written: relative links get a <base>, and #b stays on the page.
   html = await page(shared.share_url, null);
-  assert.match(html, /<head><base href="\/pages\/anchors\/toc.html"><title>/);
+  assert.match(html, /<head>(?:<script data-html-server-history>[^]*?<\/script>)?<base href="\/pages\/anchors\/toc.html"><title>/);
   assert.equal(count(html, 'data-html-server-links'), 1);
   // Moved: the same, at the new address, in the frame (once) and on its own.
   await move([{ from: 'anchors/toc.html', to: 'elsewhere/toc.html' }]);

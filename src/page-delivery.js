@@ -508,6 +508,8 @@ const SHOW_WORK_SCRIPT = fileText('public/show-work.js');
 const COMPARE_SCROLL_SCRIPT = fileText('public/compare-scroll.js');
 const EMBED_SIZE_SCRIPT = fileText('public/embed-size.js').replace(/^(\/\/.*\n)+/, ''); // without its header comment
 const IN_PAGE_LINKS_SCRIPT = fileText('public/in-page-links.js').replace(/^(\/\/.*\n)+/, '');
+const IN_PAGE_HISTORY_SCRIPT = fileText('public/in-page-history.js').replace(/^(\/\/.*\n)+/, '');
+const IN_PAGE_TABS_SCRIPT = fileText('public/in-page-tabs.js').replace(/^(\/\/.*\n)+/, '');
 const IN_FRAME_SCRIPT = fileText('public/in-frame.js').replace(/^(\/\/.*\n)+/, '');
 const PAGE_DATA_SCRIPT = fileText('public/page-data.js').replace(/^(\/\/.*\n)+/, '');
 
@@ -619,9 +621,13 @@ function withPageData(doc, bridge, room = false, viewerOnly = false) {
   return Buffer.from(inHead(doc.toString('utf8'), `<script data-html-server-data="${bridge ? 1 : 0}"${room ? ` data-html-server-room="${bridge ? 1 : 0}"` : ''}${viewerOnly ? ' data-html-server-only="viewer"' : ''}>${code}</script>`));
 }
 
-/** Keep links to a place on the page (#section) on the page: public/in-page-links.js. */
+/**
+ * Keep links to a place on the page (#section), and the address the page gives itself, on the
+ * page, and give its tabs an address: public/in-page-links.js, in-page-history.js, in-page-tabs.js.
+ */
 function withInPageLinks(doc) {
-  return Buffer.from(injectScript(doc.toString('utf8'), 'data-html-server-links', IN_PAGE_LINKS_SCRIPT));
+  const html = inHead(doc.toString('utf8'), `<script data-html-server-history>${IN_PAGE_HISTORY_SCRIPT}</script>`);
+  return Buffer.from(injectScript(injectScript(html, 'data-html-server-links', IN_PAGE_LINKS_SCRIPT), 'data-html-server-tabs', IN_PAGE_TABS_SCRIPT));
 }
 
 /** In the site's frame, ⌘K opens the site's search and links the page follows open in the tab: public/in-frame.js. */

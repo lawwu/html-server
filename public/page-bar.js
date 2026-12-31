@@ -6,6 +6,7 @@ import { openMove } from './move.js';
 import { rememberTrashed } from './last-trash.js';
 import { editingAddress } from './page-address.js';
 import { browserSignIn, linkToSend } from './signin.js';
+import { pageHash, pageQuery } from './view-spec.js';
 import { latestRequest, singleAction } from './async-state.js';
 import { commentForms, commentList } from './comments.js';
 
@@ -104,7 +105,7 @@ menu.addEventListener('keydown', (e) => {
 
 async function copyLink(page = meta) {
   const pinned = N !== Number(latest) || new URLSearchParams(location.search).has('v');
-  const url = linkToSend(page || { visibility: 'public', url: pageUrl(SLUG) }, pinned ? N : null);
+  const url = linkToSend(page || { visibility: 'public', url: pageUrl(SLUG) }, pinned ? N : null, { query: pageQuery(location.search), hash: pageHash(location.hash) });
   try { await navigator.clipboard.writeText(url); say('Link copied'); return true; } catch { prompt('Copy this link', url); return false; }
 }
 

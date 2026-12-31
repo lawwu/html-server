@@ -11,6 +11,7 @@ import { privateFrame } from './private-frame.js';
 import { openMove } from './move.js';
 import { editingAddress, encodePath, openingAddress, opensInEditor } from './page-address.js';
 import { browserSignIn, linkToSend } from './signin.js';
+import { pageHash } from './view-spec.js';
 import { latestRequest, singleAction } from './async-state.js';
 import { commentForms, commentList, esc, openFeedback, when } from './comments.js';
 import { freshnessStrip } from './freshness.js';
@@ -31,6 +32,7 @@ let claim = !standalone && isClaim(initial.get('claim')) ? initial.get('claim') 
 let claimVersion = Number(initial.get('v'));
 const frames = latestRequest();
 let meta, cur, pair, plan, proposal, view = 'page';
+let place = ''; // the page's own #place (its tab or section), kept while a comparison is on show
 let requestedProposal = initial.get('proposal');
 const comparison = visualComparison($('comparison'), {
   auth, onPair: showVisual, onDiff: showDiff,
@@ -88,19 +90,19 @@ function setFrame({ url, html, title = 'Page' }) {
   f.id = 'frame';
   f.title = title;
   if (url && !standalone) f.name = 'html-server-review';
-  if (url && htmlPage) reviewView(f, meta.url + '?v=' + cur, standalone);
+  if (url) reviewView(f, meta.url + '?v=' + cur);
   if (html != null) {
     f.setAttribute('sandbox', '');
     f.srcdoc = html;
   } else if (meta.visibility === 'private') {
     const request = frames.start();
     // The signal also closes a live data bridge when this frame is replaced.
-    privateFrame(f, url, { auth, signal: request.signal, slug: meta.slug }).catch((e) => {
+    privateFrame(f, url, { auth, signal: request.signal, slug: meta.slug, hash: place }).catch((e) => {
       if (!request.current) return;
       clearPage();
       $('err').textContent = e.message;
     });
-  } else f.src = url;
+  } else f.src = url + place;
   $('frame-slot').replaceChildren(f);
 }
 // The rendered page has an opaque origin; only our current frame, after an actual
@@ -129,7 +131,7 @@ function selectClaim(id, jump = true) {
   for (const el of $('list').children) el.hidden = !!id && el.dataset.claim !== id;
   $('no-claim-comments').hidden = !id || !!$('list').querySelector('.c:not([hidden])');
   if (jump) {
-    if (view === 'page' && !standalone) history.replaceState(null, '', `?v=${cur}${id ? '&claim=' + id : ''}`);
+    if (view === 'page' && !standalone) history.replaceState(null, '', `?v=${cur}${id ? '&claim=' + id : ''}${pageHash(location.hash)}`);
     $('comments').scrollIntoView();
     if (meta.can_comment) $('body').focus({ preventScroll: true });
   }
@@ -159,6 +161,7 @@ function setView(next, versions, anchor = '') {
   diffs.cancel();
   $('compare-notice').hidden = true;
   if (view === 'visual' && next !== 'visual') comparison.close();
+  if (view === 'page') place = pageHash(location.hash);
   const switching = !!pair !== !!versions;
   $('copy-view').hidden = true;
   view = next;
@@ -188,7 +191,7 @@ function setView(next, versions, anchor = '') {
   if (view === 'claims') history.replaceState(null, '', '?of=claims&from=' + pair.from + '&to=' + pair.to);
   else if (view !== 'visual') {
     const id = !pair && cur === meta.latest_version && requestedProposal;
-    history.replaceState(null, '', `?v=${cur}${standalone && !direct ? '&open=1' : ''}${id ? '&proposal=' + encodeURIComponent(id) : ''}${claim ? '&claim=' + claim : ''}${anchor}`);
+    history.replaceState(null, '', `?v=${cur}${standalone && !direct ? '&open=1' : ''}${id ? '&proposal=' + encodeURIComponent(id) : ''}${claim ? '&claim=' + claim : ''}${anchor || (view === 'page' ? place : '')}`);
   }
   syncControls();
 }
@@ -396,7 +399,7 @@ async function load(n, { diff = false, visual = false, claims = false, from, mes
     }
   }
   if (!request.current) return;
-  const anchor = standalone ? location.hash : (!meta || n === cur) && /^#comment-\d+$/.test(location.hash) ? location.hash : '';
+  const anchor = !standalone && (!meta || n === cur) && /^#comment-\d+$/.test(location.hash) ? location.hash : '';
   meta = next;
   plan = nextPlan;
   pair = null;
@@ -599,7 +602,7 @@ $('share-page').onclick = async () => {
   if (!meta) return;
   const version = cur, old = cur !== meta.latest_version;
   openShare({ slug: meta.slug, title: meta.title, version, api, copy: async (page) => {
-    const url = linkToSend(page, old ? version : null);
+    const url = linkToSend(page, old ? version : null, { hash: view === 'page' ? pageHash(location.hash) : '' });
     try { await navigator.clipboard.writeText(url); return true; } catch { prompt('Copy this link', url); return false; }
   }, changed: async () => {
     // Who may read it, and by which link, is new; the version and any draft on show stay.

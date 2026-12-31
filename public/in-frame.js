@@ -13,21 +13,27 @@
   // The toolbar asks the current document each time, including after a version switch.
   addEventListener('message', (e) => {
     if (e.source !== parent) return;
-    if (e.data?.htmlServer === 'read-view' || e.data?.htmlServer === 'set-view') {
+    if (e.data?.htmlServer === 'read-view') {
       const spec = document.querySelector('meta[name="html-server-view"]')?.content.trim();
-      if (!spec) return;
-      if (e.data.htmlServer === 'read-view') {
-        e.ports[0]?.postMessage({ spec, hash: location.hash });
-      } else if (e.data.hash !== location.hash && (e.data.hash === '' || /^#[\w.&=-]{1,2047}$/.test(e.data.hash))) {
-        const oldURL = location.href;
-        try {
-          history.replaceState(history.state, '', oldURL.split('#')[0] + e.data.hash);
-          document.getElementById(location.hash.slice(1))?.scrollIntoView();
-          dispatchEvent(new HashChangeEvent('hashchange', { oldURL, newURL: location.href }));
-        } catch { location.hash = e.data.hash; }
-      }
+      e.ports[0]?.postMessage({ spec, hash: location.hash, search: location.search });
+    } else if (e.data?.htmlServer === 'set-view') {
+      const { hash } = e.data;
+      if (typeof hash !== 'string' || hash === location.hash || !/^(?:#|$)/.test(hash) || hash.length > 2048) return;
+      // A real move to it, so :target styles and hashchange listeners follow, without a
+      // Back entry of its own: the tab around has that. (Without a "#" it would reload.)
+      location.replace(location.href.split('#')[0] + (hash || '#'));
+      let id = location.hash.slice(1);
+      try { id = decodeURIComponent(id); } catch { /* as written */ }
+      if (id) document.getElementById(id)?.scrollIntoView();
     }
   });
+  // The page's #place (its tab, slide or section) and ?query go in the tab's address, so that
+  // can be copied. After a moment: a page may set it all the while something is dragged.
+  let moved = 0;
+  const place = () => { clearTimeout(moved); moved = setTimeout(() => tell('place', { hash: location.hash, search: location.search }), 50); };
+  addEventListener('hashchange', place);
+  addEventListener('popstate', place);
+  addEventListener('html-server-address', place); // public/in-page-history.js
   addEventListener('keydown', (e) => {
     if (e.defaultPrevented || e.key !== 'k' || !(e.metaKey || e.ctrlKey)) return;
     e.preventDefault();
