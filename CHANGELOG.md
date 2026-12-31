@@ -14,9 +14,9 @@ couldn't be migrated would be a major version.
   `/api/artifacts/<name>/activity`. Names are recorded only with `track-people` on, and take in
   what it recorded before this version. Any signed-in reader of a public or team page sees them;
   on a private page only its owner does. See the [guide](guide/managing-pages.md#activity).
-- **PostgreSQL 19 is tested, beside 16.** The [guide](guide/postgresql.md) now asks for PostgreSQL
-  15 or newer, as 13 and 14 no longer get security fixes. Nothing checks the version, so a server
-  on an older one still starts.
+- **Tests run on PostgreSQL 18 and 19,** no longer 16. The [guide](guide/postgresql.md) now asks
+  for PostgreSQL 15 or newer, as 13 and 14 no longer get security fixes. Nothing checks the
+  version, so a server on an older one still starts.
 
 ## 0.43.0 (2026-12-29)
 

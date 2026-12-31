@@ -10,7 +10,7 @@
 # on SQLite, a first start makes an admin, the health check turns healthy, a page can be
 # published, searched and survives a restart, the CLI installs from the server itself,
 # and `docker stop` is quick; on PostgreSQL
-# (a postgres:16 container), the same server with DATABASE_URL publishes and searches.
+# (a postgres:18 container), the same server with DATABASE_URL publishes and searches.
 set -euo pipefail
 
 image=${1:?usage: scripts/docker-smoke.sh IMAGE [PLATFORM]}
@@ -89,7 +89,7 @@ ok "SQLite: stopped in ${took}s, kept its data across a restart"
 # PostgreSQL, through DATABASE_URL.
 docker network create "$run-net" >/dev/null
 docker run -d --name "$run-db" --network "$run-net" -e POSTGRES_USER=html_server \
-  -e POSTGRES_PASSWORD="$pg_password" -e POSTGRES_DB=html_server postgres:16 >/dev/null
+  -e POSTGRES_PASSWORD="$pg_password" -e POSTGRES_DB=html_server postgres:18 >/dev/null
 # Over TCP: while the image initializes the database, a temporary server answers on its
 # socket only, then restarts.
 for _ in $(seq 1 60); do
