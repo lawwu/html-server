@@ -32,7 +32,7 @@ jobs:
   # already run in the job above. New test files run on both jobs by default.
   # REQUIRE_POSTGRES makes a missing URL or driver a failure, and the last step checks that
   # only the SQLite-only tests were skipped: a green run here has to have run against PostgreSQL.
-  # The ruleset requires "PostgreSQL 18, Node 26" by name too; 19 runs beside it.
+  # The ruleset requires "PostgreSQL 19, Node 26" by name too; 18 runs beside it.
   postgres:
     name: PostgreSQL ${{ matrix.postgres }}, Node 26
     runs-on: ubuntu-latest
