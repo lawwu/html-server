@@ -228,41 +228,6 @@ test('catalog snapshots evict old readers and invalidate a revoked grant in ever
   assert.deepEqual(store.graph(viewer).nodes, []);
 });
 
-test('hearts and assets keep the navigation snapshots, and still show at once', async t => {
-  const { store, tokens, get, request } = await fixture(t, 'node');
-  const owner = store.userForToken(tokens.owner).id;
-  const svg = label => `<svg xmlns="http://www.w3.org/2000/svg"><title>${label}</title></svg>`;
-  store.putVersion(owner, 'target.md', '# Target');
-  store.putVersion(owner, 'report.md', '# Report\n\n[[target]] ![[trend.svg]]');
-  const snapshots = () => [store.explorer(null), store.graph(null, { views: false }).edges];
-  const kept = snapshots();
-  const same = () => snapshots().forEach((s, i) => assert.equal(s, kept[i]));
-  const page = () => get(null, '/pages/report.md');
-  const hearts = async () => (await get(null, '/api/artifacts')).find(p => p.slug === 'report.md').hearts;
-  assert.equal(await hearts(), 0);
-
-  await request('viewer', 'POST', '/api/artifacts/report.md/heart');
-  same();
-  assert.equal(await hearts(), 1);
-  await request('viewer', 'DELETE', '/api/artifacts/report.md/heart');
-  same();
-  assert.equal(await hearts(), 0);
-
-  const empty = await page();
-  await request('owner', 'PUT', '/api/assets/trend.svg', svg('first'));
-  same();
-  const drawn = await page();
-  assert.notEqual(drawn, empty);
-  await request('owner', 'DELETE', '/api/assets/trend.svg');
-  same();
-  assert.equal(await page(), empty);
-
-  // What the snapshots do hold still replaces them.
-  store.setVisibility(owner, 'target.md', 'private');
-  assert.deepEqual(store.explorer(null).map(p => p.slug), ['report.md']);
-  assert.deepEqual(store.graph(null).edges, []);
-});
-
 test('a reused explorer highlights only the current path without reading every title again', () => {
   let reads = 0;
   const items = ['Guide/Part/one.md', 'Guide/Part/two.md', 'Old/index.md', 'Outside.md'].map((path, i) => {
@@ -740,6 +705,41 @@ for (const backend of ['node', 'durable']) {
     store.pin(store.userForToken(tokens.admin), 'plan.md', false);
     assert.equal(await isPinned(), false);
     assert.equal(store.graph(owner.id).edges, edges);
+  });
+
+  test(backend + ' hearts and assets refresh what shows them without reloading navigation', async t => {
+    const { store, tokens, get, request } = await fixture(t, backend);
+    const owner = store.userForToken(tokens.owner).id;
+    store.putVersion(owner, 'plan.md', '# Plan\n\n![[chart.svg]]');
+    store.putVersion(owner, 'index.md', '# Index\n\n[[plan]]');
+    const { edges } = store.graph(null), tree = store.explorer(null);
+    const kept = () => {
+      assert.equal(store.graph(null).edges, edges);
+      assert.equal(store.explorer(null), tree);
+    };
+    const hearts = async () => (await get('owner', '/api/artifacts?sort=hearts')).map(p => [p.slug, p.hearts]);
+    assert.deepEqual((await hearts()).map(([, n]) => n), [0, 0]);
+    await request('viewer', 'POST', '/api/artifacts/plan.md/heart');
+    assert.deepEqual(await hearts(), [['plan.md', 1], ['index.md', 0]]);
+    kept();
+    await request('viewer', 'DELETE', '/api/artifacts/plan.md/heart');
+    assert.deepEqual((await hearts()).map(([, n]) => n), [0, 0]);
+    kept();
+    const svg = text => `<svg xmlns="http://www.w3.org/2000/svg"><!-- ${text} --></svg>`;
+    const shows = async text => (await get(null, '/pages/plan.md?preview=1')).includes(Buffer.from(svg(text)).toString('base64'));
+    assert.equal(await shows('first'), false);
+    for (const text of ['first', 'second']) {
+      await request('owner', 'PUT', '/api/assets/chart.svg', svg(text));
+      assert.equal(await shows(text), true);
+      kept();
+    }
+    await request('owner', 'DELETE', '/api/assets/chart.svg');
+    assert.equal(await shows('second'), false);
+    kept();
+    // The kept snapshot still goes when access does.
+    store.setVisibility(owner, 'plan.md', 'private');
+    assert.ok(!store.explorer(null).some(p => p.slug === 'plan.md'));
+    assert.ok(!store.graph(null).nodes.some(p => p.slug === 'plan.md'));
   });
 
   test(backend + ' prose edits reuse navigation but always refresh the source, previews and search', async t => {
