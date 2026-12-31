@@ -707,6 +707,41 @@ for (const backend of ['node', 'durable']) {
     assert.equal(store.graph(owner.id).edges, edges);
   });
 
+  test(backend + ' hearts and assets refresh what shows them without reloading navigation', async t => {
+    const { store, tokens, get, request } = await fixture(t, backend);
+    const owner = store.userForToken(tokens.owner).id;
+    store.putVersion(owner, 'plan.md', '# Plan\n\n![[chart.svg]]');
+    store.putVersion(owner, 'index.md', '# Index\n\n[[plan]]');
+    const { edges } = store.graph(null), tree = store.explorer(null);
+    const kept = () => {
+      assert.equal(store.graph(null).edges, edges);
+      assert.equal(store.explorer(null), tree);
+    };
+    const hearts = async () => (await get('owner', '/api/artifacts?sort=hearts')).map(p => [p.slug, p.hearts]);
+    assert.deepEqual((await hearts()).map(([, n]) => n), [0, 0]);
+    await request('viewer', 'POST', '/api/artifacts/plan.md/heart');
+    assert.deepEqual(await hearts(), [['plan.md', 1], ['index.md', 0]]);
+    kept();
+    await request('viewer', 'DELETE', '/api/artifacts/plan.md/heart');
+    assert.deepEqual((await hearts()).map(([, n]) => n), [0, 0]);
+    kept();
+    const svg = text => `<svg xmlns="http://www.w3.org/2000/svg"><!-- ${text} --></svg>`;
+    const shows = async text => (await get(null, '/pages/plan.md?preview=1')).includes(Buffer.from(svg(text)).toString('base64'));
+    assert.equal(await shows('first'), false);
+    for (const text of ['first', 'second']) {
+      await request('owner', 'PUT', '/api/assets/chart.svg', svg(text));
+      assert.equal(await shows(text), true);
+      kept();
+    }
+    await request('owner', 'DELETE', '/api/assets/chart.svg');
+    assert.equal(await shows('second'), false);
+    kept();
+    // The kept snapshot still goes when access does.
+    store.setVisibility(owner, 'plan.md', 'private');
+    assert.ok(!store.explorer(null).some(p => p.slug === 'plan.md'));
+    assert.ok(!store.graph(null).nodes.some(p => p.slug === 'plan.md'));
+  });
+
   test(backend + ' prose edits reuse navigation but always refresh the source, previews and search', async t => {
     const { store, tokens, get } = await fixture(t, backend);
     const owner = store.userForToken(tokens.owner).id;

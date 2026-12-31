@@ -60,7 +60,7 @@ Use `--cases=name,name` for a subset of [HTTP workloads](http.js). Use `--encodi
 | Documents and graph | `frame`, `embed`, `note`, `notebook`, `hub`, `cold-hub`, `previews`, `metadata`, `feedback`, `runs`, `diff`, `graph`, `local` |
 | Analytics and assets | `stats`, `popular`, `usage`, `person`, `static`, `revalidate`, `attachments` |
 | Edits and bulk actions | `publish`, `relink`, `create`, `alias`, `tag-pages`, `tag-repeat`, `tag-search`, `feature` |
-| Edits including the next screen | `edit-open`, `relink-open`, `edit-refresh`, `feature-refresh` |
+| Edits including the next screen | `edit-open`, `relink-open`, `edit-refresh`, `feature-refresh`, `heart-open`, `asset-open` |
 | Navigation | `browse-frame`, `browse-note`, `browse-notebook`, `report` |
 | Editor permissions | `tag-shared`, `tag-open` |
 
@@ -69,6 +69,8 @@ The two editor cases repeat bulk tagging as a different user. One grants that us
 `source` exercises the original owner-only listing used by older sync clients. `inventory` requests its smaller replacement. Both check that the files belong to a source folder. The inventory check also verifies that every file has a digest, so unchanged files need no history lookup.
 
 The four edit workflows time the write and the next read together. `edit-open` revises a 44-link note and then opens its public URL without the author's token. `relink-open` also alternates one outgoing link. `edit-refresh` follows a prose edit with the gallery's authenticated card refresh. `feature-refresh` follows the same gallery flow after toggling the 40-page selection. That interaction takes 41 requests with the old API and two with the bulk endpoint.
+
+`heart-open` gives a page a heart or takes it back, and `asset-open` replaces a small image. Each then opens a 44-link note without a token.
 
 Each interaction has two warmups, an untimed checked response with SQL instrumentation and then timed requests through the last body byte. Cold cases invalidate application caches each time. Filesystem and database buffers may remain warm. The prefix case also clears the vocabulary. Writes and their real invalidations stay in the workload. Setup of the incoming aliases, 16 linked charts plus a thumbnail, and the 42,000-point HTML report happens outside the timer. A batch is one interaction, including 12 parallel previews, nine static files or 40 selected pages. Browse cases rotate document URLs. Repeated cases measure revisiting the same URL.
 

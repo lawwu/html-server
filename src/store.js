@@ -1308,7 +1308,7 @@ export class Store {
   }
 
   // Default to dropping every snapshot, including on any visibility, grant
-  // or address change. A pin or body-only edit can retain the same reader's
+  // or address change. A pin, heart, asset or body-only edit can retain the same reader's
   // navigation and public compression blocks (always checked byte for byte).
   // Never retain a rendered page, search results or previews across an edit.
   changed({ access, keepCatalog = false, relink } = {}) {
@@ -3164,7 +3164,7 @@ export class Store {
     if (a.state !== ACTIVE) throw new ApiError(404, 'no such artifact');
     if (on) this.run('INSERT INTO hearts (user_id, artifact_id, at) VALUES (?, ?, ?) ON CONFLICT(user_id, artifact_id) DO NOTHING', userId, a.id, now());
     else this.run('DELETE FROM hearts WHERE user_id = ? AND artifact_id = ?', userId, a.id);
-    this.changed(); // lists show the count
+    this.changed({ keepCatalog: true }); // lists show the count, but no snapshot holds it
     return { slug: a.slug, ...this.#hearts(a, userId) };
   }
 
@@ -3860,7 +3860,7 @@ export class Store {
       else this.run('INSERT INTO assets (name, mime, data, sha256, size, owner_id, updated_at) VALUES (?,?,?,?,?,?,?)', clean, ASSET_TYPES[ext], data, sha, data.length, userId, now());
       return clean;
     });
-    this.changed();
+    this.changed({ keepCatalog: true }); // links and snapshots are of pages, never of assets
     return assetInfo(this.asset(clean, { data: false }));
   }
 
@@ -3959,7 +3959,7 @@ export class Store {
     if (!a) throw new ApiError(404, 'no such asset');
     if (a.owner_id !== userId) throw new ApiError(403, 'only its owner can delete an asset');
     this.run('DELETE FROM assets WHERE id = ?', a.id);
-    this.changed();
+    this.changed({ keepCatalog: true });
   }
 
   // Bulk actions still check each exact name, in input order. Fall back to

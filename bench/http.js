@@ -137,6 +137,10 @@ export const workloads = {
   'relink-open': [api(1), { user: 'owner', put: n => n % 2 ? changes(n) : relink(changes(n)), open: page(1) }],
   'edit-refresh': [api(1), { user: 'owner', put: changes, then: refresh }],
   'feature-refresh': ['/api/pins', { user: 'admin', post: pin, then: refresh }],
+  // Neither of these changes which pages exist, who sees them or how they link.
+  'heart-open': [api(1) + '/heart', { user: 'reviewer', method: n => n % 2 ? 'DELETE' : 'POST', open: page(1) }],
+  'asset-open': ['/api/assets/quarterly-trend.svg', { user: 'owner',
+    put: n => `<svg xmlns="http://www.w3.org/2000/svg"><title>Trend ${n}</title></svg>`, open: page(1) }],
 };
 
 function send(base, path, headers, body, capture, status = 200, method = body ? 'PUT' : 'GET') {
@@ -217,6 +221,10 @@ async function probe(store, run, name, trace) {
         assert.ok(bytes.includes('data-slug=') && (name === 'feature-refresh' || bytes.includes(slug(1))));
       } else if (['edit-open', 'relink-open'].includes(name) && i === 1) {
         assert.ok(bytes.includes('Quarterly revision 2') && bytes.includes('site-graph'));
+      } else if (['heart-open', 'asset-open'].includes(name)) {
+        if (i) assert.ok(bytes.includes('site-graph'));
+        else if (name === 'heart-open') assert.equal(JSON.parse(bytes).hearted_by_you, true);
+        else assert.equal(JSON.parse(bytes).name, 'quarterly-trend.svg');
       } else if (name === 'source' || name === 'inventory') {
         const files = JSON.parse(bytes);
         assert.ok(files.length && files.every(f => f.source_path && f.state === 'active'));
@@ -391,7 +399,7 @@ export async function measure(base, store, tokens, [path, opts = {}], iterations
       return out;
     }
     if (opts.open || opts.then) {
-      const edit = await send(base, path, headers, body, capture);
+      const edit = await send(base, path, headers, body, capture, 200, opts.method?.(n));
       // Browser navigations do not carry the gallery's saved bearer token.
       const next = opts.open ? { 'User-Agent': headers['User-Agent'], 'Accept-Encoding': encoding, 'Sec-Fetch-Dest': 'document' } : headers;
       return [edit, await send(base, opts.open || opts.then, next, undefined, capture)];

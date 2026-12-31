@@ -6,6 +6,8 @@
 # themselves in UTC, Los Angeles and Auckland, so a runner in UTC still checks them.
 # Nothing here writes to the repository: the token can only read it, and checkout doesn't
 # leave it in .git/config for the steps after.
+# The jobs take about 3 minutes. The time limit stops a hung server or browser, which would
+# otherwise hold a runner for GitHub's default of 6 hours.
 name: test
 on:
   push:
@@ -17,6 +19,7 @@ jobs:
   test:
     name: Node 26
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -36,6 +39,7 @@ jobs:
   postgres:
     name: PostgreSQL ${{ matrix.postgres }}, Node 26
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -89,6 +93,7 @@ jobs:
   browser:
     name: Browser
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7.0.1
         with:
