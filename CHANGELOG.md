@@ -21,6 +21,10 @@ couldn't be migrated would be a major version.
   `/api/artifacts/<name>/activity`. Names are recorded only with `track-people` on, and take in
   what it recorded before this version. Any signed-in reader of a public or team page sees them;
   on a private page only its owner does. See the [guide](guide/managing-pages.md#activity).
+- [Enable a skill in Claude Code](guide/prompts-and-skills.md#skills-over-mcp) at the version you reviewed.
+  Owners can promote or roll back the default for readers. The MCP server includes
+  `publish-analysis` and `address-feedback`. Agents can record private runs that
+  link the exact skill and output versions when publishing.
 - **Tests run on PostgreSQL 18 and 19,** no longer 16. The [guide](guide/postgresql.md) now asks
   for PostgreSQL 15 or newer, as 13 and 14 no longer get security fixes. Nothing checks the
   version, so a server on an older one still starts.

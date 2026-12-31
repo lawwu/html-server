@@ -136,3 +136,18 @@ test('examples ignore version parameters and need a viewer only for the trusted 
   assert.throws(() => new PageDelivery(store, { document: true, fromSite: true, viewer: rejectedViewer }).example(file), { status: 401 });
   assert.throws(() => new PageDelivery(store, { document: true, fromSite: true, viewer: rejectedViewer }).example('missing.html'), { status: 404 });
 });
+
+test('unversioned skill pages use the promoted source for link previews and views, while direct versions stay exact', async t => {
+  const { store, owner, put } = await fixture(t);
+  const name = 'decide.skill.md';
+  put(name, '---\nname: decide\ndescription: Recommended steps.\n---\n# First');
+  put(name, '---\nname: decide\ndescription: Experimental steps.\n---\n# Draft');
+  store.skills.promote(owner, name, { version: 1, sha256: store.describe(name, owner).versions[0].sha256, base_version: 0 });
+  const frame = query => new PageDelivery(store, { origin: 'https://one.example', document: true, query }).named(name).body.toString();
+  const read = t.mock.method(store, 'render');
+  assert.match(frame(), /property="og:description" content="Recommended steps\."/);
+  assert.equal(read.mock.calls.at(-1).arguments[1], 1);
+  assert.match(frame('?v=2'), /property="og:description" content="Experimental steps\."/);
+  assert.equal(read.mock.calls.at(-1).arguments[1], 2);
+  assert.match(frame('?raw=1'), /Draft/);
+});

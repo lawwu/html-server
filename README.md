@@ -48,6 +48,7 @@ contents list for each.
 - [Documents](guide/documents.md) are written together in the browser, with comments and Editing, Suggesting and Viewing modes.
 - [Sheets](guide/sheets.md) are spreadsheets with formulas across tabs that people and agents edit together, live.
 - [Prompts, skills and runs](guide/prompts-and-skills.md) lets you attach agent traces and outputs to exact versions and compare results. Try the local examples with `npm run demo:runs`.
+- [Skills over MCP](guide/prompts-and-skills.md#skills-over-mcp) covers enabling an exact version in Claude Code, recording results and promoting a version for readers.
 - [Explore a dataset](guide/pages.md#explore-a-dataset) locally from CSV, JSON or Parquet.
 
 **Using it**

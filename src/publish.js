@@ -79,6 +79,7 @@ export function publisher(client, request) {
     page(name, source, options = {}) {
       const q = audience(options);
       if (options.kind) q.set('kind', options.kind);
+      if (options.includeDigest) q.set('digest', '1');
       return write(name, source?.files ? 'bundle' : 'page', source, options, q);
     },
     /** MCP creation and all new traces require an unused name. For other

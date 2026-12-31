@@ -33,13 +33,13 @@ export async function readSource(name, args) {
   return result.unchanged ? result : { ...result, ...sourceWindow(opts, null, () => source) };
 }
 
-export async function patchPage(name, args) {
+export async function patchPage(name, args, includeDigest = false) {
   const body = JSON.stringify(args);
   // A pair of large replacement strings can exceed the request limit even
   // when the result fits. Keep those edits on the guarded upload path.
   if (Buffer.byteLength(body) <= MAX_BODY_BYTES) {
     try {
-      return await api('PATCH', '/api/artifacts/' + enc(name), { auth: 'required', json: true, body });
+      return await api('PATCH', '/api/artifacts/' + enc(name) + (includeDigest ? '?digest=1' : ''), { auth: 'required', json: true, body });
     } catch (e) { if (!missingRoute(e)) throw e; }
   }
   const { base_version: base, edits, dry_run, note } = args;
@@ -57,6 +57,7 @@ export async function patchPage(name, args) {
   const { text, preview } = patchSource(source, edits);
   if (dry_run) return { name, base_version: base, dry_run, preview, bytes: Buffer.byteLength(text) };
   const query = new URLSearchParams({ base: String(base), note, summary: '1' });
+  if (includeDigest) { query.set('projection', 'publish'); query.set('digest', '1'); }
   if (args.base_check) query.set('base_check', args.base_check);
   return api('PUT', '/api/artifacts/' + enc(name) + '?' + query, { body: text, auth: 'required', uploadCheck: plan.check });
 }

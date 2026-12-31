@@ -19,6 +19,23 @@
 .run-primary { padding: .44rem 1rem; }
 .run-primary:hover, #new-instruction:hover { color: var(--card); background: var(--fg); }
 #add-run { margin-top: 1.9rem; }
+#skill-controls, .builtin-skills { margin-top: 1.1rem; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
+.builtin-skills { display: flex; align-items: center; flex-wrap: wrap; gap: .65rem 1.35rem; margin-bottom: 1.25rem; padding: .75rem 1rem; font-size: .935rem; }
+.builtin-skills details { min-width: 0; }
+.builtin-skills summary { color: var(--accent); cursor: pointer; overflow-wrap: anywhere; }
+.builtin-skills details[open] { flex-basis: 100%; }
+.builtin-skills code, .builtin-skills pre { font-size: .82rem; }
+#skill-controls .run-row { padding: .6rem .95rem; font-size: .935rem; }
+#skill-controls .run-row + .run-row { border-top: 1px solid var(--line); }
+#skill-controls .run-actions { min-width: 0; gap: .42rem .8rem; }
+#skill-controls strong { color: var(--fg); }
+#skill-controls .run-hint { font-size: .875rem; margin: 0; }
+#skill-controls button { font-weight: 600; color: var(--accent); padding: .28rem .7rem; }
+#skill-controls .skill-command { background: var(--accent-soft); border-color: transparent; max-width: 100%; overflow-wrap: anywhere; }
+#skill-controls .skill-command:hover { border-color: var(--accent); }
+.skill-command code { font-size: .82rem; }
+.skill-command::after { content: '⧉'; margin-left: .6rem; }
+.run-dialog .skill-preview { margin: .4rem 0 .75rem; overflow: auto; max-height: 34dvh; padding: .85rem; }
 .run-tabs { display: flex; flex-wrap: wrap; gap: .1rem 1.6rem; margin: 1.45rem 0; border-bottom: 1px solid var(--line); }
 .run-tabs a { color: var(--mute); padding: .5rem 0; border-bottom: 2px solid transparent; }
 .run-tabs [aria-current], .run-tabs a:hover { color: var(--accent); border-color: currentColor; }

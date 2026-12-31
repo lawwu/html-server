@@ -131,7 +131,7 @@ export class AgentRuns {
     return { id: page.id, kind: page.kind, version };
   }
 
-  add(userId, name, input) {
+  add(userId, name, input, skillSource) {
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw new ApiError(400, 'provide a run object');
     const { outputs = [], trace, output_page: page } = input;
     if (!Array.isArray(outputs) || outputs.length > 16) throw new ApiError(400, 'provide an array of up to 16 output files');
@@ -145,13 +145,24 @@ export class AgentRuns {
     const title = text(input.title, 'title', 240) || (outputs.length ? files[0].name : text(page?.name, 'page name', 500)) || 'Agent trace';
     const agent = text(input.agent, 'agent', 100), model = text(input.model, 'model', 100), note = text(input.note, 'note', 4000);
     return this.store.tx(() => {
-      const pin = this.#pin(userId, { name, version: input.version, sha256: input.sha256 });
+      const pin = skillSource ? this.#pin(userId, skillSource(), 'skill')
+        : this.#pin(userId, { name, version: input.version, sha256: input.sha256 });
       if (input[pin.kind] !== undefined) throw new ApiError(400, `this run already has a ${pin.kind}`);
       const links = { [pin.kind]: pin };
       for (const key of ['prompt', 'skill']) {
         if (input[key] !== undefined) links[key] = this.#pin(userId, input[key] ?? {}, key);
       }
       const output = page === undefined ? null : this.#pin(userId, page ?? {}, 'output');
+      if (skillSource) {
+        // A lost response to post-publication recording can be retried
+        // without duplicating the run or touching the published result.
+        const existing = this.store.one(`SELECT id FROM agent_runs r WHERE r.visibility = 'private' AND author_id = ? AND skill_id = ?
+          AND skill_version = ? AND output_id = ? AND output_version = ?
+          AND ${links.prompt ? 'prompt_id = ? AND prompt_version = ?' : 'prompt_id IS NULL'}
+          AND NOT EXISTS (SELECT 1 FROM run_files f WHERE f.run_id = r.id) ORDER BY created_at, id LIMIT 1`,
+        userId, pin.id, pin.version, output.id, output.version, ...(links.prompt ? [links.prompt.id, links.prompt.version] : []));
+        if (existing) return { ...this.get(existing.id, userId), reused: true };
+      }
       const id = randomBytes(12).toString('hex');
       this.store.run(`INSERT INTO agent_runs (id, author_id, created_at, title, agent, model, note, visibility, share_trace,
         skill_id, skill_version, prompt_id, prompt_version, output_id, output_version) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,

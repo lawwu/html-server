@@ -3,7 +3,7 @@ import { artifact, auth, formatSize, json, pageAddress } from './run-api.js';
 
 // Only fixed form markup goes through innerHTML. Fill page and file data via
 // textContent and value. Keep failed submissions in place to retry.
-function openForm(title, fields, label, submit) {
+export function openForm(title, fields, label, submit) {
   const dialog = document.createElement('dialog');
   dialog.className = 'run-dialog';
   dialog.setAttribute('aria-labelledby', 'run-form-title');
@@ -79,6 +79,7 @@ export function editSource({ kind, folder, maxBytes, page, version, source = '' 
     form.elements.title.value = page.title;
   } else form.elements.path.value = folder ? folder + '/' : '';
   form.elements.source.value = source;
+  if (skill && !page) form.elements.source.placeholder = '---\nname: experiment-readout\ndescription: Review experiment results and recommend a rollout.\n---\n\nWrite the steps here.';
 }
 
 const accessFields = `<div class="run-sharing">
