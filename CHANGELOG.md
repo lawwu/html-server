@@ -8,6 +8,8 @@ couldn't be migrated would be a major version.
 
 ## Unreleased
 
+## 0.44.0 (2026-12-31)
+
 - **Links to a page's tabs.** The address bar follows the tab open in an HTML page, so copying it
   or choosing **Copy link** links to that tab, and Review links open it too. This works for pages
   that keep the tab in `#name` or `?tab=name`, and for common kinds of tabs whose page never
@@ -24,6 +26,9 @@ couldn't be migrated would be a major version.
 - **Tests run on PostgreSQL 18 and 19,** no longer 16. The [guide](guide/postgresql.md) now asks
   for PostgreSQL 15 or newer, as 13 and 14 no longer get security fixes. Nothing checks the
   version, so a server on an older one still starts.
+- **Upgrading.** Nothing in the database changes. If `track-people` is on, signed-in readers of
+  a public or team page can see who viewed it as soon as you upgrade, including views recorded
+  before. `html-server config track-people off` stops recording but keeps those names.
 
 ## 0.43.0 (2026-12-29)
 
